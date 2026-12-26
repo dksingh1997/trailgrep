@@ -5,6 +5,7 @@ import datetime
 import pytest
 
 from trailgrep.enrich.steps_logs import key_value_tail, parse_cef, parse_leef, parse_syslog
+from timing_lib import best_time
 from trailgrep.ingest.transforms import TransformError, apply_steps, compile_steps
 
 METADATA = {"rule_id": "r1", "rule": "Test rule", "index": "main", "key": "logs/a.json.gz"}
@@ -247,7 +248,6 @@ PIECES = ["a", "1", " ", "=", "a=", "a= ", "a.", ":", '"', '\\"', "\\", "[", "]"
 def test_parse_steps_take_time_in_proportion_to_the_text(spec, prefix):
     # Whoever is being logged writes the text. Each piece, repeated, is the kind of text
     # that makes a careless parser start over from every position.
-    import time
     step = compile_steps([spec])[0]
     # parse_url reads at most 65,536 characters, so it is measured below that.
     small, large = (8000, 64000) if spec["type"] == "parse_url" else (30000, 240000)
@@ -256,10 +256,9 @@ def test_parse_steps_take_time_in_proportion_to_the_text(spec, prefix):
             timings = []
             for size in (small, large):
                 text = lead + piece * (size // len(piece))
-                started = time.perf_counter()
-                step({"m": text}, METADATA)
-                timings.append(time.perf_counter() - started)
+                timings.append(best_time(lambda: step({"m": text}, METADATA)))
             # Eight times the text: linear is 8 times the time, quadratic 64. Allow 24
-            # and a floor for timer noise on short runs.
+            # and a floor for timer noise on short runs. Each timing is the shortest of
+            # a few (`best_time`), so a pause of the machine is not taken for the step.
             assert timings[1] < max(24 * timings[0], 0.25), (lead, piece, timings)
             assert timings[1] < 3.0, (lead, piece, timings)

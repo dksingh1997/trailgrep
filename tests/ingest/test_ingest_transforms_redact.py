@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from timing_lib import best_time
 from trailgrep.enrich.redact import BUILT_IN, luhn_ok
 from trailgrep.ingest.transforms import TIME_FIELD, TransformError, apply_steps, compile_steps
 
@@ -164,12 +165,9 @@ def test_redact_never_raises_on_odd_event_data(event):
 
 
 def test_redact_time_per_event_stays_small_on_text_that_looks_like_a_card_number():
-    import time
     step = compile_steps([{"type": "redact", "patterns": list(BUILT_IN)}])
-    event = {"m": "1 " * 20000 + "x@" * 2000 + "eyJ" * 3000}
-    started = time.perf_counter()
-    apply_steps(step, event, METADATA)
-    assert time.perf_counter() - started < 2.0
+    text = "1 " * 20000 + "x@" * 2000 + "eyJ" * 3000
+    assert best_time(lambda: apply_steps(step, {"m": text}, METADATA)) < 2.0
 
 
 @pytest.mark.parametrize("piece", [
@@ -181,18 +179,14 @@ def test_every_built_in_pattern_takes_time_in_proportion_to_the_text(piece):
     # Events are written by whoever is being logged. Each of these pieces, repeated,
     # was chosen to make a pattern start over from every position; the email and token
     # patterns once took time that grew with the square of the length.
-    import time
     step = compile_steps([{"type": "redact", "patterns": list(BUILT_IN)}])
-    short = {"m": piece * (50000 // len(piece))}
-    long = {"m": piece * (400000 // len(piece))}
-    started = time.perf_counter()
-    apply_steps(step, short, METADATA)
-    first = time.perf_counter() - started
-    started = time.perf_counter()
-    apply_steps(step, long, METADATA)
-    second = time.perf_counter() - started
+    short = piece * (50000 // len(piece))
+    long = piece * (400000 // len(piece))
+    first = best_time(lambda: apply_steps(step, {"m": short}, METADATA))
+    second = best_time(lambda: apply_steps(step, {"m": long}, METADATA))
     # Eight times the text: linear is 8 times the time, quadratic 64. Allow 24 and a
-    # floor for timer noise on short runs.
+    # floor for timer noise on short runs. Each timing is the shortest of a few
+    # (`best_time`), so a pause of the machine is not taken for the patterns.
     assert second < max(24 * first, 0.25), (first, second)
     assert second < 3.0
 
