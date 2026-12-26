@@ -383,8 +383,10 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
         state = places[key] = [0, 0]
     elif state[1] >= _ID_MISSES:
         return None
-    if event_id(key, state[0]) == given:
-        place = state[0]
+    # Concurrent writers share this hint. Another writer can move it while the
+    # ID is being computed. Only store the exact position that we verified.
+    place = state[0]
+    if event_id(key, place) == given:
         state[0] = place + 1
         state[1] = 0
         return place

@@ -557,10 +557,15 @@ class _Memo(object):
     With the query the matcher was compiled from, its clauses on `_all` are asked of
     single values (`_taken`)."""
 
-    __slots__ = ("matcher", "fields", "known", "off", "wide", "clauses", "alone")
+    __slots__ = ("matcher", "fields", "known", "off", "wide", "clauses", "alone", "exact_id")
 
     def __init__(self, matcher: Callable[[Any], bool], query: Any = None) -> None:
         self.matcher = matcher
+        # A direct, case-sensitive ID lookup has virtually no repeated values.
+        # Only handle the bare string form. Compound clauses still use matcher.
+        term = query.get("term") if isinstance(query, dict) and len(query) == 1 else None
+        uid = term.get("_id") if isinstance(term, dict) and len(term) == 1 else None
+        self.exact_id = uid if type(uid) is str else None
         self.fields: List[str] = []
         self.known: Dict[Any, bool] = {}
         self.off = False             # the matcher needs the rows themselves
@@ -1099,6 +1104,12 @@ def _by_value(view: _View, candidates: Optional[Sequence[int]], memo: _Memo,
 def _match(view: _View, need: Any, memo: _Memo) -> Tuple[List[int], Optional[List[LazyDoc]]]:
     """The rows of one chunk that match, and their documents when they had to be built
     to find that out."""
+    if memo.exact_id is not None:
+        column = view.column("_id")
+        if column is not None:
+            # column() restores derived IDs as well as explicitly stored ones.
+            # Keep duplicates: exact totals and pagination still need them.
+            return [i for i, values in enumerate(column) if memo.exact_id in values], None
     cache: Dict[bytes, List[int]] = {}
     if memo.clauses is not None and not memo.off and \
             getattr(view.chunk, "holders", None) is not None:
