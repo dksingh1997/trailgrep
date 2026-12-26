@@ -1412,6 +1412,14 @@ class _Thin(object):
         origin = -1
         if uids is None:
             self._mark(view.base >> 20)
+            if rows is None and times is None and len(columns) == 1 and plain:
+                # Single-field groups over a complete chunk need neither a
+                # per-row column loop nor an intermediate list of keys.
+                for values in columns[0]:
+                    key = (None, None, (tuple(values),))
+                    code = known.get(key)
+                    codes.append(self._new(key) if code is None else code)
+                return True
         for ordinal in (range(view.count) if rows is None else rows):
             if uids is not None and uids[ordinal] != origin:
                 origin = uids[ordinal]

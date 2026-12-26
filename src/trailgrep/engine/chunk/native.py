@@ -312,7 +312,9 @@ def _lists(data: memoryview, at: int) -> Tuple[List[List[Any]], int]:
     if lengths is None:
         return [[value] for value in values], at
     feed = iter(values)
-    return [list(islice(feed, length)) for length in lengths], at
+    # Sparse fields often have no value at almost every position. Avoid a
+    # temporary iterator per empty cell, but keep returning independent lists.
+    return [list(islice(feed, length)) if length else [] for length in lengths], at
 
 
 def _assemble(steps: List[Any], columns: List[List[Any]], count: int) -> List[Any]:

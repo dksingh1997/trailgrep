@@ -201,3 +201,15 @@ def test_events_ingested_under_one_reader_are_read_by_the_other(monkeypatch, tmp
         engine.close()
     assert stored["off"][0] == len(events)
     assert stored["off"] == stored["require"]
+
+
+@needs_library
+def test_sparse_leaf_lists_remain_independent():
+    events = [{}, {"tags": ["a", "a", "b"]}, {}, {"tags": "b"}, {}] * 20
+    data = codec.encode_chunk(events)
+    expected = codec.decode_chunk(data).leaves("tags")
+    result = native.decode_chunk(data).leaves("tags")
+    assert result == expected
+    assert result[:5] == [[], ["a", "a", "b"], [], ["b"], []]
+    result[0].append("new")
+    assert result[1:] == expected[1:]
