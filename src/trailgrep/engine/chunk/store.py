@@ -75,9 +75,11 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS"]
+           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS",
+           "COMPRESSION_VARIABLE"]
 
 REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
+COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
 META_FILE = "index.json"
 LOCK_FILE = "lock"
 _REFERENCE_CHUNK = b"TGR1"
@@ -234,6 +236,10 @@ class Formats(object):
                 index = compact_index
             except ImportError:
                 pass
+        self.compression = os.environ.get(COMPRESSION_VARIABLE, "").strip().lower() or "auto"
+        if self.compression not in ("auto", "deflate"):
+            raise EngineError("chunk engine: %s must be auto or deflate, got %r"
+                              % (COMPRESSION_VARIABLE, self.compression))
         self.codec = codec
         self.index = index
         self.compact = codec is not reference and index is not reference
@@ -267,6 +273,8 @@ class Formats(object):
         return "native" if self.native is not None else "python"
 
     def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
+        if self.compression == "deflate" and self.codec is not reference:
+            return self.codec.encode_chunk(rows, effort, deflate_only=True)
         return self.codec.encode_chunk(rows, effort)
 
     def decode(self, data: Any) -> Any:

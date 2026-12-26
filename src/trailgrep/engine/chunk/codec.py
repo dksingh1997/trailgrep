@@ -2751,16 +2751,18 @@ class _Plan(object):
         self.loose_text = loose_text
 
 
-def encode_chunk(events: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
+def encode_chunk(events: Sequence[Dict[str, Any]], effort: str = "dense", *,
+                 deflate_only: bool = False) -> bytes:
     """Encode events (dicts as `json.loads` gives them) into the bytes of one chunk.
 
     `effort` "dense" gives the smallest bytes; "fast" takes for every column the first
     form that is cheap to find and compresses lightly. Both are read by `decode_chunk`.
-    The same events always give the same bytes. Raises TypeError for a value that JSON
+    With `deflate_only`, keep the column plan but skip LZMA2 on every stream.
+    The same settings and events always give the same bytes. Raises TypeError for a value that JSON
     does not have (a tuple, bytes, a key that is not a str, a subclass of a JSON type):
     it could not be given back as it is.
     """
-    return _write_two(_plan(events, effort), effort)
+    return _write_two(_plan(events, effort), effort, deflate_only=deflate_only)
 
 
 def _encode_one(events: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
@@ -2910,7 +2912,8 @@ def _kin(lines: List[bytes], homes: Dict[bytes, int]) -> int:
 
 
 def _write_two(plan: _Plan, effort: str,
-               squeeze: Callable[..., Tuple[int, int, bytes]] = _squeeze) -> bytes:
+               squeeze: Callable[..., Tuple[int, int, bytes]] = _squeeze, *,
+               deflate_only: bool = False) -> bytes:
     """The bytes of a version 2 chunk: the head, the streams and the side area.
     `squeeze` compresses one stream (the tests store them as they are)."""
     cells, tables = plan.cells, plan.tables
@@ -2981,7 +2984,7 @@ def _write_two(plan: _Plan, effort: str,
     for number in range(1, len(parts)):
         # The loose rows are read by every `leaves`, like the head: deflate for both.
         method, parameter, stored = squeeze(b"".join(parts[number][0] + parts[number][1]),
-                                            effort, number == loose[1])
+                                            effort, deflate_only or number == loose[1])
         packed.append(stored)
         listed.append([method, parameter, len(stored), sizes[number][0], sizes[number][1]])
     directory = _to_bytes(json.dumps(

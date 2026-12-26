@@ -314,6 +314,7 @@ process that ingests or merges.
 | Variable | Default | Meaning |
 |---|---|---|
 | `TRAILGREP_CHUNK_ROWS` | 8000 | Events in a chunk (100 to 1,000,000). A chunk is fetched and decoded whole |
+| `TRAILGREP_CHUNK_COMPRESSION` | auto | Writers and compactors can use `deflate` to skip LZMA2 on new streams, keeping the same column encodings and format. Readers accept mixed chunks. |
 | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | 256 | The most chunks in a merged segment (2 to 4096). A segment is one object, with one footer and one word index. With 2, nothing is merged. The default was 64 until 26 Dec 2026 |
 | `TRAILGREP_CHUNK_MERGE_AT` | 8 | Small segments of about one size are merged once this many have gathered (2 to 64) |
 
