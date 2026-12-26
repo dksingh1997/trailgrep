@@ -675,7 +675,12 @@ def test_calculator_gives_the_same_cents_as_the_products_quote():
 
 @needs_node
 def test_node_tests_of_the_calculator_pass():
-    done = subprocess.run([NODE, "--test", "tests/site/"], capture_output=True, text=True,
+    # Named files, not the folder: Node 21 and later read a folder as a module to load.
+    folder = os.path.join(lib.REPO, "tests", "site")
+    files = sorted("tests/site/" + name for name in os.listdir(folder)
+                   if name.endswith(".test.js"))
+    assert files, "no *.test.js files in tests/site"
+    done = subprocess.run([NODE, "--test"] + files, capture_output=True, text=True,
                           cwd=lib.REPO, timeout=300)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
     passed = re.search(r"\bpass (\d+)", done.stdout)
