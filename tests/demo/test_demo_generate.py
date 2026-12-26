@@ -2,11 +2,13 @@
 
 import hashlib
 import os
+import random
 
 import pytest
 
 from trailgrep import demo
 from trailgrep.demo import logs as generator
+from trailgrep.demo import objects
 from trailgrep.ingest import IndexRule, ObjectStats, process_object
 from trailgrep.objstore import LocalStore
 
@@ -41,6 +43,25 @@ def test_another_seed_gives_other_bytes(made, tmp_path):
     root, _ = made
     demo.generate(str(tmp_path), days=2, events=6000, now=NOW, seed=8)
     assert _hashes(root) != _hashes(str(tmp_path))
+
+
+def test_the_demo_data_is_the_same_on_every_python_version():
+    """From Python 3.12 `sum` corrects the rounding of each step when it adds floats,
+    so a total of weights made with it can differ in its last digit from the one an
+    older version makes, and with it the number of events an hour gets and every
+    value drawn after that. The web fixtures are made from this data and compared
+    byte for byte. The numbers below are those of Python 3.9."""
+    assert objects.added_up([0.1] * 10) == 0.9999999999999999     # 1.0 with `sum` from 3.12
+    assert objects.added_up([]) == 0.0
+    world, period, _ = generator.plan(1798113600.0, generator.DAYS, 1)    # 24 Dec 2026, noon
+    made = {}
+    for module in generator.MODULES:
+        rng = random.Random("1/%s" % module.SOURCE)
+        made[module.SOURCE] = len(module.background(world, rng, period, 200))
+    assert made == {
+        "aws:cloudtrail": 198, "aws:vpcflow": 200, "okta:system": 188, "github:audit": 199,
+        "google:workspace": 199, "k8s:audit": 198, "zeek:dns": 199, "slack:audit": 199,
+        "1password:events": 199, "osquery:results": 199}
 
 
 def test_every_source_is_present_and_the_total_is_close(made):

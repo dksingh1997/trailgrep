@@ -72,13 +72,23 @@ def machine_weight(moment: float) -> float:
     return 0.5 + 0.5 * people_weight(moment)
 
 
+def added_up(values: Iterable[float]) -> float:
+    """The values added one after the other, from the first. Not `sum`: from Python
+    3.12 that corrects the rounding of each step, so its last digit can differ from
+    what older versions give, and the demo data is the same on every version."""
+    whole = 0.0
+    for value in values:
+        whole += value
+    return whole
+
+
 def spread(rng: Any, period: Period, total: int,
            weight: Callable[[float], float]) -> List[float]:
     """`total` event times in the period, sorted, denser where `weight` is higher."""
     hours = period.hours()
     weights = [weight((start + end) / 2.0) * (end - start) / float(HOUR)
                for start, end in hours]
-    whole = sum(weights) or 1.0
+    whole = added_up(weights) or 1.0
     out: List[float] = []
     carry = 0.0
     for (start, end), share in zip(hours, weights):
