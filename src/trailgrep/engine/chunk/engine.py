@@ -270,20 +270,26 @@ class ChunkEngine(object):
         for attempt in range(_VANISHED_TRIES):
             sources = []
             uncertain = []
+            unproven = False
             for name in indexes:
                 folder = self._folder(name)
                 view = folder.read_view()
                 sources.append((name, view.live()))
                 if view.unacked:
                     low, high = time_bounds(plan.query)
-                    uncertain.extend((folder, segment) for segment in view.unacked
-                                     if segment.in_time(low, high))
+                    inside = [segment for segment in view.unacked
+                              if segment.in_time(low, high)]
+                    uncertain.extend((folder, segment) for segment in inside)
+                    # A look that could not be told from one across a commit: what it
+                    # left out may be published, and a later look cannot say it was not.
+                    unproven = unproven or bool(inside and view.doubted)
             try:
                 answer = search.run(plan, body, sources, self.formats.decode,
                                     self.formats.token_hash, self._fanned())
                 # Only a listing that caught a segment between publication steps
                 # needs a second look. Never add a newer segment to this snapshot.
-                if any(owner.missing_receipt(segment) for owner, segment in uncertain):
+                if unproven or any(owner.missing_receipt(segment)
+                                   for owner, segment in uncertain):
                     answer["partial"] = True
                     answer["unacknowledged"] = True
                     total = answer["hits"]["total"]
