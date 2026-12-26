@@ -103,6 +103,7 @@ class SegmentWriter(object):
     def _start(self) -> None:
         self._rows: List[Dict[str, Any]] = []
         self._tokens: Set[str] = set()
+        self._seen: Set[str] = set()
         self._types: Dict[str, int] = {}
         self._low: Optional[int] = None
         self._high: Optional[int] = None
@@ -110,7 +111,7 @@ class SegmentWriter(object):
 
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
-        prepared = prepare(event, self._tokens, self._kinds, self.places)
+        prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen)
         if prepared is None:
             return False
         self._rows.append(prepared.row)
