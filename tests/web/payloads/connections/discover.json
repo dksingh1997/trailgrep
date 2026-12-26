@@ -1,0 +1,85 @@
+{
+ "bucket": "logs-example",
+ "note": null,
+ "prefix": "",
+ "prefixes": [
+  {
+   "objects_sampled": 4,
+   "prefix": "",
+   "source_types": [
+    {
+     "confidence": "pattern",
+     "matched": 2,
+     "name": "AWS CloudTrail",
+     "prefix": "AWSLogs/111122223333/CloudTrail/",
+     "sample_key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+     "source_type": "aws:cloudtrail"
+    },
+    {
+     "confidence": "pattern",
+     "matched": 1,
+     "name": "AWS Transit Gateway Flow Logs",
+     "prefix": "AWSLogs/111122223333/vpcflowlogs/",
+     "sample_key": "AWSLogs/111122223333/vpcflowlogs/us-east-1/2026/12/20/111122223333_vpcflowlogs_us-east-1_fl-0123456789abcdef0_20261220T1100Z_1a2b3c4d.log.gz",
+     "source_type": "aws:tgwflow"
+    },
+    {
+     "confidence": "pattern",
+     "matched": 1,
+     "name": "AWS VPC Flow Logs",
+     "prefix": "AWSLogs/111122223333/vpcflowlogs/",
+     "sample_key": "AWSLogs/111122223333/vpcflowlogs/us-east-1/2026/12/20/111122223333_vpcflowlogs_us-east-1_fl-0123456789abcdef0_20261220T1100Z_1a2b3c4d.log.gz",
+     "source_type": "aws:vpcflow"
+    },
+    {
+     "confidence": "guess",
+     "matched": 1,
+     "name": "Custom JSON logs",
+     "prefix": "exports/app/",
+     "sample_key": "exports/app/2026-12-20.ndjson",
+     "source_type": "custom:json"
+    }
+   ]
+  }
+ ],
+ "scanned": {
+  "list_calls": 1,
+  "objects": 4,
+  "objects_opened": 1,
+  "truncated": false
+ },
+ "suggestions": [
+  {
+   "confidence": "pattern",
+   "matched": 2,
+   "name": "AWS CloudTrail",
+   "prefix": "AWSLogs/111122223333/CloudTrail/",
+   "sample_key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+   "source_type": "aws:cloudtrail"
+  },
+  {
+   "confidence": "pattern",
+   "matched": 1,
+   "name": "AWS Transit Gateway Flow Logs",
+   "prefix": "AWSLogs/111122223333/vpcflowlogs/",
+   "sample_key": "AWSLogs/111122223333/vpcflowlogs/us-east-1/2026/12/20/111122223333_vpcflowlogs_us-east-1_fl-0123456789abcdef0_20261220T1100Z_1a2b3c4d.log.gz",
+   "source_type": "aws:tgwflow"
+  },
+  {
+   "confidence": "pattern",
+   "matched": 1,
+   "name": "AWS VPC Flow Logs",
+   "prefix": "AWSLogs/111122223333/vpcflowlogs/",
+   "sample_key": "AWSLogs/111122223333/vpcflowlogs/us-east-1/2026/12/20/111122223333_vpcflowlogs_us-east-1_fl-0123456789abcdef0_20261220T1100Z_1a2b3c4d.log.gz",
+   "source_type": "aws:vpcflow"
+  },
+  {
+   "confidence": "guess",
+   "matched": 1,
+   "name": "Custom JSON logs",
+   "prefix": "exports/app/",
+   "sample_key": "exports/app/2026-12-20.ndjson",
+   "source_type": "custom:json"
+  }
+ ]
+}

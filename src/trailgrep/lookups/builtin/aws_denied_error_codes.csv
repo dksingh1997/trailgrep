@@ -1,0 +1,21 @@
+error_code,category,meaning
+AccessDenied,authorization,The caller is signed in but no policy allows the action (IAM STS S3 and other query or REST services)
+AccessDeniedException,authorization,The caller is signed in but no policy allows the action (JSON protocol services such as KMS Lambda and DynamoDB)
+Client.UnauthorizedOperation,authorization,EC2 refused the action because the caller is not allowed to perform it (as CloudTrail records it)
+UnauthorizedOperation,authorization,EC2 refused the action because the caller is not allowed to perform it
+AuthorizationError,authorization,SNS refused the action because the caller has no access to the resource
+NotAuthorizedException,authorization,The caller is not authorized for the action (Cognito and others)
+UnauthorizedException,authorization,The caller is not authorized for the action (API Gateway and others)
+ForbiddenException,authorization,The service refused the request for this caller
+KMSAccessDeniedException,authorization,Lambda could not use the KMS key because access to the key was denied
+AllAccessDisabled,authorization,All access to this S3 resource has been disabled
+AuthFailure,authentication,EC2 could not validate the credentials that signed the request
+InvalidClientTokenId,authentication,The access key id or certificate in the request does not exist
+InvalidAccessKeyId,authentication,S3 does not know the access key id in the request
+SignatureDoesNotMatch,authentication,The request signature does not match the one the service calculated
+UnrecognizedClientException,authentication,The security token or access key in the request is not valid
+IncompleteSignature,authentication,The request signature does not follow the signing rules
+MissingAuthenticationToken,authentication,The request has no valid access key id or certificate
+ExpiredToken,authentication,The security token in the request has expired
+ExpiredTokenException,authentication,The security token in the request has expired
+OptInRequired,account,The account is not subscribed to the service

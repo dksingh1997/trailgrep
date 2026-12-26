@@ -1,0 +1,74 @@
+id: network.ids.suricata-malware-traffic-from-internal-host
+name: Suricata saw malware or command-and-control traffic from an internal host
+description: >
+  A signature in the trojan, malware command-and-control or coin-mining categories fired for traffic
+  that an internal address originated. Unlike an inbound exploit attempt, this says a machine you
+  own is already running something hostile.
+severity: high
+status: active
+data_sources: ["suricata:eve"]
+query: |
+  _type=suricata:eve event_type=alert alert.category:(trojan "command and control" malware "crypto currency mining" "coin mining")
+  | where is_private_ip(src_ip)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1071, attack.impact, attack.t1496]
+alert:
+  title: "Malware traffic from {{ src_ip }}: {{ alert.signature }}"
+  fields:
+    - {label: "Signature", value: "{{ alert.signature }}"}
+    - {label: "Category", value: "{{ alert.category }}"}
+    - {label: "Source", value: "{{ src_ip }}"}
+    - {label: "Destination", value: "{{ dest_ip }}"}
+    - {label: "Destination port", value: "{{ dest_port }}"}
+    - {label: "Action", value: "{{ alert.action }}"}
+false_positives:
+  - "Sandboxes and malware analysis machines."
+investigation:
+  - "Other alerts for the source: _type=suricata:eve event_type=alert src_ip={{ src_ip }} | stats
+    count() as alerts by alert.signature, alert.severity, dest_ip"
+  - "Flow records between the two hosts: _type=suricata:eve event_type=flow src_ip={{ src_ip }}
+    dest_ip={{ dest_ip }} | table _time, dest_port, app_proto, flow.bytes_toserver,
+    flow.bytes_toclient"
+  - "Endpoint detections for the host: ecs.source.ip={{ src_ip }} _type=(sophos:alerts
+    sentinelone:threats crowdstrike:events wazuh:alerts) | table _time, _type, ecs.event.action,
+    ecs.resource.name"
+references:
+  - "https://docs.suricata.io/en/latest/output/eve/eve-json-format.html"
+  - "https://attack.mitre.org/techniques/T1071/"
+  - "https://attack.mitre.org/techniques/T1496/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a trojan signature from an internal host"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:07:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "10.0.4.142", "src_port": 50096,
+         "dest_ip": "203.0.113.80", "dest_port": 443, "proto": "TCP", "alert": {"action": "allowed",
+         "gid": 1, "signature_id": 2030001, "rev": 10,
+         "signature": "ET MALWARE Observed Malicious SSL Cert (Example Stealer)",
+         "category": "A Network Trojan was detected", "severity": 1}, "app_proto": "tls",
+         "ecs": {"event": {"action": "ET MALWARE Observed Malicious SSL Cert (Example Stealer)",
+         "outcome": "success", "provider": "suricata"}, "source": {"ip": "10.0.4.142",
+         "port": 50096}, "destination": {"ip": "203.0.113.80", "port": 443},
+         "network": {"transport": "tcp"}}}
+    expect: {alerts: 1, groups: ["10.0.4.142"]}
+  - name: "quiet for an inbound scan signature"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:07:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 1433, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010935, "rev": 10,
+         "signature": "ET SCAN Suspicious inbound to MSSQL port 1433",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http",
+         "ecs": {"event": {"action": "ET SCAN Suspicious inbound to MSSQL port 1433",
+         "outcome": "success", "provider": "suricata"}, "source": {"ip": "203.0.113.80",
+         "port": 50096}, "destination": {"ip": "10.0.1.25", "port": 1433},
+         "network": {"transport": "tcp"}}}
+    expect: {alerts: 0}

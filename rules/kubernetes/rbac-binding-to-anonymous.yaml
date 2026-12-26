@@ -1,0 +1,101 @@
+id: k8s.rbac.binding-to-anonymous
+name: Role bound to anonymous or unauthenticated users
+description: >
+  A RoleBinding or ClusterRoleBinding names system:anonymous or system:unauthenticated as a subject.
+  Whatever the role grants is now available without credentials to anyone who can reach the API
+  server; attackers add such a binding as a backdoor that survives credential rotation.
+severity: critical
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(clusterrolebindings rolebindings) responseStatus.code<400
+  requestObject.subjects.name=(system:anonymous system:unauthenticated)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.006, attack.privilege-escalation]
+alert:
+  title: "{{ user.username }} bound role {{ requestObject.roleRef.name }} to {{
+    requestObject.subjects.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Role", value: "{{ requestObject.roleRef.name }}"}
+    - {label: "Subject", value: "{{ requestObject.subjects.name }}"}
+    - {label: "Binding", value: "{{ objectRef.name }}"}
+false_positives:
+  - "None expected outside a deliberate public discovery set-up."
+investigation:
+  - "RBAC objects this identity created or changed: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" objectRef.resource=(roles clusterroles rolebindings
+    clusterrolebindings) verb=(create update patch delete) | table _time, verb, objectRef.resource,
+    objectRef.name, objectRef.namespace, responseStatus.code"
+  - "Anonymous requests that succeeded afterwards: _type=(k8s:audit aws:eksaudit)
+    user.username=system:anonymous responseStatus.code<400 objectRef.resource:* | stats count() as
+    requests by sourceIPs, verb, objectRef.resource"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+  - "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"
+  - "https://attack.mitre.org/techniques/T1098/006/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a binding for system:anonymous"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/public-view",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterrolebindings", "name": "public-view",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "ClusterRoleBinding", "metadata": {"name": "public-view"},
+         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+         "name": "view"}, "subjects": [{"kind": "User", "name": "system:anonymous"}]},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires on a group binding for system:unauthenticated"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/ops-admin",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterrolebindings", "name": "ops-admin",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "ClusterRoleBinding", "metadata": {"name": "ops-admin"},
+         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+         "name": "cluster-admin"}, "subjects": [{"kind": "Group",
+         "name": "system:unauthenticated"}]}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for a binding to a named user"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/ops-admin",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterrolebindings", "name": "ops-admin",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "ClusterRoleBinding", "metadata": {"name": "ops-admin"},
+         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole",
+         "name": "view"}, "subjects": [{"kind": "User", "name": "mallory@example.com"}]},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

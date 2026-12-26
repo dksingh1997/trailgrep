@@ -1,0 +1,93 @@
+id: google-workspace.mass-user-suspension
+name: Many users suspended or deleted by one admin
+description: >
+  One administrator suspended or deleted ten or more users in fifteen minutes. Outside a planned
+  offboarding this locks people out of mail and files at once and is a destructive act.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(SUSPEND_USER DELETE_USER)
+  | stats count() as users, values(ipAddress) as source_ips by actor.email
+  | where users >= 10
+window: 15m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.impact, attack.t1531, availability]
+alert:
+  title: "{{ actor.email }} suspended or deleted {{ users }} users"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "End of a contractor engagement; licence clean-up."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-user-settings
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten users suspended
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user00@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:17:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user01@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:18:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user02@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:19:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user03@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user04@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user05@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user06@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user07@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user08@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:25:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user09@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: two leavers
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user00@example.com}]}],
+         ipAddress: "198.51.100.77"}
+      - {_time: "2026-12-20T10:17:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: SUSPEND_USER, parameters: [{name: USER_EMAIL, value: user01@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

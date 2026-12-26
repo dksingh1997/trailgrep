@@ -1,0 +1,13 @@
+{
+ "error": {
+  "code": "lookup_table_in_use",
+  "message": "The table assets is used by 1 rule. Change them first, or add ?force=true to delete it anyway.",
+  "references": [
+   {
+    "id": "net.unowned-address",
+    "kind": "rule",
+    "name": "Traffic from an address nobody owns"
+   }
+  ]
+ }
+}

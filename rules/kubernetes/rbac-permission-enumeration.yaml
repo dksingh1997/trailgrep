@@ -1,0 +1,71 @@
+id: k8s.rbac.permission-enumeration-by-service-account
+name: Service account listed its own permissions
+description: >
+  A service account created a SelfSubjectRulesReview, which is what kubectl auth can-i --list sends.
+  Applications know what they are allowed to do; asking the API server for the full list is the
+  first thing an intruder does with a token found in a pod.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=selfsubjectrulesreviews
+  user.username=system:serviceaccount:* not user.username=system:serviceaccount:kube-system:*
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.discovery, attack.t1069, attack.t1613]
+alert:
+  title: "Service account {{ user.username }} listed its own permissions"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Security scanners and policy tools that run as a service account."
+investigation:
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Requests by this identity that the API server refused: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" responseStatus.code>=400 | stats count() as denied by
+    verb, objectRef.resource, objectRef.namespace, responseStatus.reason | sort -denied"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access"
+  - "https://attack.mitre.org/techniques/T1069/"
+  - "https://attack.mitre.org/techniques/T1613/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a service account asks for its rules"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews", "verb": "create",
+         "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["10.42.3.17"],
+         "userAgent": "kubectl/v1.30.1 (linux/amd64)",
+         "objectRef": {"resource": "selfsubjectrulesreviews", "apiGroup": "authorization.k8s.io",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["system:serviceaccount:payments:api"]}
+  - name: "quiet when a human runs kubectl auth can-i"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "selfsubjectrulesreviews", "apiGroup": "authorization.k8s.io",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

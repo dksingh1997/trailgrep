@@ -1,0 +1,75 @@
+id: entra.privileged-role-assigned
+name: Highly privileged Entra role assigned
+description: >
+  A principal received a role that can reset administrator credentials, change authentication or
+  Conditional Access policy, or manage applications and their secrets. Each of these is a short
+  step from full control of the tenant.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"member to role" not activityDisplayName:"PIM activation" result=success
+    targetResources.modifiedProperties.newValue:("Privileged Role Administrator", "Privileged Authentication Administrator",
+      "Security Administrator", "Application Administrator", "Cloud Application Administrator", "Conditional Access Administrator",
+      "Authentication Policy Administrator", "Hybrid Identity Administrator", "User Administrator", "Exchange Administrator",
+      "SharePoint Administrator", "Intune Administrator", "Domain Name Administrator", "Partner Tier2 Support")
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003, privilege-change]
+alert:
+  title: "Privileged Entra role assigned to {{ targetResources.userPrincipalName }} by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: New holder, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Role properties, value: "{{ targetResources.modifiedProperties.newValue }}"}
+    - {label: Assigned by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Onboarding of administrators through the normal access request process."
+investigation:
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-privileged-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: carol made Privileged Role Administrator
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example, modifiedProperties: [{displayName: Role.DisplayName,
+         oldValue: null, newValue: "\"Privileged Role Administrator\""},
+         {displayName: Role.ObjectID, oldValue: null,
+         newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null,
+         newValue: "\"PrivilegedRoleAdministrator\""}]}, {type: Role,
+         id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: carol made Message Center Reader
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example, modifiedProperties: [{displayName: Role.DisplayName,
+         oldValue: null, newValue: "\"Message Center Reader\""}, {displayName: Role.ObjectID,
+         oldValue: null, newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null,
+         newValue: "\"MessageCenterReader\""}]}, {type: Role,
+         id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 0}

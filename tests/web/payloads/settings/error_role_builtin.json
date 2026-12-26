@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "builtin_role",
+   "message": "analyst is a built-in role and cannot be changed. Create a role of your own with the permissions you need."
+  }
+ },
+ "status": 409
+}

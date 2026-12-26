@@ -1,0 +1,86 @@
+id: aws.sts.organization-access-role-assumed
+name: Organization administrator role assumed in a member account
+description: >
+  A principal assumed OrganizationAccountAccessRole or AWSControlTowerExecution. These roles
+  give the management account full administrator rights in member accounts, so they are the
+  widest lateral path in an organization.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole not errorCode:*
+    not userIdentity.invokedBy:* requestParameters.roleArn=(*:role/OrganizationAccountAccessRole
+    *:role/AWSControlTowerExecution)
+window: 5m
+every: 1m
+group_by: [userIdentity.arn, requestParameters.roleArn]
+dedup: 6h
+tags: [attack.lateral-movement, attack.privilege-escalation, attack.t1550.001, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} assumed {{ requestParameters.roleArn }}"
+  fields:
+    - {label: Role, value: "{{ requestParameters.roleArn }}"}
+    - {label: "Session name", value: "{{ requestParameters.roleSessionName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Control Tower and account-factory automation. Exclude their roles.
+  - Platform engineers doing first-time setup of a new account.
+investigation:
+  - |-
+    What did the administrator session do in the member account?
+    _type=aws:cloudtrail userIdentity.sessionContext.sessionIssuer.arn="{{ requestParameters.roleArn }}" | stats count() as calls by eventSource, eventName, sourceIPAddress | sort -calls
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_accounts_access-cross-account-role.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a user assumes OrganizationAccountAccessRole
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {roleArn: "arn:aws:iam::444455556666:role/OrganizationAccountAccessRole",
+         roleSessionName: bob}, responseElements: null,
+         eventID: "7324f536-f35c-4920-abb0-3ea4bd8ab5df", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::444455556666:role/OrganizationAccountAccessRole",
+         type: "AWS::IAM::Role"}}}
+    expect: {alerts: 1}
+  - name: quiet for an ordinary role
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/Developer",
+         roleSessionName: bob}, responseElements: null,
+         eventID: ef09d01b-ec6f-45ea-abb4-dfdbd7088e77, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/Developer", type: "AWS::IAM::Role"}}}
+    expect: {alerts: 0}

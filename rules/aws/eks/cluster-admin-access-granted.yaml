@@ -1,0 +1,96 @@
+id: aws.eks.cluster-admin-access-granted
+name: Cluster administrator access granted on an EKS cluster
+description: >
+  An access policy that gives full control of a cluster (`AmazonEKSClusterAdminPolicy` or
+  `AmazonEKSAdminPolicy`) was associated with an IAM principal. The principal can read every
+  secret, run pods on every node and reach the node roles.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=eks.amazonaws.com eventName=AssociateAccessPolicy not errorCode:*
+    requestParameters.policyArn=(*AmazonEKSClusterAdminPolicy *AmazonEKSAdminPolicy)
+window: 5m
+every: 1m
+group_by: [requestParameters.name]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.006]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ requestParameters.principalArn }} is now administrator of cluster {{ requestParameters.name }}"
+  fields:
+    - {label: Cluster, value: "{{ requestParameters.name }}"}
+    - {label: Principal, value: "{{ requestParameters.principalArn }}"}
+    - {label: Policy, value: "{{ requestParameters.policyArn }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Platform teams adding a new administrator, with a change record.
+investigation:
+  - |-
+    What else was changed on this cluster?
+    _type=aws:cloudtrail eventSource=eks.amazonaws.com readOnly=false requestParameters.name="{{ requestParameters.name }}" | table _time, userIdentity.arn, eventName, sourceIPAddress
+  - |-
+    Which access entries were created for the cluster?
+    _type=aws:cloudtrail eventSource=eks.amazonaws.com eventName:(CreateAccessEntry AssociateAccessPolicy) requestParameters.name="{{ requestParameters.name }}" | table _time, userIdentity.arn, eventName, requestParameters.principalArn, requestParameters.policyArn
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/eks/latest/APIReference/API_AssociateAccessPolicy.html
+  - https://docs.aws.amazon.com/eks/latest/userguide/access-policies.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when the cluster admin policy is associated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: eks.amazonaws.com,
+         eventName: AssociateAccessPolicy, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob}, requestParameters: {name: prod,
+         principalArn: "arn%3Aaws%3Aiam%3A%3A111122223333%3Auser%2Fbob",
+         policyArn: "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy",
+         accessScope: {type: cluster}}, responseElements: null,
+         eventID: f1489f43-0aa7-4514-a7a0-3d46203e9ad5, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssociateAccessPolicy, outcome: success,
+         provider: eks.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy",
+         type: "AWS::IAM::Policy"}}}
+    expect: {alerts: 1}
+  - name: quiet for the view policy
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: eks.amazonaws.com,
+         eventName: AssociateAccessPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {name: prod,
+         principalArn: "arn%3Aaws%3Aiam%3A%3A111122223333%3Arole%2Fviewer",
+         policyArn: "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+         accessScope: {type: cluster}}, responseElements: null,
+         eventID: "68eecfce-04b1-47aa-ad9c-b21679a7f688", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssociateAccessPolicy, outcome: success,
+         provider: eks.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+         type: "AWS::IAM::Policy"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,5487 @@
+{
+ "chunks_in_a_segment": {
+  "runs": [
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623900,
+     "chunks_per_segment": 1.9,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 154855,
+     "raw_ratio": 0.0939,
+     "segments": 136,
+     "token_index": 36485030,
+     "token_index_bytes_per_segment": 268272,
+     "total": 224263785
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 224292735,
+      "bytes_out": 257797693,
+      "delete": 23,
+      "get": 358,
+      "head": 0,
+      "list": 607,
+      "missing": 20,
+      "put": 370,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 145.7,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 224263785,
+     "mb_per_second": 39.2,
+     "merge_seconds": 0.0,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 136,
+     "segments_after_merge": 136,
+     "wall_seconds": 60.9
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 61346839,
+      "cold_ms": 877.4,
+      "cold_requests": 216,
+      "cold_slow_ms": 1248.1,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 32.8
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 61346822,
+      "cold_ms": 775.8,
+      "cold_requests": 216,
+      "cold_slow_ms": 1229.7,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 26.5
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 212275202,
+      "cold_ms": 1336.2,
+      "cold_requests": 333,
+      "cold_slow_ms": 2684.1,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 252.5
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 139673482,
+      "cold_ms": 1416.5,
+      "cold_requests": 267,
+      "cold_slow_ms": 1622.4,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 72.4
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 139673482,
+      "cold_ms": 1458.7,
+      "cold_requests": 267,
+      "cold_slow_ms": 1948.1,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 424.5
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 87303082,
+      "cold_ms": 651.9,
+      "cold_requests": 199,
+      "cold_slow_ms": 1044.5,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 114.6
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 248265793,
+      "cold_ms": 1405.4,
+      "cold_requests": 350,
+      "cold_slow_ms": 2125.6,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 340.3
+     }
+    ],
+    "segment_chunks": 2,
+    "segment_objects": 136,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623870,
+     "chunks_per_segment": 7.4,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 73040,
+     "raw_ratio": 0.0925,
+     "segments": 34,
+     "token_index": 33244009,
+     "token_index_bytes_per_segment": 977764,
+     "total": 220940919
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 437751973,
+      "bytes_out": 259511845,
+      "delete": 39,
+      "get": 376,
+      "head": 0,
+      "list": 686,
+      "missing": 20,
+      "put": 435,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 148.2,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 220940919,
+     "mb_per_second": 39.5,
+     "merge_seconds": 0.3,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 39,
+     "segments_after_merge": 34,
+     "wall_seconds": 60.4
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 42786621,
+      "cold_ms": 280.1,
+      "cold_requests": 72,
+      "cold_slow_ms": 477.9,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 33.9
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 42786603,
+      "cold_ms": 262.2,
+      "cold_requests": 72,
+      "cold_slow_ms": 491.0,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 28.5
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 193714958,
+      "cold_ms": 837.5,
+      "cold_requests": 122,
+      "cold_slow_ms": 1126.7,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 254.3
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 121198860,
+      "cold_ms": 544.6,
+      "cold_requests": 112,
+      "cold_slow_ms": 878.9,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 69.2
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 121198860,
+      "cold_ms": 905.1,
+      "cold_requests": 112,
+      "cold_slow_ms": 1250.6,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 428.2
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 71866496,
+      "cold_ms": 474.4,
+      "cold_requests": 82,
+      "cold_slow_ms": 741.4,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 110.5
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 229791122,
+      "cold_ms": 916.5,
+      "cold_requests": 105,
+      "cold_slow_ms": 1197.2,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 336.8
+     }
+    ],
+    "segment_chunks": 8,
+    "segment_objects": 34,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623900,
+     "chunks_per_segment": 19.4,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 45065,
+     "raw_ratio": 0.092,
+     "segments": 13,
+     "token_index": 32092641,
+     "token_index_bytes_per_segment": 2468664,
+     "total": 219761606
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 539331438,
+      "bytes_out": 259381894,
+      "delete": 40,
+      "get": 399,
+      "head": 0,
+      "list": 707,
+      "missing": 20,
+      "put": 428,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 149.9,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 219761606,
+     "mb_per_second": 38.5,
+     "merge_seconds": 0.3,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 19,
+     "segments_after_merge": 13,
+     "wall_seconds": 62.0
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 36125017,
+      "cold_ms": 169.2,
+      "cold_requests": 30,
+      "cold_slow_ms": 320.7,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 33.2
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 36124999,
+      "cold_ms": 163.1,
+      "cold_requests": 30,
+      "cold_slow_ms": 311.6,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 24.0
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 187053382,
+      "cold_ms": 685.3,
+      "cold_requests": 62,
+      "cold_slow_ms": 1001.0,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 253.4
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 114537252,
+      "cold_ms": 439.2,
+      "cold_requests": 68,
+      "cold_slow_ms": 674.2,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 65.5
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 114537252,
+      "cold_ms": 796.2,
+      "cold_requests": 68,
+      "cold_slow_ms": 1057.1,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 422.9
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 81938634,
+      "cold_ms": 464.3,
+      "cold_requests": 59,
+      "cold_slow_ms": 666.7,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 113.3
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 223129547,
+      "cold_ms": 823.8,
+      "cold_requests": 47,
+      "cold_slow_ms": 1116.4,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 331.0
+     }
+    ],
+    "segment_chunks": 32,
+    "segment_objects": 13,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623927,
+     "chunks_per_segment": 50.4,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 28539,
+     "raw_ratio": 0.0917,
+     "segments": 5,
+     "token_index": 31334085,
+     "token_index_bytes_per_segment": 6266817,
+     "total": 218986551
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 629113229,
+      "bytes_out": 259273558,
+      "delete": 41,
+      "get": 391,
+      "head": 0,
+      "list": 714,
+      "missing": 20,
+      "put": 429,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 152.3,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 218986551,
+     "mb_per_second": 36.7,
+     "merge_seconds": 0.7,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 9,
+     "segments_after_merge": 5,
+     "wall_seconds": 65.0
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 33267293,
+      "cold_ms": 126.4,
+      "cold_requests": 14,
+      "cold_slow_ms": 332.8,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 28.5
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 33267275,
+      "cold_ms": 117.2,
+      "cold_requests": 14,
+      "cold_slow_ms": 337.2,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 24.3
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 184195688,
+      "cold_ms": 665.3,
+      "cold_requests": 41,
+      "cold_slow_ms": 1046.5,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 247.1
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 111679538,
+      "cold_ms": 394.8,
+      "cold_requests": 50,
+      "cold_slow_ms": 693.4,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 63.3
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 111679538,
+      "cold_ms": 759.4,
+      "cold_requests": 50,
+      "cold_slow_ms": 1050.5,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 408.7
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 79080929,
+      "cold_ms": 432.1,
+      "cold_requests": 43,
+      "cold_slow_ms": 652.0,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 110.8
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 220271850,
+      "cold_ms": 807.5,
+      "cold_requests": 27,
+      "cold_slow_ms": 1045.9,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 335.1
+     }
+    ],
+    "segment_chunks": 64,
+    "segment_objects": 5,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623882,
+     "chunks_per_segment": 126.0,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 19968,
+     "raw_ratio": 0.0913,
+     "segments": 2,
+     "token_index": 30542207,
+     "token_index_bytes_per_segment": 15271103,
+     "total": 218186057
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 543341623,
+      "bytes_out": 259274818,
+      "delete": 39,
+      "get": 397,
+      "head": 0,
+      "list": 695,
+      "missing": 20,
+      "put": 418,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 150.0,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 218186057,
+     "mb_per_second": 38.9,
+     "merge_seconds": 3.6,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 15,
+     "segments_after_merge": 2,
+     "wall_seconds": 61.5
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31688236,
+      "cold_ms": 140.7,
+      "cold_requests": 8,
+      "cold_slow_ms": 403.8,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 30.5
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31688217,
+      "cold_ms": 103.5,
+      "cold_requests": 8,
+      "cold_slow_ms": 413.1,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 26.1
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 182616560,
+      "cold_ms": 620.1,
+      "cold_requests": 36,
+      "cold_slow_ms": 1134.4,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 249.5
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 110100485,
+      "cold_ms": 447.5,
+      "cold_requests": 44,
+      "cold_slow_ms": 759.1,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 72.6
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 110100485,
+      "cold_ms": 742.0,
+      "cold_requests": 44,
+      "cold_slow_ms": 1113.4,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 397.9
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 77501874,
+      "cold_ms": 397.2,
+      "cold_requests": 37,
+      "cold_slow_ms": 753.4,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 111.5
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 218692747,
+      "cold_ms": 763.1,
+      "cold_requests": 19,
+      "cold_slow_ms": 1156.4,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 351.3
+     }
+    ],
+    "segment_chunks": 256,
+    "segment_objects": 2,
+    "workers": 8
+   }
+  ],
+  "what": "The same events with 8,000 in a chunk and TRAILGREP_CHUNK_SEGMENT_CHUNKS set. 2 means nothing is merged: one segment for each write request."
+ },
+ "dataset": "The public flaws.cloud CloudTrail set: 20 gzip files, 2,389,223,452 bytes of JSON, 1,939,207 events. The 24 GB runs use ten copies of it (19,392,070 events), the ingest runs on 60 files use three.",
+ "events_in_a_chunk": {
+  "runs": [
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 1000,
+    "index": {
+     "bytes_per_chunk": 102280,
+     "chunk_count": 1940,
+     "chunks": 198423325,
+     "chunks_per_segment": 323.3,
+     "events": 1939207,
+     "events_per_chunk_median": 1000,
+     "footers": 74919,
+     "raw_ratio": 0.1003,
+     "segments": 6,
+     "token_index": 41241274,
+     "token_index_bytes_per_segment": 6873545,
+     "total": 239739518
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 619430834,
+      "bytes_out": 259371660,
+      "delete": 39,
+      "get": 390,
+      "head": 0,
+      "list": 700,
+      "missing": 20,
+      "put": 425,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 158.5,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 239739518,
+     "mb_per_second": 36.5,
+     "merge_seconds": 4.3,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 16,
+     "segments_after_merge": 6,
+     "wall_seconds": 65.5
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 42951833,
+      "cold_ms": 124.0,
+      "cold_requests": 16,
+      "cold_slow_ms": 345.6,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 12.0
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 42951814,
+      "cold_ms": 128.7,
+      "cold_requests": 16,
+      "cold_slow_ms": 343.6,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 13.6
+     },
+     {
+      "chunks_read": 1035,
+      "cold_bytes": 150260307,
+      "cold_ms": 755.8,
+      "cold_requests": 241,
+      "cold_slow_ms": 1220.3,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 306.5
+     },
+     {
+      "chunks_read": 530,
+      "cold_bytes": 113617231,
+      "cold_ms": 470.6,
+      "cold_requests": 65,
+      "cold_slow_ms": 776.9,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 115.8
+     },
+     {
+      "chunks_read": 530,
+      "cold_bytes": 113617230,
+      "cold_ms": 804.3,
+      "cold_requests": 65,
+      "cold_slow_ms": 1103.7,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 434.1
+     },
+     {
+      "chunks_read": 593,
+      "cold_bytes": 92162455,
+      "cold_ms": 506.6,
+      "cold_requests": 42,
+      "cold_slow_ms": 791.4,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 144.0
+     },
+     {
+      "chunks_read": 1940,
+      "cold_bytes": 241240847,
+      "cold_ms": 1101.7,
+      "cold_requests": 30,
+      "cold_slow_ms": 1440.3,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 496.1
+     }
+    ],
+    "segment_chunks": 512,
+    "segment_objects": 6,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 2000,
+    "index": {
+     "bytes_per_chunk": 198321,
+     "chunk_count": 970,
+     "chunks": 192371459,
+     "chunks_per_segment": 194.0,
+     "events": 1939207,
+     "events_per_chunk_median": 2000,
+     "footers": 46980,
+     "raw_ratio": 0.0958,
+     "segments": 5,
+     "token_index": 36585342,
+     "token_index_bytes_per_segment": 7317068,
+     "total": 229003781
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 570684237,
+      "bytes_out": 259284602,
+      "delete": 39,
+      "get": 371,
+      "head": 0,
+      "list": 682,
+      "missing": 20,
+      "put": 422,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 152.3,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 229003781,
+     "mb_per_second": 38.5,
+     "merge_seconds": 4.9,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 16,
+     "segments_after_merge": 5,
+     "wall_seconds": 62.0
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 38115022,
+      "cold_ms": 118.7,
+      "cold_requests": 14,
+      "cold_slow_ms": 352.4,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 16.6
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 38115003,
+      "cold_ms": 126.5,
+      "cold_requests": 14,
+      "cold_slow_ms": 350.4,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 14.9
+     },
+     {
+      "chunks_read": 645,
+      "cold_bytes": 161150219,
+      "cold_ms": 699.9,
+      "cold_requests": 114,
+      "cold_slow_ms": 1081.2,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 282.7
+     },
+     {
+      "chunks_read": 284,
+      "cold_bytes": 109886881,
+      "cold_ms": 1117.8,
+      "cold_requests": 60,
+      "cold_slow_ms": 1704.7,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 163.5
+     },
+     {
+      "chunks_read": 284,
+      "cold_bytes": 109886880,
+      "cold_ms": 1592.1,
+      "cold_requests": 60,
+      "cold_slow_ms": 1115.8,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 400.3
+     },
+     {
+      "chunks_read": 297,
+      "cold_bytes": 85558337,
+      "cold_ms": 444.6,
+      "cold_requests": 47,
+      "cold_slow_ms": 719.9,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 123.1
+     },
+     {
+      "chunks_read": 970,
+      "cold_bytes": 230270649,
+      "cold_ms": 913.8,
+      "cold_requests": 28,
+      "cold_slow_ms": 1254.7,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 406.7
+     }
+    ],
+    "segment_chunks": 256,
+    "segment_objects": 5,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 4000,
+    "index": {
+     "bytes_per_chunk": 389666,
+     "chunk_count": 485,
+     "chunks": 188988400,
+     "chunks_per_segment": 97.0,
+     "events": 1939207,
+     "events_per_chunk_median": 4000,
+     "footers": 34147,
+     "raw_ratio": 0.0932,
+     "segments": 5,
+     "token_index": 33662973,
+     "token_index_bytes_per_segment": 6732594,
+     "total": 222685520
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 548608930,
+      "bytes_out": 259408303,
+      "delete": 40,
+      "get": 365,
+      "head": 0,
+      "list": 687,
+      "missing": 20,
+      "put": 423,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 151.6,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 222685520,
+     "mb_per_second": 38.2,
+     "merge_seconds": 4.4,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 10,
+     "segments_after_merge": 5,
+     "wall_seconds": 62.5
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 35272917,
+      "cold_ms": 127.7,
+      "cold_requests": 14,
+      "cold_slow_ms": 332.0,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 20.4
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 35272898,
+      "cold_ms": 122.0,
+      "cold_requests": 14,
+      "cold_slow_ms": 323.7,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 18.5
+     },
+     {
+      "chunks_read": 363,
+      "cold_bytes": 170581979,
+      "cold_ms": 666.5,
+      "cold_requests": 71,
+      "cold_slow_ms": 1071.0,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 255.0
+     },
+     {
+      "chunks_read": 152,
+      "cold_bytes": 108655672,
+      "cold_ms": 397.6,
+      "cold_requests": 53,
+      "cold_slow_ms": 765.9,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 69.3
+     },
+     {
+      "chunks_read": 154,
+      "cold_bytes": 108655672,
+      "cold_ms": 735.2,
+      "cold_requests": 53,
+      "cold_slow_ms": 1093.6,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 399.3
+     },
+     {
+      "chunks_read": 149,
+      "cold_bytes": 81887736,
+      "cold_ms": 421.0,
+      "cold_requests": 45,
+      "cold_slow_ms": 692.3,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 114.8
+     },
+     {
+      "chunks_read": 485,
+      "cold_bytes": 223965222,
+      "cold_ms": 869.4,
+      "cold_requests": 26,
+      "cold_slow_ms": 1161.4,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 387.2
+     }
+    ],
+    "segment_chunks": 128,
+    "segment_objects": 5,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 744539,
+     "chunk_count": 252,
+     "chunks": 187623927,
+     "chunks_per_segment": 50.4,
+     "events": 1939207,
+     "events_per_chunk_median": 8000,
+     "footers": 28539,
+     "raw_ratio": 0.0917,
+     "segments": 5,
+     "token_index": 31334085,
+     "token_index_bytes_per_segment": 6266817,
+     "total": 218986551
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 629113229,
+      "bytes_out": 259273558,
+      "delete": 41,
+      "get": 391,
+      "head": 0,
+      "list": 714,
+      "missing": 20,
+      "put": 429,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 152.3,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 218986551,
+     "mb_per_second": 36.7,
+     "merge_seconds": 0.7,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 9,
+     "segments_after_merge": 5,
+     "wall_seconds": 65.0
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 33267293,
+      "cold_ms": 126.4,
+      "cold_requests": 14,
+      "cold_slow_ms": 332.8,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 28.5
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 33267275,
+      "cold_ms": 117.2,
+      "cold_requests": 14,
+      "cold_slow_ms": 337.2,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 24.3
+     },
+     {
+      "chunks_read": 208,
+      "cold_bytes": 184195688,
+      "cold_ms": 665.3,
+      "cold_requests": 41,
+      "cold_slow_ms": 1046.5,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 247.1
+     },
+     {
+      "chunks_read": 87,
+      "cold_bytes": 111679538,
+      "cold_ms": 394.8,
+      "cold_requests": 50,
+      "cold_slow_ms": 693.4,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 63.3
+     },
+     {
+      "chunks_read": 89,
+      "cold_bytes": 111679538,
+      "cold_ms": 759.4,
+      "cold_requests": 50,
+      "cold_slow_ms": 1050.5,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 408.7
+     },
+     {
+      "chunks_read": 77,
+      "cold_bytes": 79080929,
+      "cold_ms": 432.1,
+      "cold_requests": 43,
+      "cold_slow_ms": 652.0,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 110.8
+     },
+     {
+      "chunks_read": 252,
+      "cold_bytes": 220271850,
+      "cold_ms": 807.5,
+      "cold_requests": 27,
+      "cold_slow_ms": 1045.9,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 335.1
+     }
+    ],
+    "segment_chunks": 64,
+    "segment_objects": 5,
+    "workers": 8
+   },
+   {
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 16000,
+    "index": {
+     "bytes_per_chunk": 1534439,
+     "chunk_count": 122,
+     "chunks": 187201618,
+     "chunks_per_segment": 24.4,
+     "events": 1939207,
+     "events_per_chunk_median": 16000,
+     "footers": 24800,
+     "raw_ratio": 0.0902,
+     "segments": 5,
+     "token_index": 28337877,
+     "token_index_bytes_per_segment": 5667575,
+     "total": 215564295
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 535458976,
+      "bytes_out": 258915514,
+      "delete": 39,
+      "get": 364,
+      "head": 0,
+      "list": 670,
+      "missing": 20,
+      "put": 422,
+      "refused": 24
+     },
+     "cpu_seconds_per_gb": 152.1,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 215564295,
+     "mb_per_second": 38.6,
+     "merge_seconds": 5.7,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 17,
+     "segments_after_merge": 5,
+     "wall_seconds": 62.0
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31143777,
+      "cold_ms": 140.5,
+      "cold_requests": 13,
+      "cold_slow_ms": 356.8,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 49.5
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31143759,
+      "cold_ms": 120.7,
+      "cold_requests": 13,
+      "cold_slow_ms": 365.6,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 36.6
+     },
+     {
+      "chunks_read": 108,
+      "cold_bytes": 193069166,
+      "cold_ms": 694.8,
+      "cold_requests": 33,
+      "cold_slow_ms": 957.9,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 255.7
+     },
+     {
+      "chunks_read": 51,
+      "cold_bytes": 121646169,
+      "cold_ms": 409.1,
+      "cold_requests": 39,
+      "cold_slow_ms": 697.8,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 74.2
+     },
+     {
+      "chunks_read": 53,
+      "cold_bytes": 121646169,
+      "cold_ms": 849.1,
+      "cold_requests": 39,
+      "cold_slow_ms": 1128.6,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 487.7
+     },
+     {
+      "chunks_read": 41,
+      "cold_bytes": 81145954,
+      "cold_ms": 441.0,
+      "cold_requests": 34,
+      "cold_slow_ms": 869.3,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 137.2
+     },
+     {
+      "chunks_read": 122,
+      "cold_bytes": 216788043,
+      "cold_ms": 745.4,
+      "cold_requests": 26,
+      "cold_slow_ms": 1062.6,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 319.4
+     }
+    ],
+    "segment_chunks": 32,
+    "segment_objects": 5,
+    "workers": 8
+   },
+   {
+    "batch_events": 64000,
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 591688
+    },
+    "chunk_rows": 32000,
+    "index": {
+     "bytes_per_chunk": 2491238,
+     "chunk_count": 75,
+     "chunks": 186842916,
+     "chunks_per_segment": 15.0,
+     "events": 1939207,
+     "events_per_chunk_median": 32000,
+     "footers": 22864,
+     "raw_ratio": 0.0895,
+     "segments": 5,
+     "token_index": 26951340,
+     "token_index_bytes_per_segment": 5390268,
+     "total": 213817120
+    },
+    "ingest": {
+     "bucket_requests": {
+      "bytes_in": 390579958,
+      "bytes_out": 253731161,
+      "delete": 27,
+      "get": 360,
+      "head": 0,
+      "list": 453,
+      "missing": 20,
+      "put": 206,
+      "refused": 23
+     },
+     "cpu_seconds_per_gb": 159.8,
+     "events_in_index": 1939207,
+     "events_twice": 0,
+     "index_bytes_after_merge": 213817120,
+     "mb_per_second": 36.7,
+     "merge_seconds": 2.9,
+     "ok": true,
+     "raw_bytes": 2389223452,
+     "segments_after_ingest": 18,
+     "segments_after_merge": 5,
+     "wall_seconds": 65.1
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31199052,
+      "cold_ms": 172.1,
+      "cold_requests": 14,
+      "cold_slow_ms": 403.8,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=83e5d8ad1632a6db",
+      "warm_ms": 88.9
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 31199035,
+      "cold_ms": 153.4,
+      "cold_requests": 14,
+      "cold_slow_ms": 341.9,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 50.8
+     },
+     {
+      "chunks_read": 72,
+      "cold_bytes": 205370845,
+      "cold_ms": 823.2,
+      "cold_requests": 28,
+      "cold_slow_ms": 1054.4,
+      "label": "a word in 0.2% of the events",
+      "matched": 4500,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 292.5
+     },
+     {
+      "chunks_read": 33,
+      "cold_bytes": 130031336,
+      "cold_ms": 991.7,
+      "cold_requests": 32,
+      "cold_slow_ms": 1235.3,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 120988,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 108.4
+     },
+     {
+      "chunks_read": 35,
+      "cold_bytes": 130031336,
+      "cold_ms": 1444.0,
+      "cold_requests": 32,
+      "cold_slow_ms": 1301.3,
+      "label": "newest 100 events with a common word",
+      "matched": 120988,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 686.0
+     },
+     {
+      "chunks_read": 25,
+      "cold_bytes": 75885822,
+      "cold_ms": 480.0,
+      "cold_requests": 23,
+      "cold_slow_ms": 729.7,
+      "label": "top values, the busiest day",
+      "matched": 591688,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 137.6
+     },
+     {
+      "chunks_read": 75,
+      "cold_bytes": 215108106,
+      "cold_ms": 777.4,
+      "cold_requests": 27,
+      "cold_slow_ms": 1026.4,
+      "label": "top values, all events",
+      "matched": 1939207,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 312.2
+     }
+    ],
+    "segment_chunks": 16,
+    "segment_objects": 5,
+    "workers": 8
+   }
+  ],
+  "what": "The same 1,939,207 events written with TRAILGREP_CHUNK_ROWS set, and TRAILGREP_CHUNK_SEGMENT_CHUNKS set so that a merged segment holds about 512,000 events each time. The run with 32,000 used write requests of 64,000 events (--batch-events), the others 16,000."
+ },
+ "footers_object": {
+  "chunks_in_a_segment": {
+   "runs": [
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 160267,
+      "footer_bytes": 150723,
+      "largest_footer_bytes": 4532,
+      "object": "footers.135-6562f772.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.05,
+      "segments_it_lists": 135,
+      "segments_of_the_index": 136,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 3584,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623900,
+      "chunks_per_segment": 1.9,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 155666,
+      "raw_ratio": 0.0939,
+      "segments": 136,
+      "token_index": 36453790,
+      "token_index_bytes_per_segment": 268042,
+      "total": 224233356
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 24006257,
+       "cold_ms": 605.2,
+       "cold_requests": 141,
+       "cold_slow_ms": 872.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 42.2
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 24221299,
+       "cold_ms": 632.5,
+       "cold_requests": 142,
+       "cold_slow_ms": 867.6,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 34.1
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 174930150,
+       "cold_ms": 1183.2,
+       "cold_requests": 258,
+       "cold_slow_ms": 1648.0,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 262.0
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 102333266,
+       "cold_ms": 933.0,
+       "cold_requests": 192,
+       "cold_slow_ms": 1369.8,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 76.1
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 102333266,
+       "cold_ms": 1425.0,
+       "cold_requests": 192,
+       "cold_slow_ms": 1697.9,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 438.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 56070194,
+       "cold_ms": 605.7,
+       "cold_requests": 87,
+       "cold_slow_ms": 885.5,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 116.6
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 210894287,
+       "cold_ms": 1278.7,
+       "cold_requests": 275,
+       "cold_slow_ms": 1704.6,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 345.7
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 47965950,
+       "cold_ms": 708.8,
+       "cold_requests": 216,
+       "cold_slow_ms": 1076.5,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 35.7
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 48180985,
+       "cold_ms": 665.7,
+       "cold_requests": 217,
+       "cold_slow_ms": 1094.6,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 32.4
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 198889836,
+       "cold_ms": 1218.4,
+       "cold_requests": 333,
+       "cold_slow_ms": 1736.1,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 255.7
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 126292952,
+       "cold_ms": 956.6,
+       "cold_requests": 267,
+       "cold_slow_ms": 1434.8,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 72.3
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 126292952,
+       "cold_ms": 1325.5,
+       "cold_requests": 267,
+       "cold_slow_ms": 1805.0,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 432.9
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 86774987,
+       "cold_ms": 655.1,
+       "cold_requests": 199,
+       "cold_slow_ms": 1014.3,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 115.4
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 234853974,
+       "cold_ms": 1417.7,
+       "cold_requests": 350,
+       "cold_slow_ms": 2998.5,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 434.8
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 24006260,
+       "cold_ms": 607.4,
+       "cold_requests": 141,
+       "cold_slow_ms": 896.8,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 38.0
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 24221299,
+       "cold_ms": 619.7,
+       "cold_requests": 142,
+       "cold_slow_ms": 961.6,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 34.4
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 174930150,
+       "cold_ms": 1113.5,
+       "cold_requests": 258,
+       "cold_slow_ms": 1667.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 260.5
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 102333266,
+       "cold_ms": 1090.7,
+       "cold_requests": 192,
+       "cold_slow_ms": 2177.7,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 122.6
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 102333266,
+       "cold_ms": 2251.5,
+       "cold_requests": 192,
+       "cold_slow_ms": 1727.0,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 421.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 56070194,
+       "cold_ms": 610.8,
+       "cold_requests": 87,
+       "cold_slow_ms": 857.4,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 119.7
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 210894287,
+       "cold_ms": 1294.4,
+       "cold_requests": 275,
+       "cold_slow_ms": 1823.6,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 350.2
+      }
+     ],
+     "segment_chunks": 2,
+     "segment_objects": 136,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 79218,
+      "footer_bytes": 70678,
+      "largest_footer_bytes": 6509,
+      "object": "footers.34-6dd1a5fe.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.04,
+      "segments_it_lists": 34,
+      "segments_of_the_index": 34,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 7024,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623870,
+      "chunks_per_segment": 7.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 71766,
+      "raw_ratio": 0.0924,
+      "segments": 34,
+      "token_index": 33173073,
+      "token_index_bytes_per_segment": 975678,
+      "total": 220868709
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2269115,
+       "cold_ms": 87.6,
+       "cold_requests": 39,
+       "cold_slow_ms": 235.0,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 34.4
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3302799,
+       "cold_ms": 167.1,
+       "cold_requests": 40,
+       "cold_slow_ms": 273.5,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 28.6
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 153196520,
+       "cold_ms": 642.0,
+       "cold_requests": 89,
+       "cold_slow_ms": 834.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 263.1
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 80683971,
+       "cold_ms": 373.1,
+       "cold_requests": 79,
+       "cold_slow_ms": 642.0,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 73.0
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 80683970,
+       "cold_ms": 730.2,
+       "cold_requests": 79,
+       "cold_slow_ms": 1041.8,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 419.1
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47424818,
+       "cold_ms": 395.8,
+       "cold_requests": 49,
+       "cold_slow_ms": 551.8,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 113.1
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 189260341,
+       "cold_ms": 763.2,
+       "cold_requests": 72,
+       "cold_slow_ms": 985.0,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 336.3
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 11102317,
+       "cold_ms": 105.8,
+       "cold_requests": 72,
+       "cold_slow_ms": 342.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 32.9
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 12135994,
+       "cold_ms": 110.9,
+       "cold_requests": 73,
+       "cold_slow_ms": 376.9,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 25.6
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 162029715,
+       "cold_ms": 621.7,
+       "cold_requests": 122,
+       "cold_slow_ms": 958.1,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 244.7
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 89517166,
+       "cold_ms": 384.4,
+       "cold_requests": 112,
+       "cold_slow_ms": 663.1,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 70.8
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 89517165,
+       "cold_ms": 744.3,
+       "cold_requests": 112,
+       "cold_slow_ms": 1077.0,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 417.6
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 56258013,
+       "cold_ms": 384.0,
+       "cold_requests": 82,
+       "cold_slow_ms": 652.1,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 111.6
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 198093535,
+       "cold_ms": 728.6,
+       "cold_requests": 105,
+       "cold_slow_ms": 1005.6,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 333.0
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2269117,
+       "cold_ms": 86.2,
+       "cold_requests": 39,
+       "cold_slow_ms": 250.2,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 32.2
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3302799,
+       "cold_ms": 98.6,
+       "cold_requests": 40,
+       "cold_slow_ms": 302.0,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 27.7
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 153196520,
+       "cold_ms": 609.2,
+       "cold_requests": 89,
+       "cold_slow_ms": 868.8,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 255.4
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 80683971,
+       "cold_ms": 371.9,
+       "cold_requests": 79,
+       "cold_slow_ms": 642.8,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 70.9
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 80683970,
+       "cold_ms": 727.6,
+       "cold_requests": 79,
+       "cold_slow_ms": 987.6,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 428.6
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47424818,
+       "cold_ms": 395.1,
+       "cold_requests": 49,
+       "cold_slow_ms": 567.9,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 119.2
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 189260341,
+       "cold_ms": 768.9,
+       "cold_requests": 72,
+       "cold_slow_ms": 918.3,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 343.9
+      }
+     ],
+     "segment_chunks": 8,
+     "segment_objects": 34,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 50852,
+      "footer_bytes": 43804,
+      "largest_footer_bytes": 7495,
+      "object": "footers.13-4eacc03d.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.05,
+      "segments_it_lists": 13,
+      "segments_of_the_index": 13,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 6456,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623900,
+      "chunks_per_segment": 19.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 44220,
+      "raw_ratio": 0.092,
+      "segments": 13,
+      "token_index": 32023333,
+      "token_index_bytes_per_segment": 2463333,
+      "total": 219691453
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1249197,
+       "cold_ms": 58.4,
+       "cold_requests": 18,
+       "cold_slow_ms": 186.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 33.9
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1487991,
+       "cold_ms": 51.4,
+       "cold_requests": 22,
+       "cold_slow_ms": 185.7,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 27.9
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 152178035,
+       "cold_ms": 607.2,
+       "cold_requests": 50,
+       "cold_slow_ms": 855.4,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 254.4
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79662348,
+       "cold_ms": 350.4,
+       "cold_requests": 56,
+       "cold_slow_ms": 536.5,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 70.1
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79662347,
+       "cold_ms": 704.7,
+       "cold_requests": 56,
+       "cold_slow_ms": 1650.5,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 425.9
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47060109,
+       "cold_ms": 1136.6,
+       "cold_requests": 47,
+       "cold_slow_ms": 1120.2,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 197.3
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 188251023,
+       "cold_ms": 819.8,
+       "cold_requests": 35,
+       "cold_slow_ms": 915.4,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 342.9
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 4605741,
+       "cold_ms": 71.6,
+       "cold_requests": 30,
+       "cold_slow_ms": 218.6,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 30.3
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 4844527,
+       "cold_ms": 65.3,
+       "cold_requests": 34,
+       "cold_slow_ms": 232.9,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.2
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 155534571,
+       "cold_ms": 585.6,
+       "cold_requests": 62,
+       "cold_slow_ms": 844.3,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 248.0
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 83018884,
+       "cold_ms": 348.8,
+       "cold_requests": 68,
+       "cold_slow_ms": 557.9,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 68.6
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 83018883,
+       "cold_ms": 700.3,
+       "cold_requests": 68,
+       "cold_slow_ms": 915.4,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 418.5
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 50416645,
+       "cold_ms": 366.4,
+       "cold_requests": 59,
+       "cold_slow_ms": 538.9,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 116.3
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 191607559,
+       "cold_ms": 757.2,
+       "cold_requests": 47,
+       "cold_slow_ms": 937.1,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 334.2
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1249199,
+       "cold_ms": 56.6,
+       "cold_requests": 18,
+       "cold_slow_ms": 177.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 30.0
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1487991,
+       "cold_ms": 53.8,
+       "cold_requests": 22,
+       "cold_slow_ms": 201.4,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.1
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 152178035,
+       "cold_ms": 588.1,
+       "cold_requests": 50,
+       "cold_slow_ms": 791.5,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 253.7
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79662348,
+       "cold_ms": 354.1,
+       "cold_requests": 56,
+       "cold_slow_ms": 523.6,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 72.2
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79662347,
+       "cold_ms": 702.9,
+       "cold_requests": 56,
+       "cold_slow_ms": 908.3,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 418.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47060109,
+       "cold_ms": 361.8,
+       "cold_requests": 47,
+       "cold_slow_ms": 521.5,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 113.6
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 188251023,
+       "cold_ms": 741.2,
+       "cold_requests": 35,
+       "cold_slow_ms": 876.0,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 331.6
+      }
+     ],
+     "segment_chunks": 32,
+     "segment_objects": 13,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 33145,
+      "footer_bytes": 28177,
+      "largest_footer_bytes": 8982,
+      "object": "footers.5-068b75a7.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.04,
+      "segments_it_lists": 5,
+      "segments_of_the_index": 5,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 4728,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623927,
+      "chunks_per_segment": 50.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 28337,
+      "raw_ratio": 0.0916,
+      "segments": 5,
+      "token_index": 31253866,
+      "token_index_bytes_per_segment": 6250773,
+      "total": 218906130
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 927091,
+       "cold_ms": 51.6,
+       "cold_requests": 10,
+       "cold_slow_ms": 167.5,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 33.8
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1129276,
+       "cold_ms": 53.3,
+       "cold_requests": 14,
+       "cold_slow_ms": 179.8,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 31.6
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 151857124,
+       "cold_ms": 622.5,
+       "cold_requests": 37,
+       "cold_slow_ms": 867.3,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 266.5
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79341492,
+       "cold_ms": 372.7,
+       "cold_requests": 46,
+       "cold_slow_ms": 523.1,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 70.1
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79341491,
+       "cold_ms": 730.7,
+       "cold_requests": 46,
+       "cold_slow_ms": 902.3,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 415.4
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 46740688,
+       "cold_ms": 364.6,
+       "cold_requests": 39,
+       "cold_slow_ms": 1182.8,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 155.1
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 187931610,
+       "cold_ms": 1538.3,
+       "cold_requests": 23,
+       "cold_slow_ms": 1503.1,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 422.2
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2204186,
+       "cold_ms": 46.8,
+       "cold_requests": 14,
+       "cold_slow_ms": 195.0,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 32.0
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2406371,
+       "cold_ms": 47.9,
+       "cold_requests": 18,
+       "cold_slow_ms": 224.8,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 23.5
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 153134217,
+       "cold_ms": 592.4,
+       "cold_requests": 41,
+       "cold_slow_ms": 913.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 243.6
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 80618585,
+       "cold_ms": 329.0,
+       "cold_requests": 50,
+       "cold_slow_ms": 546.9,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 65.8
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 80618584,
+       "cold_ms": 690.1,
+       "cold_requests": 50,
+       "cold_slow_ms": 894.7,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 415.4
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 48017781,
+       "cold_ms": 349.8,
+       "cold_requests": 43,
+       "cold_slow_ms": 509.0,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 108.3
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 189208703,
+       "cold_ms": 760.6,
+       "cold_requests": 27,
+       "cold_slow_ms": 886.8,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 330.6
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 927106,
+       "cold_ms": 51.0,
+       "cold_requests": 10,
+       "cold_slow_ms": 183.8,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 37.0
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1129276,
+       "cold_ms": 48.0,
+       "cold_requests": 14,
+       "cold_slow_ms": 186.5,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 27.0
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 151857124,
+       "cold_ms": 626.8,
+       "cold_requests": 37,
+       "cold_slow_ms": 903.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 263.1
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79341492,
+       "cold_ms": 350.0,
+       "cold_requests": 46,
+       "cold_slow_ms": 558.4,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 69.4
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79341491,
+       "cold_ms": 720.0,
+       "cold_requests": 46,
+       "cold_slow_ms": 922.5,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 411.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 46740688,
+       "cold_ms": 366.4,
+       "cold_requests": 39,
+       "cold_slow_ms": 530.4,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 115.4
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 187931610,
+       "cold_ms": 737.9,
+       "cold_requests": 23,
+       "cold_slow_ms": 936.4,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 339.1
+      }
+     ],
+     "segment_chunks": 64,
+     "segment_objects": 5,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 25911,
+      "footer_bytes": 19611,
+      "largest_footer_bytes": 10721,
+      "object": "footers.2-36519111.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.04,
+      "segments_it_lists": 2,
+      "segments_of_the_index": 2,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 6192,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623882,
+      "chunks_per_segment": 126.0,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 19675,
+      "raw_ratio": 0.0913,
+      "segments": 2,
+      "token_index": 30480615,
+      "token_index_bytes_per_segment": 15240307,
+      "total": 218124172
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 736967,
+       "cold_ms": 49.8,
+       "cold_requests": 7,
+       "cold_slow_ms": 174.8,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 31.4
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 856059,
+       "cold_ms": 44.9,
+       "cold_requests": 11,
+       "cold_slow_ms": 204.1,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 29.0
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 151666583,
+       "cold_ms": 667.3,
+       "cold_requests": 35,
+       "cold_slow_ms": 868.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 266.4
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79149747,
+       "cold_ms": 331.7,
+       "cold_requests": 43,
+       "cold_slow_ms": 515.6,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 66.7
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79149746,
+       "cold_ms": 700.6,
+       "cold_requests": 43,
+       "cold_slow_ms": 913.2,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 420.8
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 46551371,
+       "cold_ms": 368.4,
+       "cold_requests": 36,
+       "cold_slow_ms": 517.3,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 109.5
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 187742245,
+       "cold_ms": 707.6,
+       "cold_requests": 18,
+       "cold_slow_ms": 920.3,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 337.6
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1234868,
+       "cold_ms": 46.7,
+       "cold_requests": 8,
+       "cold_slow_ms": 188.4,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 30.7
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1353953,
+       "cold_ms": 46.7,
+       "cold_requests": 12,
+       "cold_slow_ms": 217.0,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.2
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 152164478,
+       "cold_ms": 567.6,
+       "cold_requests": 36,
+       "cold_slow_ms": 836.6,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 255.8
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79647640,
+       "cold_ms": 346.2,
+       "cold_requests": 44,
+       "cold_slow_ms": 495.5,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 72.0
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79647639,
+       "cold_ms": 687.2,
+       "cold_requests": 44,
+       "cold_slow_ms": 947.7,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 411.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47049264,
+       "cold_ms": 343.3,
+       "cold_requests": 37,
+       "cold_slow_ms": 521.3,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 106.4
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 188240138,
+       "cold_ms": 692.0,
+       "cold_requests": 19,
+       "cold_slow_ms": 922.5,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 329.8
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 736970,
+       "cold_ms": 48.0,
+       "cold_requests": 7,
+       "cold_slow_ms": 161.7,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 36.3
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 856059,
+       "cold_ms": 45.3,
+       "cold_requests": 11,
+       "cold_slow_ms": 194.9,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 31.0
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 151666583,
+       "cold_ms": 577.4,
+       "cold_requests": 35,
+       "cold_slow_ms": 832.9,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 252.4
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79149747,
+       "cold_ms": 353.1,
+       "cold_requests": 43,
+       "cold_slow_ms": 478.7,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 64.9
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79149746,
+       "cold_ms": 701.2,
+       "cold_requests": 43,
+       "cold_slow_ms": 843.7,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 410.8
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 46551371,
+       "cold_ms": 353.6,
+       "cold_requests": 36,
+       "cold_slow_ms": 509.5,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 113.8
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 187742245,
+       "cold_ms": 719.8,
+       "cold_requests": 18,
+       "cold_slow_ms": 915.3,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 335.1
+      }
+     ],
+     "segment_chunks": 256,
+     "segment_objects": 2,
+     "workers": 8
+    }
+   ]
+  },
+  "date": "2026-12-26",
+  "one_event_by_its_id_on_an_empty_cache": {
+   "requests": {
+    "segments_11": 16,
+    "segments_13": 18,
+    "segments_136": 141,
+    "segments_2": 7,
+    "segments_34": 39,
+    "segments_5": 10,
+    "segments_52": 57
+   },
+   "requests_before": {
+    "segments_11": 26,
+    "segments_13": 30,
+    "segments_136": 216,
+    "segments_2": 8,
+    "segments_34": 72,
+    "segments_5": 14,
+    "segments_52": 108
+   },
+   "what": "The requests of the search for one event by its `_id` with the object: 5 and one for each segment. 2 listings, index.json, the footers object, one slice of the word index of each segment, the chunk. With 2 chunks in a segment the object lists 135 of the 136 segments: the last is smaller than 256 KiB and comes whole in one request, and 96 of the word indexes are too small to be cut and are read whole."
+  },
+  "segments_at_24_gb": {
+   "runs": [
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 5916880
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 351514,
+      "footer_bytes": 294198,
+      "largest_footer_bytes": 9298,
+      "object": "footers.52-17ccc9f5.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.04,
+      "segments_it_lists": 52,
+      "segments_of_the_index": 52,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 55008,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 770609,
+      "chunk_count": 2434,
+      "chunks": 1875664039,
+      "chunks_per_segment": 46.8,
+      "events": 19392070,
+      "events_per_chunk_median": 8000,
+      "footers": 295862,
+      "raw_ratio": 0.0917,
+      "segments": 52,
+      "token_index": 314283066,
+      "token_index_bytes_per_segment": 6043905,
+      "total": 2190242967
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3858793,
+       "cold_ms": 122.5,
+       "cold_requests": 57,
+       "cold_slow_ms": 295.1,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=d5657c54b2d010fd",
+       "warm_ms": 33.6
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 5405334,
+       "cold_ms": 127.2,
+       "cold_requests": 89,
+       "cold_slow_ms": 329.6,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"fe546bdf-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 30.4
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1519989205,
+       "cold_ms": 3943.7,
+       "cold_requests": 362,
+       "cold_slow_ms": 4390.3,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2289.3
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810167015,
+       "cold_ms": 1565.6,
+       "cold_requests": 415,
+       "cold_slow_ms": 1970.7,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 537.5
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810167014,
+       "cold_ms": 4212.7,
+       "cold_requests": 415,
+       "cold_slow_ms": 4950.4,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3233.9
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 517156410,
+       "cold_ms": 1974.8,
+       "cold_requests": 367,
+       "cold_slow_ms": 2290.8,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1125.8
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1878507424,
+       "cold_ms": 4813.5,
+       "cold_requests": 195,
+       "cold_slow_ms": 5660.2,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3453.3
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 17138293,
+       "cold_ms": 143.5,
+       "cold_requests": 108,
+       "cold_slow_ms": 415.0,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=d5657c54b2d010fd",
+       "warm_ms": 29.9
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 18684836,
+       "cold_ms": 140.9,
+       "cold_requests": 140,
+       "cold_slow_ms": 475.4,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"fe546bdf-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 25.2
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1533268707,
+       "cold_ms": 4647.5,
+       "cold_requests": 413,
+       "cold_slow_ms": 4549.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2217.0
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 823446515,
+       "cold_ms": 1580.8,
+       "cold_requests": 466,
+       "cold_slow_ms": 2154.5,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 526.2
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 823446514,
+       "cold_ms": 4211.6,
+       "cold_requests": 466,
+       "cold_slow_ms": 4798.7,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3234.7
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 530435910,
+       "cold_ms": 1903.2,
+       "cold_requests": 418,
+       "cold_slow_ms": 2428.2,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1089.6
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1891786924,
+       "cold_ms": 4821.4,
+       "cold_requests": 246,
+       "cold_slow_ms": 5553.2,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3125.9
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3858796,
+       "cold_ms": 124.5,
+       "cold_requests": 57,
+       "cold_slow_ms": 292.5,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=d5657c54b2d010fd",
+       "warm_ms": 35.5
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 5405334,
+       "cold_ms": 118.9,
+       "cold_requests": 89,
+       "cold_slow_ms": 348.4,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"fe546bdf-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.7
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1519989205,
+       "cold_ms": 3869.6,
+       "cold_requests": 362,
+       "cold_slow_ms": 4571.6,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2279.5
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810167015,
+       "cold_ms": 2240.3,
+       "cold_requests": 415,
+       "cold_slow_ms": 2081.3,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 701.7
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810167014,
+       "cold_ms": 4163.2,
+       "cold_requests": 415,
+       "cold_slow_ms": 4714.6,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3215.3
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 517156410,
+       "cold_ms": 1889.9,
+       "cold_requests": 367,
+       "cold_slow_ms": 2404.4,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1132.9
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1878507424,
+       "cold_ms": 4887.4,
+       "cold_requests": 195,
+       "cold_slow_ms": 5575.5,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3169.7
+      }
+     ],
+     "segment_chunks": 64,
+     "segment_objects": 52,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 5916880
+     },
+     "chunk_rows": 8000,
+     "footers_object": {
+      "bytes": 197757,
+      "footer_bytes": 139645,
+      "largest_footer_bytes": 15154,
+      "object": "footers.11-27b6a5cb.tgf",
+      "replaced_segments_it_names": 0,
+      "seconds_to_write": 0.04,
+      "segments_it_lists": 11,
+      "segments_of_the_index": 11,
+      "segments_unchanged": true,
+      "word_index_end_bytes": 57608,
+      "written_again_by_a_second_call": false
+     },
+     "index": {
+      "bytes_per_chunk": 770609,
+      "chunk_count": 2434,
+      "chunks": 1875664636,
+      "chunks_per_segment": 221.3,
+      "events": 19392070,
+      "events_per_chunk_median": 8000,
+      "footers": 139997,
+      "raw_ratio": 0.091,
+      "segments": 11,
+      "token_index": 299274443,
+      "token_index_bytes_per_segment": 27206767,
+      "total": 2175079076
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1312562,
+       "cold_ms": 72.8,
+       "cold_requests": 16,
+       "cold_slow_ms": 212.2,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=9937ff08604e970b",
+       "warm_ms": 35.6
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2417060,
+       "cold_ms": 92.1,
+       "cold_requests": 40,
+       "cold_slow_ms": 240.4,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 40.2
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1517833993,
+       "cold_ms": 4164.5,
+       "cold_requests": 283,
+       "cold_slow_ms": 4676.2,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2443.3
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 808013400,
+       "cold_ms": 1520.1,
+       "cold_requests": 347,
+       "cold_slow_ms": 1902.3,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 548.0
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 808013399,
+       "cold_ms": 4383.6,
+       "cold_requests": 347,
+       "cold_slow_ms": 4568.9,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3327.7
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 515009770,
+       "cold_ms": 1840.6,
+       "cold_requests": 327,
+       "cold_slow_ms": 3315.3,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1127.4
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1876360737,
+       "cold_ms": 5295.7,
+       "cold_requests": 136,
+       "cold_slow_ms": 5324.5,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3250.1
+      }
+     ],
+     "queries_before": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3997915,
+       "cold_ms": 136.9,
+       "cold_requests": 26,
+       "cold_slow_ms": 219.2,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=9937ff08604e970b",
+       "warm_ms": 33.1
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 5102413,
+       "cold_ms": 77.7,
+       "cold_requests": 50,
+       "cold_slow_ms": 269.1,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 24.3
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1520519346,
+       "cold_ms": 3793.8,
+       "cold_requests": 293,
+       "cold_slow_ms": 4311.8,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2260.6
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810698753,
+       "cold_ms": 1495.0,
+       "cold_requests": 357,
+       "cold_slow_ms": 1929.0,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 532.7
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810698752,
+       "cold_ms": 4142.7,
+       "cold_requests": 357,
+       "cold_slow_ms": 4599.4,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3234.0
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 517695123,
+       "cold_ms": 1824.9,
+       "cold_requests": 337,
+       "cold_slow_ms": 2233.4,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1112.2
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1879046090,
+       "cold_ms": 4954.8,
+       "cold_requests": 146,
+       "cold_slow_ms": 5405.3,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3067.7
+      }
+     ],
+     "queries_first_run": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1312565,
+       "cold_ms": 67.5,
+       "cold_requests": 16,
+       "cold_slow_ms": 205.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=9937ff08604e970b",
+       "warm_ms": 35.2
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2417060,
+       "cold_ms": 67.9,
+       "cold_requests": 40,
+       "cold_slow_ms": 262.0,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 27.0
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1517833993,
+       "cold_ms": 3771.2,
+       "cold_requests": 283,
+       "cold_slow_ms": 4479.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2502.4
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 808013400,
+       "cold_ms": 1484.6,
+       "cold_requests": 347,
+       "cold_slow_ms": 1984.9,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 553.8
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 808013399,
+       "cold_ms": 4292.9,
+       "cold_requests": 347,
+       "cold_slow_ms": 4749.0,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3254.8
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 515009770,
+       "cold_ms": 1856.4,
+       "cold_requests": 327,
+       "cold_slow_ms": 2258.3,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1127.9
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1876360737,
+       "cold_ms": 4868.9,
+       "cold_requests": 136,
+       "cold_slow_ms": 5502.8,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3171.6
+      }
+     ],
+     "segment_chunks": 256,
+     "segment_objects": 11,
+     "workers": 8
+    }
+   ]
+  },
+  "small_ingest_job": {
+   "files": 6,
+   "runs": [
+    {
+     "code": "before the fix",
+     "processes": 14,
+     "wall_seconds": 6.3
+    },
+    {
+     "code": "with the fix",
+     "processes": 14,
+     "wall_seconds": 2.3
+    },
+    {
+     "processes": 1,
+     "wall_seconds": 0.5
+    }
+   ],
+   "what": "`trailgrep node ingest` on a folder of 6 small gzip files of CloudTrail records, with the default of one worker process for each processor (14) and with `--workers 1`: seconds until the command ended. Before the fix an idle worker process left a part alone for 5 seconds once it had found it held, also when its holder had finished it meanwhile; it now looks again as soon as the lease object of the part changes (src/trailgrep/cluster/ingestnode.py). Starting the processes is what is left of the difference. With one process the job took 0.5 seconds before the fix and with it. Measured on the same laptop. No raw output of these runs is kept: the times are as they were noted when they were measured."
+  },
+  "what": "One object for each index, `<index>/footers.<count>-<crc32>.tgf`, that holds a copy of the footer of every segment larger than 256 KiB and of the list of the slices of its word index, so that a search on an empty cache fetches it with one request and does not read the end of each segment (TRAILGREP_CHUNK_FOOTERS_SEGMENTS 1024 and TRAILGREP_CHUNK_FOOTERS_SECONDS 60, the defaults). Measured on 26 Dec 2026 on the indexes of `word_index_in_slices`, so with the word index in slices: the sentence of `note` about everything outside that key does not hold for this one. The engine wrote the object into each index by the call the server makes on its retention run; no segment was changed. Then the same searches ran with the same harness, twice. `queries_before` is the run of the same index under `word_index_in_slices`, one run; `queries_first_run` and `queries` are the two runs with the object. Both sent the same requests, and the bytes of a search differ by at most 15 between them. The documents give the lower time of the two runs. One laptop, a stand-in for a bucket, one data set."
+ },
+ "note": "Measured on one laptop (Apple M4 Pro, 14 cores: 10 performance and 4 efficiency, 48 GB), not on cloud hardware and not on separate machines. The index and the source files are in a local S3 stand-in (bench/harness/s3_standin.py) on the loopback address: one with no added latency, and one on the same files that adds 15 ms to every request and sends 100 MB a second (`cold_slow_ms`). `cold` is a search with an empty cache, `warm` the best of two with the cache filled. Searches of the layout runs use 8 worker processes. Harness: bench/harness/sizing.py and bench/harness/cluster.py. Chunk engine, 25 Dec 2026. Everything outside `word_index_in_slices` was measured with the word index of a segment in one piece.",
+ "processes_of_a_search_node": {
+  "cores": 14,
+  "runs": [
+   {
+    "cold_slow_ms": 24773.3,
+    "cold_slow_query": "top values, all events",
+    "processes": 1,
+    "queries": [
+     {
+      "first_ms": 21751.0,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 18693.8
+     },
+     {
+      "first_ms": 4690.0,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 3698.2
+     },
+     {
+      "first_ms": 64242.0,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 64731.6
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 16470.6,
+    "cold_slow_query": "top values, all events",
+    "processes": 2,
+    "queries": [
+     {
+      "first_ms": 13832.9,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 10105.7
+     },
+     {
+      "first_ms": 1931.5,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 1887.3
+     },
+     {
+      "first_ms": 32033.5,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 32311.5
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 12825.0,
+    "cold_slow_query": "top values, all events",
+    "processes": 4,
+    "queries": [
+     {
+      "first_ms": 9794.3,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 6378.8
+     },
+     {
+      "first_ms": 1024.8,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 1017.9
+     },
+     {
+      "first_ms": 18772.7,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 18815.0
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 13919.6,
+    "cold_slow_query": "top values, all events",
+    "processes": 6,
+    "queries": [
+     {
+      "first_ms": 8964.9,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 5208.9
+     },
+     {
+      "first_ms": 707.3,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 706.4
+     },
+     {
+      "first_ms": 14092.3,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 14262.2
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 11167.8,
+    "cold_slow_query": "top values, all events",
+    "processes": 8,
+    "queries": [
+     {
+      "first_ms": 8127.3,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4573.1
+     },
+     {
+      "first_ms": 558.3,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 548.7
+     },
+     {
+      "first_ms": 11392.1,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 11557.2
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 10647.2,
+    "cold_slow_query": "top values, all events",
+    "processes": 10,
+    "queries": [
+     {
+      "first_ms": 9371.2,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4289.3
+     },
+     {
+      "first_ms": 482.1,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 485.3
+     },
+     {
+      "first_ms": 10132.3,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 10706.0
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 10312.4,
+    "cold_slow_query": "top values, all events",
+    "processes": 12,
+    "queries": [
+     {
+      "first_ms": 7349.6,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4153.3
+     },
+     {
+      "first_ms": 454.6,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 464.6
+     },
+     {
+      "first_ms": 9348.8,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 9736.9
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 10529.9,
+    "cold_slow_query": "top values, all events",
+    "processes": 14,
+    "queries": [
+     {
+      "first_ms": 7380.5,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4130.5
+     },
+     {
+      "first_ms": 428.6,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 424.4
+     },
+     {
+      "first_ms": 9231.5,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 9166.5
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 10523.2,
+    "cold_slow_query": "top values, all events",
+    "processes": 20,
+    "queries": [
+     {
+      "first_ms": 7302.1,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4097.8
+     },
+     {
+      "first_ms": 447.6,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 429.3
+     },
+     {
+      "first_ms": 9189.4,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 8921.5
+     }
+    ]
+   },
+   {
+    "cold_slow_ms": 10479.2,
+    "cold_slow_query": "top values, all events",
+    "processes": 29,
+    "queries": [
+     {
+      "first_ms": 7525.4,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "warm_ms": 4177.4
+     },
+     {
+      "first_ms": 442.3,
+      "label": "a field value, counted",
+      "matched": 1209880,
+      "warm_ms": 439.5
+     },
+     {
+      "first_ms": 9342.2,
+      "label": "phrase",
+      "matched": 4354260,
+      "warm_ms": 8951.2
+     }
+    ]
+   }
+  ],
+  "what": "One search node with N worker processes on the 24 GB index (52 segments), the server with no worker processes of its own. `cold_slow_ms` is the first search, top values over all events, with empty caches behind the stand-in with latency."
+ },
+ "processes_of_an_ingest_node": {
+  "files_20": [
+   {
+    "cpu_seconds_per_gb": 147.3,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 23.2,
+    "objects": 20,
+    "ok": true,
+    "processes": 4,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 11,
+    "wall_seconds": 103.1
+   },
+   {
+    "cpu_seconds_per_gb": 150.1,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 38.8,
+    "objects": 20,
+    "ok": true,
+    "processes": 8,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 10,
+    "wall_seconds": 61.5
+   },
+   {
+    "cpu_seconds_per_gb": 159.1,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 47.0,
+    "objects": 20,
+    "ok": true,
+    "processes": 10,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 10,
+    "wall_seconds": 50.9
+   },
+   {
+    "cpu_seconds_per_gb": 173.1,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 46.5,
+    "objects": 20,
+    "ok": true,
+    "processes": 14,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 11,
+    "wall_seconds": 51.3
+   },
+   {
+    "cpu_seconds_per_gb": 181.1,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 54.1,
+    "objects": 20,
+    "ok": true,
+    "processes": 20,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 10,
+    "wall_seconds": 44.2
+   },
+   {
+    "cpu_seconds_per_gb": 202.3,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "mb_per_second": 46.1,
+    "objects": 20,
+    "ok": true,
+    "processes": 29,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 10,
+    "wall_seconds": 51.8
+   }
+  ],
+  "files_60": [
+   {
+    "cpu_seconds_per_gb": 175.2,
+    "events_in_index": 5817621,
+    "events_twice": 0,
+    "mb_per_second": 49.6,
+    "objects": 60,
+    "ok": true,
+    "processes": 10,
+    "raw_bytes": 7167670356,
+    "segments_after_ingest": 19,
+    "wall_seconds": 144.5
+   },
+   {
+    "cpu_seconds_per_gb": 204.6,
+    "events_in_index": 5817621,
+    "events_twice": 0,
+    "mb_per_second": 49.7,
+    "objects": 60,
+    "ok": true,
+    "processes": 14,
+    "raw_bytes": 7167670356,
+    "segments_after_ingest": 21,
+    "wall_seconds": 144.4
+   },
+   {
+    "cpu_seconds_per_gb": 201.2,
+    "events_in_index": 5817621,
+    "events_twice": 0,
+    "mb_per_second": 50.0,
+    "objects": 60,
+    "ok": true,
+    "processes": 29,
+    "raw_bytes": 7167670356,
+    "segments_after_ingest": 17,
+    "wall_seconds": 143.3
+   }
+  ],
+  "what": "One ingest node with N worker processes. With 20 files a process has no file to read once N is above 20, and the last files are read by few processes; the runs on 60 files do not have that."
+ },
+ "segments_at_24_gb": {
+  "merge_to_256": {
+   "after": {
+    "chunk_count": 2434,
+    "chunks": 1875664636,
+    "events": 19392070,
+    "footers": 140607,
+    "segments": 11,
+    "token_index": 300081402,
+    "total": 2175886645
+   },
+   "before": {
+    "chunk_count": 2434,
+    "chunks": 1875664636,
+    "events": 19392070,
+    "footers": 282848,
+    "segments": 53,
+    "token_index": 314151440,
+    "total": 2190098924
+   },
+   "bucket": {
+    "bytes_in": 2175887075,
+    "bytes_out": 2189826026,
+    "delete": 771,
+    "get": 2486,
+    "head": 0,
+    "list": 9,
+    "missing": 0,
+    "put": 17,
+    "refused": 1
+   },
+   "merges": 11,
+   "seconds": 79.9
+  },
+  "runs": [
+   {
+    "batch_events": 16000,
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 5916880
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 770609,
+     "chunk_count": 2434,
+     "chunks": 1875664039,
+     "chunks_per_segment": 46.8,
+     "events": 19392070,
+     "events_per_chunk_median": 8000,
+     "footers": 298408,
+     "raw_ratio": 0.0917,
+     "segments": 52,
+     "token_index": 315021351,
+     "token_index_bytes_per_segment": 6058102,
+     "total": 2190983798
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 329673196,
+      "cold_ms": 686.3,
+      "cold_requests": 108,
+      "cold_slow_ms": 1016.0,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=d5657c54b2d010fd",
+      "warm_ms": 33.8
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 329673189,
+      "cold_ms": 610.1,
+      "cold_requests": 108,
+      "cold_slow_ms": 978.9,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"fe546bdf-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 25.7
+     },
+     {
+      "chunks_read": 2028,
+      "cold_bytes": 1845802797,
+      "cold_ms": 4434.1,
+      "cold_requests": 413,
+      "cold_slow_ms": 5302.0,
+      "label": "a word in 0.2% of the events",
+      "matched": 45000,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 2258.8
+     },
+     {
+      "chunks_read": 867,
+      "cold_bytes": 1135980381,
+      "cold_ms": 2041.4,
+      "cold_requests": 466,
+      "cold_slow_ms": 2757.6,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 1209880,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 532.1
+     },
+     {
+      "chunks_read": 867,
+      "cold_bytes": 1135980381,
+      "cold_ms": 4751.6,
+      "cold_requests": 466,
+      "cold_slow_ms": 5420.2,
+      "label": "newest 100 events with a common word",
+      "matched": 1209880,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 3208.3
+     },
+     {
+      "chunks_read": 814,
+      "cold_bytes": 842980464,
+      "cold_ms": 3122.3,
+      "cold_requests": 418,
+      "cold_slow_ms": 3109.0,
+      "label": "top values, the busiest day",
+      "matched": 5916880,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 1102.1
+     },
+     {
+      "chunks_read": 2434,
+      "cold_bytes": 2204331477,
+      "cold_ms": 5426.6,
+      "cold_requests": 246,
+      "cold_slow_ms": 6289.7,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 3216.6
+     }
+    ],
+    "segment_chunks": 64,
+    "segment_objects": 52,
+    "workers": 8
+   },
+   {
+    "batch_events": 16000,
+    "busiest_day": {
+     "day": "2019-08-22",
+     "events": 5916880
+    },
+    "chunk_rows": 8000,
+    "index": {
+     "bytes_per_chunk": 770609,
+     "chunk_count": 2434,
+     "chunks": 1875664636,
+     "chunks_per_segment": 221.3,
+     "events": 19392070,
+     "events_per_chunk_median": 8000,
+     "footers": 140607,
+     "raw_ratio": 0.0911,
+     "segments": 11,
+     "token_index": 300081402,
+     "token_index_bytes_per_segment": 27280127,
+     "total": 2175886645
+    },
+    "queries": [
+     {
+      "chunks_read": 1,
+      "cold_bytes": 303588885,
+      "cold_ms": 540.5,
+      "cold_requests": 26,
+      "cold_slow_ms": 798.0,
+      "label": "one event by its id",
+      "matched": 1,
+      "query": "_index=flaws _id=9937ff08604e970b",
+      "warm_ms": 31.0
+     },
+     {
+      "chunks_read": 1,
+      "cold_bytes": 303588869,
+      "cold_ms": 461.3,
+      "cold_requests": 26,
+      "cold_slow_ms": 751.2,
+      "label": "a word in one event",
+      "matched": 1,
+      "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+      "warm_ms": 27.4
+     },
+     {
+      "chunks_read": 2028,
+      "cold_bytes": 1820105443,
+      "cold_ms": 4517.5,
+      "cold_requests": 293,
+      "cold_slow_ms": 4973.7,
+      "label": "a word in 0.2% of the events",
+      "matched": 45000,
+      "query": "_index=flaws CreateKeyPair | stats count()",
+      "warm_ms": 2324.1
+     },
+     {
+      "chunks_read": 867,
+      "cold_bytes": 1110282854,
+      "cold_ms": 1927.7,
+      "cold_requests": 357,
+      "cold_slow_ms": 2482.5,
+      "label": "a field value in 6% of the events, counted",
+      "matched": 1209880,
+      "query": "_index=flaws errorCode=AccessDenied | stats count()",
+      "warm_ms": 522.1
+     },
+     {
+      "chunks_read": 867,
+      "cold_bytes": 1110282854,
+      "cold_ms": 4509.8,
+      "cold_requests": 357,
+      "cold_slow_ms": 5185.7,
+      "label": "newest 100 events with a common word",
+      "matched": 1209880,
+      "query": "_index=flaws AccessDenied",
+      "warm_ms": 3185.3
+     },
+     {
+      "chunks_read": 814,
+      "cold_bytes": 817283180,
+      "cold_ms": 2206.5,
+      "cold_requests": 337,
+      "cold_slow_ms": 2927.3,
+      "label": "top values, the busiest day",
+      "matched": 5916880,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 1130.1
+     },
+     {
+      "chunks_read": 2434,
+      "cold_bytes": 2178634146,
+      "cold_ms": 5382.1,
+      "cold_requests": 146,
+      "cold_slow_ms": 6155.6,
+      "label": "top values, all events",
+      "matched": 19392070,
+      "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+      "warm_ms": 3144.8
+     }
+    ],
+    "segment_chunks": 256,
+    "segment_objects": 11,
+    "workers": 8
+   }
+  ],
+  "what": "The 24 GB index as the ingest left it after merging with the default of 64 chunks in a segment, and a copy of it merged again with 256."
+ },
+ "word_index_in_slices": {
+  "all_slices_of_a_search_at_once": {
+   "batch_events": 16000,
+   "busiest_day": {
+    "day": "2019-08-22",
+    "events": 591688
+   },
+   "chunk_rows": 8000,
+   "index": {
+    "bytes_per_chunk": 744539,
+    "chunk_count": 252,
+    "chunks": 187623927,
+    "chunks_per_segment": 50.4,
+    "events": 1939207,
+    "events_per_chunk_median": 8000,
+    "footers": 28337,
+    "raw_ratio": 0.0916,
+    "segments": 5,
+    "token_index": 31253866,
+    "token_index_bytes_per_segment": 6250773,
+    "total": 218906130
+   },
+   "queries": [
+    {
+     "chunks_read": 1,
+     "cold_bytes": 2204205,
+     "cold_ms": 59.3,
+     "cold_requests": 14,
+     "cold_slow_ms": 195.7,
+     "label": "one event by its id",
+     "matched": 1,
+     "query": "_index=flaws _id=83e5d8ad1632a6db",
+     "warm_ms": 37.0
+    },
+    {
+     "chunks_read": 1,
+     "cold_bytes": 6552136,
+     "cold_ms": 78.6,
+     "cold_requests": 30,
+     "cold_slow_ms": 228.6,
+     "label": "a word in one event",
+     "matched": 1,
+     "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+     "warm_ms": 31.7
+    },
+    {
+     "chunks_read": 208,
+     "cold_bytes": 153134217,
+     "cold_ms": 610.8,
+     "cold_requests": 41,
+     "cold_slow_ms": 932.6,
+     "label": "a word in 0.2% of the events",
+     "matched": 4500,
+     "query": "_index=flaws CreateKeyPair | stats count()",
+     "warm_ms": 259.5
+    },
+    {
+     "chunks_read": 87,
+     "cold_bytes": 80618585,
+     "cold_ms": 371.6,
+     "cold_requests": 50,
+     "cold_slow_ms": 536.8,
+     "label": "a field value in 6% of the events, counted",
+     "matched": 120988,
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "warm_ms": 65.1
+    },
+    {
+     "chunks_read": 89,
+     "cold_bytes": 80618584,
+     "cold_ms": 726.2,
+     "cold_requests": 50,
+     "cold_slow_ms": 888.7,
+     "label": "newest 100 events with a common word",
+     "matched": 120988,
+     "query": "_index=flaws AccessDenied",
+     "warm_ms": 425.2
+    },
+    {
+     "chunks_read": 77,
+     "cold_bytes": 48017781,
+     "cold_ms": 358.9,
+     "cold_requests": 43,
+     "cold_slow_ms": 524.7,
+     "label": "top values, the busiest day",
+     "matched": 591688,
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "warm_ms": 112.3
+    },
+    {
+     "chunks_read": 252,
+     "cold_bytes": 189208703,
+     "cold_ms": 721.7,
+     "cold_requests": 27,
+     "cold_slow_ms": 920.3,
+     "label": "top values, all events",
+     "matched": 1939207,
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "warm_ms": 335.4
+    }
+   ],
+   "segment_chunks": 64,
+   "segment_objects": 5,
+   "what": "The 64-chunk index of 1.9 million events searched by an earlier state of the code that fetched the slices of every word of a search from every segment. The identifier search sent 30 requests and fetched 6.6 MB that way; asking for the longest word first it sends 18 and fetches 2.4 MB.",
+   "workers": 8
+  },
+  "chunks_in_a_segment": {
+   "runs": [
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623900,
+      "chunks_per_segment": 1.9,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 155666,
+      "raw_ratio": 0.0939,
+      "segments": 136,
+      "token_index": 36453790,
+      "token_index_bytes_per_segment": 268042,
+      "total": 224233356
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 47965950,
+       "cold_ms": 708.8,
+       "cold_requests": 216,
+       "cold_slow_ms": 1076.5,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 35.7
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 48180985,
+       "cold_ms": 665.7,
+       "cold_requests": 217,
+       "cold_slow_ms": 1094.6,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 32.4
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 198889836,
+       "cold_ms": 1218.4,
+       "cold_requests": 333,
+       "cold_slow_ms": 1736.1,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 255.7
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 126292952,
+       "cold_ms": 956.6,
+       "cold_requests": 267,
+       "cold_slow_ms": 1434.8,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 72.3
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 126292952,
+       "cold_ms": 1325.5,
+       "cold_requests": 267,
+       "cold_slow_ms": 1805.0,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 432.9
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 86774987,
+       "cold_ms": 655.1,
+       "cold_requests": 199,
+       "cold_slow_ms": 1014.3,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 115.4
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 234853974,
+       "cold_ms": 1417.7,
+       "cold_requests": 350,
+       "cold_slow_ms": 2998.5,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 434.8
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 252,
+       "chunks": 187623900,
+       "events": 1939207,
+       "footers": 155666,
+       "segments": 136,
+       "token_index": 36453790,
+       "total": 224233356
+      },
+      "before": {
+       "chunk_count": 252,
+       "chunks": 187623900,
+       "events": 1939207,
+       "footers": 154855,
+       "segments": 136,
+       "token_index": 36485030,
+       "total": 224263785
+      },
+      "bytes_of_the_list_of_slices": [
+       0,
+       88,
+       152
+      ],
+      "chunks_in_each_segment": [
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2,
+       2
+      ],
+      "seconds": 8.7,
+      "segments_with_slices": 40,
+      "segments_written_again": 40,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 2,
+     "segment_objects": 136,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623870,
+      "chunks_per_segment": 7.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 71766,
+      "raw_ratio": 0.0924,
+      "segments": 34,
+      "token_index": 33173073,
+      "token_index_bytes_per_segment": 975678,
+      "total": 220868709
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 11102317,
+       "cold_ms": 105.8,
+       "cold_requests": 72,
+       "cold_slow_ms": 342.3,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 32.9
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 12135994,
+       "cold_ms": 110.9,
+       "cold_requests": 73,
+       "cold_slow_ms": 376.9,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 25.6
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 162029715,
+       "cold_ms": 621.7,
+       "cold_requests": 122,
+       "cold_slow_ms": 958.1,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 244.7
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 89517166,
+       "cold_ms": 384.4,
+       "cold_requests": 112,
+       "cold_slow_ms": 663.1,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 70.8
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 89517165,
+       "cold_ms": 744.3,
+       "cold_requests": 112,
+       "cold_slow_ms": 1077.0,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 417.6
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 56258013,
+       "cold_ms": 384.0,
+       "cold_requests": 82,
+       "cold_slow_ms": 652.1,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 111.6
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 198093535,
+       "cold_ms": 728.6,
+       "cold_requests": 105,
+       "cold_slow_ms": 1005.6,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 333.0
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 252,
+       "chunks": 187623870,
+       "events": 1939207,
+       "footers": 71766,
+       "segments": 34,
+       "token_index": 33173073,
+       "total": 220868709
+      },
+      "before": {
+       "chunk_count": 252,
+       "chunks": 187623870,
+       "events": 1939207,
+       "footers": 73040,
+       "segments": 34,
+       "token_index": 33244009,
+       "total": 220940919
+      },
+      "bytes_of_the_list_of_slices": [
+       88,
+       152,
+       280
+      ],
+      "chunks_in_each_segment": [
+       3,
+       4,
+       5,
+       5,
+       7,
+       7,
+       7,
+       7,
+       7,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8,
+       8
+      ],
+      "seconds": 6.7,
+      "segments_with_slices": 34,
+      "segments_written_again": 34,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 8,
+     "segment_objects": 34,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623900,
+      "chunks_per_segment": 19.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 44220,
+      "raw_ratio": 0.092,
+      "segments": 13,
+      "token_index": 32023333,
+      "token_index_bytes_per_segment": 2463333,
+      "total": 219691453
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 4605741,
+       "cold_ms": 71.6,
+       "cold_requests": 30,
+       "cold_slow_ms": 218.6,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 30.3
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 4844527,
+       "cold_ms": 65.3,
+       "cold_requests": 34,
+       "cold_slow_ms": 232.9,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.2
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 155534571,
+       "cold_ms": 585.6,
+       "cold_requests": 62,
+       "cold_slow_ms": 844.3,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 248.0
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 83018884,
+       "cold_ms": 348.8,
+       "cold_requests": 68,
+       "cold_slow_ms": 557.9,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 68.6
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 83018883,
+       "cold_ms": 700.3,
+       "cold_requests": 68,
+       "cold_slow_ms": 915.4,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 418.5
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 50416645,
+       "cold_ms": 366.4,
+       "cold_requests": 59,
+       "cold_slow_ms": 538.9,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 116.3
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 191607559,
+       "cold_ms": 757.2,
+       "cold_requests": 47,
+       "cold_slow_ms": 937.1,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 334.2
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 252,
+       "chunks": 187623900,
+       "events": 1939207,
+       "footers": 44220,
+       "segments": 13,
+       "token_index": 32023333,
+       "total": 219691453
+      },
+      "before": {
+       "chunk_count": 252,
+       "chunks": 187623900,
+       "events": 1939207,
+       "footers": 45065,
+       "segments": 13,
+       "token_index": 32092641,
+       "total": 219761606
+      },
+      "bytes_of_the_list_of_slices": [
+       280,
+       536,
+       1048
+      ],
+      "chunks_in_each_segment": [
+       11,
+       16,
+       16,
+       16,
+       16,
+       16,
+       16,
+       16,
+       18,
+       26,
+       27,
+       29,
+       29
+      ],
+      "seconds": 6.8,
+      "segments_with_slices": 13,
+      "segments_written_again": 13,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 32,
+     "segment_objects": 13,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623927,
+      "chunks_per_segment": 50.4,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 28337,
+      "raw_ratio": 0.0916,
+      "segments": 5,
+      "token_index": 31253866,
+      "token_index_bytes_per_segment": 6250773,
+      "total": 218906130
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2204186,
+       "cold_ms": 46.8,
+       "cold_requests": 14,
+       "cold_slow_ms": 195.0,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 32.0
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 2406371,
+       "cold_ms": 47.9,
+       "cold_requests": 18,
+       "cold_slow_ms": 224.8,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 23.5
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 153134217,
+       "cold_ms": 592.4,
+       "cold_requests": 41,
+       "cold_slow_ms": 913.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 243.6
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 80618585,
+       "cold_ms": 329.0,
+       "cold_requests": 50,
+       "cold_slow_ms": 546.9,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 65.8
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 80618584,
+       "cold_ms": 690.1,
+       "cold_requests": 50,
+       "cold_slow_ms": 894.7,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 415.4
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 48017781,
+       "cold_ms": 349.8,
+       "cold_requests": 43,
+       "cold_slow_ms": 509.0,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 108.3
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 189208703,
+       "cold_ms": 760.6,
+       "cold_requests": 27,
+       "cold_slow_ms": 886.8,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 330.6
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 252,
+       "chunks": 187623927,
+       "events": 1939207,
+       "footers": 28337,
+       "segments": 5,
+       "token_index": 31253866,
+       "total": 218906130
+      },
+      "before": {
+       "chunk_count": 252,
+       "chunks": 187623927,
+       "events": 1939207,
+       "footers": 28539,
+       "segments": 5,
+       "token_index": 31334085,
+       "total": 218986551
+      },
+      "bytes_of_the_list_of_slices": [
+       536,
+       1048
+      ],
+      "chunks_in_each_segment": [
+       21,
+       55,
+       56,
+       56,
+       64
+      ],
+      "seconds": 8.3,
+      "segments_with_slices": 5,
+      "segments_written_again": 5,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 64,
+     "segment_objects": 5,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 591688
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 744539,
+      "chunk_count": 252,
+      "chunks": 187623882,
+      "chunks_per_segment": 126.0,
+      "events": 1939207,
+      "events_per_chunk_median": 8000,
+      "footers": 19675,
+      "raw_ratio": 0.0913,
+      "segments": 2,
+      "token_index": 30480615,
+      "token_index_bytes_per_segment": 15240307,
+      "total": 218124172
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1234868,
+       "cold_ms": 46.7,
+       "cold_requests": 8,
+       "cold_slow_ms": 188.4,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=83e5d8ad1632a6db",
+       "warm_ms": 30.7
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 1353953,
+       "cold_ms": 46.7,
+       "cold_requests": 12,
+       "cold_slow_ms": 217.0,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 26.2
+      },
+      {
+       "chunks_read": 208,
+       "cold_bytes": 152164478,
+       "cold_ms": 567.6,
+       "cold_requests": 36,
+       "cold_slow_ms": 836.6,
+       "label": "a word in 0.2% of the events",
+       "matched": 4500,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 255.8
+      },
+      {
+       "chunks_read": 87,
+       "cold_bytes": 79647640,
+       "cold_ms": 346.2,
+       "cold_requests": 44,
+       "cold_slow_ms": 495.5,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 120988,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 72.0
+      },
+      {
+       "chunks_read": 89,
+       "cold_bytes": 79647639,
+       "cold_ms": 687.2,
+       "cold_requests": 44,
+       "cold_slow_ms": 947.7,
+       "label": "newest 100 events with a common word",
+       "matched": 120988,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 411.7
+      },
+      {
+       "chunks_read": 77,
+       "cold_bytes": 47049264,
+       "cold_ms": 343.3,
+       "cold_requests": 37,
+       "cold_slow_ms": 521.3,
+       "label": "top values, the busiest day",
+       "matched": 591688,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 106.4
+      },
+      {
+       "chunks_read": 252,
+       "cold_bytes": 188240138,
+       "cold_ms": 692.0,
+       "cold_requests": 19,
+       "cold_slow_ms": 922.5,
+       "label": "top values, all events",
+       "matched": 1939207,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 329.8
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 252,
+       "chunks": 187623882,
+       "events": 1939207,
+       "footers": 19675,
+       "segments": 2,
+       "token_index": 30480615,
+       "total": 218124172
+      },
+      "before": {
+       "chunk_count": 252,
+       "chunks": 187623882,
+       "events": 1939207,
+       "footers": 19968,
+       "segments": 2,
+       "token_index": 30542207,
+       "total": 218186057
+      },
+      "bytes_of_the_list_of_slices": [
+       2072,
+       4120
+      ],
+      "chunks_in_each_segment": [
+       124,
+       128
+      ],
+      "seconds": 6.7,
+      "segments_with_slices": 2,
+      "segments_written_again": 2,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 256,
+     "segment_objects": 2,
+     "workers": 8
+    }
+   ]
+  },
+  "filled_cache_in_turn": {
+   "a_word_in_one_event": {
+    "one_piece": [
+     29.4,
+     29.4,
+     30.0
+    ],
+    "slices": [
+     28.6,
+     30.0,
+     30.7
+    ]
+   },
+   "one_event_by_its_id": {
+    "one_piece": [
+     35.7,
+     36.8,
+     36.4
+    ],
+    "slices": [
+     36.0,
+     36.1,
+     37.1
+    ]
+   },
+   "what": "The index of 136 segments (2 chunks in a segment) with the word index in one piece and its copy with slices, cache filled, 8 worker processes: 25 searches on one, 25 on the other, three rounds. Medians in ms."
+  },
+  "ingested_with_slices": {
+   "batch_events": 16000,
+   "busiest_day": {
+    "day": "2019-08-22",
+    "events": 591688
+   },
+   "chunk_rows": 8000,
+   "index": {
+    "bytes_per_chunk": 744539,
+    "chunk_count": 252,
+    "chunks": 187623896,
+    "chunks_per_segment": 50.4,
+    "events": 1939207,
+    "events_per_chunk_median": 8000,
+    "footers": 27763,
+    "raw_ratio": 0.0916,
+    "segments": 5,
+    "token_index": 31199667,
+    "token_index_bytes_per_segment": 6239933,
+    "total": 218851326
+   },
+   "ingest": {
+    "bucket_requests": {
+     "bytes_in": 641209434,
+     "bytes_out": 259631847,
+     "delete": 41,
+     "get": 385,
+     "head": 0,
+     "list": 713,
+     "missing": 20,
+     "put": 429,
+     "refused": 23
+    },
+    "cpu_seconds_per_gb": 149.5,
+    "events_in_index": 1939207,
+    "events_twice": 0,
+    "index_bytes_after_merge": 218851326,
+    "mb_per_second": 37.0,
+    "merge_seconds": 0.6,
+    "ok": true,
+    "raw_bytes": 2389223452,
+    "segments_after_ingest": 8,
+    "segments_after_merge": 5,
+    "wall_seconds": 64.5
+   },
+   "queries": [
+    {
+     "chunks_read": 1,
+     "cold_bytes": 2166326,
+     "cold_ms": 53.3,
+     "cold_requests": 14,
+     "cold_slow_ms": 189.5,
+     "label": "one event by its id",
+     "matched": 1,
+     "query": "_index=flaws _id=83e5d8ad1632a6db",
+     "warm_ms": 33.4
+    },
+    {
+     "chunks_read": 1,
+     "cold_bytes": 2287040,
+     "cold_ms": 50.5,
+     "cold_requests": 18,
+     "cold_slow_ms": 224.4,
+     "label": "a word in one event",
+     "matched": 1,
+     "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+     "warm_ms": 27.9
+    },
+    {
+     "chunks_read": 208,
+     "cold_bytes": 153097042,
+     "cold_ms": 588.3,
+     "cold_requests": 44,
+     "cold_slow_ms": 791.7,
+     "label": "a word in 0.2% of the events",
+     "matched": 4500,
+     "query": "_index=flaws CreateKeyPair | stats count()",
+     "warm_ms": 250.1
+    },
+    {
+     "chunks_read": 87,
+     "cold_bytes": 80579753,
+     "cold_ms": 332.2,
+     "cold_requests": 54,
+     "cold_slow_ms": 559.9,
+     "label": "a field value in 6% of the events, counted",
+     "matched": 120988,
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "warm_ms": 67.3
+    },
+    {
+     "chunks_read": 89,
+     "cold_bytes": 80579752,
+     "cold_ms": 689.9,
+     "cold_requests": 54,
+     "cold_slow_ms": 939.2,
+     "label": "newest 100 events with a common word",
+     "matched": 120988,
+     "query": "_index=flaws AccessDenied",
+     "warm_ms": 419.9
+    },
+    {
+     "chunks_read": 77,
+     "cold_bytes": 47980274,
+     "cold_ms": 348.4,
+     "cold_requests": 42,
+     "cold_slow_ms": 516.9,
+     "label": "top values, the busiest day",
+     "matched": 591688,
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "warm_ms": 113.5
+    },
+    {
+     "chunks_read": 252,
+     "cold_bytes": 189171174,
+     "cold_ms": 740.5,
+     "cold_requests": 26,
+     "cold_slow_ms": 935.3,
+     "label": "top values, all events",
+     "matched": 1939207,
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "warm_ms": 330.1
+    }
+   ],
+   "segment_chunks": 64,
+   "segment_objects": 5,
+   "what": "One copy of the data set ingested by the code that cuts the word index, with 8,000 events in a chunk and 64 chunks in a segment. To compare with the run of 64 under `chunks_in_a_segment` at the top of this file.",
+   "workers": 8
+  },
+  "segments_at_24_gb": {
+   "runs": [
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 5916880
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 770609,
+      "chunk_count": 2434,
+      "chunks": 1875664039,
+      "chunks_per_segment": 46.8,
+      "events": 19392070,
+      "events_per_chunk_median": 8000,
+      "footers": 295862,
+      "raw_ratio": 0.0917,
+      "segments": 52,
+      "token_index": 314283066,
+      "token_index_bytes_per_segment": 6043905,
+      "total": 2190242967
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 17138293,
+       "cold_ms": 143.5,
+       "cold_requests": 108,
+       "cold_slow_ms": 415.0,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=d5657c54b2d010fd",
+       "warm_ms": 29.9
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 18684836,
+       "cold_ms": 140.9,
+       "cold_requests": 140,
+       "cold_slow_ms": 475.4,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"fe546bdf-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 25.2
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1533268707,
+       "cold_ms": 4647.5,
+       "cold_requests": 413,
+       "cold_slow_ms": 4549.7,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2217.0
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 823446515,
+       "cold_ms": 1580.8,
+       "cold_requests": 466,
+       "cold_slow_ms": 2154.5,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 526.2
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 823446514,
+       "cold_ms": 4211.6,
+       "cold_requests": 466,
+       "cold_slow_ms": 4798.7,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3234.7
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 530435910,
+       "cold_ms": 1903.2,
+       "cold_requests": 418,
+       "cold_slow_ms": 2428.2,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1089.6
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1891786924,
+       "cold_ms": 4821.4,
+       "cold_requests": 246,
+       "cold_slow_ms": 5553.2,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3125.9
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 2434,
+       "chunks": 1875664039,
+       "events": 19392070,
+       "footers": 295862,
+       "segments": 52,
+       "token_index": 314283066,
+       "total": 2190242967
+      },
+      "before": {
+       "chunk_count": 2434,
+       "chunks": 1875664039,
+       "events": 19392070,
+       "footers": 298408,
+       "segments": 52,
+       "token_index": 315021351,
+       "total": 2190983798
+      },
+      "bytes_of_the_list_of_slices": [
+       536,
+       1048,
+       2072
+      ],
+      "chunks_in_each_segment": [
+       18,
+       32,
+       32,
+       32,
+       33,
+       34,
+       34,
+       34,
+       34,
+       34,
+       34,
+       35,
+       36,
+       36,
+       36,
+       39,
+       40,
+       40,
+       42,
+       48,
+       48,
+       48,
+       49,
+       50,
+       50,
+       50,
+       50,
+       50,
+       50,
+       51,
+       52,
+       52,
+       52,
+       52,
+       52,
+       52,
+       52,
+       53,
+       54,
+       56,
+       56,
+       56,
+       56,
+       56,
+       57,
+       58,
+       59,
+       59,
+       62,
+       62,
+       63,
+       64
+      ],
+      "seconds": 81.6,
+      "segments_with_slices": 52,
+      "segments_written_again": 52,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 64,
+     "segment_objects": 52,
+     "workers": 8
+    },
+    {
+     "batch_events": 16000,
+     "busiest_day": {
+      "day": "2019-08-22",
+      "events": 5916880
+     },
+     "chunk_rows": 8000,
+     "index": {
+      "bytes_per_chunk": 770609,
+      "chunk_count": 2434,
+      "chunks": 1875664636,
+      "chunks_per_segment": 221.3,
+      "events": 19392070,
+      "events_per_chunk_median": 8000,
+      "footers": 139997,
+      "raw_ratio": 0.091,
+      "segments": 11,
+      "token_index": 299274443,
+      "token_index_bytes_per_segment": 27206767,
+      "total": 2175079076
+     },
+     "queries": [
+      {
+       "chunks_read": 1,
+       "cold_bytes": 3997915,
+       "cold_ms": 136.9,
+       "cold_requests": 26,
+       "cold_slow_ms": 219.2,
+       "label": "one event by its id",
+       "matched": 1,
+       "query": "_index=flaws _id=9937ff08604e970b",
+       "warm_ms": 33.1
+      },
+      {
+       "chunks_read": 1,
+       "cold_bytes": 5102413,
+       "cold_ms": 77.7,
+       "cold_requests": 50,
+       "cold_slow_ms": 269.1,
+       "label": "a word in one event",
+       "matched": 1,
+       "query": "_index=flaws \"71a72ce6-e78b-40b6-99c3-9649b869dd13\"",
+       "warm_ms": 24.3
+      },
+      {
+       "chunks_read": 2028,
+       "cold_bytes": 1520519346,
+       "cold_ms": 3793.8,
+       "cold_requests": 293,
+       "cold_slow_ms": 4311.8,
+       "label": "a word in 0.2% of the events",
+       "matched": 45000,
+       "query": "_index=flaws CreateKeyPair | stats count()",
+       "warm_ms": 2260.6
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810698753,
+       "cold_ms": 1495.0,
+       "cold_requests": 357,
+       "cold_slow_ms": 1929.0,
+       "label": "a field value in 6% of the events, counted",
+       "matched": 1209880,
+       "query": "_index=flaws errorCode=AccessDenied | stats count()",
+       "warm_ms": 532.7
+      },
+      {
+       "chunks_read": 867,
+       "cold_bytes": 810698752,
+       "cold_ms": 4142.7,
+       "cold_requests": 357,
+       "cold_slow_ms": 4599.4,
+       "label": "newest 100 events with a common word",
+       "matched": 1209880,
+       "query": "_index=flaws AccessDenied",
+       "warm_ms": 3234.0
+      },
+      {
+       "chunks_read": 814,
+       "cold_bytes": 517695123,
+       "cold_ms": 1824.9,
+       "cold_requests": 337,
+       "cold_slow_ms": 2233.4,
+       "label": "top values, the busiest day",
+       "matched": 5916880,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 1112.2
+      },
+      {
+       "chunks_read": 2434,
+       "cold_bytes": 1879046090,
+       "cold_ms": 4954.8,
+       "cold_requests": 146,
+       "cold_slow_ms": 5405.3,
+       "label": "top values, all events",
+       "matched": 19392070,
+       "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+       "warm_ms": 3067.7
+      }
+     ],
+     "rewrite": {
+      "after": {
+       "chunk_count": 2434,
+       "chunks": 1875664636,
+       "events": 19392070,
+       "footers": 139997,
+       "segments": 11,
+       "token_index": 299274443,
+       "total": 2175079076
+      },
+      "before": {
+       "chunk_count": 2434,
+       "chunks": 1875664636,
+       "events": 19392070,
+       "footers": 140607,
+       "segments": 11,
+       "token_index": 300081402,
+       "total": 2175886645
+      },
+      "bytes_of_the_list_of_slices": [
+       4120,
+       8216
+      ],
+      "chunks_in_each_segment": [
+       126,
+       210,
+       214,
+       215,
+       230,
+       230,
+       235,
+       236,
+       246,
+       246,
+       246
+      ],
+      "seconds": 73.0,
+      "segments_with_slices": 11,
+      "segments_written_again": 11,
+      "written_again_by_a_second_run": 0
+     },
+     "segment_chunks": 256,
+     "segment_objects": 11,
+     "workers": 8
+    }
+   ],
+   "the_identifier_of_a_word_in_one_event": {
+    "events_with_its_longest_word": 10,
+    "events_with_the_identifier": 1,
+    "requests_for_the_other_four_words": {
+     "of_11": 24,
+     "of_52": 32
+    },
+    "segments_with_its_longest_word": {
+     "of_11": 6,
+     "of_52": 8
+    },
+    "what": "The search `a word in one event` is for an identifier of five words. The ten copies of the data set differ in its first word and share the other four, so its longest word is in 10 events. Counted with searches and by looking the word up in the word index of every segment."
+   }
+  },
+  "what": "The word index of a segment cut into slices of at most 32,768 entries (TRAILGREP_CHUNK_SLICE_KEYS, the default), so that a search fetches the slice a word is in and not the whole word index. Each index of `chunks_in_a_segment` and of `segments_at_24_gb` was copied, the copy was written again by a forced merge (`rewrite`: the chunks are copied as they are, only the word index changes), and the same searches ran on it with the same harness. The runs under `chunks_in_a_segment` and `segments_at_24_gb` at the top of this file are the same indexes with the word index in one piece. A search for several words that all have to be there asks every segment for the longest word and the segments that hold it for the others."
+ }
+}

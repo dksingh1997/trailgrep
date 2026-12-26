@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_lookup_table",
+  "field": "body",
+  "message": "The table has no column 'nope' (it has: ip, owner, team)."
+ }
+}

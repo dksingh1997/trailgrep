@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_resource",
+  "field": "kind",
+  "message": "kind must be one of: user, ip, host, access_key, domain, hash"
+ }
+}

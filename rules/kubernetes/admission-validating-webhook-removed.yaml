@@ -1,0 +1,85 @@
+id: k8s.admission.validating-webhook-removed
+name: Validating admission webhook deleted
+description: >
+  A ValidatingWebhookConfiguration was deleted. Validating webhooks are how policy engines and image
+  verification refuse unsafe objects; deleting the configuration turns the control off for the whole
+  cluster without touching the engine's own pods.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(delete deletecollection) objectRef.resource=validatingwebhookconfigurations
+  responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "{{ user.username }} deleted validating webhook {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Uninstalling or upgrading a policy engine during a change window."
+investigation:
+  - "All admission configuration changes around the alert: _type=(k8s:audit aws:eksaudit)
+    objectRef.apiGroup=admissionregistration.k8s.io verb=(create update patch delete) | table _time,
+    user.username, verb, objectRef.resource, objectRef.name, responseStatus.code"
+  - "Workloads admitted after the control was removed: _type=(k8s:audit aws:eksaudit) verb=create
+    objectRef.resource=(pods deployments daemonsets) responseStatus.code<400 | stats count() as
+    created by user.username, objectRef.namespace"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on deletion"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/gatekeeper-validating-webhook-configuration",
+         "verb": "delete", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "validatingwebhookconfigurations",
+         "name": "gatekeeper-validating-webhook-configuration",
+         "apiGroup": "admissionregistration.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for reads and for refused deletes"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/x",
+         "verb": "get", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "validatingwebhookconfigurations", "name": "x",
+         "apiGroup": "admissionregistration.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/x",
+         "verb": "delete", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "validatingwebhookconfigurations", "name": "x",
+         "apiGroup": "admissionregistration.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}

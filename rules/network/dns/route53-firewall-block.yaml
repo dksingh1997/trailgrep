@@ -1,0 +1,71 @@
+id: network.dns.route53-firewall-block
+name: Route 53 Resolver DNS Firewall blocked a query
+description: >
+  DNS Firewall blocked a lookup from a workload in the VPC. The domain lists behind a block rule
+  name malware, botnet and command-and-control domains, so a block means a workload tried to reach
+  one.
+severity: medium
+status: active
+data_sources: ["aws:route53resolver"]
+query: |
+  _type=aws:route53resolver firewall_rule_action=BLOCK
+window: 5m
+every: 1m
+group_by: [srcaddr]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1071.004, attack.t1568]
+alert:
+  title: "DNS Firewall blocked {{ query_name }} for {{ srcaddr }}"
+  fields:
+    - {label: "Client", value: "{{ srcaddr }}"}
+    - {label: "Name", value: "{{ query_name }}"}
+    - {label: "Type", value: "{{ query_type }}"}
+    - {label: "Instance", value: "{{ srcids.instance }}"}
+    - {label: "Rule group", value: "{{ firewall_rule_group_id }}"}
+    - {label: "Account", value: "{{ account_id }}"}
+false_positives:
+  - "Custom block lists that include advertising or social media domains."
+investigation:
+  - "Other lookups by the instance: _type=aws:route53resolver srcaddr={{ srcaddr }} | stats count()
+    as queries by query_name, rcode, firewall_rule_action | sort -queries"
+  - "Other clients asking for the name: _type=aws:route53resolver query_name=\"{{ query_name }}\" |
+    stats count() as queries by srcaddr, srcids.instance"
+  - "Flows from the instance: _type=aws:vpcflow srcaddr={{ srcaddr }} action=ACCEPT | stats
+    sum(bytes) as bytes by dstaddr, dstport | sort -bytes"
+references:
+  - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-dns-firewall.html"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1568/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a blocked query"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "c2.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for an allowed query and for alert-only rules"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "www.example.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:08:00Z", "query_name": "watch.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "ALERT",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+    expect: {alerts: 0}

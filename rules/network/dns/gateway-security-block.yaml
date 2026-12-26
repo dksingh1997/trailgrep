@@ -1,0 +1,71 @@
+id: network.dns.cloudflare-gateway-security-block
+name: Cloudflare Gateway blocked a lookup in a security category
+description: >
+  Gateway blocked a DNS query from a managed device because the name is categorised as malware,
+  phishing, command and control, botnet, spyware, cryptomining or DNS tunnelling. The block
+  protected the device; the alert is to find out what on the device asked.
+severity: medium
+status: active
+data_sources: ["cloudflare:dns"]
+query: |
+  _type=cloudflare:dns ResolverDecision=(blockedByCategory blockedRule blockedAlwaysCategory)
+  MatchedCategoryNames:(malware phishing "command and control" botnet spyware cryptomining "dns tunneling" anonymizer "private ip address")
+window: 5m
+every: 1m
+group_by: [Email]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1071.004, attack.initial-access, attack.t1566]
+alert:
+  title: "Gateway blocked {{ QueryName }} for {{ Email }}"
+  fields:
+    - {label: "User", value: "{{ Email }}"}
+    - {label: "Device", value: "{{ DeviceName }}"}
+    - {label: "Name", value: "{{ QueryName }}"}
+    - {label: "Categories", value: "{{ MatchedCategoryNames }}"}
+    - {label: "Policy", value: "{{ Policy }}"}
+    - {label: "Source address", value: "{{ SrcIP }}"}
+false_positives:
+  - "Security staff testing block pages."
+  - "Mis-categorised domains."
+investigation:
+  - "Other blocked lookups from the device: _type=cloudflare:dns DeviceName=\"{{ DeviceName }}\"
+    ResolverDecision=blocked* | stats count() as blocks by QueryName, MatchedCategoryNames"
+  - "Other users asking for the name: _type=cloudflare:dns QueryName=\"{{ QueryName }}\" | stats
+    count() as lookups by Email, DeviceName, ResolverDecision"
+  - "Endpoint detections for the user: ecs.user.email={{ Email }} _type=(crowdstrike:events
+    sentinelone:threats sophos:alerts) | table _time, _type, ecs.event.action, ecs.resource.name"
+references:
+  - "https://developers.cloudflare.com/logs/reference/log-fields/account/gateway_dns/"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1566/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a malware category block"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:dns",
+         "Datetime": "2026-12-20T10:07:00Z", "DeviceID": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "DeviceName": "laptop-example-01", "Email": "bob@example.com", "Location": "Dublin office",
+         "QueryName": "malware-test.example.net", "QueryTypeName": "AAAA", "RCode": 0,
+         "ResolverDecision": "blockedByCategory", "SrcIP": "192.0.2.61", "SrcPort": 53211,
+         "UserID": "2c3d4e5f-6071-4c8d-8e9f-0a1b2c3d4e5f", "MatchedCategoryNames": ["Malware"],
+         "Policy": "Block security threats"}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet for an allowed lookup and a content-category block"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:dns",
+         "Datetime": "2026-12-20T10:07:00Z", "DeviceID": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "DeviceName": "laptop-example-01", "Email": "bob@example.com", "Location": "Dublin office",
+         "QueryName": "www.example.com", "QueryTypeName": "A", "RCode": 0,
+         "ResolverDecision": "allowedOnNoPolicyMatch", "SrcIP": "192.0.2.61", "SrcPort": 53211,
+         "UserID": "2c3d4e5f-6071-4c8d-8e9f-0a1b2c3d4e5f"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "cloudflare:dns",
+         "Datetime": "2026-12-20T10:08:00Z", "DeviceID": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "DeviceName": "laptop-example-01", "Email": "bob@example.com", "Location": "Dublin office",
+         "QueryName": "games.example.net", "QueryTypeName": "A", "RCode": 0,
+         "ResolverDecision": "blockedByCategory", "SrcIP": "192.0.2.61", "SrcPort": 53211,
+         "UserID": "2c3d4e5f-6071-4c8d-8e9f-0a1b2c3d4e5f", "MatchedCategoryNames": ["Gaming"],
+         "Policy": "Acceptable use"}
+    expect: {alerts: 0}

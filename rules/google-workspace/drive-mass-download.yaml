@@ -1,0 +1,266 @@
+id: google-workspace.drive-mass-download
+name: User downloaded an unusual number of Drive files
+description: >
+  One user downloaded fifty or more Drive files in ten minutes. That is faster than anyone opens
+  documents to read them; it is a copy of a folder tree to a local disk.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=drive events.name=download
+  | stats count() as downloads, values(ipAddress) as source_ips by actor.email
+  | where downloads >= 50
+window: 10m
+every: 1m
+group_by: [actor.email]
+dedup: 6h
+tags: [attack.collection, attack.t1530, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor.email }} downloaded {{ downloads }} Drive files in ten minutes"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Downloads, value: "{{ downloads }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Users moving to a new laptop; Google Takeout by a leaver with approval."
+investigation:
+  - "Drive activity by the account: _type=google:workspace id.applicationName=drive
+    actor.email=\"<user>\" | stats count() by events.name, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fifty downloads
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 00.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:05Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 01.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:10Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 02.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:15Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 03.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:20Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 04.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:25Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 05.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:30Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 06.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:35Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 07.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:40Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 08.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:45Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 09.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 10.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:05Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 11.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:10Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 12.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:15Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 13.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:20Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 14.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:25Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 15.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:30Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 16.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:35Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 17.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:40Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 18.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:45Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 19.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 20.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:05Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 21.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:10Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 22.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:15Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 23.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:20Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 24.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:25Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 25.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:30Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 26.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:35Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 27.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:40Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 28.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:45Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 29.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 30.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:05Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 31.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:10Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 32.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:15Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 33.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:20Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 34.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:25Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 35.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:30Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 36.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:35Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 37.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:40Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 38.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:45Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 39.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 40.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:05Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 41.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:10Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 42.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:15Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 43.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:20Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 44.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:25Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 45.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:30Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 46.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:35Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 47.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:40Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 48.pdf}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:45Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 49.pdf}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: five downloads
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 00.pdf}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 01.pdf}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 02.pdf}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 03.pdf}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: access,
+         name: download, parameters: [{name: doc_title, value: Report 04.pdf}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

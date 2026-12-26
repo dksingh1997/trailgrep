@@ -1,0 +1,195 @@
+id: aws.ec2.gpu-or-very-large-instance-launch-refused
+name: Launch of a GPU or very large instance type refused
+description: >
+  A principal tried to launch an accelerated or very large instance type and EC2 refused the
+  call, because the principal or a service control policy does not allow it, or because the
+  account is at its quota. A stolen credential that goes for mining capacity often fails this
+  way first: it asks for a GPU type it may not launch, or for more than the quota allows.
+  Refusals for lack of capacity are left out; they are daily life for teams that use GPUs.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances
+    errorCode:(UnauthorizedOperation AccessDenied* VcpuLimitExceeded InstanceLimitExceeded
+    MaxSpotInstanceCountExceeded) not userIdentity.invokedBy:*
+    requestParameters.instanceType=(p2.* p3.* p3dn.* p4d.* p4de.* p5.* p5e.* g4dn.* g4ad.* g5.*
+    g5g.* g6.* g6e.* x1.* x1e.* x2*.* u-* *.metal *.24xlarge *.32xlarge *.48xlarge)
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.impact, attack.t1496.001, attack.t1578.002]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Launch of {{ requestParameters.instanceType }} in {{ awsRegion }} refused for {{ userIdentity.arn }}"
+  fields:
+    - {label: "Instance type", value: "{{ requestParameters.instanceType }}"}
+    - {label: Count, value: "{{ requestParameters.instancesSet.items.maxCount }}"}
+    - {label: Error, value: "{{ errorCode }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Machine-learning and analytics teams that run into their quota. Exclude their roles or
+    accounts.
+  - A developer who tries a type their role may not launch.
+investigation:
+  - |-
+    What did the principal try to launch, in which regions, and what was refused?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances userIdentity.arn="{{ userIdentity.arn }}" | stats count() as launches, sum(requestParameters.instancesSet.items.maxCount) as instances by awsRegion, requestParameters.instanceType, errorCode
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+  - |-
+    Was the principal probing permissions before or after this?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by eventSource, eventName, errorCode | sort -failures
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RunInstances.html
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a GPU launch is not authorized
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, errorCode: Client.UnauthorizedOperation,
+         errorMessage: "You are not authorized to perform this operation.",
+         requestParameters: {instancesSet: {items: [{imageId: ami-0a1b2c3d4e5f60718, minCount: 1,
+         maxCount: 10}]}, instanceType: p3.8xlarge, blockDeviceMapping: {},
+         monitoring: {enabled: false}, disableApiTermination: false, disableApiStop: false,
+         subnetId: subnet-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: "4747a1e6-9296-5339-b9a5-ae3ef62540ff", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: failure, provider: ec2.amazonaws.com},
+         user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: Client.UnauthorizedOperation,
+         message: "You are not authorized to perform this operation."}}}
+    expect: {alerts: 1, groups: ["arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"]}
+  - name: fires when a GPU launch exceeds the quota
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob}, errorCode: Client.VcpuLimitExceeded,
+         errorMessage: "You have requested more vCPU capacity than your current vCPU limit of 0 allows for the instance bucket that the specified instance type belongs to.",
+         requestParameters: {instancesSet: {items: [{imageId: ami-0a1b2c3d4e5f60718, minCount: 1,
+         maxCount: 20}]}, instanceType: g5.12xlarge, blockDeviceMapping: {},
+         monitoring: {enabled: false}, disableApiTermination: false, disableApiStop: false,
+         subnetId: subnet-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: e419a6af-4dec-56e8-aed2-b46e21c66bc6, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: failure, provider: ec2.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: Client.VcpuLimitExceeded,
+         message: "You have requested more vCPU capacity than your current vCPU limit of 0 allows for the instance bucket that the specified instance type belongs to."}}}
+    expect: {alerts: 1}
+  - name: quiet when a small type is not authorized
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, errorCode: Client.UnauthorizedOperation,
+         errorMessage: "You are not authorized to perform this operation.",
+         requestParameters: {instancesSet: {items: [{imageId: ami-0a1b2c3d4e5f60718, minCount: 1,
+         maxCount: 1}]}, instanceType: t3.micro, blockDeviceMapping: {},
+         monitoring: {enabled: false}, disableApiTermination: false, disableApiStop: false,
+         subnetId: subnet-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: ac997a4c-b3c4-5e47-a624-9c0285130f32, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: failure, provider: ec2.amazonaws.com},
+         user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: Client.UnauthorizedOperation,
+         message: "You are not authorized to perform this operation."}}}
+    expect: {alerts: 0}
+  - name: quiet when there is no capacity for a GPU type
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:trainer-7",
+         arn: "arn:aws:sts::111122223333:assumed-role/ml-training/trainer-7",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ml-training", accountId: "111122223333",
+         userName: ml-training}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, errorCode: Server.InsufficientInstanceCapacity,
+         errorMessage: "We currently do not have sufficient p4d.24xlarge capacity in the Availability Zone you requested.",
+         requestParameters: {instancesSet: {items: [{imageId: ami-0a1b2c3d4e5f60718, minCount: 1,
+         maxCount: 2}]}, instanceType: p4d.24xlarge, blockDeviceMapping: {},
+         monitoring: {enabled: false}, disableApiTermination: false, disableApiStop: false,
+         subnetId: subnet-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: d34c083a-0b08-50ea-9263-c16fa5975d10, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: failure, provider: ec2.amazonaws.com},
+         user: {name: trainer-7,
+         id: "arn:aws:sts::111122223333:assumed-role/ml-training/trainer-7"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: Server.InsufficientInstanceCapacity,
+         message: "We currently do not have sufficient p4d.24xlarge capacity in the Availability Zone you requested."}}}
+    expect: {alerts: 0}
+  - name: quiet when the GPU launch succeeds
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:trainer-7",
+         arn: "arn:aws:sts::111122223333:assumed-role/ml-training/trainer-7",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ml-training", accountId: "111122223333",
+         userName: ml-training}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0a1b2c3d4e5f60718, minCount: 1,
+         maxCount: 1}]}, instanceType: p3.8xlarge, blockDeviceMapping: {},
+         monitoring: {enabled: false}, disableApiTermination: false, disableApiStop: false,
+         subnetId: subnet-0a1b2c3d4e5f60718},
+         responseElements: {requestId: "0c4e3d0a-7a41-4f51-9a1e-0f3a7c1d2b90",
+         reservationId: r-0a1b2c3d4e5f60718, ownerId: "111122223333"},
+         eventID: "3421fac3-5e96-5390-a416-504e36ad09bf", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: trainer-7,
+         id: "arn:aws:sts::111122223333:assumed-role/ml-training/trainer-7"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

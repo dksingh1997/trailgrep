@@ -1,0 +1,20 @@
+"""The Python SDK: a client of the Trailgrep API that needs only the standard library.
+
+    from trailgrep.sdk import Client, ApiError
+
+    client = Client("http://127.0.0.1:8280", api_key="tgk_...")
+    for row in client.query("_type=aws:cloudtrail | stats count() by eventName", start="-1h"):
+        print(row)
+
+`Client` talks HTTP by default. `LocalTransport(app)` runs the same calls against an app
+in this process, with no server and no socket; a test passes its own transport callable.
+`Rows` is what a query returns (a list with `meta`, `more` and `indexes`) and `Export`
+what an export returns (bytes with `more`, `note` and `row_cap`).
+"""
+
+from .client import DEFAULT_API_URL, Client, Export, Rows
+from .errors import ApiError
+from .transport import LocalTransport, Transport, UrllibTransport, encode_query
+
+__all__ = ["Client", "Rows", "Export", "ApiError", "Transport", "UrllibTransport",
+           "LocalTransport", "encode_query", "DEFAULT_API_URL"]

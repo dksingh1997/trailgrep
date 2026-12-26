@@ -1,0 +1,18 @@
+{
+ "id": "bf_02",
+ "connection_id": "con_01",
+ "index_rule_id": "ir_01",
+ "status": "cancelled",
+ "start": "2026-09-25T12:00:00Z",
+ "end": "2026-11-18T12:00:00Z",
+ "files_total": 96200,
+ "files_done": 31800,
+ "bytes_total": 21400000000,
+ "bytes_done": 7074012474,
+ "events": 13038000,
+ "estimated_gb": 21.4,
+ "created_at": "2026-11-18T12:00:00Z",
+ "finished_at": null,
+ "error": null,
+ "cancelled": true
+}

@@ -1,0 +1,61 @@
+id: duo.administrator-account-changed
+name: "Duo administrator account, role or sign-in factors changed"
+description: >
+  An administrator account was updated, an activation or password reset link was issued for one,
+  a custom admin role was changed, or the factors administrators may use were changed. Each can
+  raise an account's rights or hand an existing administrator to someone else.
+severity: medium
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=(admin_update admin_role_create admin_role_update admin_factor_restrictions admin_activation_create
+    admin_send_reset_password_email admin_view_password_reset_url admin_activate_duo_push admin_reactivates_duo_push)
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "Duo administrator change {{ ecs.event.action }} on {{ ecs.resource.name }} by {{ ecs.user.name }}"
+  fields:
+    - {label: Action, value: "{{ ecs.event.action }}"}
+    - {label: Target, value: "{{ ecs.resource.name }}"}
+    - {label: Changed by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Details, value: "{{ target.details }}"}
+false_positives:
+  - "Routine administrator maintenance."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Other changes to the same object: _type=duo:admin ecs.resource.name=\"<name>\" | table _time,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-admins
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: administrator role raised
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: admin_update,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: admin, name: helpdesk@example.com,
+         details: "{\"role\": \"Owner\"}"}, ecs: {event: {action: admin_update, outcome: success,
+         provider: duo}, user: {name: Erin Admin}, source: {ip: "203.0.113.80"},
+         resource: {name: helpdesk@example.com, type: admin}}}
+    expect: {alerts: 1, groups: [Erin Admin]}
+  - name: administrator signed in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: admin_login,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, ecs: {event: {action: admin_login, outcome: success,
+         provider: duo}, user: {name: Erin Admin}, source: {ip: "198.51.100.77"}}}
+    expect: {alerts: 0}

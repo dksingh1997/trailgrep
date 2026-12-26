@@ -1,0 +1,67 @@
+id: cross.auth.default-account-sign-in
+name: Sign-in with a default or shared account name
+description: >
+  A sign-in succeeded for an account named admin, administrator, guest, test, root or a default
+  service name. Default accounts have well-known or shared passwords and nobody in particular
+  answers for what they do.
+severity: medium
+status: active
+data_sources: ["okta:system", "entra:signin", "azure:signin", "google:workspace", "duo:auth", "duo:admin", "auth0:logs", "1password:events", "m365:audit", "atlassian:audit", "slack:audit", "snowflake:login", "teleport:audit", "openai:audit", "crowdstrike:events", "windows:security", "linux:auditd", "syslog:rfc3164", "syslog:rfc5424"]
+query: |
+  ecs.event.action=(user.session.start user.authentication.* ConsoleLogin sign-in "Sign-in activity" login_success login_failure authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed "PAM:authentication" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu) ecs.event.outcome=success ecs.source.ip:*
+  ecs.user.name=(admin administrator root guest test user demo support oracle postgres mysql sa ftp pi ubuntu ec2-user)
+  not _type=aws:cloudtrail
+window: 5m
+every: 1m
+group_by: [ecs.user.name, ecs.source.ip]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.001, attack.persistence]
+alert:
+  title: "Default account {{ ecs.user.name }} signed in from {{ ecs.source.ip }}"
+  fields:
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Log source", value: "{{ _type }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Break-glass procedures."
+  - "Appliances that only have a built-in administrator."
+investigation:
+  - "Everything from the source address: ecs.source.ip={{ ecs.source.ip }} | stats count() as
+    events, dc(ecs.user.name) as users by _type, ecs.event.action, ecs.event.outcome"
+  - "Other uses of the account: ecs.user.name={{ ecs.user.name }} | stats count() as events by
+    _type, ecs.event.action, ecs.source.ip"
+  - "Failures for the account beforehand: ecs.event.action=(user.session.start user.authentication.*
+    ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure authentication user_login
+    user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad
+    UserLoggedIn UserLoginFailed login.succeeded login.failed \"PAM:authentication\"
+    userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu)
+    ecs.event.outcome=failure ecs.user.name={{ ecs.user.name }} | stats count() as failures by
+    ecs.source.ip"
+references:
+  - "https://www.elastic.co/guide/en/ecs/current/ecs-field-reference.html"
+  - "https://attack.mitre.org/techniques/T1078/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an SSH login as admin"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T10:07:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Accepted password for admin from 203.0.113.80 port 44321 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "success"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44321}}}
+    expect: {alerts: 1, groups: ["admin|203.0.113.80"]}
+  - name: "quiet for a named user"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T10:07:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114", "message": "Accepted password for alice from 10.0.4.9 port 44321 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "success"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "alice"},
+         "source": {"ip": "10.0.4.9", "port": 44321}}}
+    expect: {alerts: 0}

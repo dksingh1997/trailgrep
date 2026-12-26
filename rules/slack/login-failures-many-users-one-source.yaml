@@ -1,0 +1,93 @@
+id: slack.login-failures-many-users-one-source
+name: One address failed Slack sign-in for many users
+description: >
+  One address had failed sign-ins for eight or more Slack accounts in fifteen minutes. Someone
+  is trying passwords across the member list.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=user_login_failed
+  | stats dc(actor.user.email) as users, count() as failures by context.ip_address
+  | where users >= 8
+window: 15m
+every: 1m
+group_by: [context.ip_address]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.003, account-takeover]
+alert:
+  title: "Slack password spray from {{ context.ip_address }} against {{ users }} accounts"
+  fields:
+    - {label: Source IP, value: "{{ context.ip_address }}"}
+    - {label: Accounts tried, value: "{{ users }}"}
+    - {label: Failures, value: "{{ failures }}"}
+false_positives:
+  - "An office address after an SSO outage."
+investigation:
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+  - "Successes from the address: _type=slack:audit action=user_login context.ip_address=\"<ip>\" |
+    stats count() by actor.user.email"
+  - "User agents used by the address: _type=slack:audit context.ip_address=\"<ip>\" | stats count()
+    by context.ua, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: eight accounts from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User00 Example,
+         email: user00@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User01 Example,
+         email: user01@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User02 Example,
+         email: user02@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User03 Example,
+         email: user03@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User04 Example,
+         email: user04@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User05 Example,
+         email: user05@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User06 Example,
+         email: user06@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE06, name: User07 Example,
+         email: user07@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "one user, a few typos"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "slack:audit", action: user_login_failed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

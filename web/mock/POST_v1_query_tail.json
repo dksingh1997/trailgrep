@@ -1,0 +1,475 @@
+{
+ "items": [
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "AssumedRole",
+    "principalId": "AROA7Q1O7JDFYEA5KA49E:i-0a514cb1ba14fbcef",
+    "arn": "arn:aws:sts::123456789012:assumed-role/cluster-autoscaler/i-0a514cb1ba14fbcef",
+    "accountId": "123456789012",
+    "accessKeyId": "ASIACPHNEUGJFYU523D4",
+    "sessionContext": {
+     "sessionIssuer": {
+      "type": "Role",
+      "principalId": "AROA7Q1O7JDFYEA5KA49E",
+      "arn": "arn:aws:iam::123456789012:role/cluster-autoscaler",
+      "accountId": "123456789012",
+      "userName": "cluster-autoscaler"
+     },
+     "attributes": {
+      "creationDate": "2026-12-24T06:00:00Z",
+      "mfaAuthenticated": "false"
+     }
+    }
+   },
+   "eventTime": "2026-12-24T06:02:08Z",
+   "eventSource": "tagging.amazonaws.com",
+   "eventName": "GetResources",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "198.51.100.200",
+   "userAgent": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64",
+   "requestParameters": null,
+   "responseElements": null,
+   "requestID": "ebe8555d-5068-49e2-9f30-b95c15be9aa9",
+   "eventID": "ec34ac97-e21d-4260-89d7-1451d26aa858",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Management",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "tagging.us-east-1.amazonaws.com"
+   },
+   "ecs": {
+    "event": {
+     "action": "GetResources",
+     "outcome": "success",
+     "provider": "tagging.amazonaws.com"
+    },
+    "user": {
+     "name": "i-0a514cb1ba14fbcef",
+     "id": "arn:aws:sts::123456789012:assumed-role/cluster-autoscaler/i-0a514cb1ba14fbcef",
+     "access_key": {
+      "id": "ASIACPHNEUGJFYU523D4"
+     }
+    },
+    "source": {
+     "ip": "198.51.100.200"
+    },
+    "user_agent": {
+     "original": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    }
+   },
+   "_time": "2026-12-24T06:02:08Z",
+   "_type": "aws:cloudtrail",
+   "_id": "e788ed95b791eda2",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/24/123456789012_CloudTrail_us-east-1_20261224T0700Z_VoBCVBDbr2c3pUmp.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "AssumedRole",
+    "principalId": "AROA52TWT3KTYMPFU74BM:botocore-session-1798095600",
+    "arn": "arn:aws:sts::111122223333:assumed-role/data-pipeline/botocore-session-1798095600",
+    "accountId": "111122223333",
+    "accessKeyId": "ASIARZ2W0NSJNSQ5N7IJ",
+    "sessionContext": {
+     "sessionIssuer": {
+      "type": "Role",
+      "principalId": "AROA52TWT3KTYMPFU74BM",
+      "arn": "arn:aws:iam::111122223333:role/data-pipeline",
+      "accountId": "111122223333",
+      "userName": "data-pipeline"
+     },
+     "attributes": {
+      "creationDate": "2026-12-24T07:00:00Z",
+      "mfaAuthenticated": "false"
+     }
+    }
+   },
+   "eventTime": "2026-12-24T07:43:05Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "198.51.100.201",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-reports",
+    "Host": "example-corp-reports.s3.us-east-1.amazonaws.com",
+    "key": "exports/2026/12/24/35cb8387f26a8a46.json"
+   },
+   "responseElements": null,
+   "requestID": "8e174ee0-f4fe-4420-a9cc-7456a461b1ea",
+   "eventID": "d614d0ce-0b4c-4597-8e4e-387abef321b4",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "111122223333",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "ug0gISf8F86AV9Dm19rg25NCYk9ATIv6ODELHjcTgC8zSBXlMoanGiDq=",
+    "bytesTransferredOut": 2004647
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-reports/exports/2026/12/24/35cb8387f26a8a46.json"
+    },
+    {
+     "accountId": "111122223333",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-reports"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "botocore-session-1798095600",
+     "id": "arn:aws:sts::111122223333:assumed-role/data-pipeline/botocore-session-1798095600",
+     "access_key": {
+      "id": "ASIARZ2W0NSJNSQ5N7IJ"
+     }
+    },
+    "source": {
+     "ip": "198.51.100.201"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "111122223333"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-reports/exports/2026/12/24/35cb8387f26a8a46.json",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-24T07:43:05Z",
+   "_type": "aws:cloudtrail",
+   "_id": "e0917bf44b977416",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T0800Z_RQwNn71w1L2YbBWY.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "AssumedRole",
+    "principalId": "AROAFTPIX506F6BZVNXHK:botocore-session-1798102800",
+    "arn": "arn:aws:sts::123456789012:assumed-role/app-web/botocore-session-1798102800",
+    "accountId": "123456789012",
+    "accessKeyId": "ASIABL1QR1AR1VPBGWAO",
+    "sessionContext": {
+     "sessionIssuer": {
+      "type": "Role",
+      "principalId": "AROAFTPIX506F6BZVNXHK",
+      "arn": "arn:aws:iam::123456789012:role/app-web",
+      "accountId": "123456789012",
+      "userName": "app-web"
+     },
+     "attributes": {
+      "creationDate": "2026-12-24T09:00:00Z",
+      "mfaAuthenticated": "false"
+     }
+    }
+   },
+   "eventTime": "2026-12-24T09:29:01Z",
+   "eventSource": "kms.amazonaws.com",
+   "eventName": "GenerateDataKey",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "198.51.100.200",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "keyId": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+    "keySpec": "AES_256",
+    "encryptionContext": {
+     "service": "app-web"
+    }
+   },
+   "responseElements": null,
+   "requestID": "96a3efa6-a8a3-4fa1-b201-70e084e7b2f7",
+   "eventID": "895f7c18-9613-407c-9e86-0d9ae03d42b5",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Management",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "kms.us-east-1.amazonaws.com"
+   },
+   "resources": [
+    {
+     "accountId": "123456789012",
+     "type": "AWS::KMS::Key",
+     "ARN": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GenerateDataKey",
+     "outcome": "success",
+     "provider": "kms.amazonaws.com"
+    },
+    "user": {
+     "name": "botocore-session-1798102800",
+     "id": "arn:aws:sts::123456789012:assumed-role/app-web/botocore-session-1798102800",
+     "access_key": {
+      "id": "ASIABL1QR1AR1VPBGWAO"
+     }
+    },
+    "source": {
+     "ip": "198.51.100.200"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+     "type": "AWS::KMS::Key"
+    }
+   },
+   "_time": "2026-12-24T09:29:01Z",
+   "_type": "aws:cloudtrail",
+   "_id": "77b5b471db85f70e",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/24/123456789012_CloudTrail_us-east-1_20261224T1000Z_2Py0PI8cAESwc31h.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "AssumedRole",
+    "principalId": "AROAX2BHCZU22T82FXJE5:i-09347293cce0e2cda",
+    "arn": "arn:aws:sts::111122223333:assumed-role/eks-node-group/i-09347293cce0e2cda",
+    "accountId": "111122223333",
+    "accessKeyId": "ASIAIPCG02GC97AW9AEB",
+    "sessionContext": {
+     "sessionIssuer": {
+      "type": "Role",
+      "principalId": "AROAX2BHCZU22T82FXJE5",
+      "arn": "arn:aws:iam::111122223333:role/eks-node-group",
+      "accountId": "111122223333",
+      "userName": "eks-node-group"
+     },
+     "attributes": {
+      "creationDate": "2026-12-24T10:00:00Z",
+      "mfaAuthenticated": "false"
+     }
+    }
+   },
+   "eventTime": "2026-12-24T10:23:13Z",
+   "eventSource": "ecr.amazonaws.com",
+   "eventName": "GetAuthorizationToken",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "198.51.100.201",
+   "userAgent": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64",
+   "requestParameters": null,
+   "responseElements": null,
+   "requestID": "ad755d7a-2d56-4fa0-b055-02045a23e0a3",
+   "eventID": "9d0ccd1a-5761-4121-abfe-8a56bc4dc9be",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "111122223333",
+   "eventCategory": "Management",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "ecr.us-east-1.amazonaws.com"
+   },
+   "ecs": {
+    "event": {
+     "action": "GetAuthorizationToken",
+     "outcome": "success",
+     "provider": "ecr.amazonaws.com"
+    },
+    "user": {
+     "name": "i-09347293cce0e2cda",
+     "id": "arn:aws:sts::111122223333:assumed-role/eks-node-group/i-09347293cce0e2cda",
+     "access_key": {
+      "id": "ASIAIPCG02GC97AW9AEB"
+     }
+    },
+    "source": {
+     "ip": "198.51.100.201"
+    },
+    "user_agent": {
+     "original": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "111122223333"
+     },
+     "region": "us-east-1"
+    }
+   },
+   "_time": "2026-12-24T10:23:13Z",
+   "_type": "aws:cloudtrail",
+   "_id": "560e557800d604c9",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T1100Z_R5Cao9YHLTMq7bID.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "AssumedRole",
+    "principalId": "AROAP1URW9ABO2MO8KG69:botocore-session-1798110000",
+    "arn": "arn:aws:sts::123456789012:assumed-role/app-payments/botocore-session-1798110000",
+    "accountId": "123456789012",
+    "accessKeyId": "ASIAHKVY5YVE6LBWN5VD",
+    "sessionContext": {
+     "sessionIssuer": {
+      "type": "Role",
+      "principalId": "AROAP1URW9ABO2MO8KG69",
+      "arn": "arn:aws:iam::123456789012:role/app-payments",
+      "accountId": "123456789012",
+      "userName": "app-payments"
+     },
+     "attributes": {
+      "creationDate": "2026-12-24T11:00:00Z",
+      "mfaAuthenticated": "false"
+     }
+    }
+   },
+   "eventTime": "2026-12-24T11:42:56Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "PutObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "198.51.100.200",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-data-lake",
+    "Host": "example-corp-data-lake.s3.us-east-1.amazonaws.com",
+    "key": "uploads/2026/12/24/cf37c98d5cbf2de4.json"
+   },
+   "responseElements": null,
+   "requestID": "27e3e960-5ec8-41b2-af1b-c5ec00295482",
+   "eventID": "f9c23529-4530-4767-9665-c272435216cd",
+   "readOnly": false,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 1201265,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "5HsukWgiAwLHtNmnKWVhXZ0w7dvpiFJT1Q92jrwUyMeFKglUlcPocfni=",
+    "bytesTransferredOut": 0
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-data-lake/uploads/2026/12/24/cf37c98d5cbf2de4.json"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-data-lake"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "PutObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "botocore-session-1798110000",
+     "id": "arn:aws:sts::123456789012:assumed-role/app-payments/botocore-session-1798110000",
+     "access_key": {
+      "id": "ASIAHKVY5YVE6LBWN5VD"
+     }
+    },
+    "source": {
+     "ip": "198.51.100.200"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-data-lake/uploads/2026/12/24/cf37c98d5cbf2de4.json",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-24T11:42:56Z",
+   "_type": "aws:cloudtrail",
+   "_id": "018fa8e4153023b3",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/24/123456789012_CloudTrail_us-east-1_20261224T1200Z_Oa0waRm8bVrJYiGm.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  }
+ ],
+ "next": "AnPlwamGgAAGY1_xM6MAAAAAAAAArWOoZQ",
+ "more": false,
+ "poll_after_ms": 2000,
+ "lag_ms": 919000,
+ "settle_ms": 40000,
+ "skipped": 0,
+ "reset": false,
+ "meta": {
+  "exact": true,
+  "partial": false,
+  "engine_queries": 2,
+  "engine_ms": 0,
+  "indexes": [
+   "demo-cloud",
+   "demo-endpoint",
+   "demo-identity",
+   "demo-network"
+  ],
+  "notes": []
+ }
+}

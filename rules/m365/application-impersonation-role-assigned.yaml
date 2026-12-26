@@ -1,0 +1,58 @@
+id: m365.application-impersonation-role-assigned
+name: ApplicationImpersonation role assigned in Exchange Online
+description: >
+  The ApplicationImpersonation management role was assigned. Its holder can act as any mailbox
+  owner through Exchange Web Services and read or send mail for the whole organisation with one
+  account.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation="New-ManagementRoleAssignment" Parameters.Value=ApplicationImpersonation
+window: 5m
+every: 1m
+group_by: [UserId]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.002, attack.collection, attack.t1114.002, privilege-change]
+alert:
+  title: "ApplicationImpersonation assigned by {{ UserId }}"
+  fields:
+    - {label: Assigned by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Assignment, value: "{{ ObjectId }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Migration and archiving tools that still use Exchange Web Services."
+investigation:
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/exchange/permissions-exo/permissions-exo
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: impersonation for a service account
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit",
+         Operation: New-ManagementRoleAssignment, Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Role,
+         Value: ApplicationImpersonation}, {Name: User, Value: svc-backup@example.com}],
+         ObjectId: ApplicationImpersonation-svc-backup}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: mail recipients role
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit",
+         Operation: New-ManagementRoleAssignment, Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Role,
+         Value: Mail Recipients}, {Name: User, Value: helpdesk@example.com}],
+         ObjectId: Mail Recipients-helpdesk}
+    expect: {alerts: 0}

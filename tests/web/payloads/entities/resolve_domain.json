@@ -1,0 +1,25 @@
+{
+ "candidates": [
+  {
+   "kind": "domain",
+   "reason": "a domain name",
+   "value": "web.example.com"
+  },
+  {
+   "kind": "host",
+   "reason": "a fully qualified host name",
+   "value": "web.example.com"
+  }
+ ],
+ "kind": "domain",
+ "kinds": [
+  "user",
+  "ip",
+  "host",
+  "access_key",
+  "domain",
+  "hash"
+ ],
+ "q": "web.example.com",
+ "value": "web.example.com"
+}

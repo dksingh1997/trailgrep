@@ -1,0 +1,579 @@
+{
+ "basis": "price_table",
+ "by": "index",
+ "by_index": [
+  {
+   "amount": 18.09,
+   "bytes_ingested": 45234000000,
+   "gb": 45.234,
+   "index": "aws-cloudtrail",
+   "profile": "full",
+   "rate_per_gb": 0.4,
+   "retention_days": 90,
+   "retention_tier": "90d"
+  },
+  {
+   "amount": 24.81,
+   "bytes_ingested": 137856000000,
+   "gb": 137.856,
+   "index": "aws-vpcflow",
+   "profile": "lean",
+   "rate_per_gb": 0.18,
+   "retention_days": 30,
+   "retention_tier": "30d"
+  },
+  {
+   "amount": 3.88,
+   "bytes_ingested": 6462000000,
+   "gb": 6.462,
+   "index": "okta-system",
+   "profile": "full",
+   "rate_per_gb": 0.6,
+   "retention_days": 365,
+   "retention_tier": "1y"
+  }
+ ],
+ "currency": "USD",
+ "end": "2026-12-24T00:00:00Z",
+ "formula": "sum over indexes (GB ingested this month x rate for that index's retention)",
+ "items": [
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 0,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 0,
+   "events_scanned": 63,
+   "index": "",
+   "queries_run": 22
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 45234000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 50259991,
+   "events_scanned": 0,
+   "index": "aws-cloudtrail",
+   "queries_run": 0
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 137856000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 153173322,
+   "events_scanned": 0,
+   "index": "aws-vpcflow",
+   "queries_run": 0
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 6462000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 7179991,
+   "events_scanned": 0,
+   "index": "okta-system",
+   "queries_run": 0
+  }
+ ],
+ "not_metered": [
+  "queries",
+  "scanned bytes",
+  "users",
+  "API calls",
+  "rules",
+  "alerts",
+  "sources",
+  "agents"
+ ],
+ "note": null,
+ "rates": [
+  {
+   "rate_per_gb": 0.18,
+   "retention_days": 30
+  },
+  {
+   "rate_per_gb": 0.4,
+   "retention_days": 90
+  },
+  {
+   "rate_per_gb": 0.6,
+   "retention_days": 365
+  }
+ ],
+ "series": [
+  {
+   "by_index": {
+    "aws-cloudtrail": 1974000000,
+    "aws-vpcflow": 6016000000,
+    "okta-system": 282000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1974000000,
+    "aws:vpcflow": 6016000000,
+    "okta:system": 282000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8272000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-01T00:00:00Z",
+   "events": 9191110,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1680000000,
+    "aws-vpcflow": 5120000000,
+    "okta-system": 240000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1680000000,
+    "aws:vpcflow": 5120000000,
+    "okta:system": 240000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7040000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-02T00:00:00Z",
+   "events": 7822220,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1848000000,
+    "aws-vpcflow": 5632000000,
+    "okta-system": 264000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1848000000,
+    "aws:vpcflow": 5632000000,
+    "okta:system": 264000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7744000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-03T00:00:00Z",
+   "events": 8604443,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2016000000,
+    "aws-vpcflow": 6144000000,
+    "okta-system": 288000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2016000000,
+    "aws:vpcflow": 6144000000,
+    "okta:system": 288000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8448000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-04T00:00:00Z",
+   "events": 9386666,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1722000000,
+    "aws-vpcflow": 5248000000,
+    "okta-system": 246000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1722000000,
+    "aws:vpcflow": 5248000000,
+    "okta:system": 246000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7216000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-05T00:00:00Z",
+   "events": 8017777,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1890000000,
+    "aws-vpcflow": 5760000000,
+    "okta-system": 270000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1890000000,
+    "aws:vpcflow": 5760000000,
+    "okta:system": 270000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7920000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-06T00:00:00Z",
+   "events": 8800000,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2058000000,
+    "aws-vpcflow": 6272000000,
+    "okta-system": 294000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2058000000,
+    "aws:vpcflow": 6272000000,
+    "okta:system": 294000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8624000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-07T00:00:00Z",
+   "events": 9582220,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1764000000,
+    "aws-vpcflow": 5376000000,
+    "okta-system": 252000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1764000000,
+    "aws:vpcflow": 5376000000,
+    "okta:system": 252000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7392000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-08T00:00:00Z",
+   "events": 8213333,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1932000000,
+    "aws-vpcflow": 5888000000,
+    "okta-system": 276000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1932000000,
+    "aws:vpcflow": 5888000000,
+    "okta:system": 276000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8096000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-09T00:00:00Z",
+   "events": 8995554,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2100000000,
+    "aws-vpcflow": 6400000000,
+    "okta-system": 300000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2100000000,
+    "aws:vpcflow": 6400000000,
+    "okta:system": 300000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8800000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-10T00:00:00Z",
+   "events": 9777777,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1806000000,
+    "aws-vpcflow": 5504000000,
+    "okta-system": 258000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1806000000,
+    "aws:vpcflow": 5504000000,
+    "okta:system": 258000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7568000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-11T00:00:00Z",
+   "events": 8408887,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1974000000,
+    "aws-vpcflow": 6016000000,
+    "okta-system": 282000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1974000000,
+    "aws:vpcflow": 6016000000,
+    "okta:system": 282000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8272000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-12T00:00:00Z",
+   "events": 9191110,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1680000000,
+    "aws-vpcflow": 5120000000,
+    "okta-system": 240000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1680000000,
+    "aws:vpcflow": 5120000000,
+    "okta:system": 240000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7040000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-13T00:00:00Z",
+   "events": 7822220,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1848000000,
+    "aws-vpcflow": 5632000000,
+    "okta-system": 264000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1848000000,
+    "aws:vpcflow": 5632000000,
+    "okta:system": 264000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7744000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-14T00:00:00Z",
+   "events": 8604443,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2016000000,
+    "aws-vpcflow": 6144000000,
+    "okta-system": 288000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2016000000,
+    "aws:vpcflow": 6144000000,
+    "okta:system": 288000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8448000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-15T00:00:00Z",
+   "events": 9386666,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1722000000,
+    "aws-vpcflow": 5248000000,
+    "okta-system": 246000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1722000000,
+    "aws:vpcflow": 5248000000,
+    "okta:system": 246000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7216000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-16T00:00:00Z",
+   "events": 8017777,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1890000000,
+    "aws-vpcflow": 5760000000,
+    "okta-system": 270000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1890000000,
+    "aws:vpcflow": 5760000000,
+    "okta:system": 270000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7920000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-17T00:00:00Z",
+   "events": 8800000,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2058000000,
+    "aws-vpcflow": 6272000000,
+    "okta-system": 294000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2058000000,
+    "aws:vpcflow": 6272000000,
+    "okta:system": 294000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8624000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-18T00:00:00Z",
+   "events": 9582220,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1764000000,
+    "aws-vpcflow": 5376000000,
+    "okta-system": 252000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1764000000,
+    "aws:vpcflow": 5376000000,
+    "okta:system": 252000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7392000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-19T00:00:00Z",
+   "events": 8213333,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1932000000,
+    "aws-vpcflow": 5888000000,
+    "okta-system": 276000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1932000000,
+    "aws:vpcflow": 5888000000,
+    "okta:system": 276000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8096000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-20T00:00:00Z",
+   "events": 8995554,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 2100000000,
+    "aws-vpcflow": 6400000000,
+    "okta-system": 300000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 2100000000,
+    "aws:vpcflow": 6400000000,
+    "okta:system": 300000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8800000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-21T00:00:00Z",
+   "events": 9777777,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1806000000,
+    "aws-vpcflow": 5504000000,
+    "okta-system": 258000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1806000000,
+    "aws:vpcflow": 5504000000,
+    "okta:system": 258000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7568000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-22T00:00:00Z",
+   "events": 8408887,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1974000000,
+    "aws-vpcflow": 6016000000,
+    "okta-system": 282000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1974000000,
+    "aws:vpcflow": 6016000000,
+    "okta:system": 282000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 8272000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-23T00:00:00Z",
+   "events": 9191110,
+   "events_scanned": 0,
+   "queries": 0
+  },
+  {
+   "by_index": {
+    "aws-cloudtrail": 1680000000,
+    "aws-vpcflow": 5120000000,
+    "okta-system": 240000000
+   },
+   "by_source": {
+    "aws:cloudtrail": 1680000000,
+    "aws:vpcflow": 5120000000,
+    "okta:system": 240000000
+   },
+   "bytes_collected": 0,
+   "bytes_ingested": 7040000000,
+   "bytes_scanned": 0,
+   "day": "2026-12-24T00:00:00Z",
+   "events": 7822220,
+   "events_scanned": 63,
+   "queries": 22
+  }
+ ],
+ "start": "2026-11-25T00:00:00Z",
+ "totals": {
+  "amount": 46.78,
+  "bytes_collected": 0,
+  "bytes_ingested": 189552000000,
+  "bytes_scanned": 0,
+  "events": 210613304,
+  "events_scanned": 63,
+  "gb_ingested": 189.552,
+  "queries": 22
+ }
+}

@@ -1,0 +1,129 @@
+id: okta.mass-user-deactivation
+name: Many users deactivated or suspended by one actor
+description: >
+  One actor deactivated, suspended or deleted ten or more users in fifteen minutes. Outside a
+  planned clean-up this locks staff out of every application at once and is a destructive
+  action.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system outcome.result=SUCCESS eventType=(user.lifecycle.deactivate user.lifecycle.suspend user.lifecycle.delete.initiated)
+  | eval user = target.alternateId
+  | stats dc(user) as users, values(client.ipAddress) as source_ips by actor.alternateId
+  | where users >= 10
+window: 15m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.impact, attack.t1531, availability]
+alert:
+  title: "{{ actor.alternateId }} deactivated {{ users }} users in fifteen minutes"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "HR-driven offboarding of a contractor cohort or a directory import."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Everything the actor did around the alert: _type=okta:system actor.alternateId=\"<actor>\" |
+    stats count() by eventType, client.ipAddress, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/users-groups-profiles/usgp-deactivate-user-account.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten users suspended
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user00@example.com,
+         displayName: User00 Example}]}
+      - {_time: "2026-12-20T10:17:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user01@example.com,
+         displayName: User01 Example}]}
+      - {_time: "2026-12-20T10:18:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user02@example.com,
+         displayName: User02 Example}]}
+      - {_time: "2026-12-20T10:19:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user03@example.com,
+         displayName: User03 Example}]}
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user04@example.com,
+         displayName: User04 Example}]}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user05@example.com,
+         displayName: User05 Example}]}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user06@example.com,
+         displayName: User06 Example}]}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user07@example.com,
+         displayName: User07 Example}]}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user08@example.com,
+         displayName: User08 Example}]}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system", eventType: user.lifecycle.suspend,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user09@example.com,
+         displayName: User09 Example}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: three leavers
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "okta:system", eventType: user.lifecycle.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user00@example.com,
+         displayName: User00 Example}]}
+      - {_time: "2026-12-20T10:17:00Z", _type: "okta:system", eventType: user.lifecycle.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user01@example.com,
+         displayName: User01 Example}]}
+      - {_time: "2026-12-20T10:18:00Z", _type: "okta:system", eventType: user.lifecycle.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user02@example.com,
+         displayName: User02 Example}]}
+    expect: {alerts: 0}

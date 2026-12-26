@@ -1,0 +1,19 @@
+apiVersion: v2
+name: trailgrep
+description: >-
+  Trailgrep: a data lake for security events, with search and detection on logs in
+  object storage. One pod with two containers, the Trailgrep server and the Quickwit
+  search engine.
+type: application
+# Version of this chart.
+version: 0.1.0
+# Version of Trailgrep the chart deploys. It is the default image tag.
+appVersion: "0.1.0"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - security
+  - logs
+  - search
+  - detection
+annotations:
+  trailgrep/status: "Validated structurally on 24 December 2026; not installed on a cluster."

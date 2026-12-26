@@ -1,0 +1,54 @@
+id: github.github-app-installed
+name: GitHub App installed on the organisation
+description: >
+  A GitHub App was installed or given more repositories. An app acts with its own long-lived
+  credentials and whatever permissions were accepted at install, which may include reading all
+  code, writing workflows and managing secrets.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(integration_installation.create integration_installation.repositories_added)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.persistence, attack.t1671, oauth-abuse]
+alert:
+  title: "{{ actor }} installed GitHub App {{ name }} on {{ org }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: App, value: "{{ name }}"}
+    - {label: Repository selection, value: "{{ repository_selection }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Approved CI, code review and security tools."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "What the app has done since install: _type=github:audit actor=\"<app>[bot]\" | stats count() by
+    action, repo"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app installed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: integration_installation.create, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, name: Example Deploy Helper,
+         repository_selection: all}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: app removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: integration_installation.destroy, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, name: Example Deploy Helper}
+    expect: {alerts: 0}

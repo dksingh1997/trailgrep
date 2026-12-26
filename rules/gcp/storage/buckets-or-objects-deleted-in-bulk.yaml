@@ -1,0 +1,237 @@
+id: gcp.storage.buckets-or-objects-deleted-in-bulk
+name: Buckets or many objects deleted by one principal
+description: >
+  One principal deleted three or more buckets, or 200 or more objects, in 10 minutes. Without
+  object versioning or soft delete the data is gone. Bulk deletion after a bulk read is the
+  pattern of data theft followed by an extortion note.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=storage.googleapis.com
+    protoPayload.methodName=(storage.buckets.delete storage.objects.delete) ecs.event.outcome=success
+  | stats count(`protoPayload.methodName` == "storage.buckets.delete") as buckets,
+      count(`protoPayload.methodName` == "storage.objects.delete") as objects,
+      values(resource.labels.bucket_name) as bucket_names,
+      values(protoPayload.requestMetadata.callerIp) as source_ips
+      by protoPayload.authenticationInfo.principalEmail
+  | where buckets >= 3 or objects >= 200
+window: 10m
+every: 5m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 2h
+tags: [attack.impact, attack.t1485]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} deleted {{ buckets }} buckets and {{ objects }} objects"
+  fields:
+    - {label: Principal, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Buckets deleted", value: "{{ buckets }}"}
+    - {label: "Objects deleted", value: "{{ objects }}"}
+    - {label: Buckets, value: "{{ bucket_names }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Lifecycle clean-up run by hand, and tear-down of test environments.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/storage/docs/audit-logging
+  - https://docs.cloud.google.com/storage/docs/soft-delete
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when three buckets are deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.buckets.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-backups",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-backups"}, insertId: "93065d7b8078e823",
+         resource: {type: gcs_bucket, labels: {project_id: example-project,
+         bucket_name: example-backups, location: us}}, timestamp: "2026-12-20T11:52:00.000Z",
+         severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:52:01.000Z", ecs: {event: {action: storage.buckets.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-backups", type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.buckets.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-exports",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-exports"}, insertId: b311f035bd4ee640,
+         resource: {type: gcs_bucket, labels: {project_id: example-project,
+         bucket_name: example-exports, location: us}}, timestamp: "2026-12-20T11:53:00.000Z",
+         severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:53:01.000Z", ecs: {event: {action: storage.buckets.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-exports", type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.buckets.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data"}, insertId: "68de8da91d200b7d",
+         resource: {type: gcs_bucket, labels: {project_id: example-project,
+         bucket_name: example-customer-data, location: us}}, timestamp: "2026-12-20T11:54:00.000Z",
+         severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:54:01.000Z", ecs: {event: {action: storage.buckets.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data", type: gcs_bucket}}}
+    expect: {alerts: 1}
+  - name: quiet for a handful of deleted objects
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.objects.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data/objects/tmp/0.csv",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data/objects/tmp/0.csv"},
+         insertId: fdc9c75de1e2ee0e, resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:52:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:52:01.000Z", ecs: {event: {action: storage.objects.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data/objects/tmp/0.csv",
+         type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.objects.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data/objects/tmp/1.csv",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data/objects/tmp/1.csv"},
+         insertId: bc9818f4e17f47ad, resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:53:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:53:01.000Z", ecs: {event: {action: storage.objects.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data/objects/tmp/1.csv",
+         type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.objects.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data/objects/tmp/2.csv",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data/objects/tmp/2.csv"},
+         insertId: "3e6b4c4f0110886b", resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:54:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:54:01.000Z", ecs: {event: {action: storage.objects.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data/objects/tmp/2.csv",
+         type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.objects.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data/objects/tmp/3.csv",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data/objects/tmp/3.csv"},
+         insertId: b255afd1c12b1877, resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:55:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:55:01.000Z", ecs: {event: {action: storage.objects.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data/objects/tmp/3.csv",
+         type: gcs_bucket}}}
+      - {_time: "2026-12-20T11:56:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.objects.delete,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data/objects/tmp/4.csv",
+         permission: storage.delete, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data/objects/tmp/4.csv"},
+         insertId: c81b69445cd56d36, resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:56:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:56:01.000Z", ecs: {event: {action: storage.objects.delete,
+         outcome: success, provider: storage.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data/objects/tmp/4.csv",
+         type: gcs_bucket}}}
+    expect: {alerts: 0}

@@ -1,0 +1,55 @@
+{
+ "id": "dash_0012",
+ "name": "Sign-ins",
+ "description": "",
+ "panel_count": 2,
+ "owner": "demo-analyst",
+ "owner_id": "usr_0003",
+ "tags": [
+  "aws",
+  "weekly"
+ ],
+ "builtin": null,
+ "created_at": "2026-12-24T12:03:40.000000Z",
+ "updated_at": "2026-12-24T12:03:42.000000Z",
+ "visibility": "workspace",
+ "shared_with_roles": [],
+ "editors": [],
+ "is_owner": true,
+ "can_edit": true,
+ "version": 2,
+ "range": {
+  "start": "-24h",
+  "end": "now"
+ },
+ "refresh_seconds": null,
+ "variables": [],
+ "panels": [
+  {
+   "id": "pnl_01",
+   "title": "Okta events",
+   "description": "",
+   "query": "_type=okta:system | stats count() by eventType",
+   "chart": "bar",
+   "range": null,
+   "options": {},
+   "x": 0,
+   "y": 0,
+   "w": 6,
+   "h": 4
+  },
+  {
+   "id": "pnl_02",
+   "title": "Sign-in failures",
+   "description": "",
+   "query": "_type=okta:system outcome.result=FAILURE | timechart span=1h count()",
+   "chart": "timechart",
+   "range": null,
+   "options": {},
+   "x": 0,
+   "y": 8,
+   "w": 6,
+   "h": 4
+  }
+ ]
+}

@@ -1,0 +1,114 @@
+# Two things, kept apart on the page.
+#
+# `measured`: the first measurements. Every figure is in `values`, once; the rows and the
+# other pages (pricing, comparison) name a value with `{{ measured key }}`. The index
+# sizes, the ingest speed, the dataset and the machine are recorded in
+# bench/results/measured.json and quoted in docs/spec/pricing.md section 6;
+# the site tests fail when this file and those differ. The group-by figure was given
+# with the brief for this page and is not in a result file yet; its row says so.
+#
+# `targets`: the benchmark plan, from docs/PLAN.md section 5. These are targets. The page
+# shows numbers from suite runs only from bench/results/*.json and only when the
+# correctness run (B0) passed.
+
+measured:
+  values:
+    date: 24 December 2026
+    dataset: the public flaws.cloud CloudTrail dataset
+    events: "1,939,207"
+    events_short: 1.94 million
+    raw: 2.39 GB
+    machine: an Apple M4 Pro laptop
+    cores: "14"
+    engine: a single Quickwit 0.9.3 node
+    index_full: "57.6%"
+    index_lean: "35.6%"
+    index_compact: "27.8%"
+    ingest_speed: 40 to 45 MB/s
+    ingest_workers: "8"
+    group_by: 8 to 36 ms
+  caveat_title: Measured on a laptop, not a head-to-head
+  caveat: >-
+    These figures come from one laptop and one public dataset. They were not measured
+    on cloud hardware, and no other product was run beside ours, so they are not a
+    comparison with anything.
+  caption: First measurements, {{ measured date }}
+  setup: >-
+    Dataset: {{ measured dataset }}, {{ measured events }} events, {{ measured raw }} of
+    raw JSON. Machine: {{ measured machine }} with {{ measured cores }} cores and
+    {{ measured engine }}. Recorded in bench/results/measured.json unless a row says
+    otherwise.
+  rows:
+    - measures: Index size after merges
+      result: >-
+        {{ measured index_full }} of the raw size on the full profile,
+        {{ measured index_lean }} on lean, {{ measured index_compact }} on compact
+      how: >-
+        Index bytes reported by the engine once merges have settled, divided by the raw
+        bytes of the dataset.
+    - measures: Ingest speed
+      result: "{{ measured ingest_speed }}, depending on the index profile"
+      how: >-
+        The whole dataset read into a fresh index with {{ measured ingest_workers }}
+        worker processes on the {{ measured cores }}-core laptop.
+    - measures: Group-by latency
+      result: "{{ measured group_by }}"
+      how: >-
+        A group-by over all {{ measured events_short }} events. Reported from a
+        development run on the same dataset; it is not in a result file yet.
+
+targets:
+  - id: B0
+    measures: Correctness (gate)
+    method: >-
+      Every benchmark query is also answered by a brute-force scan of the same events.
+      The counts must match.
+    target: 100% of queries match
+  - id: B1
+    measures: Ingest speed and compute cost
+    method: GB an hour and CPU-seconds per GB on one Mac, projected to AWS prices.
+    target: 150 GB an hour; under $3 per TB
+  - id: B2
+    measures: Index size
+    method: Index bytes divided by raw uncompressed bytes.
+    target: Under 25%
+  - id: B3
+    measures: Freshness
+    method: Time from a file landing to its first search hit, median and 95th percentile.
+    target: 95th percentile under 15 seconds
+  - id: B4
+    measures: Search latency
+    method: >-
+      30 queries in six classes, at 10 GB and 100 GB, cold and warm, at 1, 10, 50 and 100
+      in parallel.
+    target: >-
+      Warm 95th percentile under 300 ms for lookups and under 1.5 seconds for
+      aggregations
+  - id: B5
+    measures: Baselines on the same machine
+    method: >-
+      DuckDB on Parquet (a stand-in for Athena), DuckDB on gzipped JSON, and ripgrep on
+      gzip.
+    target: 50 times faster on lookups
+  - id: B6
+    measures: Detection
+    method: >-
+      Time from an event landing to the alert being delivered; recall on injected,
+      labelled attacks; false alerts on a benign baseline.
+    target: >-
+      95th percentile under 10 seconds; recall over 90% on covered techniques
+  - id: B7
+    measures: Agent investigations
+    method: >-
+      20 questions with known answers, asked through the MCP server. Accuracy, tool
+      calls, bytes returned and wall time.
+    target: Over 85% correct
+  - id: B8
+    measures: Cost model
+    method: >-
+      B1, B2 and B4 turned into dollars per GB for 250 GB, 1 TB and 10 TB a day on AWS.
+    target: Supports the prices on the pricing page
+  - id: B9
+    measures: Scale on AWS
+    method: 1 TB and 10 TB on S3, against Athena. Planned for after the first release.
+    target: Lookups under 2 seconds at 10 TB

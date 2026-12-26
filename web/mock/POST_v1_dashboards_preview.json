@@ -1,0 +1,44 @@
+{
+ "errors": 0,
+ "generated_at": "2026-12-21T12:00:00Z",
+ "panels": [
+  {
+   "cached": true,
+   "chart": "stat",
+   "data": {
+    "kind": "stat",
+    "label": "count",
+    "sparkline": null,
+    "unit": null,
+    "value": 20
+   },
+   "error": null,
+   "id": "pnl_01",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 0
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | count",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "stat",
+   "resolved_query": "_type=aws:cloudtrail | count",
+   "status": "ok",
+   "title": "Calls"
+  }
+ ],
+ "range": {
+  "end": "2026-12-21T12:00:00Z",
+  "relative": true,
+  "start": "2026-12-21T11:00:00Z"
+ },
+ "variables": []
+}

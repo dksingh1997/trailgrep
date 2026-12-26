@@ -1,0 +1,13 @@
+{
+ "id": "usr_06",
+ "name": "Noor Haddad",
+ "email": "noor@example.com",
+ "roles": [
+  "analyst"
+ ],
+ "status": "invited",
+ "auth": "sso",
+ "last_seen_at": null,
+ "created_at": "2026-11-14T12:00:00Z",
+ "invite_sent": true
+}

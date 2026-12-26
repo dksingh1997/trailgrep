@@ -1,0 +1,121 @@
+id: network.ids.suricata-many-signatures-from-source
+name: One source triggered many different Suricata signatures
+description: >
+  Five or more different signatures fired for one source address in ten minutes. One signature can
+  be a false positive; several unrelated ones on the same host mean real hostile traffic, whether
+  the host is attacking or infected.
+severity: high
+status: active
+data_sources: ["suricata:eve"]
+query: |
+  _type=suricata:eve event_type=alert alert.severity<=2
+  | stats dc(alert.signature_id) as signatures, count() as alerts, values(alert.signature) as names, dc(dest_ip) as targets by src_ip
+  | where signatures >= 5
+window: 10m
+every: 1m
+group_by: [src_ip]
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1595.002, attack.initial-access, attack.t1190]
+alert:
+  title: "{{ signatures }} different Suricata signatures for {{ src_ip }}"
+  fields:
+    - {label: "Source", value: "{{ src_ip }}"}
+    - {label: "Signatures", value: "{{ names }}"}
+    - {label: "Alerts", value: "{{ alerts }}"}
+    - {label: "Targets", value: "{{ targets }}"}
+false_positives:
+  - "Vulnerability scanners."
+investigation:
+  - "Other alerts for the source: _type=suricata:eve event_type=alert src_ip={{ src_ip }} | stats
+    count() as alerts by alert.signature, alert.severity, dest_ip"
+  - "Targets and ports: _type=suricata:eve event_type=alert src_ip={{ src_ip }} | stats count() as
+    alerts by dest_ip, dest_port, alert.category"
+  - "The source in other logs: ecs.source.ip={{ src_ip }} not _type=suricata:eve | stats count() as
+    events by _type, ecs.event.action"
+references:
+  - "https://docs.suricata.io/en/latest/output/eve/eve-json-format.html"
+  - "https://attack.mitre.org/techniques/T1595/002/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six signatures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:02:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010000, "rev": 10, "signature": "ET SCAN signature 0",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:50.000000+0000", "flow_id": 586497171462745,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:40.000000+0000", "flow_id": 586497171462755,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010002, "rev": 10, "signature": "ET SCAN signature 2",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:30.000000+0000", "flow_id": 586497171462765,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010003, "rev": 10, "signature": "ET SCAN signature 3",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:20.000000+0000", "flow_id": 586497171462775,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010004, "rev": 10, "signature": "ET SCAN signature 4",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:10.000000+0000", "flow_id": 586497171462785,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010005, "rev": 10, "signature": "ET SCAN signature 5",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for one signature repeated"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:02:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:50.000000+0000", "flow_id": 586497171462745,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:40.000000+0000", "flow_id": 586497171462755,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:30.000000+0000", "flow_id": 586497171462765,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:20.000000+0000", "flow_id": 586497171462775,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:01:10.000000+0000", "flow_id": 586497171462785,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2010001, "rev": 10, "signature": "ET SCAN signature 1",
+         "category": "Potentially Bad Traffic", "severity": 2}, "app_proto": "http"}
+    expect: {alerts: 0}

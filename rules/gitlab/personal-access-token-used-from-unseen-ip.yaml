@@ -1,0 +1,57 @@
+id: gitlab.personal-access-token-used-from-unseen-ip
+name: GitLab personal access token used from an address not seen before
+description: >
+  GitLab recorded a personal access token being used from an address it had not seen for that
+  token. A token copied from a laptop, a CI log or a paste site shows up this way.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=personal_access_token_used_from_unseen_ip
+window: 5m
+every: 1m
+group_by: [details.author_email]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, attack.credential-access, attack.t1528, account-takeover]
+alert:
+  title: "Personal access token of {{ details.author_name }} used from new address {{ details.ip_address }}"
+  fields:
+    - {label: User, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+    - {label: Detail, value: "{{ details.custom_message }}"}
+false_positives:
+  - "Developers changing networks; CI runners with rotating egress addresses."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+references:
+  - https://docs.gitlab.com/security/tokens/
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: token used from a new address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: personal_access_token_used_from_unseen_ip, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "203.0.113.80", entity_path: bob,
+         custom_message: Personal access token used from an unseen IP address}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: token created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: personal_access_token_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "198.51.100.24", entity_path: bob,
+         custom_message: Created personal access token with id 412}}
+    expect: {alerts: 0}

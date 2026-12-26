@@ -1,0 +1,74 @@
+id: auth0.login-from-two-countries
+name: Auth0 logins for one user from two countries within an hour
+description: >
+  One user logged in successfully from two or more countries within an hour. One of the sessions
+  probably belongs to someone else.
+severity: medium
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=s ecs.source.geo.country_iso_code:*
+  | stats dc(ecs.source.geo.country_iso_code) as countries, values(ecs.source.geo.country_iso_code) as seen_in,
+          values(ecs.source.ip) as source_ips by ecs.user.name
+  | where countries >= 2
+window: 1h
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ ecs.user.name }} logged in from {{ seen_in }} within an hour"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "VPN and mobile carrier egress in another country."
+investigation:
+  - "Events for the user: _type=auth0:logs ecs.user.name=\"<user>\" | table _time, ecs.event.action,
+    ecs.source.ip, ecs.source.geo.country_iso_code, data.client_name, data.description"
+  - "Applications the user signed in to: _type=auth0:logs ecs.event.action=(s seacft ssa)
+    ecs.user.name=\"<user>\" | stats count() by data.client_name, ecs.source.ip"
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+references:
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Ireland, then Brazil"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "auth0:logs", data: {date: "2026-12-20T09:50:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "198.51.100.24", user_name: alice@example.com,
+         location_info: {country_code: IE}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: alice@example.com, email: alice@example.com},
+         source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:10:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "203.0.113.44", user_name: alice@example.com,
+         location_info: {country_code: BR}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: alice@example.com, email: alice@example.com},
+         source: {ip: "203.0.113.44", geo: {country_iso_code: BR}},
+         resource: {name: Example Customer Portal, type: application}}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: two logins in one country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "auth0:logs", data: {date: "2026-12-20T09:50:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "198.51.100.24", user_name: alice@example.com,
+         location_info: {country_code: IE}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: alice@example.com, email: alice@example.com},
+         source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:10:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "198.51.100.90", user_name: alice@example.com,
+         location_info: {country_code: IE}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: alice@example.com, email: alice@example.com},
+         source: {ip: "198.51.100.90", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application}}}
+    expect: {alerts: 0}

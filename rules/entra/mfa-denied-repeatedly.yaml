@@ -1,0 +1,91 @@
+id: entra.mfa-denied-repeatedly
+name: Repeated failed MFA challenges for one Entra user
+description: >
+  Five or more sign-ins for one user failed at the MFA step in ten minutes. The password was
+  accepted each time, so someone who knows it keeps sending prompts in the hope that one is
+  approved.
+severity: high
+status: active
+data_sources: ["entra:signin"]
+query: |
+  _type=entra:signin status.errorCode=500121
+  | stats count() as mfa_failures, values(ipAddress) as source_ips, values(location.countryOrRegion) as countries by userPrincipalName
+  | where mfa_failures >= 5
+window: 10m
+every: 1m
+group_by: [userPrincipalName]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, account-takeover]
+alert:
+  title: "{{ userPrincipalName }} failed MFA {{ mfa_failures }} times in ten minutes"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: MFA failures, value: "{{ mfa_failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Countries, value: "{{ countries }}"}
+false_positives:
+  - "A user whose authenticator app is out of sync or on a phone without signal."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-number-match
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five failed prompts
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: one failed prompt
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "entra:signin", userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: IE}}
+    expect: {alerts: 0}

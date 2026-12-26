@@ -1,0 +1,192 @@
+{
+ "local": {
+  "status": {
+   "setup_required": true,
+   "setup": {
+    "required": true,
+    "needs_bootstrap_key": false,
+    "local_only": true,
+    "allowed_from_this_address": true
+   },
+   "password": true,
+   "sso": {
+    "enabled": false,
+    "provider": null,
+    "start_path": "/v1/auth/oidc/start",
+    "connections": []
+   },
+   "signed_in": false,
+   "demo_data_available": true,
+   "demo_data_loaded": false,
+   "mfa": {
+    "required": false,
+    "methods": [
+     "totp"
+    ]
+   },
+   "password_policy": {
+    "min_length": 12,
+    "max_length": 1024,
+    "reject_common": true,
+    "reject_username": true,
+    "composition_rules": false
+   },
+   "workspace": {
+    "name": "Trailgrep"
+   },
+   "version": "0.1.0"
+  },
+  "refused": {
+   "weak_password": {
+    "status": 400,
+    "body": {
+     "error": {
+      "code": "weak_password",
+      "message": "password must be at least 12 characters long; this one has 5. Several unrelated words make a long password that is easy to remember",
+      "field": "password"
+     }
+    }
+   },
+   "weak_password_is_username": {
+    "status": 400,
+    "body": {
+     "error": {
+      "code": "weak_password",
+      "message": "password must not be the user name; choose something unrelated to it",
+      "field": "password"
+     }
+    }
+   },
+   "setup_done": {
+    "status": 409,
+    "body": {
+     "error": {
+      "code": "setup_done",
+      "message": "Setup is already done. Sign in, or ask an administrator for an account."
+     }
+    }
+   }
+  }
+ },
+ "key": {
+  "status": {
+   "setup_required": true,
+   "setup": {
+    "required": true,
+    "needs_bootstrap_key": true,
+    "local_only": false,
+    "allowed_from_this_address": true
+   },
+   "password": true,
+   "sso": {
+    "enabled": false,
+    "provider": null,
+    "start_path": "/v1/auth/oidc/start",
+    "connections": []
+   },
+   "signed_in": false,
+   "demo_data_available": true,
+   "demo_data_loaded": false,
+   "mfa": {
+    "required": false,
+    "methods": [
+     "totp"
+    ]
+   },
+   "password_policy": {
+    "min_length": 12,
+    "max_length": 1024,
+    "reject_common": true,
+    "reject_username": true,
+    "composition_rules": false
+   },
+   "workspace": {
+    "name": "Trailgrep"
+   },
+   "version": "0.1.0"
+  },
+  "refused": {
+   "bootstrap_key_required": {
+    "status": 403,
+    "body": {
+     "error": {
+      "code": "bootstrap_key_required",
+      "message": "This install is protected by an admin API key. Send the value of TRAILGREP_ADMIN_API_KEY to create the first administrator: as `bootstrap_key`, or in an `Authorization: Bearer` header.",
+      "field": "bootstrap_key"
+     }
+    }
+   },
+   "bootstrap_key_invalid": {
+    "status": 403,
+    "body": {
+     "error": {
+      "code": "bootstrap_key_invalid",
+      "message": "That is not the admin API key of this install. Use the value of TRAILGREP_ADMIN_API_KEY the server was started with.",
+      "field": "bootstrap_key"
+     }
+    }
+   },
+   "username_taken": {
+    "status": 409,
+    "body": {
+     "error": {
+      "code": "username_taken",
+      "message": "The name admin belongs to a service account of this install. Choose another name, for example your email address.",
+      "field": "username"
+     }
+    }
+   }
+  },
+  "bootstrap_key": "tgk_0123456789abcdef0123456789abcdef",
+  "service_account": "admin"
+ },
+ "remote": {
+  "status": {
+   "setup_required": true,
+   "setup": {
+    "required": true,
+    "needs_bootstrap_key": false,
+    "local_only": true,
+    "allowed_from_this_address": false
+   },
+   "password": true,
+   "sso": {
+    "enabled": false,
+    "provider": null,
+    "start_path": "/v1/auth/oidc/start",
+    "connections": []
+   },
+   "signed_in": false,
+   "demo_data_available": true,
+   "demo_data_loaded": false,
+   "mfa": {
+    "required": false,
+    "methods": [
+     "totp"
+    ]
+   },
+   "password_policy": {
+    "min_length": 12,
+    "max_length": 1024,
+    "reject_common": true,
+    "reject_username": true,
+    "composition_rules": false
+   },
+   "workspace": {
+    "name": "Trailgrep"
+   },
+   "version": "0.1.0"
+  },
+  "refused": {
+   "setup_not_local": {
+    "status": 403,
+    "body": {
+     "error": {
+      "code": "setup_not_local",
+      "message": "The first administrator can only be created from the machine the server runs on. Open this page there, or restart the server with TRAILGREP_ADMIN_API_KEY set and use that key here, or with TRAILGREP_SETUP_FROM_ANYWHERE=true if this network is trusted."
+     }
+    }
+   }
+  }
+ }
+}

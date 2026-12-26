@@ -1,0 +1,58 @@
+id: okta.fastpass-declined-phishing
+name: Okta FastPass declined a phishing attempt
+description: >
+  Okta FastPass refused to answer a challenge because the page asking for it was not the real
+  Okta origin. The user was on an adversary-in-the-middle phishing page and has probably typed a
+  password into it.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.authentication.auth_via_mfa outcome.result=FAILURE
+    outcome.reason:"FastPass declined phishing attempt"
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.initial-access, attack.t1566.002, attack.credential-access, attack.t1557, account-takeover]
+alert:
+  title: "FastPass blocked a phishing page for {{ actor.alternateId }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Phishing proxy IP, value: "{{ client.ipAddress }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "Internal phishing simulations that proxy the real sign-in page."
+investigation:
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Other users sent to the same proxy: _type=okta:system outcome.reason:\"FastPass declined
+    phishing attempt\" | stats count() by actor.alternateId, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/oie/en-us/content/topics/identity-engine/devices/fp/fp-main.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: phishing proxy
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.authentication.auth_via_mfa, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE, reason: FastPass declined phishing attempt},
+         debugContext: {debugData: {factor: SIGNED_NONCE}}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: wrong code
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.authentication.auth_via_mfa, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: FAILURE, reason: INVALID_CREDENTIALS}}
+    expect: {alerts: 0}

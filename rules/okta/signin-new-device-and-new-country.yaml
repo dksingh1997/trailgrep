@@ -1,0 +1,60 @@
+id: okta.signin-new-device-and-new-country
+name: Sign-in from a new device in a new country
+description: >
+  A password sign-in succeeded and Okta behaviour detection marked both the device and the
+  country as new for the user. Either signal alone is common; together they are the usual shape
+  of a stolen password used from the attacker's own machine.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.session.start outcome.result=SUCCESS
+    debugContext.debugData.behaviors:"New Device=POSITIVE"
+    debugContext.debugData.behaviors:"New Country=POSITIVE"
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} signed in from a new device in {{ client.geographicalContext.country }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "Travel with a newly issued laptop or phone."
+  - "A first sign-in after onboarding from abroad."
+investigation:
+  - "The MFA step of this sign-in: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.auth_via_mfa | table _time, outcome.result,
+    debugContext.debugData.factor, client.ipAddress"
+  - "Countries the user normally signs in from: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start outcome.result=SUCCESS | stats count() by
+    client.geographicalContext.country"
+  - "Which other accounts the address touched: _type=okta:system client.ipAddress=\"<ip>\" | stats
+    count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/behavior-detection/about-behavior-detection.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: new device and new country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u3cdefGHIJklmno7f9", type: User, alternateId: carol@example.com,
+         displayName: Carol Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=POSITIVE, New Device=POSITIVE, New IP=POSITIVE, New Country=POSITIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: new laptop in the usual country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u3cdefGHIJklmno7f9", type: User, alternateId: carol@example.com,
+         displayName: Carol Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=NEGATIVE, New Device=POSITIVE, New IP=POSITIVE, New Country=NEGATIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 0}

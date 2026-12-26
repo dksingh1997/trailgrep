@@ -1,0 +1,99 @@
+id: gcp.iam.workload-identity-provider-created
+name: Workload identity pool provider created or changed
+description: >
+  A provider was added to, or changed in, a workload identity pool. A provider names an outside
+  issuer (another cloud, a CI system, any OIDC or SAML source) whose tokens are exchanged for
+  Google credentials. A provider pointing at an issuer the attacker controls is keyless, durable
+  access.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=iam.googleapis.com ecs.event.outcome=success
+    protoPayload.methodName=(*.CreateWorkloadIdentityPoolProvider *.UpdateWorkloadIdentityPoolProvider
+    *.CreateWorkloadIdentityPool)
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.persistence, attack.t1556.007, attack.t1098.001]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Workload identity federation changed by {{ protoPayload.authenticationInfo.principalEmail }}: {{ protoPayload.resourceName }}"
+  fields:
+    - {label: Provider, value: "{{ protoPayload.resourceName }}"}
+    - {label: Issuer, value: "{{ protoPayload.request.workloadIdentityPoolProvider.oidc.issuerUri }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Connecting a new CI system or cloud account, with a change record.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/iam/docs/workload-identity-federation
+  - https://docs.cloud.google.com/iam/docs/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an OIDC provider is created
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: iam.googleapis.com,
+         methodName: google.iam.v1.WorkloadIdentityPools.CreateWorkloadIdentityPoolProvider,
+         authorizationInfo: [{resource: "projects/123456789012/locations/global/workloadIdentityPools/ci/providers/ext",
+         permission: iam.createWorkloadIdentityPoolProvider, granted: true}],
+         resourceName: "projects/123456789012/locations/global/workloadIdentityPools/ci/providers/ext",
+         request: {workloadIdentityPoolProviderId: ext,
+         workloadIdentityPoolProvider: {oidc: {issuerUri: "https://idp.example.net"}}}},
+         insertId: "437224492c3a70d7", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: iam.googleapis.com}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.iam.v1.WorkloadIdentityPools.CreateWorkloadIdentityPoolProvider,
+         outcome: success, provider: iam.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/locations/global/workloadIdentityPools/ci/providers/ext",
+         type: audited_resource}}}
+    expect: {alerts: 1}
+  - name: quiet when providers are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: iam.googleapis.com,
+         methodName: google.iam.v1.WorkloadIdentityPools.ListWorkloadIdentityPoolProviders,
+         authorizationInfo: [{resource: "projects/123456789012/locations/global/workloadIdentityPools/ci",
+         permission: iam.listWorkloadIdentityPoolProviders, granted: true}],
+         resourceName: "projects/123456789012/locations/global/workloadIdentityPools/ci"},
+         insertId: a66d8732b5f99f98, resource: {type: project,
+         labels: {project_id: example-project}}, timestamp: "2026-12-20T11:58:00.000Z",
+         severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.iam.v1.WorkloadIdentityPools.ListWorkloadIdentityPoolProviders,
+         outcome: success, provider: iam.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/locations/global/workloadIdentityPools/ci",
+         type: project}}}
+    expect: {alerts: 0}

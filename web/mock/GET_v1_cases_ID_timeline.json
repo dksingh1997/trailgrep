@@ -1,0 +1,490 @@
+{
+ "items": [
+  {
+   "at": "2026-12-14T02:23:37.000Z",
+   "kind": "pin",
+   "change": "event",
+   "actor": "admin@example.com",
+   "text": "Pinned event: aws:cloudtrail ListBuckets (The first call from the unfamiliar address.)",
+   "ref": "pin_0001",
+   "detail": {
+    "pin_id": "pin_0001",
+    "pinned_at": "2026-12-24T12:01:12.000000Z"
+   }
+  },
+  {
+   "at": "2026-12-18T07:05:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: Token of dkim-example used from SG, US (high)",
+   "ref": "alr_0026",
+   "detail": {
+    "alert_id": "alr_0026",
+    "rule_id": "github.token-used-from-two-countries",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T07:10:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: dkim-example: token seen in two countries and then many repositories cloned (critical)",
+   "ref": "alr_0006",
+   "detail": {
+    "alert_id": "alr_0006",
+    "rule_id": "correlation.github.token-in-two-countries-then-bulk-clone",
+    "severity": "critical"
+   }
+  },
+  {
+   "at": "2026-12-18T07:10:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: dkim-example cloned 23 repositories in thirty minutes (medium)",
+   "ref": "alr_0027",
+   "detail": {
+    "alert_id": "alr_0027",
+    "rule_id": "github.bulk-repository-clone",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer triggered 2 Kubernetes privilege escalation alerts (critical)",
+   "ref": "alr_0002",
+   "detail": {
+    "alert_id": "alr_0002",
+    "rule_id": "correlation.kubernetes.privilege-escalation-signals",
+    "severity": "critical"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer created a host-network pods in payments (medium)",
+   "ref": "alr_0028",
+   "detail": {
+    "alert_id": "alr_0028",
+    "rule_id": "k8s.pod.host-network",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer created a pods sharing host namespaces in payments (high)",
+   "ref": "alr_0029",
+   "detail": {
+    "alert_id": "alr_0029",
+    "rule_id": "k8s.pod.host-pid-or-ipc",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer created a privileged pods in payments (high)",
+   "ref": "alr_0030",
+   "detail": {
+    "alert_id": "alr_0030",
+    "rule_id": "k8s.pod.privileged-container-created",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer mounted host path / in payments (high)",
+   "ref": "alr_0031",
+   "detail": {
+    "alert_id": "alr_0031",
+    "rule_id": "k8s.pod.sensitive-hostpath-mount",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T16:32:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: Service account system:serviceaccount:ci:deployer was used from public address 203.0.113.141 (medium)",
+   "ref": "alr_0032",
+   "detail": {
+    "alert_id": "alr_0032",
+    "rule_id": "k8s.serviceaccount.used-from-public-address",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T16:33:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer ran exec in pod payments/debug-shell (low)",
+   "ref": "alr_0033",
+   "detail": {
+    "alert_id": "alr_0033",
+    "rule_id": "k8s.pod.exec",
+    "severity": "low"
+   }
+  },
+  {
+   "at": "2026-12-18T16:33:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: system:serviceaccount:ci:deployer ran an attack tool through exec in payments/debug-shell (high)",
+   "ref": "alr_0034",
+   "detail": {
+    "alert_id": "alr_0034",
+    "rule_id": "k8s.pod.exec-attack-tool-command",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T16:34:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: Process /tmp/.kube-cache/agent running from a temporary directory on ip-10-0-1-11.ec2.internal (medium)",
+   "ref": "alr_0035",
+   "detail": {
+    "alert_id": "alr_0035",
+    "rule_id": "endpoint.osquery.process-running-from-temporary-directory",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T16:34:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: /usr/bin/bash connected to 203.0.113.141 from ip-10-0-1-11.ec2.internal (high)",
+   "ref": "alr_0036",
+   "detail": {
+    "alert_id": "alr_0036",
+    "rule_id": "endpoint.osquery.shell-or-netcat-outbound-connection",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-12-18T16:35:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: 10.0.1.11 connected to 203.0.113.141 on uncommon port 4444 (medium)",
+   "ref": "alr_0037",
+   "detail": {
+    "alert_id": "alr_0037",
+    "rule_id": "network.flow.outbound-uncommon-port",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T16:40:00.000Z",
+   "kind": "alert",
+   "change": "alert",
+   "actor": null,
+   "text": "Alert fired: 10.0.1.11 keeps a connection to 203.0.113.141:4444 (medium)",
+   "ref": "alr_0038",
+   "detail": {
+    "alert_id": "alr_0038",
+    "rule_id": "aws.vpc.mining-pool-port-connection",
+    "severity": "medium"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "status",
+   "change": "case_opened",
+   "actor": "demo-analyst",
+   "text": "Case opened",
+   "ref": null,
+   "detail": {
+    "title": "Stolen GitHub token reached the production cluster",
+    "severity": "critical",
+    "status": "in_progress"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0026",
+   "detail": {
+    "alert_id": "alr_0026"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0006",
+   "detail": {
+    "alert_id": "alr_0006"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0027",
+   "detail": {
+    "alert_id": "alr_0027"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0002",
+   "detail": {
+    "alert_id": "alr_0002"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0028",
+   "detail": {
+    "alert_id": "alr_0028"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0029",
+   "detail": {
+    "alert_id": "alr_0029"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0030",
+   "detail": {
+    "alert_id": "alr_0030"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0031",
+   "detail": {
+    "alert_id": "alr_0031"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0032",
+   "detail": {
+    "alert_id": "alr_0032"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0033",
+   "detail": {
+    "alert_id": "alr_0033"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0034",
+   "detail": {
+    "alert_id": "alr_0034"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0035",
+   "detail": {
+    "alert_id": "alr_0035"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0036",
+   "detail": {
+    "alert_id": "alr_0036"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0037",
+   "detail": {
+    "alert_id": "alr_0037"
+   }
+  },
+  {
+   "at": "2026-12-18T17:00:00.000Z",
+   "kind": "alert",
+   "change": "alert_linked",
+   "actor": "demo-analyst",
+   "text": "Alert linked",
+   "ref": "alr_0038",
+   "detail": {
+    "alert_id": "alr_0038"
+   }
+  },
+  {
+   "at": "2026-12-18T17:10:00.000Z",
+   "kind": "note",
+   "change": "note",
+   "actor": "demo-analyst",
+   "text": "Note: What the logs show, in order:",
+   "ref": "note_0001",
+   "detail": {
+    "note_id": "note_0001"
+   }
+  },
+  {
+   "at": "2026-12-18T17:22:00.000Z",
+   "kind": "note",
+   "change": "note",
+   "actor": "demo-analyst",
+   "text": "Note: The address that cloned 28 repositories with Daniel's token, 203.0.113.141, is the one that used the pipeline's service account a few hours…",
+   "ref": "note_0002",
+   "detail": {
+    "note_id": "note_0002"
+   }
+  },
+  {
+   "at": "2026-12-18T17:34:00.000Z",
+   "kind": "note",
+   "change": "note",
+   "actor": "demo-detection-engineer",
+   "text": "Note: The pod `debug-shell` in `payments` ran privileged with the node's root mounted, and osquery on the node shows bash connecting out to the s…",
+   "ref": "note_0003",
+   "detail": {
+    "note_id": "note_0003"
+   }
+  },
+  {
+   "at": "2026-12-18T17:34:00.000Z",
+   "kind": "task",
+   "change": "task_added",
+   "actor": "demo-analyst",
+   "text": "Task added: Revoke Daniel's personal access token",
+   "ref": "task_0001",
+   "detail": {
+    "task_id": "task_0001"
+   }
+  },
+  {
+   "at": "2026-12-18T17:34:00.000Z",
+   "kind": "task",
+   "change": "task_added",
+   "actor": "demo-analyst",
+   "text": "Task added: Rotate the token of the ci/deployer service account",
+   "ref": "task_0002",
+   "detail": {
+    "task_id": "task_0002"
+   }
+  },
+  {
+   "at": "2026-12-18T17:34:00.000Z",
+   "kind": "task",
+   "change": "task_added",
+   "actor": "demo-analyst",
+   "text": "Task added: Delete the debug-shell pod and replace the node",
+   "ref": "task_0003",
+   "detail": {
+    "task_id": "task_0003"
+   }
+  },
+  {
+   "at": "2026-12-24T12:01:14.000Z",
+   "kind": "pin",
+   "change": "pin",
+   "actor": "admin@example.com",
+   "text": "Pinned query: Demo: everything from the three intruder addresses",
+   "ref": "pin_0002",
+   "detail": {
+    "pin_id": "pin_0002"
+   }
+  },
+  {
+   "at": "2026-12-24T12:01:16.000Z",
+   "kind": "pin",
+   "change": "pin",
+   "actor": "admin@example.com",
+   "text": "Pinned saved query (hidden by your role)",
+   "ref": "pin_0003",
+   "detail": {
+    "pin_id": "pin_0003",
+    "hidden": true
+   }
+  },
+  {
+   "at": "2026-12-24T12:01:18.000Z",
+   "kind": "pin",
+   "change": "pin",
+   "actor": "admin@example.com",
+   "text": "Pinned query: ecs.source.ip=203.0.113.66 | stats count() as calls by eventName",
+   "ref": "pin_0004",
+   "detail": {
+    "pin_id": "pin_0004"
+   }
+  }
+ ],
+ "next": null
+}

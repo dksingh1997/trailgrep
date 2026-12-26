@@ -1,0 +1,13 @@
+{
+ "reset": true,
+ "user_id": "usr_0004",
+ "mfa": {
+  "enabled": false,
+  "pending": false,
+  "required": false,
+  "method": null,
+  "confirmed_at": null,
+  "last_used_at": null,
+  "recovery_codes_left": 0
+ }
+}

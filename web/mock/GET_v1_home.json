@@ -1,0 +1,1216 @@
+{
+ "generated_at": "2026-12-24T12:01:22.000000Z",
+ "panels": [
+  "needs_attention",
+  "getting_started",
+  "ingest",
+  "alerts",
+  "top_entities",
+  "coverage",
+  "month",
+  "recent_activity"
+ ],
+ "reasons": {},
+ "needs_attention": {
+  "checked_at": "2026-12-24T12:01:22.000000Z",
+  "items": [
+   {
+    "kind": "alerts",
+    "severity": "critical",
+    "title": "7 open critical and high alerts",
+    "detail": "1 critical, 6 high",
+    "count": 7,
+    "since": "2026-12-24T08:41:00.000000Z",
+    "link": {
+     "path": "/alerts",
+     "query": {
+      "status": "open",
+      "severity": "critical,high"
+     }
+    },
+    "action": "Review alerts"
+   }
+  ]
+ },
+ "getting_started": {
+  "done": 6,
+  "total": 6,
+  "steps": [
+   {
+    "id": "connect_storage",
+    "label": "Connect storage",
+    "done": true,
+    "link": {
+     "path": "/connections",
+     "query": {
+      "tab": "storage"
+     }
+    },
+    "permission": "connections:write",
+    "allowed": true
+   },
+   {
+    "id": "connect_source",
+    "label": "Connect a source",
+    "done": true,
+    "link": {
+     "path": "/connections",
+     "query": {}
+    },
+    "permission": "connections:write",
+    "allowed": true
+   },
+   {
+    "id": "see_events",
+    "label": "See events",
+    "done": true,
+    "link": {
+     "path": "/search",
+     "query": {}
+    },
+    "permission": "query:run",
+    "allowed": true
+   },
+   {
+    "id": "enable_rules",
+    "label": "Enable starter rules",
+    "done": true,
+    "link": {
+     "path": "/detections",
+     "query": {
+      "tab": "packs"
+     }
+    },
+    "permission": "rules:promote",
+    "allowed": true
+   },
+   {
+    "id": "add_sink",
+    "label": "Add an alert destination",
+    "done": true,
+    "link": {
+     "path": "/settings/sinks",
+     "query": {}
+    },
+    "permission": "sinks:write",
+    "allowed": true
+   },
+   {
+    "id": "invite_teammate",
+    "label": "Invite a teammate",
+    "done": true,
+    "link": {
+     "path": "/settings/users",
+     "query": {}
+    },
+    "permission": "users:manage",
+    "allowed": true
+   }
+  ],
+  "complete": true,
+  "next": null
+ },
+ "ingest": {
+  "sources": [
+   {
+    "type": "1password:events",
+    "name": "1password:events"
+   },
+   {
+    "type": "aws:cloudtrail",
+    "name": "aws:cloudtrail"
+   },
+   {
+    "type": "aws:vpcflow",
+    "name": "aws:vpcflow"
+   },
+   {
+    "type": "github:audit",
+    "name": "github:audit"
+   },
+   {
+    "type": "google:workspace",
+    "name": "google:workspace"
+   },
+   {
+    "type": "k8s:audit",
+    "name": "k8s:audit"
+   },
+   {
+    "type": "okta:system",
+    "name": "okta:system"
+   },
+   {
+    "type": "osquery:results",
+    "name": "osquery:results"
+   },
+   {
+    "type": "slack:audit",
+    "name": "slack:audit"
+   },
+   {
+    "type": "zeek:dns",
+    "name": "zeek:dns"
+   }
+  ],
+  "days": [
+   {
+    "day": "2026-12-18T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 2411,
+      "events": 4
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 62760,
+      "events": 43
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 12838,
+      "events": 70
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 24576,
+      "events": 41
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 7901,
+      "events": 9
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 21754,
+      "events": 25
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 33060,
+      "events": 18
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 4422,
+      "events": 11
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 2590,
+      "events": 4
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 17515,
+      "events": 52
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 189827,
+     "events": 277
+    }
+   },
+   {
+    "day": "2026-12-19T00:00:00Z",
+    "by_source": {
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 33570,
+      "events": 23
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 8070,
+      "events": 44
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 599,
+      "events": 1
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 1756,
+      "events": 2
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 12182,
+      "events": 14
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 3673,
+      "events": 2
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 1608,
+      "events": 4
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 5389,
+      "events": 16
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 66847,
+     "events": 106
+    }
+   },
+   {
+    "day": "2026-12-20T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 603,
+      "events": 1
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 30650,
+      "events": 21
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 7886,
+      "events": 43
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 599,
+      "events": 1
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 878,
+      "events": 1
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 13922,
+      "events": 16
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 3673,
+      "events": 2
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 804,
+      "events": 2
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 648,
+      "events": 1
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 4379,
+      "events": 13
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 64042,
+     "events": 101
+    }
+   },
+   {
+    "day": "2026-12-21T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 1808,
+      "events": 3
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 56922,
+      "events": 39
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 10271,
+      "events": 56
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 5395,
+      "events": 9
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 7901,
+      "events": 9
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 15663,
+      "events": 18
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 31224,
+      "events": 17
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 3216,
+      "events": 8
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 1943,
+      "events": 3
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 15831,
+      "events": 47
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 150174,
+     "events": 209
+    }
+   },
+   {
+    "day": "2026-12-22T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 1808,
+      "events": 3
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 59841,
+      "events": 41
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 10638,
+      "events": 58
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 5994,
+      "events": 10
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 8779,
+      "events": 10
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 19143,
+      "events": 22
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 36734,
+      "events": 20
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 4020,
+      "events": 10
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 1943,
+      "events": 3
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 104754,
+      "events": 311
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 253654,
+     "events": 488
+    }
+   },
+   {
+    "day": "2026-12-23T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 2411,
+      "events": 4
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 58382,
+      "events": 40
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 10638,
+      "events": 58
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 5994,
+      "events": 10
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 7901,
+      "events": 9
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 18273,
+      "events": 21
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 25714,
+      "events": 14
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 4020,
+      "events": 10
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 2590,
+      "events": 4
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 17515,
+      "events": 52
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 153438,
+     "events": 222
+    }
+   },
+   {
+    "day": "2026-12-24T00:00:00Z",
+    "by_source": {
+     "1password:events": {
+      "gb": 0.0,
+      "bytes": 21698,
+      "events": 36
+     },
+     "aws:cloudtrail": {
+      "gb": 0.0,
+      "bytes": 17515,
+      "events": 12
+     },
+     "aws:vpcflow": {
+      "gb": 0.0,
+      "bytes": 4585,
+      "events": 25
+     },
+     "github:audit": {
+      "gb": 0.0,
+      "bytes": 599,
+      "events": 1
+     },
+     "google:workspace": {
+      "gb": 0.0,
+      "bytes": 60577,
+      "events": 69
+     },
+     "k8s:audit": {
+      "gb": 0.0,
+      "bytes": 6961,
+      "events": 8
+     },
+     "okta:system": {
+      "gb": 0.0,
+      "bytes": 5510,
+      "events": 3
+     },
+     "osquery:results": {
+      "gb": 0.0,
+      "bytes": 402,
+      "events": 1
+     },
+     "slack:audit": {
+      "gb": 0.0,
+      "bytes": 648,
+      "events": 1
+     },
+     "zeek:dns": {
+      "gb": 0.0,
+      "bytes": 3031,
+      "events": 9
+     }
+    },
+    "total": {
+     "gb": 0.0,
+     "bytes": 121526,
+     "events": 165
+    }
+   }
+  ],
+  "today": {
+   "gb": 0.0,
+   "bytes": 121526,
+   "events": 165
+  },
+  "average_7d": {
+   "gb": 0.0,
+   "bytes": 146330,
+   "events": 233
+  }
+ },
+ "alerts": {
+  "days": [
+   {
+    "day": "2026-12-11T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "low": 0,
+    "info": 3
+   },
+   {
+    "day": "2026-12-12T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 1
+   },
+   {
+    "day": "2026-12-13T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 1
+   },
+   {
+    "day": "2026-12-14T00:00:00Z",
+    "critical": 2,
+    "high": 8,
+    "medium": 5,
+    "low": 2,
+    "info": 4
+   },
+   {
+    "day": "2026-12-15T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 3
+   },
+   {
+    "day": "2026-12-16T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 1,
+    "info": 2
+   },
+   {
+    "day": "2026-12-17T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "low": 0,
+    "info": 3
+   },
+   {
+    "day": "2026-12-18T00:00:00Z",
+    "critical": 2,
+    "high": 6,
+    "medium": 6,
+    "low": 6,
+    "info": 3
+   },
+   {
+    "day": "2026-12-19T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 1,
+    "info": 1
+   },
+   {
+    "day": "2026-12-20T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 1,
+    "info": 1
+   },
+   {
+    "day": "2026-12-21T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 3
+   },
+   {
+    "day": "2026-12-22T00:00:00Z",
+    "critical": 0,
+    "high": 2,
+    "medium": 3,
+    "low": 2,
+    "info": 2
+   },
+   {
+    "day": "2026-12-23T00:00:00Z",
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "low": 1,
+    "info": 2
+   },
+   {
+    "day": "2026-12-24T00:00:00Z",
+    "critical": 1,
+    "high": 6,
+    "medium": 4,
+    "low": 1,
+    "info": 0
+   }
+  ],
+  "median_ack_seconds": 10364,
+  "open": {
+   "critical": 1,
+   "high": 6,
+   "medium": 6,
+   "low": 2,
+   "info": 2
+  },
+  "total_14d": 92,
+  "truncated": false
+ },
+ "top_entities": {
+  "users": [
+   {
+    "value": "olivia.brown@example.com",
+    "alerts": 12
+   },
+   {
+    "value": "7c48048e-9e19-4977-8bcb-57fe55464755",
+    "alerts": 8
+   },
+   {
+    "value": "system:serviceaccount:ci:deployer",
+    "alerts": 8
+   },
+   {
+    "value": "ben.carter@example.com",
+    "alerts": 6
+   },
+   {
+    "value": "00uuU2vLh7njxudWf5d7",
+    "alerts": 4
+   }
+  ],
+  "ips": [
+   {
+    "value": "198.51.100.10",
+    "alerts": 14
+   },
+   {
+    "value": "203.0.113.141",
+    "alerts": 14
+   },
+   {
+    "value": "203.0.113.201",
+    "alerts": 10
+   },
+   {
+    "value": "198.51.100.40",
+    "alerts": 7
+   },
+   {
+    "value": "10.20.3.27",
+    "alerts": 4
+   }
+  ],
+  "days": 7,
+  "truncated": false
+ },
+ "coverage": {
+  "rules": {
+   "active": 698,
+   "staging": 0,
+   "paused": 0
+  },
+  "tactics": {
+   "covered": 14,
+   "total": 14,
+   "names": [
+    "collection",
+    "command_and_control",
+    "credential_access",
+    "defense_evasion",
+    "discovery",
+    "execution",
+    "exfiltration",
+    "impact",
+    "initial_access",
+    "lateral_movement",
+    "persistence",
+    "privilege_escalation",
+    "reconnaissance",
+    "resource_development"
+   ]
+  },
+  "sources_without_rules": null,
+  "recommended_rules": null
+ },
+ "month": {
+  "month": "2026-12",
+  "basis": "hosted_price",
+  "currency": "USD",
+  "gb_ingested": 0.002151,
+  "bytes_ingested": 2151397,
+  "free_gb_per_month": 0,
+  "base_amount": 20.0,
+  "usage_amount": 0.0,
+  "lines": [
+   {
+    "index": "demo-cloud",
+    "profile": "full",
+    "retention_days": null,
+    "retention_tier": null,
+    "bytes_ingested": 1119468,
+    "gb": 0.001119,
+    "free_bytes": 0,
+    "billable_bytes": 1119468,
+    "rate_per_gb": 0.1,
+    "amount": 0.0
+   },
+   {
+    "index": "demo-endpoint",
+    "profile": "lean",
+    "retention_days": null,
+    "retention_tier": null,
+    "bytes_ingested": 41004,
+    "gb": 4.1e-05,
+    "free_bytes": 0,
+    "billable_bytes": 41004,
+    "rate_per_gb": 0.1,
+    "amount": 0.0
+   },
+   {
+    "index": "demo-identity",
+    "profile": "full",
+    "retention_days": null,
+    "retention_tier": null,
+    "bytes_ingested": 573959,
+    "gb": 0.000574,
+    "free_bytes": 0,
+    "billable_bytes": 573959,
+    "rate_per_gb": 0.1,
+    "amount": 0.0
+   },
+   {
+    "index": "demo-network",
+    "profile": "lean",
+    "retention_days": null,
+    "retention_tier": null,
+    "bytes_ingested": 416966,
+    "gb": 0.000417,
+    "free_bytes": 0,
+    "billable_bytes": 416966,
+    "rate_per_gb": 0.1,
+    "amount": 0.0
+   }
+  ],
+  "amount": 20.0,
+  "through": "2026-12-24T12:01:22.000000Z",
+  "projected_gb": 0.0,
+  "projected_bytes": 2837929,
+  "projected_amount": 20.0,
+  "complete": true,
+  "note": "Amounts use the list price of the hosted Startup plan: 20 USD a month for the workspace, counted once for each calendar month in the range, plus 0.10 USD per GB ingested with the index in your own bucket. Nothing else is charged. A self-hosted deployment pays only its own cloud bill. Save your own table in the `pricing` setting to use other rates, for example for internal chargeback."
+ },
+ "recent_activity": {
+  "items": [
+   {
+    "id": "aud_0001",
+    "at": "2026-12-24T12:01:18.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.add_pin",
+    "target_kind": null,
+    "target": "case_0001",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.add_pin on case_0001",
+    "link": null,
+    "detail": null,
+    "data": {
+     "status": 201,
+     "request_id": "req_0001",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": null,
+    "request_id": "req_0001",
+    "source": "app"
+   },
+   {
+    "id": "aud_0002",
+    "at": "2026-12-24T12:01:18.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.update",
+    "target_kind": "cases",
+    "target": "Stolen GitHub token reached the production cluster",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.update on Stolen GitHub token reached the production cluster",
+    "link": {
+     "path": "/alerts/cases/case_0001",
+     "query": {}
+    },
+    "detail": null,
+    "data": {
+     "request_id": "req_0001",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": [
+     "pins"
+    ],
+    "request_id": "req_0001",
+    "source": "app"
+   },
+   {
+    "id": "aud_0003",
+    "at": "2026-12-24T12:01:17.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "saved_query.delete",
+    "target_kind": "saved_queries",
+    "target": "Scratch: calls from 203.0.113.66",
+    "target_id": "sq_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did saved_query.delete on Scratch: calls from 203.0.113.66",
+    "link": null,
+    "detail": null,
+    "data": {
+     "request_id": "req_0002",
+     "source": "app",
+     "method": "DELETE",
+     "path": "/v1/saved-queries/sq_0001"
+    },
+    "changed": null,
+    "request_id": "req_0002",
+    "source": "app"
+   },
+   {
+    "id": "aud_0004",
+    "at": "2026-12-24T12:01:16.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.add_pin",
+    "target_kind": null,
+    "target": "case_0001",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.add_pin on case_0001",
+    "link": null,
+    "detail": null,
+    "data": {
+     "status": 201,
+     "request_id": "req_0003",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": null,
+    "request_id": "req_0003",
+    "source": "app"
+   },
+   {
+    "id": "aud_0005",
+    "at": "2026-12-24T12:01:16.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.update",
+    "target_kind": "cases",
+    "target": "Stolen GitHub token reached the production cluster",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.update on Stolen GitHub token reached the production cluster",
+    "link": {
+     "path": "/alerts/cases/case_0001",
+     "query": {}
+    },
+    "detail": null,
+    "data": {
+     "request_id": "req_0003",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": [
+     "pins"
+    ],
+    "request_id": "req_0003",
+    "source": "app"
+   },
+   {
+    "id": "aud_0006",
+    "at": "2026-12-24T12:01:15.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "saved_query.create",
+    "target_kind": "saved_queries",
+    "target": "Scratch: calls from 203.0.113.66",
+    "target_id": "sq_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did saved_query.create on Scratch: calls from 203.0.113.66",
+    "link": null,
+    "detail": null,
+    "data": {
+     "request_id": "req_0004",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/saved-queries"
+    },
+    "changed": null,
+    "request_id": "req_0004",
+    "source": "app"
+   },
+   {
+    "id": "aud_0007",
+    "at": "2026-12-24T12:01:14.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.add_pin",
+    "target_kind": null,
+    "target": "case_0001",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.add_pin on case_0001",
+    "link": null,
+    "detail": null,
+    "data": {
+     "status": 201,
+     "request_id": "req_0005",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": null,
+    "request_id": "req_0005",
+    "source": "app"
+   },
+   {
+    "id": "aud_0008",
+    "at": "2026-12-24T12:01:14.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.update",
+    "target_kind": "cases",
+    "target": "Stolen GitHub token reached the production cluster",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.update on Stolen GitHub token reached the production cluster",
+    "link": {
+     "path": "/alerts/cases/case_0001",
+     "query": {}
+    },
+    "detail": null,
+    "data": {
+     "request_id": "req_0005",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": [
+     "pins"
+    ],
+    "request_id": "req_0005",
+    "source": "app"
+   },
+   {
+    "id": "aud_0009",
+    "at": "2026-12-24T12:01:12.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.add_pin",
+    "target_kind": null,
+    "target": "case_0001",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.add_pin on case_0001",
+    "link": null,
+    "detail": null,
+    "data": {
+     "status": 201,
+     "request_id": "req_0006",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": null,
+    "request_id": "req_0006",
+    "source": "app"
+   },
+   {
+    "id": "aud_0010",
+    "at": "2026-12-24T12:01:12.000000Z",
+    "actor": "admin@example.com",
+    "actor_id": "usr_0001",
+    "actor_kind": "user",
+    "action": "case.update",
+    "target_kind": "cases",
+    "target": "Stolen GitHub token reached the production cluster",
+    "target_id": "case_0001",
+    "outcome": "success",
+    "ip": "127.0.0.1",
+    "summary": "admin@example.com did case.update on Stolen GitHub token reached the production cluster",
+    "link": {
+     "path": "/alerts/cases/case_0001",
+     "query": {}
+    },
+    "detail": null,
+    "data": {
+     "request_id": "req_0006",
+     "source": "app",
+     "method": "POST",
+     "path": "/v1/cases/case_0001/pins"
+    },
+    "changed": [
+     "pins"
+    ],
+    "request_id": "req_0006",
+    "source": "app"
+   }
+  ],
+  "note": null
+ },
+ "connections": {
+  "items": [
+   {
+    "id": "con_0001",
+    "name": "Demo: 1Password events",
+    "source_type": "1password:events",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T08:40:52Z"
+   },
+   {
+    "id": "con_0002",
+    "name": "Demo: AWS CloudTrail",
+    "source_type": "aws:cloudtrail",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T11:42:56Z"
+   },
+   {
+    "id": "con_0003",
+    "name": "Demo: AWS VPC Flow Logs",
+    "source_type": "aws:vpcflow",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T11:41:11Z"
+   },
+   {
+    "id": "con_0004",
+    "name": "Demo: GitHub audit log",
+    "source_type": "github:audit",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-23T23:43:00Z"
+   },
+   {
+    "id": "con_0005",
+    "name": "Demo: Google Workspace",
+    "source_type": "google:workspace",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T08:51:27Z"
+   },
+   {
+    "id": "con_0006",
+    "name": "Demo: Kubernetes audit log",
+    "source_type": "k8s:audit",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T11:27:49Z"
+   },
+   {
+    "id": "con_0007",
+    "name": "Demo: Okta System Log",
+    "source_type": "okta:system",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T08:29:40Z"
+   },
+   {
+    "id": "con_0008",
+    "name": "Demo: Slack audit logs",
+    "source_type": "slack:audit",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T08:34:00Z"
+   },
+   {
+    "id": "con_0009",
+    "name": "Demo: Zeek DNS",
+    "source_type": "zeek:dns",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T11:29:49Z"
+   },
+   {
+    "id": "con_0010",
+    "name": "Demo: osquery results",
+    "source_type": "osquery:results",
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "last_event_at": "2026-12-24T11:25:19Z"
+   }
+  ],
+  "total": 10,
+  "counts": {
+   "healthy": 10
+  }
+ }
+}

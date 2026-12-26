@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "added": [
+    "example.new-rule"
+   ],
+   "changed": [
+    "example.key-created"
+   ],
+   "description": "Detections over the sign-in log of an example identity provider.",
+   "id": "example",
+   "installed_at": "2026-12-20T10:00:00Z",
+   "installed_version": "1",
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Example pack",
+   "outdated": [
+    "example.sign-in-failed"
+   ],
+   "removed": [
+    "example.old-active",
+    "example.old-edited",
+    "example.old-untouched"
+   ],
+   "rule_count": 4,
+   "source_types": [
+    "okta:system"
+   ],
+   "status": "update_available",
+   "update": {
+    "changed": 1,
+    "new": 1,
+    "removed": 3
+   },
+   "update_available": true,
+   "version": "2"
+  }
+ ],
+ "next": null
+}

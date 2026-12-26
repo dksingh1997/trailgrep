@@ -1,0 +1,63 @@
+id: duo.sso-source-or-routing-changed
+name: Duo Single Sign-On authentication source or routing rule changed
+description: >
+  An authentication source for Duo Single Sign-On was added, removed or disabled, a routing rule
+  was changed, or administrator single sign-on was reconfigured. A new SAML source lets the
+  party that runs it assert any identity to every application behind Duo SSO.
+severity: high
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=(cloudsso_add_saml_authsource cloudsso_delete_saml_authsource cloudsso_add_ldap_authsource
+    cloudsso_delete_ldap_authsource cloudsso_disable_authsource cloudsso_enable_authsource cloudsso_create_routing_rule
+    cloudsso_delete_routing_rule admin_single_sign_on_update admin_single_sign_on_cert_create admin_single_sign_on_cert_delete)
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.007, attack.t1484.002, idp-tampering]
+alert:
+  title: "Duo SSO configuration changed by {{ ecs.user.name }} ({{ ecs.event.action }})"
+  fields:
+    - {label: Action, value: "{{ ecs.event.action }}"}
+    - {label: Object, value: "{{ ecs.resource.name }}"}
+    - {label: Changed by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+false_positives:
+  - "Identity provider migration or certificate rollover."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Administrator actions around the alert: _type=duo:admin | table _time, ecs.event.action,
+    ecs.user.name, ecs.resource.name, ecs.source.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/sso
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: SAML authentication source added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin",
+         action: {name: cloudsso_add_saml_authsource, details: null}, actor: {name: Erin Admin,
+         type: admin}, access_device: {ip: {address: "203.0.113.80"},
+         location: {country: Netherlands}}, outcome: {result: SUCCESS}, target: {type: authsource,
+         name: login.example.net}, ecs: {event: {action: cloudsso_add_saml_authsource,
+         outcome: success, provider: duo}, user: {name: Erin Admin}, source: {ip: "203.0.113.80"},
+         resource: {name: login.example.net, type: authsource}}}
+    expect: {alerts: 1, groups: [Erin Admin]}
+  - name: Duo Central tile changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: cloudsso_modify_tile,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: {type: tile, name: Wiki},
+         ecs: {event: {action: cloudsso_modify_tile, outcome: success, provider: duo},
+         user: {name: Erin Admin}, source: {ip: "198.51.100.77"}, resource: {name: Wiki,
+         type: tile}}}
+    expect: {alerts: 0}

@@ -1,0 +1,60 @@
+id: snowflake.admin-role-grant-refused
+name: Refused attempt to grant a Snowflake admin role
+description: >
+  A statement that tried to grant ACCOUNTADMIN, SECURITYADMIN or ORGADMIN failed. A user or
+  service without the right to do so tried to raise its own or another account's privileges.
+severity: medium
+status: active
+data_sources: ["snowflake:query"]
+query: |
+  _type=snowflake:query QUERY_TYPE=GRANT EXECUTION_STATUS=FAIL
+    QUERY_TEXT:("grant role accountadmin", "grant role securityadmin", "grant role orgadmin")
+window: 5m
+every: 1m
+group_by: [USER_NAME]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ USER_NAME }} tried to grant a Snowflake admin role and was refused"
+  fields:
+    - {label: User, value: "{{ USER_NAME }}"}
+    - {label: Using role, value: "{{ ROLE_NAME }}"}
+    - {label: Statement, value: "{{ QUERY_TEXT }}"}
+    - {label: Error, value: "{{ ERROR_MESSAGE }}"}
+false_positives:
+  - "Administrators who forgot to switch role."
+investigation:
+  - "What the user ran: _type=snowflake:query USER_NAME=\"<user>\" | table _time, QUERY_TYPE,
+    ROLE_NAME, DATABASE_NAME, ROWS_PRODUCED, EXECUTION_STATUS, QUERY_TEXT"
+  - "Logins of the user: _type=snowflake:login USER_NAME=\"<user>\" | table _time, CLIENT_IP,
+    REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR, SECOND_AUTHENTICATION_FACTOR, IS_SUCCESS,
+    ERROR_MESSAGE"
+  - "Grants and user changes in the same period: _type=snowflake:query QUERY_TYPE=(GRANT REVOKE
+    CREATE_USER ALTER_USER CREATE_ROLE) | table _time, USER_NAME, ROLE_NAME, EXECUTION_STATUS,
+    QUERY_TEXT"
+references:
+  - https://docs.snowflake.com/en/user-guide/security-access-control-overview
+  - https://docs.snowflake.com/en/sql-reference/account-usage/query_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: loader tries to grant itself ACCOUNTADMIN
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000757aa301",
+         QUERY_TEXT: grant role ACCOUNTADMIN to user ETL_LOADER, DATABASE_NAME: null,
+         SCHEMA_NAME: null, QUERY_TYPE: GRANT, USER_NAME: ETL_LOADER, ROLE_NAME: LOADER,
+         EXECUTION_STATUS: FAIL, ROWS_PRODUCED: "0", ERROR_CODE: "3001",
+         ERROR_MESSAGE: "SQL access control error: Insufficient privileges to operate on role 'ACCOUNTADMIN'"}
+    expect: {alerts: 1, groups: [ETL_LOADER]}
+  - name: failed grant of a table privilege
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000010ac8e5",
+         QUERY_TEXT: grant select on table SALES.PUBLIC.ORDERS to role ANALYST, DATABASE_NAME: null,
+         SCHEMA_NAME: null, QUERY_TYPE: GRANT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: FAIL, ROWS_PRODUCED: "0", ERROR_CODE: "3001",
+         ERROR_MESSAGE: "SQL access control error: Insufficient privileges"}
+    expect: {alerts: 0}

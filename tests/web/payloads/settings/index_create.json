@@ -1,0 +1,14 @@
+{
+ "builtin": false,
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "description": "Resolver query logs, kept a year for look-ups.",
+ "earliest_at": null,
+ "events": 0,
+ "latest_at": null,
+ "legal_hold": false,
+ "name": "dns-resolver",
+ "profile": "compact",
+ "retention_days": 365,
+ "size_bytes": null,
+ "sources": []
+}

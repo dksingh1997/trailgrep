@@ -1,0 +1,59 @@
+id: okta.api-token-created
+name: Okta API token created
+description: >
+  An SSWS API token was created. A token carries the full permissions of the admin who made it,
+  needs no MFA and stays valid for as long as it is used, so attackers create one as soon as
+  they hold an admin session.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=system.api_token.create outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001, attack.credential-access, attack.t1528, privilege-change]
+alert:
+  title: "{{ actor.alternateId }} created API token {{ target.displayName }}"
+  fields:
+    - {label: Created by, value: "{{ actor.alternateId }}"}
+    - {label: Token, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "Infrastructure-as-code or SCIM integrations set up by the identity team."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "What the token has been used for since: _type=okta:system actor.alternateId=\"<actor>\"
+    transaction.type=JOB | stats count() by eventType, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/api.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: token created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: system.api_token.create,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: Token, displayName: terraform-sync}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: token revoked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: system.api_token.revoke,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: Token, displayName: terraform-sync}]}
+    expect: {alerts: 0}

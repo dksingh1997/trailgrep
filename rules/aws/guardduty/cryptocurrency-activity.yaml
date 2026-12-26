@@ -1,0 +1,80 @@
+id: aws.guardduty.cryptocurrency-activity
+name: GuardDuty found cryptocurrency mining activity
+description: >
+  GuardDuty reported that a workload contacted cryptocurrency infrastructure or ran a mining
+  tool. Mining on your compute is the most common way a stolen credential or an exploited server
+  is turned into money.
+severity: high
+query: |
+  _type=aws:guardduty service.archived=false (type=CryptoCurrency:* or type:(BitcoinTool
+    BitcoinDomainRequest CryptoMinerExecuted))
+window: 15m
+every: 5m
+group_by: [id]
+dedup: 24h
+tags: [attack.impact, attack.t1496.001]
+data_sources: ["aws:guardduty"]
+alert:
+  title: "Mining activity on {{ ecs.resource.name }}: {{ type }}"
+  fields:
+    - {label: "Finding type", value: "{{ type }}"}
+    - {label: Title, value: "{{ title }}"}
+    - {label: "GuardDuty severity", value: "{{ severity }}"}
+    - {label: Account, value: "{{ accountId }}"}
+    - {label: Region, value: "{{ region }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+    - {label: "Remote IP", value: "{{ ecs.source.ip }}"}
+false_positives:
+  - Workloads that legitimately talk to blockchain nodes.
+investigation:
+  - |-
+    Who launched or changed the resource?
+    _type=aws:cloudtrail "{{ ecs.resource.name }}" readOnly=false | table _time, userIdentity.arn, eventName, sourceIPAddress, awsRegion
+  - |-
+    Which other findings does the same resource have?
+    _type=aws:guardduty accountId="{{ accountId }}" ecs.resource.name="{{ ecs.resource.name }}" | stats count() as updates, max(severity) as severity, latest() as last_seen by type | sort -severity
+  - |-
+    How has this finding developed (first seen, count, last seen)?
+    _type=aws:guardduty id="{{ id }}" | table _time, severity, service.count, service.eventFirstSeen, service.eventLastSeen, title
+references:
+  - https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-ec2.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a Bitcoin DNS finding
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: e7ba2102565a86adb28af14473a67e64,
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/e7ba2102565a86adb28af14473a67e64",
+         type: "CryptoCurrency:EC2/BitcoinTool.B!DNS", resource: {resourceType: Instance,
+         instanceDetails: {instanceId: i-0a1b2c3d4e5f60718, instanceType: t3.medium}},
+         service: {serviceName: guardduty, detectorId: "12abc34d567e8fa901bc2d34e56789f0",
+         action: {actionType: DNS_REQUEST, dnsRequestAction: {domain: pool.example.net,
+         protocol: UDP, blocked: false}}, resourceRole: TARGET,
+         eventFirstSeen: "2026-12-20T11:48:00.000Z", eventLastSeen: "2026-12-20T11:58:00.000Z",
+         archived: false, count: 1}, severity: 8, createdAt: "2026-12-20T11:53:00.000Z",
+         updatedAt: "2026-12-20T11:58:00.000Z", title: "CryptoCurrency:EC2/BitcoinTool.B!DNS",
+         ecs: {event: {action: "CryptoCurrency:EC2/BitcoinTool.B!DNS", outcome: success,
+         provider: guardduty.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: i-0a1b2c3d4e5f60718, type: Instance}}}
+    expect: {alerts: 1}
+  - name: quiet for a port probe
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: e908f320d5f5d9fe6c08e8b3845abfa3,
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/e908f320d5f5d9fe6c08e8b3845abfa3",
+         type: "Recon:EC2/PortProbeUnprotectedPort", resource: {resourceType: Instance,
+         instanceDetails: {instanceId: i-0a1b2c3d4e5f60718, instanceType: t3.medium}},
+         service: {serviceName: guardduty, detectorId: "12abc34d567e8fa901bc2d34e56789f0",
+         action: {actionType: AWS_API_CALL}, resourceRole: TARGET,
+         eventFirstSeen: "2026-12-20T11:48:00.000Z", eventLastSeen: "2026-12-20T11:58:00.000Z",
+         archived: false, count: 1}, severity: 2, createdAt: "2026-12-20T11:53:00.000Z",
+         updatedAt: "2026-12-20T11:58:00.000Z", title: "Recon:EC2/PortProbeUnprotectedPort",
+         ecs: {event: {action: "Recon:EC2/PortProbeUnprotectedPort",
+         provider: guardduty.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: i-0a1b2c3d4e5f60718, type: Instance}}}
+    expect: {alerts: 0}

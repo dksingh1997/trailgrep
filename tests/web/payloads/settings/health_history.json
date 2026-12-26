@@ -1,0 +1,24 @@
+{
+ "items": [
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "id": "overall",
+   "level": "warn",
+   "name": "System health",
+   "previous": null,
+   "status": "degraded",
+   "summary": "1 alert destination is failing"
+  },
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "id": "sinks",
+   "level": "warn",
+   "name": "Alert destinations",
+   "previous": null,
+   "status": "degraded",
+   "summary": "1 delivering, 1 failing"
+  }
+ ],
+ "next": null,
+ "total": 2
+}

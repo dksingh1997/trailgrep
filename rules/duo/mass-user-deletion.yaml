@@ -1,0 +1,123 @@
+id: duo.mass-user-deletion
+name: Many Duo users deleted by one administrator
+description: >
+  One administrator deleted ten or more users in thirty minutes. Deleted users lose their
+  enrolled devices; if new-user policy allows it, the same usernames can then sign in and enroll
+  a device of the attacker's choice.
+severity: high
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=(user_delete user_pending_delete)
+  | stats dc(ecs.resource.name) as users, values(ecs.source.ip) as source_ips by ecs.user.name
+  | where users >= 10
+window: 30m
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.impact, attack.t1531, attack.defense-evasion, attack.t1556.006, account-removal]
+alert:
+  title: "{{ ecs.user.name }} deleted {{ users }} Duo users in thirty minutes"
+  fields:
+    - {label: Administrator, value: "{{ ecs.user.name }}"}
+    - {label: Users deleted, value: "{{ users }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Directory sync clean-up after a reorganisation."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Enrolments after the deletions: _type=duo:admin ecs.event.action=(user_create phone_create
+    phone_associate webauthncredential_create) | table _time, ecs.event.action, ecs.user.name,
+    ecs.resource.name"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-users
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten users deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user00},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user00}}, source: {ip: "203.0.113.80"},
+         resource: {name: user00, type: user}}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user01},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user01}}, source: {ip: "203.0.113.80"},
+         resource: {name: user01, type: user}}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user02},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user02}}, source: {ip: "203.0.113.80"},
+         resource: {name: user02, type: user}}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user03},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user03}}, source: {ip: "203.0.113.80"},
+         resource: {name: user03, type: user}}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user04},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user04}}, source: {ip: "203.0.113.80"},
+         resource: {name: user04, type: user}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user05},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user05}}, source: {ip: "203.0.113.80"},
+         resource: {name: user05, type: user}}}
+      - {_time: "2026-12-20T10:11:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user06},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user06}}, source: {ip: "203.0.113.80"},
+         resource: {name: user06, type: user}}}
+      - {_time: "2026-12-20T10:12:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user07},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user07}}, source: {ip: "203.0.113.80"},
+         resource: {name: user07, type: user}}}
+      - {_time: "2026-12-20T10:13:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user08},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user08}}, source: {ip: "203.0.113.80"},
+         resource: {name: user08, type: user}}}
+      - {_time: "2026-12-20T10:14:00Z", _type: "duo:admin", action: {name: user_delete,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: user09},
+         ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: user09}}, source: {ip: "203.0.113.80"},
+         resource: {name: user09, type: user}}}
+    expect: {alerts: 1, groups: [Erin Admin]}
+  - name: one leaver deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "duo:admin", action: user_delete,
+         eventtype: administrator, username: Erin Admin, host: api-0a1b2c3d.duosecurity.com,
+         object: frank, ecs: {event: {action: user_delete, outcome: success, provider: duo},
+         user: {name: Erin Admin}, resource: {name: frank}}}
+    expect: {alerts: 0}

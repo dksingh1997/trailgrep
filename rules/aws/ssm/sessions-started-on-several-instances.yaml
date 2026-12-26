@@ -1,0 +1,355 @@
+id: aws.ssm.sessions-started-on-several-instances
+name: Session Manager sessions requested on several instances
+description: >
+  One principal asked for Session Manager sessions on three or more different instances in 15
+  minutes. A session is an interactive shell on the host with no SSH key, no open port and no
+  network path to the instance, so the IAM permission alone lets a stolen credential walk from
+  one instance to the next. Refused requests count as well as allowed ones, because a sweep
+  that is refused on some instances is the same movement.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ssm.amazonaws.com eventName=StartSession
+    not userIdentity.invokedBy:*
+  | stats dc(requestParameters.target) as instances, count() as sessions,
+      count(errorCode) as refused, values(sourceIPAddress) as source_ips by userIdentity.arn
+  | where instances >= 3
+window: 15m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.execution, attack.lateral-movement, attack.t1651, attack.t1021.007]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} asked for sessions on {{ instances }} instances in {{ window }}"
+  fields:
+    - {label: Principal, value: "{{ userIdentity.arn }}"}
+    - {label: Instances, value: "{{ instances }}"}
+    - {label: Sessions, value: "{{ sessions }}"}
+    - {label: "Refused requests", value: "{{ refused }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - On-call engineers who open shells on several instances while they debug a fleet. This is
+    common where Session Manager replaces SSH; raise the threshold or exclude those roles.
+  - Tools that open port-forwarding sessions to many instances, such as database tunnels.
+investigation:
+  - |-
+    Which instances were the sessions for, and which were refused?
+    _type=aws:cloudtrail eventSource=ssm.amazonaws.com eventName:(StartSession ResumeSession TerminateSession) userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, earliest() as first_seen by eventName, requestParameters.target, requestParameters.documentName, sourceIPAddress, errorCode
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_StartSession.html
+  - https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for sessions on three instances
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: bob-0a1b2c3d4e5f60710,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/bob-0a1b2c3d4e5f60710"},
+         eventID: "95d08c1e-e766-5666-89a6-0ae484d0c565", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {target: i-0a1b2c3d4e5f60741},
+         responseElements: {sessionId: bob-0a1b2c3d4e5f60711,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/bob-0a1b2c3d4e5f60711"},
+         eventID: f9d638e6-b7fa-5d1c-95bb-735ae1a8c86e, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {target: i-0a1b2c3d4e5f60742},
+         responseElements: {sessionId: bob-0a1b2c3d4e5f60712,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/bob-0a1b2c3d4e5f60712"},
+         eventID: a29e4924-72bf-5062-8949-ec8dfd608a52, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ["arn:aws:iam::111122223333:user/bob"]}
+  - name: fires when some of the requests are refused
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60710,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60710"},
+         eventID: "8444bd76-98f3-5d5c-b3d1-33355b6d0303", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         errorCode: TargetNotConnected,
+         errorMessage: "An error occurred (TargetNotConnected): the target is not connected.",
+         requestParameters: {target: i-0a1b2c3d4e5f60741}, responseElements: null,
+         eventID: "2e3f51bc-54fc-56d0-b87d-51b8de098d90", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: failure, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: TargetNotConnected,
+         message: "An error occurred (TargetNotConnected): the target is not connected."}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         errorCode: AccessDeniedException,
+         errorMessage: "You are not authorized to perform this operation.",
+         requestParameters: {target: i-0a1b2c3d4e5f60742}, responseElements: null,
+         eventID: "67bdc65d-8e99-51ed-ba01-1df2034d6c4d", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: failure, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: AccessDeniedException,
+         message: "You are not authorized to perform this operation."}}}
+    expect: {alerts: 1}
+  - name: quiet for five sessions on two instances
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60710,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60710"},
+         eventID: "72d18e1b-8485-5a34-b383-1052404e2cda", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60741},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60711,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60711"},
+         eventID: d673005f-2ef3-5a90-9ce3-99a0ff289613, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60712,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60712"},
+         eventID: "293e5508-223a-5c3e-9de4-cb46931c9780", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60741},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60713,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60713"},
+         eventID: "45a961a1-7526-581e-8ca5-42ec2952ec06", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071",
+         accountId: "111122223333", userName: AWSReservedSSO_Operator_0a1b2c3d4e5f6071},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: alice-0a1b2c3d4e5f60714,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/alice-0a1b2c3d4e5f60714"},
+         eventID: "70904763-d4f9-5fcd-b998-b99bd28bde0d", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Operator_0a1b2c3d4e5f6071/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet when three people each open one session
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {target: i-0a1b2c3d4e5f60740},
+         responseElements: {sessionId: bob-0a1b2c3d4e5f60710,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/bob-0a1b2c3d4e5f60710"},
+         eventID: d2221e96-f526-59d4-8f09-057b4dd7cd22, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/carol", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: carol},
+         requestParameters: {target: i-0a1b2c3d4e5f60741},
+         responseElements: {sessionId: carol-0a1b2c3d4e5f60711,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/carol-0a1b2c3d4e5f60711"},
+         eventID: "24e4edc8-3c86-5dfb-b07d-8ef4a6d3ad81", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: carol, id: "arn:aws:iam::111122223333:user/carol"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: ssm.amazonaws.com, eventName: StartSession,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/dave", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: dave},
+         requestParameters: {target: i-0a1b2c3d4e5f60742},
+         responseElements: {sessionId: dave-0a1b2c3d4e5f60712,
+         tokenValue: "Value hidden due to security reasons.",
+         streamUrl: "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/dave-0a1b2c3d4e5f60712"},
+         eventID: "7eca5066-61ec-567e-946a-95ca9b370811", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: StartSession, outcome: success, provider: ssm.amazonaws.com},
+         user: {name: dave, id: "arn:aws:iam::111122223333:user/dave"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

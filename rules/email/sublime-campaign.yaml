@@ -1,0 +1,77 @@
+id: email.sublime.flagged-campaign-many-recipients
+name: Flagged message campaign reached many recipients
+description: >
+  Flagged messages from one sender domain reached ten or more mailboxes within an hour. A campaign
+  of that width will be opened by someone; the response is to pull the messages and warn the
+  recipients rather than to triage one mailbox.
+severity: high
+status: active
+data_sources: ["sublime:messages"]
+query: |
+  _type=sublime:messages attack_score_verdict=(malicious suspicious)
+  | eval sender_domain = sender_domains.values
+  | stats sum(recipient_count) as recipients, count() as message_groups, values(subjects.values) as subjects by sender_domain
+  | where recipients >= 10
+window: 1h
+every: 10m
+group_by: [sender_domain]
+dedup: 6h
+tags: [attack.initial-access, attack.t1566.002, attack.t1566.001]
+alert:
+  title: "Flagged campaign from {{ sender_domain }} reached {{ recipients }} recipients"
+  fields:
+    - {label: "Sender domain", value: "{{ sender_domain }}"}
+    - {label: "Recipients", value: "{{ recipients }}"}
+    - {label: "Message groups", value: "{{ message_groups }}"}
+    - {label: "Subjects", value: "{{ subjects }}"}
+false_positives:
+  - "Bulk marketing mail that trips a suspicious verdict."
+investigation:
+  - "Every recipient: _type=sublime:messages sender_domains.values=\"{{ sender_domain }}\" | table
+    _time, recipients.values, subjects.values, attack_score_verdict"
+  - "Recipients who clicked: _type=sublime:messages sender_domains.values=\"{{ sender_domain }}\"
+    link_clicks.total>=1 | table _time, link_clicks.values.mailbox.email_address,
+    link_clicks.values.url"
+  - "Remediation actions taken in Sublime: _type=sublime:audit type=message_group.* | table _time,
+    type, created_by.email_address, data.request.path"
+references:
+  - "https://docs.sublime.security/docs/export-audit-logs-and-message-events"
+  - "https://attack.mitre.org/techniques/T1566/002/"
+  - "https://attack.mitre.org/techniques/T1566/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve recipients"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a54000708",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T09:40:00Z", "last_seen": "2026-12-20T09:40:00Z",
+         "message_count": 12, "recipient_count": 12, "recipients": {"total": 12,
+         "values": ["user00@example.com", "user01@example.com", "user02@example.com",
+         "user03@example.com", "user04@example.com", "user05@example.com", "user06@example.com",
+         "user07@example.com", "user08@example.com", "user09@example.com", "user10@example.com",
+         "user11@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 0, "truncated": false, "values": []}}
+    expect: {alerts: 1, groups: ["example.net"]}
+  - name: "quiet for two recipients"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a54000708",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T09:40:00Z", "last_seen": "2026-12-20T09:40:00Z",
+         "message_count": 2, "recipient_count": 2, "recipients": {"total": 2,
+         "values": ["bob@example.com", "alice@example.com"]}, "senders": {"total": 1,
+         "values": ["billing@example.net"]}, "sender_domains": {"total": 1,
+         "values": ["example.net"]}, "subjects": {"total": 1, "values": ["Overdue invoice 4471"]},
+         "source_ips": {"total": 1, "truncated": false, "values": ["203.0.113.80"]},
+         "attachment_names": {"total": 0, "values": []}, "link_clicks": {"total": 0,
+         "truncated": false, "values": []}}
+    expect: {alerts: 0}

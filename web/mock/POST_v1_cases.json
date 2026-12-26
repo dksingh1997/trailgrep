@@ -1,0 +1,22 @@
+{
+ "id": "cas_002",
+ "title": "New case",
+ "severity": "critical",
+ "status": "open",
+ "owner": "tomas@example.com",
+ "alert_count": 0,
+ "created_at": "2026-12-24T09:20:00Z",
+ "updated_at": "2026-12-24T11:38:00Z",
+ "description": "An access key for the backup service created an administrator and read finance exports from 203.0.113.66.",
+ "alerts": [],
+ "pins": [],
+ "saved_queries": [
+  {
+   "id": "sq_003",
+   "name": "Everything from 203.0.113.66"
+  }
+ ],
+ "tasks": [],
+ "notes": [],
+ "timeline": []
+}

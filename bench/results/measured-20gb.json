@@ -1,0 +1,59 @@
+{
+  "note": "Second run, on generated data. Measured on one laptop, not on cloud hardware, while other work ran on the same machine and the same engine node, so the engine CPU figures are upper bounds. The price model keeps measured.json as its basis.",
+  "machine": "Apple M4 Pro, 14 cores, 48 GB RAM, macOS, local SSD; Quickwit 0.9.3 single node; CPython 3.9.6",
+  "date": "2026-12-24",
+  "dataset": {
+    "name": "generated CloudTrail, Okta System Log and GitHub audit log (bench.gen, 30 days, 400 employees)",
+    "files": 54720,
+    "events": 13836286,
+    "raw_bytes": 20044418314,
+    "compressed_bytes": 2000038643
+  },
+  "method": "bench.harness.b1_ingest with 8 worker processes into fresh indexes, one profile after another; CPU seconds = our worker processes + the engine process; index size from bench.harness.b2_index_size after the run",
+  "ingest_mb_per_second": {
+    "full": 52.1,
+    "lean": 57.3,
+    "compact": 46.9
+  },
+  "ingest_gb_per_hour": {
+    "full": 187.4,
+    "lean": 206.1,
+    "compact": 168.7
+  },
+  "ingest_cpu_seconds_per_gb": {
+    "full": 141.1,
+    "lean": 113.7,
+    "compact": 129.3
+  },
+  "ingest_cpu_seconds_per_gb_parts": {
+    "full": {
+      "workers": 44.1,
+      "engine": 97.0
+    },
+    "lean": {
+      "workers": 46.2,
+      "engine": 67.5
+    },
+    "compact": {
+      "workers": 50.0,
+      "engine": 79.3
+    }
+  },
+  "index_ratio": {
+    "full": 0.5585,
+    "lean": 0.3591,
+    "compact": 0.2664
+  },
+  "index_bytes": {
+    "full": 11194536124,
+    "lean": 7198341159,
+    "compact": 5339701978
+  },
+  "seconds_until_searchable": {
+    "full": 11.19,
+    "lean": 10.23,
+    "compact": 6.64
+  },
+  "failed_objects": 0,
+  "rejected_events": 0
+}

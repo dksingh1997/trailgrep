@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_alert_change",
+  "field": "status",
+  "message": "`status` must be one of: open, acknowledged, closed."
+ }
+}

@@ -1,0 +1,86 @@
+id: correlation.identity.account-takeover-signals
+type: correlation
+name: Two or more account takeover signals for one account
+description: >
+  Two different takeover signals fired for the same account within twelve hours: sign-in from
+  several countries, a success after a run of failures, a sign-in from a listed address, failures
+  from many addresses, a factor reset, a new long-lived credential, a clicked phishing link or an
+  inbox rule that forwards or hides mail. Any one of them has an innocent explanation most days; two
+  for one person rarely do.
+severity: high
+status: active
+entity: account
+within: 12h
+any_of:
+  count: 2
+  rules:
+    - cross.auth.sign-in-from-multiple-countries
+    - cross.auth.brute-force-then-success
+    - cross.threat-intel.sign-in-from-indicator-address
+    - cross.auth.failures-from-many-addresses-for-one-account
+    - cross.identity.mfa-reset-or-removed
+    - cross.cloud.long-lived-credential-created
+    - email.sublime.link-clicked-in-flagged-message
+    - "m365.inbox-rule-forwards-mail | m365.inbox-rule-hides-mail"
+dedup: 12h
+tags: [attack.initial-access, attack.t1078, attack.credential-access, attack.t1110, attack.persistence, attack.t1098]
+alert:
+  title: "{{ account }} has {{ count }} account takeover signals within {{ window }}"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Travelling staff who replace a phone and rotate keys in the same day."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(cross.auth.* cross.cloud.*
+    cross.identity.* cross.threat-intel.* email.sublime.* m365.inbox-rule-*) \"{{ account }}\" | table
+    _time, rule_id, severity, title"
+  - "Sign-ins for the account and where they came from: ecs.event.action=(user.session.start
+    user.authentication.* ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure
+    authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok
+    password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed
+    \"PAM:authentication\" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f
+    fp fu) (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Changes made to the account by others: ecs.user.target.name={{ account }} | table _time, _type,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+references:
+  - "https://attack.mitre.org/techniques/T1078/"
+  - "https://attack.mitre.org/techniques/T1110/"
+  - "https://attack.mitre.org/techniques/T1098/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 2 different alerts for one account"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.sign-in-from-multiple-countries",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.identity.mfa-reset-or-removed", "group": {"account": "bob@example.com"}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.sign-in-from-multiple-countries",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.sign-in-from-multiple-countries",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.sign-in-from-multiple-countries",
+         "group": {"account": "bob@example.com"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.sign-in-from-multiple-countries",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.identity.mfa-reset-or-removed", "group": {"account": "alice@example.com"}}
+    expect: {alerts: 0}

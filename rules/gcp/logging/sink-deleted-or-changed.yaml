@@ -1,0 +1,92 @@
+id: gcp.logging.sink-deleted-or-changed
+name: Log sink deleted or changed
+description: >
+  A log sink was deleted or updated. Sinks carry audit logs out of the project to storage,
+  BigQuery, Pub/Sub or your SIEM. Deleting one, or changing its filter or destination, stops the
+  copy that a later investigation, and this product, depend on.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=logging.googleapis.com ecs.event.outcome=success
+    protoPayload.methodName=(*.ConfigServiceV2.DeleteSink *.ConfigServiceV2.UpdateSink)
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.008]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Log sink {{ protoPayload.resourceName }} changed by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Sink, value: "{{ protoPayload.resourceName }}"}
+    - {label: Method, value: "{{ protoPayload.methodName }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Changing a sink's filter or destination as a planned change.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/logging/docs/export/configure_export_v2
+  - https://docs.cloud.google.com/logging/docs/audit
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a sink is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: logging.googleapis.com,
+         methodName: google.logging.v2.ConfigServiceV2.DeleteSink,
+         authorizationInfo: [{resource: "projects/example-project/sinks/to-siem",
+         permission: logging.deleteSink, granted: true}],
+         resourceName: "projects/example-project/sinks/to-siem",
+         request: {sinkName: "projects/example-project/sinks/to-siem"}}, insertId: b8e6a83c8bd4c393,
+         resource: {type: logging_sink, labels: {project_id: example-project, name: to-siem,
+         destination: ""}}, timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.logging.v2.ConfigServiceV2.DeleteSink, outcome: success,
+         provider: logging.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/sinks/to-siem", type: logging_sink}}}
+    expect: {alerts: 1, groups: ["projects/example-project/sinks/to-siem"]}
+  - name: quiet when a sink is created
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: logging.googleapis.com,
+         methodName: google.logging.v2.ConfigServiceV2.CreateSink,
+         authorizationInfo: [{resource: "projects/example-project/sinks/to-bq",
+         permission: logging.createSink, granted: true}],
+         resourceName: "projects/example-project/sinks/to-bq"}, insertId: "667278d5bb9c314b",
+         resource: {type: logging_sink, labels: {project_id: example-project, name: to-bq}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.logging.v2.ConfigServiceV2.CreateSink, outcome: success,
+         provider: logging.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/sinks/to-bq", type: logging_sink}}}
+    expect: {alerts: 0}

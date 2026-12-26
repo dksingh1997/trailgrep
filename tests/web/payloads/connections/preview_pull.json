@@ -1,0 +1,132 @@
+{
+ "compression": "none",
+ "events": [
+  {
+   "dropped": false,
+   "file": "preview/samples.ndjson",
+   "normalised": {
+    "event": {
+     "action": "user.session.start",
+     "outcome": "success",
+     "provider": "okta"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "email": "alice@example.com",
+     "id": "00u1",
+     "name": "alice@example.com"
+    }
+   },
+   "parsed": {
+    "actor": {
+     "alternateId": "alice@example.com",
+     "displayName": "Alice Example",
+     "id": "00u1",
+     "type": "User"
+    },
+    "client": {
+     "ipAddress": "198.51.100.24"
+    },
+    "displayMessage": "User login to Okta",
+    "eventType": "user.session.start",
+    "outcome": {
+     "result": "SUCCESS"
+    },
+    "published": "2026-12-20T11:50:00.000Z",
+    "severity": "INFO",
+    "uuid": "uuid-1"
+   },
+   "raw": "{\"uuid\":\"uuid-1\",\"published\":\"2026-12-20T11:50:00.000Z\",\"eventType\":\"user.session.start\",\"severity\":\"INFO\",\"displayMessage\":\"User login to Okta\",\"actor\":{\"id\":\"00u1\",\"type\":\"User\",\"alternateId\":\"alice@example.com\",\"displayName\":\"Alice Example\"},\"client\":{\"ipAddress\":\"198.51.100.24\"},\"outcome\":{\"result\":\"SUCCESS\"}}",
+   "time": "2026-12-20T11:50:00.000Z",
+   "time_source": "published",
+   "timestamp": {
+    "explanation": "Read from the field `published`.",
+    "field": "published",
+    "source": "field",
+    "value": "2026-12-20T11:50:00.000Z"
+   },
+   "warnings": []
+  },
+  {
+   "dropped": false,
+   "file": "preview/samples.ndjson",
+   "normalised": {
+    "event": {
+     "action": "user.session.start",
+     "outcome": "success",
+     "provider": "okta"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "email": "alice@example.com",
+     "id": "00u2",
+     "name": "alice@example.com"
+    }
+   },
+   "parsed": {
+    "actor": {
+     "alternateId": "alice@example.com",
+     "displayName": "Alice Example",
+     "id": "00u2",
+     "type": "User"
+    },
+    "client": {
+     "ipAddress": "198.51.100.24"
+    },
+    "displayMessage": "User login to Okta",
+    "eventType": "user.session.start",
+    "outcome": {
+     "result": "SUCCESS"
+    },
+    "published": "2026-12-20T11:55:00.000Z",
+    "severity": "INFO",
+    "uuid": "uuid-2"
+   },
+   "raw": "{\"uuid\":\"uuid-2\",\"published\":\"2026-12-20T11:55:00.000Z\",\"eventType\":\"user.session.start\",\"severity\":\"INFO\",\"displayMessage\":\"User login to Okta\",\"actor\":{\"id\":\"00u2\",\"type\":\"User\",\"alternateId\":\"alice@example.com\",\"displayName\":\"Alice Example\"},\"client\":{\"ipAddress\":\"198.51.100.24\"},\"outcome\":{\"result\":\"SUCCESS\"}}",
+   "time": "2026-12-20T11:55:00.000Z",
+   "time_source": "published",
+   "timestamp": {
+    "explanation": "Read from the field `published`.",
+    "field": "published",
+    "source": "field",
+    "value": "2026-12-20T11:55:00.000Z"
+   },
+   "warnings": []
+  }
+ ],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 2,
+   "key": "preview/samples.ndjson",
+   "last_modified": "2026-12-24T04:41:42Z",
+   "modified_at": "2026-12-24T04:41:42Z",
+   "size": 632
+  }
+ ],
+ "format": "jsonl",
+ "index": "okta-system",
+ "method": "pull",
+ "origin": "vendor",
+ "source_type": "okta:system",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 2,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": []
+}

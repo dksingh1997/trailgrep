@@ -1,0 +1,243 @@
+id: network.dns.route53-firewall-block-burst
+name: Many different DNS Firewall blocks for one workload
+description: >
+  DNS Firewall blocked or flagged ten or more different names for one source address in fifteen
+  minutes. One blocked name can be a stale dependency; ten is malware cycling through its fallback
+  domains.
+severity: high
+status: active
+data_sources: ["aws:route53resolver"]
+query: |
+  _type=aws:route53resolver firewall_rule_action=(BLOCK ALERT)
+  | stats dc(query_name) as names, count() as queries, values(firewall_rule_action) as actions by srcaddr
+  | where names >= 10
+window: 15m
+every: 5m
+group_by: [srcaddr]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1568.002, attack.t1071.004]
+alert:
+  title: "DNS Firewall matched {{ names }} different names for {{ srcaddr }}"
+  fields:
+    - {label: "Client", value: "{{ srcaddr }}"}
+    - {label: "Distinct names", value: "{{ names }}"}
+    - {label: "Queries", value: "{{ queries }}"}
+    - {label: "Actions", value: "{{ actions }}"}
+false_positives:
+  - "A block list that covers a whole advertising network used by one application."
+investigation:
+  - "The names that matched: _type=aws:route53resolver srcaddr={{ srcaddr }}
+    firewall_rule_action=(BLOCK ALERT) | stats count() as queries by query_name,
+    firewall_rule_action"
+  - "Names the client resolved successfully: _type=aws:route53resolver srcaddr={{ srcaddr }}
+    rcode=NOERROR not firewall_rule_action=BLOCK | stats count() as queries by query_name | sort
+    queries"
+  - "Flows from the instance: _type=aws:vpcflow srcaddr={{ srcaddr }} action=ACCEPT | stats
+    sum(bytes) as bytes by dstaddr, dstport | sort -bytes"
+references:
+  - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-dns-firewall.html"
+  - "https://attack.mitre.org/techniques/T1568/002/"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve blocked names"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:58:00Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:40Z", "query_name": "n01.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:20Z", "query_name": "n02.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:00Z", "query_name": "n03.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:40Z", "query_name": "n04.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:20Z", "query_name": "n05.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:00Z", "query_name": "n06.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:40Z", "query_name": "n07.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:20Z", "query_name": "n08.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:00Z", "query_name": "n09.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:54:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:54:40Z", "query_name": "n10.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:54:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:54:20Z", "query_name": "n11.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for one name blocked twelve times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:58:00Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:40Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:20Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:57:00Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:40Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:20Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:56:00Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:40Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:20Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:55:00Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:54:40Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:54:40Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+      - {"_time": "2026-12-20T09:54:20Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:54:20Z", "query_name": "n00.bad-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NXDOMAIN", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "firewall_rule_action": "BLOCK",
+         "firewall_rule_group_id": "rslvr-frg-0a1b2c3d4e5f6071",
+         "firewall_domain_list_id": "rslvr-fdl-0a1b2c3d4e5f6071"}
+    expect: {alerts: 0}

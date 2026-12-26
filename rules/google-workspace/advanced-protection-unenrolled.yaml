@@ -1,0 +1,53 @@
+id: google-workspace.advanced-protection-unenrolled
+name: User left the Advanced Protection Program
+description: >
+  A user unenrolled from Advanced Protection. The programme forces security keys and blocks most
+  third-party access for high-risk staff; leaving it reopens phishing and OAuth routes into the
+  account.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=(login user_accounts) events.name=titanium_unenroll
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ actor.email }} left Advanced Protection"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Users who need an app that Advanced Protection blocks."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Everything the account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/user-accounts
+  - https://knowledge.workspace.google.com/admin/security/protect-users-with-the-advanced-protection-program
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: unenrolled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace",
+         id: {applicationName: user_accounts, customerId: C01exmpl2},
+         actor: {email: carol@example.com}, events: [{type: titanium_change,
+         name: titanium_unenroll}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: enrolled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace",
+         id: {applicationName: user_accounts, customerId: C01exmpl2},
+         actor: {email: carol@example.com}, events: [{type: titanium_change,
+         name: titanium_enroll}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

@@ -1,0 +1,81 @@
+id: correlation.web.several-attack-techniques-from-one-client
+type: correlation
+name: One client used several web attack techniques
+description: >
+  Three or more different web rules fired for one client address within an hour: administration path
+  probing, a scanner user agent, path traversal, JNDI or Shellshock injection, bursts of server
+  errors, failed login bursts, or a sensitive file served. Mass scanners trip one rule and move on;
+  a client working through the list is aiming at this application.
+severity: high
+status: active
+entity: ecs.source.ip
+within: 1h
+any_of:
+  count: 3
+  rules:
+    - network.web.admin-path-probing
+    - network.web.scanner-user-agent
+    - network.web.path-traversal-request
+    - network.web.jndi-or-shellshock-injection
+    - network.web.server-error-burst-from-client
+    - network.web.login-failure-burst-from-client
+    - network.web.sensitive-file-served
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1595.002, attack.initial-access, attack.t1190]
+alert:
+  title: "{{ ecs.source.ip }} triggered {{ count }} different web attack alerts"
+  fields:
+    - {label: "Client address", value: "{{ ecs.source.ip }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Authorised penetration tests and dynamic application security scans."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(network.web.*) \"{{
+    ecs.source.ip }}\" | table _time, rule_id, severity, title"
+  - "What the client requested, by status: ecs.source.ip={{ ecs.source.ip }}
+    ecs.http.response.status_code=* | stats count() as requests, dc(ecs.url.path) as paths by _type,
+    ecs.http.response.status_code"
+  - "Requests and sign-ins from the address that succeeded: ecs.source.ip={{ ecs.source.ip }}
+    ecs.event.outcome=success | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://attack.mitre.org/techniques/T1595/002/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 3 different alerts for one client address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.path-traversal-request", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.server-error-burst-from-client",
+         "group": {"ecs.source.ip": "203.0.113.80"}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:54:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.scanner-user-agent", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.path-traversal-request", "group": {"ecs.source.ip": "203.0.113.81"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.server-error-burst-from-client",
+         "group": {"ecs.source.ip": "203.0.113.81"}}
+    expect: {alerts: 0}

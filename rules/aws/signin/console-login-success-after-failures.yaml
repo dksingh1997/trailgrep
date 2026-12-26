@@ -1,0 +1,306 @@
+id: aws.signin.console-login-success-after-failures
+name: Console sign-in succeeded after repeated failures
+description: >
+  A user failed to sign in at least five times and then succeeded, all within 30 minutes. When
+  guessing ends in success the password is known to someone, and the session that follows should
+  be treated as hostile until the owner confirms it.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin
+    not userIdentity.userName=HIDDEN_DUE_TO_SECURITY_REASONS
+  | stats count(`responseElements.ConsoleLogin` == "Failure") as failures,
+      count(`responseElements.ConsoleLogin` == "Success") as successes,
+      values(sourceIPAddress) as source_ips by userIdentity.userName, recipientAccountId
+  | where failures >= 5 and successes >= 1
+window: 30m
+every: 5m
+group_by: [userIdentity.userName, recipientAccountId]
+dedup: 2h
+tags: [attack.credential-access, attack.initial-access, attack.t1110, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.userName }} signed in after {{ failures }} failed attempts"
+  fields:
+    - {label: User, value: "{{ userIdentity.userName }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - A person who mistyped a new password several times. Confirm with the user.
+investigation:
+  - |-
+    Did the failures and the success come from the same address?
+    _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin userIdentity.userName="{{ userIdentity.userName }}" | table _time, sourceIPAddress, responseElements.ConsoleLogin, additionalEventData.MFAUsed, userAgent
+  - |-
+    What did the user do after signing in?
+    _type=aws:cloudtrail userIdentity.userName="{{ userIdentity.userName }}" readOnly=false not eventSource=signin.amazonaws.com | table _time, eventSource, eventName, sourceIPAddress, errorCode
+  - |-
+    Were credentials or MFA changed in the session?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com userIdentity.userName="{{ userIdentity.userName }}" eventName:(CreateAccessKey DeactivateMFADevice UpdateLoginProfile ChangePassword CreateUser) | table _time, eventName, requestParameters.userName
+references:
+  - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on five failures then a success
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "715ea87a-a890-4efd-aaf8-baedcb2467ce",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:41:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "226a42f2-0893-4875-afb6-304206d24398",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:42:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:42:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: f40b2ec0-087e-4f7c-a85a-5badb98d5954,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:43:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:43:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "17cf7366-33cc-4a79-aba1-ef68bc4b8fa3",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:44:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:44:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: bbd0fde6-a65e-4005-aba0-8fb7865b913b,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "13abf71c-7125-4004-a6de-ec6abf72f7da",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ["alice|111122223333"]}
+  - name: quiet for failures only
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "715ea87a-a890-4efd-aaf8-baedcb2467ce",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:41:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "226a42f2-0893-4875-afb6-304206d24398",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:42:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:42:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: f40b2ec0-087e-4f7c-a85a-5badb98d5954,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:43:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:43:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "17cf7366-33cc-4a79-aba1-ef68bc4b8fa3",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:44:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:44:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: bbd0fde6-a65e-4005-aba0-8fb7865b913b,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:45:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:45:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: a68aa864-be17-407e-ad75-f30db33ceddc,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+    expect: {alerts: 0}
+  - name: quiet for one typo then success
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: IAMUser,
+         principalId: AIDAMOCOFMQYJPEXAMPLE, arn: "arn:aws:iam::111122223333:user/alice",
+         accountId: "111122223333", accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: null, responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "7a5c5f80-0009-4e67-a1f5-6259ab084f3a",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+      - {_time: "2026-12-20T11:56:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: "1f3ef67e-bfb4-4940-aad2-0a0a9e18ba29",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

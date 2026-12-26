@@ -1,0 +1,54 @@
+id: slack.owner-or-admin-role-granted
+name: Slack owner or admin role granted
+description: >
+  A member was made workspace owner or admin. Admins manage members, apps and channels; owners
+  also control authentication, exports and retention.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=(role_change_to_owner role_change_to_admin)
+window: 5m
+every: 1m
+group_by: [entity.user.email]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "{{ entity.user.email }} given a Slack administrative role by {{ actor.user.email }}"
+  fields:
+    - {label: User, value: "{{ entity.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Granted by, value: "{{ actor.user.email }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+false_positives:
+  - "New workspace administrators approved by IT."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: member made owner
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: role_change_to_owner,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: user, user: {id: W0EXAMPLE05, name: Carol Example,
+         email: carol@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: admin made regular member
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: role_change_to_user,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: user, user: {id: W0EXAMPLE05, name: Carol Example,
+         email: carol@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

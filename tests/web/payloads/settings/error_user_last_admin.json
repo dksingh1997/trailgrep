@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "last_admin",
+   "message": "root@example.com is the only administrator, so you cannot remove their admin role. Give another user the admin role first."
+  }
+ },
+ "status": 409
+}

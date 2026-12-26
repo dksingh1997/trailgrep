@@ -1,0 +1,54 @@
+id: saas.tailscale-user-role-changed
+name: Tailscale user role changed
+description: >
+  A user's role in the tailnet was changed. Admin, network admin and IT admin roles can edit the
+  policy file, approve devices and create keys.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit action=UPDATE target.type=USER target.property:role not error:*
+window: 5m
+every: 1m
+group_by: [target.name]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "Tailscale role of {{ target.name }} changed by {{ actor.loginName }}"
+  fields:
+    - {label: User, value: "{{ target.name }}"}
+    - {label: Old role, value: "{{ old }}"}
+    - {label: New role, value: "{{ new }}"}
+    - {label: Changed by, value: "{{ actor.loginName }}"}
+    - {label: Origin, value: "{{ origin }}"}
+false_positives:
+  - "Planned changes to the administrator roster."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: member made admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tUSERDEVEL, name: carol@example.com, type: USER,
+         property: USER_ROLE}, type: CONFIG, old: MEMBER, new: ADMIN}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: user suspended
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: SUSPEND,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tUSERDEVEL, name: carol@example.com, type: USER},
+         type: CONFIG}
+    expect: {alerts: 0}

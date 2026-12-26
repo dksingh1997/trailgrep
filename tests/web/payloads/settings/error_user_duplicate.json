@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "duplicate",
+   "field": "username",
+   "message": "a user with username 'ann@example.com' already exists"
+  }
+ },
+ "status": 409
+}

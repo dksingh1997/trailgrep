@@ -1,0 +1,72 @@
+id: correlation.identity.password-guessing-success-then-factor-change
+type: correlation
+name: "Password guessing succeeded, then the account's factors were reset"
+description: >
+  A sign-in succeeded after a run of failures for one account, and within six hours the account's
+  authentication factors were reset or removed. Guessing the password is the way in; replacing the
+  factor is how the new holder keeps the real owner out.
+severity: critical
+status: active
+entity: account
+within: 6h
+sequence:
+  - cross.auth.brute-force-then-success
+  - cross.identity.mfa-reset-or-removed
+dedup: 6h
+tags: [attack.credential-access, attack.t1110.001, attack.persistence, attack.t1556.006, attack.t1098.005]
+alert:
+  title: "{{ account }}: guessed sign-in followed by a factor reset"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "A locked-out person who finally remembers the password and then replaces a lost phone."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(cross.auth.brute-force-then-success cross.identity.mfa-reset-or-removed) \"{{ account
+    }}\" | table _time, rule_id, severity, title"
+  - "Sign-ins for the account and where they came from: ecs.event.action=(user.session.start
+    user.authentication.* ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure
+    authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok
+    password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed
+    \"PAM:authentication\" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f
+    fp fu) (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Changes made to the account by others: ecs.user.target.name={{ account }} | table _time, _type,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+references:
+  - "https://attack.mitre.org/techniques/T1110/001/"
+  - "https://attack.mitre.org/techniques/T1556/006/"
+  - "https://attack.mitre.org/techniques/T1098/005/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one account"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.brute-force-then-success", "group": {"account": "bob@example.com",
+         "ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.identity.mfa-reset-or-removed", "group": {"account": "bob@example.com"}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.brute-force-then-success", "group": {"account": "bob@example.com",
+         "ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.identity.mfa-reset-or-removed", "group": {"account": "bob@example.com"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.brute-force-then-success", "group": {"account": "bob@example.com",
+         "ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.identity.mfa-reset-or-removed", "group": {"account": "alice@example.com"}}
+    expect: {alerts: 0}

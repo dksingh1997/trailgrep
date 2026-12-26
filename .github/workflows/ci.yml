@@ -1,0 +1,110 @@
+# Runs the test suite on every push to main and every pull request.
+#
+# Four jobs: the Python unit tests, the web and site tests (Node's built-in test runner),
+# the live tests on the built-in engine, and the live tests against a real Quickwit node.
+# Nothing here deploys anything and the
+# workflow only reads the repository.
+#
+# Status: the unit, web and site tests were run locally on macOS with Python 3.9 and
+# Node 26 while this was written. This workflow file itself has not run on GitHub yet.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the only two packages the tests need
+        run: python -m pip install "pyyaml>=6" "pytest>=7"
+      - name: Run the unit tests
+        run: python -m pytest tests -m "not integration" --ignore tests/web -o addopts="" -q -rf
+
+  web:
+    name: Web app and site tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pyyaml>=6" "pytest>=7"
+      - name: Web app tests (no packages to install)
+        run: node --test tests/web/
+      - name: Site tests
+        run: node --test tests/site/
+      - name: Web fixtures and mock server tests
+        run: python -m pytest tests/web -o addopts="" -q -rf
+
+  live-chunk:
+    name: Live tests on the built-in engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pyyaml>=6" "pytest>=7"
+      - name: Run the live tests
+        # The engine every deployment starts with. It is named here, with a folder of
+        # its own, so that the job does not depend on what the default is.
+        env:
+          TRAILGREP_ENGINE: chunk
+          TRAILGREP_ENGINE_URL: ${{ runner.temp }}/trailgrep-chunks
+        run: python -m pytest tests -m integration -o addopts="" -q -rf
+
+  live:
+    name: Live tests against Quickwit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pyyaml>=6" "pytest>=7"
+      - name: Start a Quickwit node
+        run: |
+          docker run -d --name quickwit -p 127.0.0.1:7280:7280 \
+            -e QW_DISABLE_TELEMETRY=1 quickwit/quickwit:0.9.3 run
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7280/health/livez >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs quickwit
+          exit 1
+      - name: Run the live tests
+        # Without these the tests run on the built-in engine, which needs no node, and
+        # the Quickwit node above is never asked (tests/engine/test_quickwit_faults.py).
+        env:
+          TRAILGREP_ENGINE: quickwit
+          TRAILGREP_ENGINE_URL: http://127.0.0.1:7280
+        run: python -m pytest tests -m integration -o addopts="" -q -rf
+      - name: Engine log on failure
+        if: failure()
+        run: docker logs quickwit | tail -200

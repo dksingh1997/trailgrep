@@ -1,0 +1,60 @@
+id: slack.app-with-broad-scopes-installed
+name: "Slack app installed or expanded with message-history, file or admin scopes"
+description: >
+  An app was installed, or its scopes were expanded, with rights to read channel and direct
+  message history, files or search, or to administer the workspace. Such an app can copy the
+  whole message archive through the API.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=(app_installed app_scopes_expanded app_approved org_app_workspace_added)
+    (entity.app.scopes=(admin "channels:history" "groups:history" "im:history" "mpim:history" "search:read" "files:read" "users:read.email")
+     or details.new_scopes=(admin "channels:history" "groups:history" "im:history" "mpim:history" "search:read" "files:read" "users:read.email"))
+window: 5m
+every: 1m
+group_by: [entity.app.name]
+dedup: 1d
+tags: [attack.persistence, attack.credential-access, attack.t1528, attack.collection, attack.t1213, oauth-abuse]
+alert:
+  title: "Slack app {{ entity.app.name }} installed with broad scopes by {{ actor.user.email }}"
+  fields:
+    - {label: App, value: "{{ entity.app.name }}"}
+    - {label: Scopes, value: "{{ entity.app.scopes }}"}
+    - {label: Installed by, value: "{{ actor.user.email }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Marketplace approved, value: "{{ entity.app.is_directory_approved }}"}
+false_positives:
+  - "Approved eDiscovery, backup and DLP integrations."
+investigation:
+  - "App installs and scope changes: _type=slack:audit action=(app_installed app_scopes_expanded
+    app_approved) | table _time, action, actor.user.email, entity.app.name, entity.app.scopes"
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app with history scopes installed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: app_installed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: app, app: {id: A0EXAMPLE16, name: Channel Archiver, is_distributed: true,
+         is_directory_approved: false, scopes: ["channels:history", "groups:history", "files:read",
+         "users:read"]}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [Channel Archiver]}
+  - name: app that only posts messages
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: app_installed,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: app, app: {id: A0EXAMPLE16, name: Standup Reminder, is_distributed: true,
+         is_directory_approved: false, scopes: ["chat:write", commands]}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

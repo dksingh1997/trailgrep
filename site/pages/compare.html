@@ -1,0 +1,67 @@
+---
+title: How it compares
+description: A factual comparison of Trailgrep and Scanner. Each row states what Scanner's public documentation or pricing page says, with a link, and what Trailgrep does. Checked on 24 December 2026.
+path: /compare/
+---
+<section class="page-hero">
+<div class="wrap">
+<p class="eyebrow">How it compares</p>
+<h1>Trailgrep and Scanner, side by side</h1>
+<p class="lead">Scanner is the closest product to Trailgrep: both search and run detections on security logs kept in object storage. This page sets out the differences as plainly as we can.</p>
+</div>
+</section>
+
+<section class="band band-tight" aria-labelledby="rules-title">
+<div class="wrap prose-narrow">
+<h2 id="rules-title">How to read this page</h2>
+<ul class="check-list">
+<li>The Scanner column states only what their public documentation or pricing page says. Each statement links to its source.</li>
+<li>Every source was read on {{ checked_date }}. Products change; the source is the authority, not this page.</li>
+<li>The Trailgrep column states what Trailgrep does. Anything not yet built or not yet measured carries a tag: <span class="tag tag-target">Target</span>, <span class="tag tag-planned">Planned</span> or <span class="tag tag-later">Later</span>. A figure we have measured carries <span class="tag tag-measured">Measured</span> and says where it was measured.</li>
+<li>We have no access to Scanner, so nothing here is a head-to-head test. Our measured figures come from one laptop and one public dataset; the <a href="@/benchmarks/">benchmarks page</a> says what was run.</li>
+<li>Where a row says their documentation has no page on a topic, that is a statement about the documentation on that date, not about the product.</li>
+</ul>
+</div>
+</section>
+
+<section class="band" aria-labelledby="table-title">
+<div class="wrap">
+<h2 id="table-title">The comparison</h2>
+{{ compare_table }}
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="ahead-title">
+<div class="wrap split">
+<div>
+<h2 id="ahead-title">Where Scanner is ahead today</h2>
+<ul class="check-list">
+<li>It is a managed service you can buy now. Trailgrep's hosted service is planned.</li>
+<li>Its documentation lists more log sources.</li>
+<li>It documents single sign-on and SCIM for a service that is in use. Trailgrep's sign-in with OpenID Connect and its SCIM provisioning are built and have unit tests, and have never been run against a real identity provider. Trailgrep has no SAML and no passkeys.</li>
+<li>It documents a smaller index relative to raw log size than the one we measured for ours.</li>
+<li>It reads Google Cloud Storage and Azure Blob Storage through a copy into S3, as a running service. Trailgrep has a storage account type for each, with an HMAC key for Google Cloud Storage and the account key or a SAS token for Azure, but they are not yet run against a real GCS or Azure account, and its S3 reader has not been run against a live account either.</li>
+</ul>
+</div>
+<div>
+<h2>Where Trailgrep differs</h2>
+<ul class="check-list">
+<li>It is open source and you run it yourself.</li>
+<li>There is no query meter.</li>
+<li>The query language has <code>sort</code>, <code>timechart</code>, <code>top</code>, <code>dedup</code> and joins.</li>
+<li>Sigma rules are converted directly, and there is a correlation rule type.</li>
+<li>Alerts also go to Jira, Microsoft Teams and email.</li>
+<li>The MCP server adds an entity timeline, first and last seen, and staged rule proposals.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="band" aria-labelledby="sources-title">
+<div class="wrap prose-narrow">
+<h2 id="sources-title">Sources</h2>
+<p>All read on {{ checked_date }}.</p>
+{{ compare_sources }}
+<p>If a statement about Scanner on this page is wrong or out of date, <a href="@/about/#contact">tell us</a> and we will correct it.</p>
+</div>
+</section>

@@ -1,0 +1,12 @@
+id: teleport
+name: "Teleport"
+description: >
+  Detections over the Teleport audit log: a session started from a place the user has not connected
+  from before, a user given an administrative role, an access request approved by the person who
+  made it, a user certificate issued for longer than 36 hours, and a burst of failed logins from one
+  address. A small pack for the events that matter most on an access plane; add your own for the
+  servers, databases and clusters behind it.
+version: 1
+source_types:
+  - "teleport:audit"
+maintainer: Trailgrep

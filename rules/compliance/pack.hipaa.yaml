@@ -1,0 +1,54 @@
+# Evidence pack for the HIPAA Security Rule, 45 CFR 164.312(b). The texts below are our
+# own short descriptions, not the wording of the rule. Read the rule for scope.
+id: hipaa
+title: HIPAA Security Rule, 164.312(b) audit controls
+framework: HIPAA Security Rule (45 CFR 164.312(b))
+version: "45 CFR 164.312(b)"
+summary: >
+  The audit controls standard asks for mechanisms that record activity in systems
+  holding electronic protected health information, and that examine it. The standard is
+  one sentence, so this pack splits the evidence into three parts: recording, examining,
+  and protecting the record. Trailgrep does not know which of your systems hold such
+  information: limit the report to them with a data scope on the role that runs it.
+controls:
+  - id: 164.312(b) record
+    title: Activity is recorded
+    description: >
+      Systems that hold or use protected health information produce a record of what
+      happens in them: who signed in, what was changed, and what was refused.
+    evidence:
+      - use: events-by-source
+      - use: signins-by-source
+      - use: admin-console-signins
+      - use: failed-signins
+      - use: privilege-grants
+      - use: accounts-created
+      - use: accounts-removed
+      - use: source-health
+
+  - id: 164.312(b) examine
+    title: Recorded activity is examined
+    description: >
+      The record is looked at, by automated rules and by people, and what is found is
+      followed up.
+    rule_tags: ["attack.*"]
+    evidence:
+      - use: rule-coverage
+        title: All enabled detection rules mapped to an attack technique
+      - use: rule-changes
+      - use: alert-handling
+      - use: case-handling
+
+  - id: 164.312(b) protect
+    title: The record is kept and protected
+    description: >
+      The record stays available for as long as your policy says, and people cannot
+      quietly stop it or change who may read it.
+    rule_tags: [audit-tampering, "attack.t1562.008", attack.t1070]
+    evidence:
+      - use: retention
+      - use: logging-switched-off
+      - use: audit-log-reads
+      - use: role-definitions
+      - use: access-changes
+      - use: rule-coverage

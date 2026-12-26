@@ -1,0 +1,80 @@
+id: teleport.privileged-role-granted
+name: Teleport user given an administrative role
+description: >
+  A user was created with, or changed to hold, the preset editor role or a role whose name says
+  administrator, root, owner or superuser. The editor role can rewrite roles, users and
+  authentication settings, so whoever holds it can give themselves access to everything the cluster
+  reaches. The alert names who made the change; a user who changed their own roles is the case to
+  open first.
+severity: high
+status: active
+data_sources: ["teleport:audit"]
+query: |
+  _type=teleport:audit event=(user.update user.create) roles=(editor *admin* *root* *owner* *superuser*)
+  | eval self_granted = if(user == name, "yes", "no")
+window: 5m
+every: 1m
+group_by: [name]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, attack.t1078, privilege-change]
+alert:
+  title: "{{ user }} gave {{ name }} the Teleport roles {{ roles }}"
+  fields:
+    - {label: "Changed by", value: "{{ user }}"}
+    - {label: "User changed", value: "{{ name }}"}
+    - {label: "Roles now", value: "{{ roles }}"}
+    - {label: "Changed their own roles", value: "{{ self_granted }}"}
+    - {label: "Event", value: "{{ event }}"}
+false_positives:
+  - "Onboarding of a platform engineer, done by an existing administrator through the usual
+    process."
+investigation:
+  - "Role definitions changed around the same time, which escalates everybody who holds the role:
+    _type=teleport:audit event=(role.created role.updated role.deleted) | table _time, event, name,
+    user"
+  - "What the changed user did afterwards: _type=teleport:audit user={{ name }} | stats count() as
+    events by event, server_hostname"
+  - "How the person who made the change logged in: _type=teleport:audit event=user.login
+    user={{ user }} | table _time, method, success, addr.remote, user_agent"
+references:
+  - "https://goteleport.com/docs/reference/access-controls/roles/"
+  - "https://attack.mitre.org/techniques/T1098/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user is given the editor role"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit", "event": "user.update",
+         "code": "T1003I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-12-20T11:57:00Z", "cluster_name": "teleport.example.com",
+         "name": "bob@example.com", "roles": ["access", "editor"], "connector": "local",
+         "user": "alice@example.com", "expires": "0001-01-01T00:00:00Z",
+         "ecs": {"event": {"action": "user.update", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "resource": {"name": "bob@example.com", "type": "resource"}}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "fires when a user is created with a custom admin role"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit", "event": "user.create",
+         "code": "T1002I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002",
+         "time": "2026-12-20T11:57:00Z", "cluster_name": "teleport.example.com",
+         "name": "svc-deploy", "roles": ["access", "cluster-admin"], "connector": "local",
+         "user": "alice@example.com", "expires": "0001-01-01T00:00:00Z",
+         "ecs": {"event": {"action": "user.create", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "resource": {"name": "svc-deploy", "type": "resource"}}}
+    expect: {alerts: 1, groups: ["svc-deploy"]}
+  - name: "quiet for ordinary roles"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit", "event": "user.update",
+         "code": "T1003I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:57:00Z", "cluster_name": "teleport.example.com",
+         "name": "bob@example.com", "roles": ["access", "requester"], "connector": "local",
+         "user": "alice@example.com", "expires": "0001-01-01T00:00:00Z",
+         "ecs": {"event": {"action": "user.update", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "resource": {"name": "bob@example.com", "type": "resource"}}}
+    expect: {alerts: 0}

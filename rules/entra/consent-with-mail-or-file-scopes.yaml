@@ -1,0 +1,70 @@
+id: entra.consent-with-mail-or-file-scopes
+name: "Application consented with mail, file or directory-wide scopes"
+description: >
+  A user or administrator consented to an application with delegated scopes that read or send
+  mail, read all files the user can reach, or change mailbox settings. Consent phishing asks for
+  exactly these scopes, and the access survives a password reset.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Consent to application" "Add delegated permission grant") result=success
+    targetResources.modifiedProperties.newValue:("Mail.Read", "Mail.ReadWrite", "Mail.Send", "MailboxSettings.ReadWrite",
+      "Files.Read.All", "Files.ReadWrite.All", "Sites.ReadWrite.All", "Notes.Read.All", "Contacts.Read", "EWS.AccessAsUser.All",
+      "full_access_as_user", "Directory.ReadWrite.All")
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.credential-access, attack.t1528, attack.collection, attack.t1114.002, oauth-abuse]
+alert:
+  title: "{{ initiatedBy.user.userPrincipalName }} consented to {{ targetResources.displayName }} with sensitive scopes"
+  fields:
+    - {label: Application, value: "{{ targetResources.displayName }}"}
+    - {label: Consented by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Permissions, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Well-known mail and productivity clients."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Who else consented to the same application: _type=entra:audit activityDisplayName=\"Consent to
+    application\" targetResources.displayName=\"<name>\" | stats count() by
+    initiatedBy.user.userPrincipalName, initiatedBy.user.ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/defender-office-365/detect-and-remediate-illicit-consent-grants
+  - https://learn.microsoft.com/en-us/graph/permissions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: mail scopes consented
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Consent to application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: ServicePrincipal, displayName: PDF Signature Helper,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: ConsentContext.IsAdminConsent, oldValue: null,
+         newValue: "\"False\""}, {displayName: ConsentAction.Permissions, oldValue: null,
+         newValue: "\"[] => [[Id: Qa9, ClientId: 91c2, PrincipalId: 77ab, ResourceId: 1f0e, ConsentType: Principal, Scope: Mail.Read Mail.Send offline_access]]\""}]}]}
+    expect: {alerts: 1, groups: [PDF Signature Helper]}
+  - name: profile scope only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Consent to application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: Lunch Poll,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: ConsentContext.IsAdminConsent, oldValue: null,
+         newValue: "\"False\""}, {displayName: ConsentAction.Permissions, oldValue: null,
+         newValue: "\"[] => [[Id: Qb1, ClientId: 22d0, PrincipalId: 77ab, ResourceId: 1f0e, ConsentType: Principal, Scope: User.Read openid profile]]\""}]}]}
+    expect: {alerts: 0}

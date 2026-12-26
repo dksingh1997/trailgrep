@@ -1,0 +1,171 @@
+{
+ "id": "con_0002",
+ "name": "Demo: AWS CloudTrail",
+ "source_type": "aws:cloudtrail",
+ "source_name": "AWS CloudTrail",
+ "vendor": "Amazon Web Services",
+ "method": "s3",
+ "kind": "s3",
+ "status": "healthy",
+ "reason": "Events arriving as expected",
+ "state": "active",
+ "index": "demo-cloud",
+ "retention_days": null,
+ "expected_cadence": "30d",
+ "credential_expires_at": null,
+ "storage_account_id": "sa_0001",
+ "index_rule_id": "ir_0001",
+ "collect_rule_id": null,
+ "created_at": "2026-12-24T12:00:01.000000Z",
+ "updated_at": "2026-12-24T12:00:01.000000Z",
+ "created_by": "demo",
+ "version": 2,
+ "last_event_at": "2026-12-24T11:42:56Z",
+ "events_24h": 42,
+ "gb_24h": 2.8e-05,
+ "expected_cadence_seconds": 2592000.0,
+ "transforms": [],
+ "prefix": "cloudtrail/",
+ "format": null,
+ "compression": null,
+ "key_regex": null,
+ "storage_account": {
+  "id": "sa_0001",
+  "created_at": "2026-12-24T12:00:01.000000Z",
+  "updated_at": "2026-12-24T12:00:01.000000Z",
+  "version": 1,
+  "name": "Demo logs",
+  "type": "local",
+  "path": "/var/lib/trailgrep/data/demo/logs"
+ },
+ "backfill": null,
+ "credential": {
+  "kind": "folder",
+  "expires_at": null,
+  "last_rotated_at": null
+ },
+ "rules": {
+  "available": 201,
+  "active": 201,
+  "pack_id": "aws",
+  "packs": [
+   {
+    "pack_id": "aws",
+    "name": "Amazon Web Services",
+    "description": "Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for mining, and abuse of Bedrock and SES.",
+    "version": "1",
+    "source_types": [
+     "aws:cloudtrail"
+    ],
+    "rules_available": 201,
+    "rules_total": 221,
+    "rules_installed": 201,
+    "rules_active": 201,
+    "rules_staging": 0,
+    "rules_paused": 0,
+    "state": "active",
+    "update_available": false,
+    "lookup_tables": [],
+    "href": "/detections?pack=aws",
+    "api": "/v1/rule-packs/aws",
+    "turn_on": {
+     "method": "POST",
+     "path": "/v1/rule-packs/aws/install",
+     "body": {
+      "status": "active",
+      "activate": true
+     },
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ]
+    },
+    "try_first": {
+     "method": "POST",
+     "path": "/v1/rule-packs/aws/install",
+     "body": {
+      "status": "staging"
+     },
+     "needs": [
+      "rules:write"
+     ]
+    }
+   },
+   {
+    "pack_id": "cross-source",
+    "name": "Cross-source",
+    "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+    "version": "1",
+    "source_types": [
+     "aws:cloudtrail"
+    ],
+    "rules_available": 9,
+    "rules_total": 20,
+    "rules_installed": 9,
+    "rules_active": 9,
+    "rules_staging": 0,
+    "rules_paused": 0,
+    "state": "active",
+    "update_available": false,
+    "lookup_tables": [
+     {
+      "name": "feodo_tracker",
+      "provided_by": "threat_feed"
+     },
+     {
+      "name": "tor_exit_nodes",
+      "provided_by": "threat_feed"
+     }
+    ],
+    "href": "/detections?pack=cross-source",
+    "api": "/v1/rule-packs/cross-source",
+    "turn_on": {
+     "method": "POST",
+     "path": "/v1/rule-packs/cross-source/install",
+     "body": {
+      "status": "active",
+      "activate": true
+     },
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ]
+    },
+    "try_first": {
+     "method": "POST",
+     "path": "/v1/rule-packs/cross-source/install",
+     "body": {
+      "status": "staging"
+     },
+     "needs": [
+      "rules:write"
+     ]
+    }
+   }
+  ]
+ },
+ "waiting_for_first_event": false,
+ "managed_by": "api",
+ "health": {
+  "status": "healthy",
+  "reason": "Events arriving as expected",
+  "warnings": [],
+  "last_event_at": "2026-12-24T11:42:56Z",
+  "last_arrival_at": "2026-12-24T12:00:00Z",
+  "delay": null,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "events_1h": 2,
+  "events_24h": 42,
+  "bytes_24h": 28038,
+  "bad_records_24h": 0,
+  "api_errors_24h": 0,
+  "throttled_24h": 0
+ },
+ "keep_rejects": true,
+ "rejects": {
+  "count_24h": 0,
+  "last_at": null,
+  "top_reasons": []
+ }
+}

@@ -1,0 +1,1677 @@
+{
+ "items": [
+  {
+   "id": "con_0002",
+   "name": "Demo: AWS CloudTrail",
+   "source_type": "aws:cloudtrail",
+   "source_name": "AWS CloudTrail",
+   "vendor": "Amazon Web Services",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-cloud",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0001",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T11:42:56Z",
+   "events_24h": 42,
+   "gb_24h": 2.8e-05,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "cloudtrail/",
+   "format": null,
+   "compression": null,
+   "key_regex": null,
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 201,
+    "active": 201,
+    "pack_id": "aws",
+    "packs": [
+     {
+      "pack_id": "aws",
+      "name": "Amazon Web Services",
+      "description": "Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for mining, and abuse of Bedrock and SES.",
+      "version": "1",
+      "source_types": [
+       "aws:cloudtrail"
+      ],
+      "rules_available": 201,
+      "rules_total": 221,
+      "rules_installed": 201,
+      "rules_active": 201,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=aws",
+      "api": "/v1/rule-packs/aws",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/aws/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/aws/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "aws:cloudtrail"
+      ],
+      "rules_available": 9,
+      "rules_total": 20,
+      "rules_installed": 9,
+      "rules_active": 9,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T11:42:56Z",
+    "last_arrival_at": "2026-12-24T12:00:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 2,
+    "events_24h": 42,
+    "bytes_24h": 28038,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0003",
+   "name": "Demo: AWS VPC Flow Logs",
+   "source_type": "aws:vpcflow",
+   "source_name": "AWS VPC Flow Logs",
+   "vendor": "Amazon Web Services",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-network",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0002",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T11:41:11Z",
+   "events_24h": 60,
+   "gb_24h": 8e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "vpcflow/",
+   "format": null,
+   "compression": null,
+   "key_regex": null,
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 20,
+    "active": 20,
+    "pack_id": "network",
+    "packs": [
+     {
+      "pack_id": "network",
+      "name": "Network",
+      "description": "Detections over network telemetry. `flow/` covers VPC, transit gateway and Google Cloud flow logs and Zeek connection logs (scans, sweeps, rejected-flow bursts, exposed services, transfer volume). `dns/` covers resolver and gateway DNS logs (tunnelling, generated names, newly seen domains, blocked lookups). `web/` covers load balancer, CDN and reverse proxy access logs. `waf/` covers AWS WAF and Cloudflare. `ids/` passes through and escalates Suricata and Zeek findings. `tailscale/` covers tailnet configuration and flow logs.",
+      "version": "1",
+      "source_types": [
+       "aws:vpcflow"
+      ],
+      "rules_available": 12,
+      "rules_total": 66,
+      "rules_installed": 12,
+      "rules_active": 12,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "known_domains",
+        "provided_by": "pack"
+       }
+      ],
+      "href": "/detections?pack=network",
+      "api": "/v1/rule-packs/network",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/network/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/network/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "aws",
+      "name": "Amazon Web Services",
+      "description": "Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for mining, and abuse of Bedrock and SES.",
+      "version": "1",
+      "source_types": [
+       "aws:vpcflow"
+      ],
+      "rules_available": 5,
+      "rules_total": 221,
+      "rules_installed": 5,
+      "rules_active": 5,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=aws",
+      "api": "/v1/rule-packs/aws",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/aws/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/aws/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "aws:vpcflow"
+      ],
+      "rules_available": 3,
+      "rules_total": 20,
+      "rules_installed": 3,
+      "rules_active": 3,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T11:41:11Z",
+    "last_arrival_at": "2026-12-24T12:00:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 4,
+    "events_24h": 60,
+    "bytes_24h": 7693,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0007",
+   "name": "Demo: Okta System Log",
+   "source_type": "okta:system",
+   "source_name": "Okta System Log",
+   "vendor": "Okta",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-identity",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0003",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T08:29:40Z",
+   "events_24h": 17,
+   "gb_24h": 7e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "okta/",
+   "format": "jsonl",
+   "compression": "gzip",
+   "key_regex": "\\.ndjson\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 64,
+    "active": 64,
+    "pack_id": "okta",
+    "packs": [
+     {
+      "pack_id": "okta",
+      "name": "Okta",
+      "description": "Detections over the Okta System Log. Covers account takeover (push fatigue, MFA reset followed by sign-in, factor downgrade, new device with new country, impossible travel, password spray, session reuse from another address), admin and super admin grants, API tokens, identity provider, routing rule and sign-on policy tampering, OAuth application and authorization server changes, log stream and threat protection tampering, Okta support access, and activity by deactivated users.",
+      "version": "1",
+      "source_types": [
+       "okta:system"
+      ],
+      "rules_available": 64,
+      "rules_total": 66,
+      "rules_installed": 64,
+      "rules_active": 64,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=okta",
+      "api": "/v1/rule-packs/okta",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/okta/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/okta/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "okta:system"
+      ],
+      "rules_available": 11,
+      "rules_total": 20,
+      "rules_installed": 11,
+      "rules_active": 11,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T08:29:40Z",
+    "last_arrival_at": "2026-12-24T09:01:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 0,
+    "events_24h": 17,
+    "bytes_24h": 6505,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0004",
+   "name": "Demo: GitHub audit log",
+   "source_type": "github:audit",
+   "source_name": "GitHub audit log",
+   "vendor": "GitHub",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-cloud",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0004",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-23T23:43:00Z",
+   "events_24h": 10,
+   "gb_24h": 4e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "github/",
+   "format": null,
+   "compression": null,
+   "key_regex": null,
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 50,
+    "active": 50,
+    "pack_id": "github",
+    "packs": [
+     {
+      "pack_id": "github",
+      "name": "GitHub",
+      "description": "Detections over the GitHub organisation and enterprise audit log. Covers repositories made public or transferred, bulk clone and download, branch protection and ruleset removal, secret scanning and push protection switched off, deploy keys, personal access tokens, OAuth and GitHub Apps, Actions token permissions, runners and environment protection, owner grants, SAML, two-factor and IP allow list changes, audit log streaming, and Copilot policy changes.",
+      "version": "1",
+      "source_types": [
+       "github:audit"
+      ],
+      "rules_available": 50,
+      "rules_total": 50,
+      "rules_installed": 50,
+      "rules_active": 50,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=github",
+      "api": "/v1/rule-packs/github",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/github/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/github/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "github:audit"
+      ],
+      "rules_available": 2,
+      "rules_total": 20,
+      "rules_installed": 2,
+      "rules_active": 2,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-23T23:43:00Z",
+    "last_arrival_at": "2026-12-24T00:00:30Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 0,
+    "events_24h": 10,
+    "bytes_24h": 3669,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0005",
+   "name": "Demo: Google Workspace",
+   "source_type": "google:workspace",
+   "source_name": "Google Workspace activity",
+   "vendor": "Google",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-identity",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0005",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T08:51:27Z",
+   "events_24h": 77,
+   "gb_24h": 1.3e-05,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "google/",
+   "format": "jsonl",
+   "compression": "gzip",
+   "key_regex": "\\.ndjson\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 42,
+    "active": 42,
+    "pack_id": "google-workspace",
+    "packs": [
+     {
+      "pack_id": "google-workspace",
+      "name": "Google Workspace",
+      "description": "Detections over Google Workspace audit activity (login, admin, token, Drive, user accounts and related applications) and Alert Center alerts. Covers suspicious and unusual sign-ins, 2-Step Verification changes, super admin and delegated admin grants, domain-wide delegation, OAuth grants with risky scopes, SSO and security setting changes, public and external Drive sharing, bulk download, mail forwarding and email monitors, data export, and Gemini setting changes.",
+      "version": "1",
+      "source_types": [
+       "google:workspace"
+      ],
+      "rules_available": 42,
+      "rules_total": 50,
+      "rules_installed": 42,
+      "rules_active": 42,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=google-workspace",
+      "api": "/v1/rule-packs/google-workspace",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/google-workspace/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/google-workspace/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "google:workspace"
+      ],
+      "rules_available": 8,
+      "rules_total": 20,
+      "rules_installed": 8,
+      "rules_active": 8,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T08:51:27Z",
+    "last_arrival_at": "2026-12-24T09:01:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 0,
+    "events_24h": 77,
+    "bytes_24h": 12970,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0006",
+   "name": "Demo: Kubernetes audit log",
+   "source_type": "k8s:audit",
+   "source_name": "Kubernetes audit log",
+   "vendor": "Kubernetes",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-cloud",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0006",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T11:27:49Z",
+   "events_24h": 20,
+   "gb_24h": 1e-05,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "k8s/",
+   "format": null,
+   "compression": "gzip",
+   "key_regex": "\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 59,
+    "active": 59,
+    "pack_id": "kubernetes",
+    "packs": [
+     {
+      "pack_id": "kubernetes",
+      "name": "Kubernetes",
+      "description": "Detections over the Kubernetes API server audit log, self-managed or from Amazon EKS: interactive access to pods and nodes, pods that can escape to the host, theft of secrets and service account tokens, anonymous access, RBAC escalation, changes to admission control and to the audit trail, persistence through scheduled workloads, and discovery. Rules that inspect pod specifications or RBAC objects need an audit policy that records request bodies for those resources.",
+      "version": "1",
+      "source_types": [
+       "k8s:audit"
+      ],
+      "rules_available": 59,
+      "rules_total": 59,
+      "rules_installed": 59,
+      "rules_active": 59,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=kubernetes",
+      "api": "/v1/rule-packs/kubernetes",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/kubernetes/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/kubernetes/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "k8s:audit"
+      ],
+      "rules_available": 1,
+      "rules_total": 20,
+      "rules_installed": 1,
+      "rules_active": 1,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T11:27:49Z",
+    "last_arrival_at": "2026-12-24T12:00:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 2,
+    "events_24h": 20,
+    "bytes_24h": 9704,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0009",
+   "name": "Demo: Zeek DNS",
+   "source_type": "zeek:dns",
+   "source_name": "Zeek DNS log",
+   "vendor": "Zeek",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-network",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0007",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T11:29:49Z",
+   "events_24h": 52,
+   "gb_24h": 1e-05,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "zeek/",
+   "format": null,
+   "compression": null,
+   "key_regex": null,
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 1,
+    "active": 1,
+    "pack_id": "network",
+    "packs": [
+     {
+      "pack_id": "network",
+      "name": "Network",
+      "description": "Detections over network telemetry. `flow/` covers VPC, transit gateway and Google Cloud flow logs and Zeek connection logs (scans, sweeps, rejected-flow bursts, exposed services, transfer volume). `dns/` covers resolver and gateway DNS logs (tunnelling, generated names, newly seen domains, blocked lookups). `web/` covers load balancer, CDN and reverse proxy access logs. `waf/` covers AWS WAF and Cloudflare. `ids/` passes through and escalates Suricata and Zeek findings. `tailscale/` covers tailnet configuration and flow logs.",
+      "version": "1",
+      "source_types": [
+       "zeek:dns"
+      ],
+      "rules_available": 11,
+      "rules_total": 66,
+      "rules_installed": 11,
+      "rules_active": 11,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "known_domains",
+        "provided_by": "pack"
+       }
+      ],
+      "href": "/detections?pack=network",
+      "api": "/v1/rule-packs/network",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/network/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/network/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T11:29:49Z",
+    "last_arrival_at": "2026-12-24T12:00:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 1,
+    "events_24h": 52,
+    "bytes_24h": 10006,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0008",
+   "name": "Demo: Slack audit logs",
+   "source_type": "slack:audit",
+   "source_name": "Slack audit logs",
+   "vendor": "Slack",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-identity",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0008",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T08:34:00Z",
+   "events_24h": 4,
+   "gb_24h": 2e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "slack/",
+   "format": "jsonl",
+   "compression": "gzip",
+   "key_regex": "\\.ndjson\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 22,
+    "active": 22,
+    "pack_id": "slack",
+    "packs": [
+     {
+      "pack_id": "slack",
+      "name": "Slack",
+      "description": "Detections over Slack Enterprise Grid audit logs. Covers the anomaly events Slack raises, sign-on, two-factor and session setting changes, owner and admin grants, app installs and approval controls, workspace and audit log exports, bulk file download and public links, retention and DLP changes, channels made public, and activity by deactivated users.",
+      "version": "1",
+      "source_types": [
+       "slack:audit"
+      ],
+      "rules_available": 22,
+      "rules_total": 22,
+      "rules_installed": 22,
+      "rules_active": 22,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=slack",
+      "api": "/v1/rule-packs/slack",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/slack/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/slack/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "slack:audit"
+      ],
+      "rules_available": 8,
+      "rules_total": 20,
+      "rules_installed": 8,
+      "rules_active": 8,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T08:34:00Z",
+    "last_arrival_at": "2026-12-24T09:01:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 0,
+    "events_24h": 4,
+    "bytes_24h": 1801,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0001",
+   "name": "Demo: 1Password events",
+   "source_type": "1password:events",
+   "source_name": "1Password events",
+   "vendor": "1Password",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-identity",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0009",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T08:40:52Z",
+   "events_24h": 39,
+   "gb_24h": 4e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "onepassword/",
+   "format": "jsonl",
+   "compression": "gzip",
+   "key_regex": "\\.ndjson\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 19,
+    "active": 19,
+    "pack_id": "onepassword",
+    "packs": [
+     {
+      "pack_id": "onepassword",
+      "name": "1Password",
+      "description": "Detections over 1Password sign-in attempts, item usage and audit events. Covers sign-in failures and distant sign-ins, bulk item reveal and vault export, MFA, SSO and firewall rule changes, privileged group membership, account recovery, service accounts and tokens, bulk vault grants and external sharing, and activity by suspended users.",
+      "version": "1",
+      "source_types": [
+       "1password:events"
+      ],
+      "rules_available": 19,
+      "rules_total": 19,
+      "rules_installed": 19,
+      "rules_active": 19,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=onepassword",
+      "api": "/v1/rule-packs/onepassword",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/onepassword/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/onepassword/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     },
+     {
+      "pack_id": "cross-source",
+      "name": "Cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "version": "1",
+      "source_types": [
+       "1password:events"
+      ],
+      "rules_available": 8,
+      "rules_total": 20,
+      "rules_installed": 8,
+      "rules_active": 8,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "href": "/detections?pack=cross-source",
+      "api": "/v1/rule-packs/cross-source",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/cross-source/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T08:40:52Z",
+    "last_arrival_at": "2026-12-24T09:01:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 0,
+    "events_24h": 39,
+    "bytes_24h": 3984,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   }
+  },
+  {
+   "id": "con_0010",
+   "name": "Demo: osquery results",
+   "source_type": "osquery:results",
+   "source_name": "osquery results",
+   "vendor": "osquery",
+   "method": "s3",
+   "kind": "s3",
+   "status": "healthy",
+   "reason": "Events arriving as expected",
+   "state": "active",
+   "index": "demo-endpoint",
+   "retention_days": null,
+   "expected_cadence": "30d",
+   "credential_expires_at": null,
+   "storage_account_id": "sa_0001",
+   "index_rule_id": "ir_0010",
+   "collect_rule_id": null,
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "created_by": "demo",
+   "version": 2,
+   "last_event_at": "2026-12-24T11:25:19Z",
+   "events_24h": 9,
+   "gb_24h": 3e-06,
+   "expected_cadence_seconds": 2592000.0,
+   "transforms": [],
+   "prefix": "osquery/",
+   "format": null,
+   "compression": "gzip",
+   "key_regex": "\\.gz$",
+   "storage_account": {
+    "id": "sa_0001",
+    "created_at": "2026-12-24T12:00:01.000000Z",
+    "updated_at": "2026-12-24T12:00:01.000000Z",
+    "version": 1,
+    "name": "Demo logs",
+    "type": "local",
+    "path": "/var/lib/trailgrep/data/demo/logs"
+   },
+   "backfill": null,
+   "credential": {
+    "kind": "folder",
+    "expires_at": null,
+    "last_rotated_at": null
+   },
+   "rules": {
+    "available": 5,
+    "active": 5,
+    "pack_id": "endpoint",
+    "packs": [
+     {
+      "pack_id": "endpoint",
+      "name": "Endpoint",
+      "description": "Detections over endpoint telemetry and endpoint security products: CrowdStrike Falcon (FDR process telemetry and Event Streams), SentinelOne, Sophos Central, Jamf, Windows Security, Sysmon and Defender event logs, osquery, Linux auditd and syslog, Wazuh and OSSEC. One subfolder per product. Process rules cover execution, credential access, persistence, lateral movement, defence evasion and impact; product rules pass through and escalate what the vendor reports.",
+      "version": "1",
+      "source_types": [
+       "osquery:results"
+      ],
+      "rules_available": 5,
+      "rules_total": 97,
+      "rules_installed": 5,
+      "rules_active": 5,
+      "rules_staging": 0,
+      "rules_paused": 0,
+      "state": "active",
+      "update_available": false,
+      "lookup_tables": [],
+      "href": "/detections?pack=endpoint",
+      "api": "/v1/rule-packs/endpoint",
+      "turn_on": {
+       "method": "POST",
+       "path": "/v1/rule-packs/endpoint/install",
+       "body": {
+        "status": "active",
+        "activate": true
+       },
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ]
+      },
+      "try_first": {
+       "method": "POST",
+       "path": "/v1/rule-packs/endpoint/install",
+       "body": {
+        "status": "staging"
+       },
+       "needs": [
+        "rules:write"
+       ]
+      }
+     }
+    ]
+   },
+   "waiting_for_first_event": false,
+   "managed_by": "api",
+   "health": {
+    "status": "healthy",
+    "reason": "Events arriving as expected",
+    "warnings": [],
+    "last_event_at": "2026-12-24T11:25:19Z",
+    "last_arrival_at": "2026-12-24T12:00:00Z",
+    "delay": null,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "events_1h": 1,
+    "events_24h": 9,
+    "bytes_24h": 2755,
+    "bad_records_24h": 0,
+    "api_errors_24h": 0,
+    "throttled_24h": 0
+   },
+   "keep_rejects": true,
+   "rejects": {
+    "count_24h": 9,
+    "last_at": "2026-12-24T12:00:01Z",
+    "top_reasons": [
+     {
+      "reason": "invalid_json",
+      "message": "The record is not valid JSON.",
+      "count": 5
+     },
+     {
+      "reason": "not_an_object",
+      "message": "The record is valid JSON but not an object, so it has no fields.",
+      "count": 4
+     }
+    ]
+   }
+  }
+ ],
+ "next": null,
+ "total": 10
+}

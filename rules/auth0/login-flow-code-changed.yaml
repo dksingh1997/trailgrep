@@ -1,0 +1,59 @@
+id: auth0.login-flow-code-changed
+name: "Auth0 Action, Rule or Hook created, changed or deployed"
+description: >
+  Code that runs inside the login flow was created, changed or deployed. An Action sees every
+  login and can read credentials in transit, add claims or let chosen users skip MFA.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=sapi (data.details.request.method=(post patch put delete) or details.request.method=(post patch put delete))
+    ((data.details.request.path:"api v2 actions" or details.request.path:"api v2 actions") or (data.details.request.path:"api v2 rules" or details.request.path:"api v2 rules") or (data.details.request.path:"api v2 hooks" or details.request.path:"api v2 hooks"))
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.persistence, attack.credential-access, attack.t1556, attack.collection, attack.t1056, idp-tampering]
+alert:
+  title: "Auth0 login flow code changed from {{ ecs.source.ip }} ({{ data.description }})"
+  fields:
+    - {label: Changed by, value: "{{ data.details.request.auth.user.email }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Operation, value: "{{ data.description }}"}
+    - {label: Path, value: "{{ data.details.request.path }}"}
+false_positives:
+  - "Releases by the identity team's pipeline."
+investigation:
+  - "Management API changes in the same period: _type=auth0:logs ecs.event.action=(sapi
+    mgmt_api_read) | table _time, ecs.user.name, data.description, ecs.source.ip"
+  - "Everything from the same address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.event.action, data.description"
+  - "Failed Management API calls before the change: _type=auth0:logs ecs.event.action=fapi | table
+    _time, data.description, ecs.source.ip"
+references:
+  - https://auth0.com/docs/customize/actions
+  - https://auth0.com/docs/api/management/v2
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: action deployed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sapi, description: Deploy an action, connection: Username-Password-Authentication,
+         ip: "203.0.113.80", location_info: {country_code: NL}, details: {request: {method: post,
+         path: "/api/v2/actions/actions/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d/deploy",
+         auth: {user: {email: admin@example.com, name: Erin Admin}, strategy: jwt}},
+         response: {statusCode: 200}}}, ecs: {event: {action: sapi, outcome: success,
+         provider: auth0}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: actions listed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: mgmt_api_read, description: Get actions,
+         connection: Username-Password-Authentication, ip: "198.51.100.24",
+         location_info: {country_code: IE}, details: {request: {method: get,
+         path: "/api/v2/actions/actions"}}}, ecs: {event: {action: mgmt_api_read, outcome: unknown,
+         provider: auth0}, source: {ip: "198.51.100.24", geo: {country_iso_code: IE}}}}
+    expect: {alerts: 0}

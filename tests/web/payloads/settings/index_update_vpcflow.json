@@ -1,0 +1,19 @@
+{
+ "builtin": false,
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "description": null,
+ "earliest_at": "2026-12-24T09:57:00Z",
+ "events": 6,
+ "latest_at": "2026-12-24T09:59:30Z",
+ "legal_hold": false,
+ "name": "aws-vpcflow",
+ "notes": [
+  "The new retention period is saved, but this search engine cannot change it on an existing index, so it is not enforced yet."
+ ],
+ "profile": "lean",
+ "retention_days": 30,
+ "size_bytes": null,
+ "sources": [
+  "aws:vpcflow"
+ ]
+}

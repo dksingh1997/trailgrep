@@ -1,0 +1,44 @@
+{
+ "allow_http": false,
+ "allow_private": false,
+ "expire_after_seconds": 2592000,
+ "format": "plain",
+ "has_bearer_token": true,
+ "has_password": false,
+ "headers": {
+  "Accept": "text/plain",
+  "X-Org": "***"
+ },
+ "id": "blocklist",
+ "indicators": {
+  "by_kind": {},
+  "total": 0
+ },
+ "last_change": null,
+ "last_error": null,
+ "last_refresh": {
+  "at": null,
+  "changed": null,
+  "wrote_table_at": null
+ },
+ "licence": null,
+ "managed_by": "api",
+ "max_age_seconds": null,
+ "name": "blocklist",
+ "options": {},
+ "preset": false,
+ "schedule": {
+  "every": "30m",
+  "interval_seconds": 1800,
+  "next_refresh_at": "2026-12-20T12:00:00Z"
+ },
+ "source": "blocklist",
+ "status": "never_fetched",
+ "table": "blocklist",
+ "terms_url": null,
+ "title": "Partner blocklist",
+ "type": "plain",
+ "url": "https://feeds.example.com/blocklist.txt",
+ "url_has_credentials": true,
+ "username": null
+}

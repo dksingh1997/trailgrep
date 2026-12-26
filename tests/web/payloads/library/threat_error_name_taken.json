@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "name_taken",
+   "field": "name",
+   "message": "There is already a threat feed named blocklist."
+  }
+ },
+ "status": 409
+}

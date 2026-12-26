@@ -1,0 +1,70 @@
+id: endpoint.windows.member-added-to-privileged-group
+name: Member added to a privileged Windows group
+description: >
+  An account was added to Domain Admins, Enterprise Admins, Schema Admins, Administrators or another
+  built-in operator group. Membership of these groups is full control of the domain or the computer;
+  additions should be rare and ticketed.
+severity: high
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=group-member-added ecs.user.target.name:("domain admins" "enterprise admins" "schema admins" administrators "backup operators" "account operators" "server operators" dnsadmins "group policy creator owners")
+window: 5m
+every: 1m
+group_by: [ecs.user.name, ecs.user.target.name]
+dedup: 1h
+tags: [attack.persistence, attack.t1098, attack.privilege-escalation, attack.t1078.002]
+alert:
+  title: "{{ ecs.user.name }} added a member to {{ ecs.user.target.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+    - {label: "Group", value: "{{ ecs.user.target.name }}"}
+false_positives:
+  - "Planned administrator onboarding."
+  - "Privileged access tools that add and remove members just in time."
+investigation:
+  - "Other group changes by the same account: _type=windows:security
+    ecs.event.action=(group-member-added group-member-removed) ecs.user.name=\"{{ ecs.user.name }}\"
+    | table _time, ecs.event.action, ecs.user.target.name, ecs.resource.name"
+  - "Accounts created shortly before: _type=windows:security ecs.event.action=user-account-created |
+    table _time, ecs.user.name, ecs.user.target.name, ecs.resource.name"
+  - "What the account did on other computers: _type=windows:security ecs.user.name=\"{{
+    ecs.user.name }}\" | stats count() as events by ecs.resource.name, ecs.event.action,
+    ecs.source.ip"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1098/"
+  - "https://attack.mitre.org/techniques/T1078/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an addition to Domain Admins"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4728",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "alice", "TargetUserName": "Domain Admins",
+         "MemberName": "CN=svc-backup2,CN=Users,DC=example,DC=com"}},
+         "ecs": {"event": {"action": "group-member-added",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice",
+         "target": {"name": "Domain Admins"}}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for an ordinary group"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4728",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "alice", "TargetUserName": "Finance Readers",
+         "MemberName": "CN=bob,CN=Users,DC=example,DC=com"}},
+         "ecs": {"event": {"action": "group-member-added",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice",
+         "target": {"name": "Finance Readers"}}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 0}

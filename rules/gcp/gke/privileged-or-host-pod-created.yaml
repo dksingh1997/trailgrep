@@ -1,0 +1,101 @@
+id: gcp.gke.privileged-or-host-pod-created
+name: Privileged pod or pod with host access created
+description: >
+  A pod was created that runs privileged, shares the node's process or network namespace, or
+  mounts a path of the node's file system. Any of these lets the container reach the node, the
+  other pods on it and the node's service account.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=k8s.io protoPayload.methodName=io.k8s.core.v1.pods.create
+    ecs.event.outcome=success not protoPayload.authenticationInfo.principalEmail=system:*
+    (protoPayload.request.spec.containers.securityContext.privileged=true
+    or protoPayload.request.spec.hostPID=true or protoPayload.request.spec.hostNetwork=true
+    or protoPayload.request.spec.volumes.hostPath.path:*)
+window: 5m
+every: 1m
+group_by: [resource.labels.cluster_name, protoPayload.resourceName]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.execution, attack.t1611, attack.t1610]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} created a pod with host access: {{ protoPayload.resourceName }}"
+  fields:
+    - {label: Cluster, value: "{{ resource.labels.cluster_name }}"}
+    - {label: Pod, value: "{{ protoPayload.resourceName }}"}
+    - {label: Images, value: "{{ protoPayload.request.spec.containers.image }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Node agents for logging, monitoring and security, usually deployed as DaemonSets by a
+    controller service account.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/kubernetes-engine/docs/how-to/audit-logging
+  - https://docs.cloud.google.com/kubernetes-engine/docs/concepts/security-overview
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a privileged pod
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "mallory@example.com",
+         principalSubject: "user:mallory@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: k8s.io, methodName: io.k8s.core.v1.pods.create,
+         authorizationInfo: [{resource: "core/v1/namespaces/default/pods/debug",
+         permission: k8s.create, granted: true}],
+         resourceName: "core/v1/namespaces/default/pods/debug",
+         request: {"@type": "core.k8s.io/v1.Pod", metadata: {name: debug}, spec: {hostPID: true,
+         containers: [{name: shell, image: "docker.io/library/alpine:3",
+         securityContext: {privileged: true}}]}}}, insertId: cebba79bd90abe59,
+         resource: {type: k8s_cluster, labels: {project_id: example-project, cluster_name: prod,
+         location: us-central1}}, timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: io.k8s.core.v1.pods.create, outcome: success, provider: k8s.io},
+         user: {name: "mallory@example.com", id: "user:mallory@example.com",
+         email: "mallory@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "core/v1/namespaces/default/pods/debug", type: k8s_cluster}}}
+    expect: {alerts: 1}
+  - name: quiet on an ordinary pod
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: k8s.io, methodName: io.k8s.core.v1.pods.create,
+         authorizationInfo: [{resource: "core/v1/namespaces/payments/pods/api-7d9f8",
+         permission: k8s.create, granted: true}],
+         resourceName: "core/v1/namespaces/payments/pods/api-7d9f8",
+         request: {"@type": "core.k8s.io/v1.Pod", metadata: {name: api-7d9f8},
+         spec: {containers: [{name: api,
+         image: "us-docker.pkg.dev/example-project/apps/api:1.4.2"}]}}},
+         insertId: "5c602449645e88af", resource: {type: k8s_cluster,
+         labels: {project_id: example-project, cluster_name: prod, location: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: io.k8s.core.v1.pods.create, outcome: success, provider: k8s.io},
+         user: {name: "alice@example.com", id: "user:alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "core/v1/namespaces/payments/pods/api-7d9f8", type: k8s_cluster}}}
+    expect: {alerts: 0}

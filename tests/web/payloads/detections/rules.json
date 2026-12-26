@@ -1,0 +1,106 @@
+{
+ "broken": [],
+ "items": [
+  {
+   "errors_24h": 0,
+   "exceptions_count": 0,
+   "hits_7d": 0,
+   "id": "aws.correlation.new-key-then-data-access",
+   "last_error": null,
+   "last_fired_at": null,
+   "last_run_at": null,
+   "managed_by": null,
+   "mode": "correlation",
+   "mode_reason": "a correlation rule reads the detections store",
+   "name": "Access key created, then bulk object reads, by the same principal",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": null,
+   "severity": "critical",
+   "source_types": [],
+   "status": "paused",
+   "tactics": [],
+   "tags": [],
+   "techniques": [],
+   "type": "correlation",
+   "updated_at": "2026-12-24T03:59:09.475911Z",
+   "updated_by": "admin-user"
+  },
+  {
+   "errors_24h": 0,
+   "exceptions_count": 0,
+   "hits_7d": 0,
+   "id": "aws.s3.bulk-object-read",
+   "last_error": null,
+   "last_fired_at": null,
+   "last_run_at": "2026-12-20T11:13:00.000Z",
+   "managed_by": null,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "name": "Bulk object reads by one principal",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": null,
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "status": "staging",
+   "tactics": [
+    "Collection"
+   ],
+   "tags": [
+    "attack.collection",
+    "attack.t1530"
+   ],
+   "techniques": [
+    "T1530"
+   ],
+   "type": "threshold",
+   "updated_at": "2026-12-24T03:59:09.471044Z",
+   "updated_by": "admin-user"
+  },
+  {
+   "errors_24h": 0,
+   "exceptions_count": 0,
+   "hits_7d": 6,
+   "id": "aws.iam.access-key-created-for-another-user",
+   "last_error": null,
+   "last_fired_at": "2026-12-20T11:13:00.000Z",
+   "last_run_at": "2026-12-20T11:13:00.000Z",
+   "managed_by": null,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, per-event where",
+   "name": "IAM access key created for another user",
+   "noise": {
+    "alerts_per_day": 0.86,
+    "false_positive_share": 0.0
+   },
+   "pack_id": null,
+   "severity": "high",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "status": "active",
+   "tactics": [
+    "Persistence"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "techniques": [
+    "T1098.001"
+   ],
+   "type": "event",
+   "updated_at": "2026-12-24T03:59:09.465149Z",
+   "updated_by": "admin-user"
+  }
+ ],
+ "next": null,
+ "total": 3
+}

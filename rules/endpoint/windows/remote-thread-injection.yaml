@@ -1,0 +1,69 @@
+id: endpoint.windows.remote-thread-into-system-process
+name: Remote thread created in a system process from a user-writable path
+description: >
+  A program running from a user profile, Temp, ProgramData or Public created a thread inside lsass,
+  winlogon, explorer, svchost or another long-lived system process. Code injection hides a payload
+  inside a trusted process.
+severity: high
+status: active
+data_sources: ["windows:sysmon"]
+query: |
+  _type=windows:sysmon ecs.event.action=CreateRemoteThread
+  (TargetImage:("lsass.exe" "winlogon.exe" "explorer.exe" "svchost.exe" "services.exe" "spoolsv.exe" "dllhost.exe") or **.TargetImage:("lsass.exe" "winlogon.exe" "explorer.exe" "svchost.exe" "services.exe" "spoolsv.exe" "dllhost.exe"))
+  (SourceImage:(users temp programdata public perflogs) or **.SourceImage:(users temp programdata public perflogs))
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1055, attack.privilege-escalation]
+alert:
+  title: "{{ ecs.resource.name }} injected a thread into a system process on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Image", value: "{{ ecs.resource.name }}"}
+false_positives:
+  - "Accessibility tools, screen readers and some installers."
+investigation:
+  - "Process creation for the source image: _type=windows:sysmon ecs.event.action=ProcessCreate
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name"
+  - "Network connections made by the target processes afterwards: _type=windows:sysmon
+    ecs.event.action=NetworkConnect | stats count() as connections by ecs.resource.name,
+    ecs.destination.ip"
+  - "Logons by the user beforehand: _type=windows:security ecs.event.action=logon ecs.user.name=\"{{
+    ecs.user.name }}\" | table _time, ecs.resource.name, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon"
+  - "https://attack.mitre.org/techniques/T1055/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a thread injected into explorer"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "8",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"SourceImage": "C:\\Users\\bob\\AppData\\Local\\Temp\\inj.exe",
+         "TargetImage": "C:\\Windows\\explorer.exe", "StartAddress": "0x00007FF8A2B40000",
+         "User": "EXAMPLE\\bob"}}, "ecs": {"event": {"action": "CreateRemoteThread",
+         "provider": "Microsoft-Windows-Sysmon"}, "user": {"name": "bob"},
+         "resource": {"name": "C:\\Users\\bob\\AppData\\Local\\Temp\\inj.exe", "type": "process"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a thread created by a system service"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "8",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"SourceImage": "C:\\Windows\\System32\\csrss.exe",
+         "TargetImage": "C:\\Windows\\System32\\svchost.exe", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "CreateRemoteThread", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Windows\\System32\\csrss.exe",
+         "type": "process"}}}
+    expect: {alerts: 0}

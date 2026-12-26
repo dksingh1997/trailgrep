@@ -1,0 +1,58 @@
+id: m365.transport-rule-bypasses-spam-filtering
+name: Mail flow rule lets messages skip spam filtering
+description: >
+  A mail flow rule was created or changed to set the spam confidence level to -1, which delivers
+  matching messages without spam or phishing filtering. It opens a lane for phishing from
+  whatever sender, domain or address range the rule names.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation=("New-TransportRule" "Set-TransportRule") Parameters.Name=SetSCL Parameters.Value="-1"
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.initial-access, attack.t1566, policy-weakened]
+alert:
+  title: "Mail flow rule {{ ObjectId }} bypasses spam filtering (changed by {{ UserId }})"
+  fields:
+    - {label: Rule, value: "{{ ObjectId }}"}
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Allow rules for a phishing simulation vendor."
+investigation:
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/exchange/security-and-compliance/mail-flow-rules/mail-flow-rules
+  - https://learn.microsoft.com/en-us/defender-office-365/preset-security-policies
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: filtering skipped for a sender domain
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-TransportRule,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Name, Value: Allow partner},
+         {Name: SenderDomainIs, Value: example.net}, {Name: SetSCL, Value: "-1"}],
+         ObjectId: Allow partner}
+    expect: {alerts: 1, groups: [Allow partner]}
+  - name: rule raises the spam level
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-TransportRule,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Name, Value: Mark bulk},
+         {Name: SubjectContainsWords, Value: unsubscribe}, {Name: SetSCL, Value: "6"}],
+         ObjectId: Mark bulk}
+    expect: {alerts: 0}

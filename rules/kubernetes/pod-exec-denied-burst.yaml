@@ -1,0 +1,185 @@
+id: k8s.pod.exec-denied-burst
+name: Repeated forbidden exec attempts by one identity
+description: >
+  One identity was refused exec into pods several times in ten minutes. A person who lacks the
+  permission stops after one error; a script walking every pod with stolen credentials keeps going,
+  so a burst of refusals marks credential misuse or a compromised workload probing what its service
+  account can do.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=pods objectRef.subresource=(exec attach)
+  responseStatus.code=403
+  | stats count() as attempts, dc(objectRef.name) as pods, values(objectRef.namespace) as namespaces by user.username
+  | where attempts >= 5
+window: 10m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.execution, attack.t1609, attack.discovery, attack.t1613]
+alert:
+  title: "{{ user.username }} was refused exec {{ attempts }} times across {{ pods }} pods"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Attempts", value: "{{ attempts }}"}
+    - {label: "Distinct pods", value: "{{ pods }}"}
+    - {label: "Namespaces", value: "{{ namespaces }}"}
+false_positives:
+  - "A deployment script that kept retrying after its role was reduced."
+investigation:
+  - "Requests by this identity that the API server refused: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" responseStatus.code>=400 | stats count() as denied by
+    verb, objectRef.resource, objectRef.namespace, responseStatus.reason | sort -denied"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Whether any exec by this identity later succeeded: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" objectRef.subresource=(exec attach)
+    responseStatus.code<400 | table _time, objectRef.namespace, objectRef.name, sourceIPs"
+references:
+  - "https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/"
+  - "https://attack.mitre.org/techniques/T1609/"
+  - "https://attack.mitre.org/techniques/T1613/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on five refusals across pods"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-0/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-0",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:02:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:02:59Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-1/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-1",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:02:59Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:03:58Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-2/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-2",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:03:58Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:04:57Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-3/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-3",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:04:57Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:56Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-4/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-4",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:05:56Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 1, groups: ["system:serviceaccount:payments:api"]}
+  - name: "quiet for a single refusal"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-7c9d8b6f5-x2k4q/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-7c9d8b6f5-x2k4q",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {}, "code": 403,
+         "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}
+  - name: "quiet when the exec sessions succeed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-0/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-0",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:02:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-1/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-1",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:03:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-2/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-2",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:04:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:05:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-3/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-3",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:05:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-4/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "system:serviceaccount:payments:api",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:payments",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-4",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:06:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

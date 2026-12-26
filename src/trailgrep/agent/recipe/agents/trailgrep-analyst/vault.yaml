@@ -1,0 +1,6 @@
+# The vault that holds the Trailgrep API key the agent sends to /mcp. This file creates the
+# empty container only. The key itself is added by you, in your own terminal, with
+# `ant beta:vaults:credentials create` (see docs/site/ai/ai-analyst.md). Never put a
+# key in this file, in agent.md or in the system prompt.
+type: vault
+display_name: trailgrep-analyst

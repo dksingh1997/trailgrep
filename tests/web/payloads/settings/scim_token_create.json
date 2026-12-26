@@ -1,0 +1,11 @@
+{
+ "base_url": "https://trailgrep.example.com/scim/v2",
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "expires_at": "2027-12-24T10:00:00.000000Z",
+ "id": "scim_01makqwh80raxa9x582sc7cm2h",
+ "name": "Okta provisioning",
+ "prefix": "pscim_W035",
+ "token": "pscim_W035VAyDQRQGiJyUW9oXN9o1EfTiW444uDzomzFicIM",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "version": 1
+}

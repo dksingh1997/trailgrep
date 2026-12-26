@@ -1,0 +1,54 @@
+{
+ "name": "Suspend the Okta user",
+ "description": "Suspends the user named when the run is asked for and ends their sessions. Both steps wait for approval.",
+ "trigger": "manual",
+ "steps": [
+  {
+   "id": "suspend",
+   "action": "okta.user.suspend",
+   "params": {
+    "domain": "example.okta.com",
+    "api_token": {
+     "redacted": "********",
+     "has_secret": true,
+     "source": "inline"
+    },
+    "user": "{{ input.user }}"
+   },
+   "timeout_seconds": 15,
+   "requires_approval": true,
+   "label": "Okta: suspend a user",
+   "risk": "high",
+   "idempotent": false
+  },
+  {
+   "id": "sessions",
+   "action": "okta.user.clear_sessions",
+   "params": {
+    "domain": "example.okta.com",
+    "api_token": {
+     "redacted": "********",
+     "has_secret": true,
+     "source": "inline"
+    },
+    "user": "{{ input.user }}"
+   },
+   "timeout_seconds": 15,
+   "requires_approval": true,
+   "label": "Okta: end a user's sessions",
+   "risk": "high",
+   "idempotent": true
+  }
+ ],
+ "enabled": true,
+ "max_runs_per_hour": 20,
+ "approvals_required": 1,
+ "requires_approval": true,
+ "updated_by": "admin@example.com",
+ "saved_at": "2026-12-24T12:00:50.000000Z",
+ "id": "pb_0002",
+ "version": 1,
+ "created_at": "2026-12-24T12:00:50.000000Z",
+ "updated_at": "2026-12-24T12:00:50.000000Z",
+ "runs_30d": 0
+}

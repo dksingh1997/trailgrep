@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "name",
+   "message": "Give the connection a `name`, for example Production CloudTrail."
+  }
+ },
+ "status": 400
+}

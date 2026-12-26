@@ -1,0 +1,94 @@
+{
+ "user": {
+  "id": "usr_0001",
+  "username": "admin@example.com",
+  "email": "admin@example.com",
+  "display_name": "Dana Admin",
+  "type": "human",
+  "source": "local",
+  "name": "Dana Admin",
+  "auth": "password"
+ },
+ "auth": {
+  "kind": "user",
+  "via": "password",
+  "key_id": null,
+  "session_id": "ses_0001"
+ },
+ "roles": [
+  {
+   "id": "admin",
+   "name": "admin"
+  }
+ ],
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "alerts:write",
+  "audit:read",
+  "cases:read",
+  "cases:write",
+  "connections:read",
+  "connections:write",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "events:delete",
+  "health:read",
+  "indexes:hold",
+  "indexes:read",
+  "ingest:write",
+  "keys:manage",
+  "keys:read",
+  "lookups:read",
+  "lookups:write",
+  "query:run",
+  "rules:promote",
+  "rules:read",
+  "rules:write",
+  "settings:read",
+  "settings:write",
+  "sinks:read",
+  "sinks:write",
+  "usage:read",
+  "users:manage",
+  "users:read",
+  "*"
+ ],
+ "data_scope": {
+  "indexes": [
+   "*",
+   "_audit",
+   "_usage",
+   "_detections"
+  ],
+  "restriction_filters": [],
+  "masked_fields": [],
+  "uniform": true,
+  "grants": [
+   {
+    "role": "admin",
+    "indexes": [
+     "*",
+     "_audit",
+     "_usage",
+     "_detections"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   }
+  ],
+  "restriction_filter": null
+ },
+ "workspace": {
+  "id": "ws_main",
+  "name": "Example Corp",
+  "deployment": "self-hosted",
+  "version": "0.1.0"
+ },
+ "csrf_token": "token_0001",
+ "session": {
+  "id": "ses_0001",
+  "expires_at": "2026-12-25T00:00:03.000000Z"
+ }
+}

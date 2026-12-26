@@ -1,0 +1,243 @@
+id: aws.ec2.security-group-opened-to-internet-on-sensitive-port
+name: Security group opened to the internet on an administration or database port
+description: >
+  An inbound rule from 0.0.0.0/0 or ::/0 was added for a port that should never face the
+  internet: remote administration (22, 23, 3389, 5900, 5985, 5986), databases (1433, 1521, 3306,
+  5432, 6379, 9200, 11211, 27017) or orchestration APIs (2375, 2379, 6443, 10250). These ports
+  are found by scanners within minutes. Both request forms are read: the list of permissions,
+  and the single rule that older tools and some SDK calls send as `cidrIp`, `fromPort` and
+  `toPort` at the top level. A source written with a prefix length of 0 and any address, such
+  as 203.0.113.9/0, is the whole internet too, because EC2 drops the address bits.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=AuthorizeSecurityGroupIngress
+    not errorCode:* (requestParameters.ipPermissions.items.ipRanges.items.cidrIp=(0.0.0.0/? */0)
+    or requestParameters.ipPermissions.items.ipv6Ranges.items.cidrIpv6=(::/? */0)
+    or requestParameters.cidrIp=(0.0.0.0/? */0))
+    (requestParameters.ipPermissions.items.fromPort=(22 23 3389 5900 5985 5986 1433 1521 3306 5432 6379
+    9200 11211 27017 2375 2379 6443 10250)
+    or requestParameters.fromPort=(22 23 3389 5900 5985 5986 1433 1521 3306 5432 6379
+    9200 11211 27017 2375 2379 6443 10250))
+window: 5m
+every: 1m
+group_by: [requestParameters.groupId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.initial-access, attack.t1562.007, attack.t1133]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ requestParameters.groupId }} exposes port {{ requestParameters.ipPermissions.items.fromPort }}{{ requestParameters.fromPort }} to the internet"
+  fields:
+    - {label: "Security group", value: "{{ requestParameters.groupId }}"}
+    - {label: Port, value: "{{ requestParameters.ipPermissions.items.fromPort }}{{ requestParameters.fromPort }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Bastion hosts, which are better limited to known source ranges or replaced by Session Manager.
+investigation:
+  - |-
+    Is traffic from the internet arriving on the opened ports?
+    _type=aws:vpcflow ecs.event.action=ACCEPT not ecs.source.ip=10.0.0.0/8 not ecs.source.ip=172.16.0.0/12 not ecs.source.ip=192.168.0.0/16 | stats count() as flows, sum(bytes) as bytes by ecs.destination.ip, ecs.destination.port | sort -flows
+  - |-
+    What else was changed on this security group?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com readOnly=false requestParameters.groupId="{{ requestParameters.groupId }}" | table _time, userIdentity.arn, eventName, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_AuthorizeSecurityGroupIngress.html
+  - https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for SSH from anywhere
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718,
+         ipPermissions: {items: [{ipProtocol: tcp, fromPort: 22, toPort: 22, groups: {},
+         ipRanges: {items: [{cidrIp: "0.0.0.0/0"}]}, ipv6Ranges: {}, prefixListIds: {}}]}},
+         responseElements: null, eventID: cd07c7f6-f51b-4c89-a90a-40b64f37d82e, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AuthorizeSecurityGroupIngress,
+         outcome: success, provider: ec2.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: fires for PostgreSQL from ::/0
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718,
+         ipPermissions: {items: [{ipProtocol: tcp, fromPort: 5432, toPort: 5432, groups: {},
+         ipRanges: {}, ipv6Ranges: {items: [{cidrIpv6: "::/0"}]}, prefixListIds: {}}]}},
+         responseElements: null, eventID: "4db5a26e-c169-4528-a9f9-3d912d2c0212", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AuthorizeSecurityGroupIngress,
+         outcome: success, provider: ec2.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet for SSH from one address
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718,
+         ipPermissions: {items: [{ipProtocol: tcp, fromPort: 22, toPort: 22, groups: {},
+         ipRanges: {items: [{cidrIp: "198.51.100.24/32"}]}, ipv6Ranges: {}, prefixListIds: {}}]}},
+         responseElements: null, eventID: a0523912-45fe-43f9-afde-f942da0d25de, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AuthorizeSecurityGroupIngress,
+         outcome: success, provider: ec2.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet when the rule already exists
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         errorCode: Client.InvalidPermission.Duplicate,
+         errorMessage: "The request failed with Client.InvalidPermission.Duplicate.",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718,
+         ipPermissions: {items: [{ipProtocol: tcp, fromPort: 22, toPort: 22, groups: {},
+         ipRanges: {items: [{cidrIp: "0.0.0.0/0"}]}, ipv6Ranges: {}, prefixListIds: {}}]}},
+         responseElements: null, eventID: cd07c7f6-f51b-4c89-a90a-40b64f37d82e, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AuthorizeSecurityGroupIngress,
+         outcome: failure, provider: ec2.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: Client.InvalidPermission.Duplicate,
+         message: "The request failed with Client.InvalidPermission.Duplicate."}}}
+    expect: {alerts: 0}
+  - name: fires for SSH from anywhere sent as a single rule
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718, ipProtocol: tcp, fromPort: 22,
+         toPort: 22, cidrIp: "0.0.0.0/0", ipPermissions: {}},
+         responseElements: {requestId: dc1dabbf-d7cb-4966-a3de-ac69d5cfc633, _return: true,
+         securityGroupRuleSet: {items: [{groupOwnerId: "111122223333",
+         groupId: sg-0a1b2c3d4e5f60718, securityGroupRuleId: sgr-0a1b2c3d4e5f60718, isEgress: false,
+         ipProtocol: tcp, fromPort: 22, toPort: 22, cidrIpv4: "0.0.0.0/0"}]}},
+         eventID: "24ff4733-616b-5bb9-84c9-0301af62c573", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AuthorizeSecurityGroupIngress, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: [sg-0a1b2c3d4e5f60718]}
+  - name: fires for a source with prefix length 0 and a nonzero address
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718,
+         ipPermissions: {items: [{ipProtocol: tcp, fromPort: 3389, toPort: 3389, groups: {},
+         ipRanges: {items: [{cidrIp: "203.0.113.9/0"}]}, ipv6Ranges: {}, prefixListIds: {}}]}},
+         responseElements: null, eventID: "46ccfa39-7715-531d-9b35-477dbb78cb86", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AuthorizeSecurityGroupIngress,
+         outcome: success, provider: ec2.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet for SSH from an office range sent as a single rule
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718, ipProtocol: tcp, fromPort: 22,
+         toPort: 22, cidrIp: "203.0.113.0/24", ipPermissions: {}},
+         responseElements: {requestId: dc1dabbf-d7cb-4966-a3de-ac69d5cfc633, _return: true,
+         securityGroupRuleSet: {items: [{groupOwnerId: "111122223333",
+         groupId: sg-0a1b2c3d4e5f60718, securityGroupRuleId: sgr-0a1b2c3d4e5f60718, isEgress: false,
+         ipProtocol: tcp, fromPort: 22, toPort: 22, cidrIpv4: "203.0.113.0/24"}]}},
+         eventID: "63c55a85-8288-5892-af9f-8319f1478492", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AuthorizeSecurityGroupIngress, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet for HTTPS from anywhere sent as a single rule
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: AuthorizeSecurityGroupIngress, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupId: sg-0a1b2c3d4e5f60718, ipProtocol: tcp, fromPort: 443,
+         toPort: 443, cidrIp: "0.0.0.0/0", ipPermissions: {}},
+         responseElements: {requestId: dc1dabbf-d7cb-4966-a3de-ac69d5cfc633, _return: true,
+         securityGroupRuleSet: {items: [{groupOwnerId: "111122223333",
+         groupId: sg-0a1b2c3d4e5f60718, securityGroupRuleId: sgr-0a1b2c3d4e5f60718, isEgress: false,
+         ipProtocol: tcp, fromPort: 443, toPort: 443, cidrIpv4: "0.0.0.0/0"}]}},
+         eventID: "3b9353bf-151a-5cb5-bb1d-355b30274efc", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AuthorizeSecurityGroupIngress, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

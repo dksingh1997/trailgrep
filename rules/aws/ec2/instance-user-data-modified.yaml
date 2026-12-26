@@ -1,0 +1,141 @@
+id: aws.ec2.instance-user-data-modified
+name: User data of an existing instance modified
+description: >
+  The user data of an instance was replaced. User data runs as root when the instance next
+  boots, so a principal that may stop, modify and start an instance can execute code on it and
+  take over its role, without any login to the host. CloudTrail hides the content and records
+  the field as the text `<sensitiveDataRemoved>`, so the rule only asks that the field is there,
+  as one value or as an object with a value.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=ModifyInstanceAttribute
+    (requestParameters.userData:* or requestParameters.userData.value:*) not errorCode:*
+window: 5m
+every: 1m
+group_by: [requestParameters.instanceId]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.execution, attack.t1037,
+  attack.t1578.005]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "User data of {{ requestParameters.instanceId }} replaced by {{ userIdentity.arn }}"
+  fields:
+    - {label: Instance, value: "{{ requestParameters.instanceId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Configuration tools that manage user data outside of launch templates.
+investigation:
+  - |-
+    Was the instance stopped and started around the change?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName:(StopInstances StartInstances RebootInstances) "{{ requestParameters.instanceId }}" | table _time, userIdentity.arn, eventName
+  - |-
+    What did the instance's role do after it booted again?
+    _type=aws:cloudtrail userIdentity.arn:"{{ requestParameters.instanceId }}" | stats count() as calls by eventSource, eventName, sourceIPAddress | sort -calls
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ModifyInstanceAttribute.html
+  - https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when user data is replaced
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: ModifyInstanceAttribute, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718,
+         userData: {value: "<sensitiveDataRemoved>"}}, responseElements: null,
+         eventID: c94615d5-af37-409b-ad3a-84092d811174, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ModifyInstanceAttribute, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"}}}
+    expect: {alerts: 1}
+  - name: quiet when the instance type is changed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: ModifyInstanceAttribute, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {instanceId: i-0a1b2c3d4e5f60718,
+         instanceType: {value: t3.large}}, responseElements: null,
+         eventID: e1e41b81-af38-4c49-abdd-1f80c4e531f9, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ModifyInstanceAttribute, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"}}}
+    expect: {alerts: 0}
+  - name: fires when CloudTrail records the user data as one hidden value
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: ModifyInstanceAttribute, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718, userData: "<sensitiveDataRemoved>"},
+         responseElements: {requestId: "5c0d7f09-a80a-4313-b848-bc858fa4a8ad", _return: true},
+         eventID: "24c9a79e-adc3-5c93-9dbb-9da11bfc429a", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ModifyInstanceAttribute, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"}}}
+    expect: {alerts: 1, groups: [i-0a1b2c3d4e5f60718]}
+  - name: quiet when the change of user data is refused
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: ModifyInstanceAttribute, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, errorCode: Client.UnauthorizedOperation,
+         errorMessage: "You are not authorized to perform this operation.",
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718, userData: "<sensitiveDataRemoved>"},
+         responseElements: null, eventID: "7ebc65c8-2d89-5dd4-a702-12b5cca3a9b7", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ModifyInstanceAttribute, outcome: failure,
+         provider: ec2.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"},
+         error: {code: Client.UnauthorizedOperation,
+         message: "You are not authorized to perform this operation."}}}
+    expect: {alerts: 0}

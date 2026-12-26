@@ -1,0 +1,32 @@
+{
+ "items": [
+  {
+   "at": "2026-12-17T12:00:06.000000Z",
+   "by": "admin@example.com",
+   "change": "update",
+   "changed": [
+    "group_by",
+    "learning"
+   ],
+   "current": true,
+   "name": "Account active from a country that is new for it",
+   "severity": "low",
+   "status": "active",
+   "version": 2
+  },
+  {
+   "at": "2026-12-17T12:00:01.000000Z",
+   "by": "demo",
+   "change": "create",
+   "changed": [],
+   "current": false,
+   "name": "Account active from a country that is new for it",
+   "severity": "low",
+   "status": "active",
+   "version": 1
+  }
+ ],
+ "kept": 50,
+ "next": null,
+ "total": 2
+}

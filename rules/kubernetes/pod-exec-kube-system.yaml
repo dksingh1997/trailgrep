@@ -1,0 +1,91 @@
+id: k8s.pod.exec-in-system-namespace
+name: Exec into a pod in a system namespace
+description: >
+  An exec session was opened in a pod in kube-system, kube-public or kube-node-lease. These pods run
+  the cluster's own components (DNS, CNI, CSI drivers, proxies) and often hold node-level privileges
+  or cloud credentials, so a shell there is close to control of the cluster.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=pods objectRef.subresource=exec responseStatus.code<400
+  objectRef.namespace=(kube-system kube-public kube-node-lease) not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.name]
+dedup: 1h
+tags: [attack.execution, attack.t1609, attack.privilege-escalation, attack.t1611]
+alert:
+  title: "{{ user.username }} ran exec in system pod {{ objectRef.namespace }}/{{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Pod", value: "{{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Platform engineers debugging a CNI, DNS or CSI pod during an incident."
+investigation:
+  - "Every exec, attach and port-forward into the same pod: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=pods objectRef.name=\"{{ objectRef.name }}\" objectRef.subresource=(exec
+    attach portforward ephemeralcontainers) | table _time, user.username, objectRef.subresource,
+    requestURI, responseStatus.code"
+  - "Secrets this identity read around the alert: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" objectRef.resource=secrets verb=(get list watch) | stats count() as reads by
+    objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/debug/debug-application/get-shell-running-container/"
+  - "https://attack.mitre.org/techniques/T1609/"
+  - "https://attack.mitre.org/techniques/T1611/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on exec into a kube-system pod"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/pods/coredns-5d78c9869d-abcde/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "kube-system",
+         "name": "coredns-5d78c9869d-abcde", "apiVersion": "v1", "subresource": "exec"},
+         "responseStatus": {"metadata": {}, "code": 101},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|coredns-5d78c9869d-abcde"]}
+  - name: "quiet for exec in an application namespace"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-7c9d8b6f5-x2k4q/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-7c9d8b6f5-x2k4q",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}
+  - name: "quiet when a kube-system controller does it"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/pods/coredns-5d78c9869d-abcde/exec?command=sh&stdin=true&tty=true",
+         "verb": "create",
+         "user": {"username": "system:serviceaccount:kube-system:node-problem-detector",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:kube-system",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "kube-system",
+         "name": "coredns-5d78c9869d-abcde", "apiVersion": "v1", "subresource": "exec"},
+         "responseStatus": {"metadata": {}, "code": 101},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

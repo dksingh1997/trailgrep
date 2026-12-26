@@ -1,0 +1,85 @@
+id: aws.iam.mfa-device-removed
+name: MFA device deactivated or deleted for an IAM user
+description: >
+  A multi-factor device was deactivated or deleted. Removing the second factor from a user is a
+  standard step before or after taking over its password, and removing it from your own user
+  weakens the account for whoever comes next.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(DeactivateMFADevice
+    DeleteVirtualMFADevice) not errorCode:*
+window: 5m
+every: 1m
+group_by: [requestParameters.serialNumber]
+dedup: 1h
+tags: [attack.defense-evasion, attack.persistence, attack.t1556.006]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "MFA device {{ requestParameters.serialNumber }} removed by {{ userIdentity.arn }}"
+  fields:
+    - {label: Device, value: "{{ requestParameters.serialNumber }}"}
+    - {label: User, value: "{{ requestParameters.userName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - A user replacing a lost phone or hardware key, followed by EnableMFADevice within minutes.
+investigation:
+  - |-
+    Was a new device enabled for the same user right after?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(EnableMFADevice CreateVirtualMFADevice) | table _time, userIdentity.arn, requestParameters.userName, requestParameters.serialNumber
+  - |-
+    Were there sign-ins without MFA afterwards?
+    _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin additionalEventData.MFAUsed=No | table _time, userIdentity.arn, sourceIPAddress, responseElements.ConsoleLogin
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_DeactivateMFADevice.html
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when MFA is deactivated for another user
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: DeactivateMFADevice, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {userName: admin-carol,
+         serialNumber: "arn:aws:iam::111122223333:mfa/admin-carol"}, responseElements: null,
+         eventID: c31bbf35-8bb8-42c0-a2f3-32b27d62b351, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DeactivateMFADevice, outcome: success, provider: iam.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob", target: {name: admin-carol}},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: admin-carol, type: "AWS::IAM::User"}}}
+    expect: {alerts: 1}
+  - name: quiet when a device is enabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: EnableMFADevice, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: {userName: alice,
+         serialNumber: "arn:aws:iam::111122223333:mfa/alice"}, responseElements: null,
+         eventID: b35978ee-99df-43ac-ae75-4c6cf31785b4, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: EnableMFADevice, outcome: success, provider: iam.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice", target: {name: alice}},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: alice, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}

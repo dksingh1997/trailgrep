@@ -1,0 +1,53 @@
+id: github.token-policy-relaxed
+name: Personal access token restrictions relaxed
+description: >
+  The organisation's policy for personal access tokens was loosened: the restriction on tokens
+  was removed, approval became automatic, or the lifetime limit was lifted. Fine-grained tokens
+  can then reach organisation repositories without an owner reviewing them.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(personal_access_token.access_restriction_disabled personal_access_token.auto_approve_grant_requests_enabled
+                             personal_access_token.expiration_limit_unset)
+window: 5m
+every: 1m
+group_by: [org]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.001, attack.persistence, attack.t1098.001, security-setting]
+alert:
+  title: "{{ actor }} relaxed the token policy of {{ org }} ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "A deliberate policy decision recorded in a change ticket."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "Tokens granted access since the change: _type=github:audit org=\"<org>\"
+    action=personal_access_token.access_granted | table _time, actor, user, repository_selection"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/setting-a-personal-access-token-policy-for-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: auto-approval enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: personal_access_token.auto_approve_grant_requests_enabled, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: auto-approval disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: personal_access_token.auto_approve_grant_requests_disabled, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 0}

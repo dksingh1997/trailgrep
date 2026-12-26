@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "untranslatable",
+  "message": "The text could not be read: the text is not valid YAML: while parsing a flow sequence in \"<unicode string>\", line 1, column 8: title: [unclosed ^ expected ',' or ']', but got '<stream end>' in \"<unicode string>\", line 1, column 17: title: [unclosed ^."
+ }
+}

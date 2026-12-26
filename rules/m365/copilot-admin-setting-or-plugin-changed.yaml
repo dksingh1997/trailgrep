@@ -1,0 +1,55 @@
+id: m365.copilot-admin-setting-or-plugin-changed
+name: Copilot tenant setting or plugin changed
+description: >
+  A Copilot tenant setting was updated, or a Copilot plugin was created, enabled or changed.
+  Plugins and settings decide which outside services Copilot may send organisation data to and
+  act through, so each change widens or narrows what the assistant can reach.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit (Operation=(CreatePlugin EnablePlugin UpdatePlugin DeletePlugin DisableCopilotPlugin)
+    or (Operation=UpdateTenantSettings Workload=Copilot))
+window: 5m
+every: 1m
+group_by: [UserId]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, attack.defense-evasion, attack.t1562.001, ai-admin-change]
+alert:
+  title: "Copilot setting or plugin changed by {{ UserId }} ({{ Operation }})"
+  fields:
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Operation, value: "{{ Operation }}"}
+    - {label: Object, value: "{{ ObjectId }}"}
+false_positives:
+  - "Planned roll-out of a reviewed plugin."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-copilot
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: plugin enabled for the tenant
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: EnablePlugin,
+         Workload: Copilot, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         ObjectId: web-research-connector, PluginName: web-research-connector}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: ordinary Copilot prompt
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: CopilotInteraction,
+         Workload: Copilot, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 261, AppHost: Word}
+    expect: {alerts: 0}

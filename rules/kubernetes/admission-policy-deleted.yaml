@@ -1,0 +1,90 @@
+id: k8s.admission.policy-deleted
+name: Admission policy deleted
+description: >
+  A ValidatingAdmissionPolicy or its binding, a Kyverno policy, or a Gatekeeper constraint or
+  template was deleted. Each deletion removes one guardrail, typically the one that was about to
+  refuse the attacker's next object (a privileged pod, an unsigned image, a host mount).
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(delete deletecollection) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  (objectRef.resource=(validatingadmissionpolicies validatingadmissionpolicybindings)
+   or objectRef.apiGroup=(kyverno.io constraints.gatekeeper.sh templates.gatekeeper.sh))
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "{{ user.username }} deleted admission policy {{ objectRef.resource }} {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Policy changes rolled out by a GitOps controller running outside kube-system."
+  - "Removing a policy that blocked a legitimate deployment."
+investigation:
+  - "Other policy objects removed around the alert: _type=(k8s:audit aws:eksaudit) verb=(delete
+    deletecollection) objectRef.apiGroup=(kyverno.io constraints.gatekeeper.sh
+    templates.gatekeeper.sh admissionregistration.k8s.io) | table _time, user.username,
+    objectRef.resource, objectRef.name"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a Kyverno cluster policy is deleted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/kyverno.io/v1/clusterpolicies/disallow-privileged-containers",
+         "verb": "delete", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterpolicies", "name": "disallow-privileged-containers",
+         "apiGroup": "kyverno.io", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires when a Gatekeeper constraint is deleted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/constraints.gatekeeper.sh/v1beta1/k8spspprivilegedcontainer/psp-privileged-container",
+         "verb": "delete", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "k8spspprivilegedcontainer", "name": "psp-privileged-container",
+         "apiGroup": "constraints.gatekeeper.sh", "apiVersion": "v1beta1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for other deletions"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/configmaps/x", "verb": "delete",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "payments", "name": "x",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

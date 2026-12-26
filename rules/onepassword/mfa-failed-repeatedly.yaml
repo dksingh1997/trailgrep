@@ -1,0 +1,66 @@
+id: onepassword.mfa-failed-repeatedly
+name: Repeated failed second factor on 1Password sign-in
+description: >
+  Three or more sign-ins for one account failed at the second factor in ten minutes. To get that
+  far the account password and the Secret Key were both correct, so only the second factor
+  stands between the attempt and the user's vaults.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events category=mfa_failed
+  | stats count() as failures, values(type) as failure_types, values(client.ip_address) as source_ips, values(location.country) as countries
+      by target_user.email
+  | where failures >= 3
+window: 10m
+every: 1m
+group_by: [target_user.email]
+dedup: 2h
+tags: [attack.credential-access, attack.t1621, attack.t1555.005, account-takeover]
+alert:
+  title: "{{ failures }} failed second-factor attempts on the 1Password account of {{ target_user.email }}"
+  fields:
+    - {label: User, value: "{{ target_user.email }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Types, value: "{{ failure_types }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Countries, value: "{{ countries }}"}
+false_positives:
+  - "A user whose authenticator clock is wrong."
+investigation:
+  - "Sign-in attempts of the user: _type=1password:events category:* target_user.email=\"<user>\" |
+    table _time, category, type, client.ip_address, location.country, client.app_name"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+  - "Items the user opened: _type=1password:events item_uuid:* user.email=\"<user>\" | stats count()
+    by action, vault_uuid, item_uuid, client.app_name"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three failed codes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", category: mfa_failed,
+         type: totp_bad, country: NL, target_user: {uuid: EXAMPLEUSERCAROL, name: Carol Example,
+         email: carol@example.com}, client: {app_name: "1Password CLI", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", category: mfa_failed,
+         type: totp_bad, country: NL, target_user: {uuid: EXAMPLEUSERCAROL, name: Carol Example,
+         email: carol@example.com}, client: {app_name: "1Password CLI", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "1password:events", category: mfa_failed,
+         type: totp_bad, country: NL, target_user: {uuid: EXAMPLEUSERCAROL, name: Carol Example,
+         email: carol@example.com}, client: {app_name: "1Password CLI", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: one mistyped code
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", category: mfa_failed,
+         type: totp_bad, country: IE, target_user: {uuid: EXAMPLEUSERCAROL, name: Carol Example,
+         email: carol@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+    expect: {alerts: 0}

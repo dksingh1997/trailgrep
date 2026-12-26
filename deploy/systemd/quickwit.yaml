@@ -1,0 +1,22 @@
+# Quickwit 0.9.3 node config for a plain Linux host (one node, all services).
+# Copy to /etc/trailgrep/quickwit.yaml. Values written with a dollar sign and braces are
+# filled in by Quickwit from the service environment (/etc/trailgrep/quickwit.env); the part
+# after `:-` is the default.
+#
+# Status on 24 December 2026: checked structurally, not run. Quickwit rejects unknown
+# keys, so keep this file to keys from the 0.9 node-config reference.
+version: 0.8
+cluster_id: trailgrep
+
+# Quickwit has no authentication. Keep it on the loopback address.
+listen_address: ${QW_LISTEN_ADDRESS:-127.0.0.1}
+data_dir: ${QW_DATA_DIR:-/var/lib/trailgrep/engine}
+
+# A file-backed metastore supports exactly one Quickwit node.
+metastore_uri: ${QW_METASTORE_URI:-/var/lib/trailgrep/engine/indexes}
+default_index_root_uri: ${QW_DEFAULT_INDEX_ROOT_URI:-/var/lib/trailgrep/engine/indexes}
+
+indexer:
+  # Trailgrep sends events through the ingest API. The OTLP endpoint is not used, and it
+  # accepts unauthenticated writes, so it stays off.
+  enable_otlp_endpoint: false

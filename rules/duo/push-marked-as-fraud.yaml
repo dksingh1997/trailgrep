@@ -1,0 +1,54 @@
+id: duo.push-marked-as-fraud
+name: Duo push reported as fraudulent by the user
+description: >
+  A user answered a Duo push by reporting it as fraud. They did not start that sign-in, so
+  somebody else has their password and is at the second factor.
+severity: high
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth (result=fraud or reason=user_marked_fraud)
+window: 5m
+every: 1m
+group_by: [user.name]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ user.name }} reported a Duo push as fraud (sign-in from {{ access_device.ip }})"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Application, value: "{{ application.name }}"}
+    - {label: Source IP, value: "{{ access_device.ip }}"}
+    - {label: Country, value: "{{ access_device.location.country }}"}
+    - {label: Factor, value: "{{ factor }}"}
+false_positives:
+  - "A user pressing the wrong button; confirm with them."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: push reported as fraud
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: fraud,
+         reason: user_marked_fraud, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [bob]}
+  - name: push approved
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+    expect: {alerts: 0}

@@ -1,0 +1,92 @@
+id: correlation.endpoint.windows-attack-stages-on-one-host
+type: correlation
+name: Three or more attack-stage alerts on one Windows host
+description: >
+  Three different Sysmon or Defender rules fired on one Windows computer within two hours:
+  protection disabled, malware detected or not removed, credential dumping, LSASS access, thread
+  injection, a proxy binary calling out, autostart changes, or recovery and logs destroyed. The host
+  name is the join key, so the rule works on forwarded Windows logs with no endpoint agent.
+severity: critical
+status: active
+entity: computer
+within: 2h
+any_of:
+  count: 3
+  rules:
+    - endpoint.windows.defender-protection-disabled
+    - endpoint.windows.defender-severe-malware-detected
+    - endpoint.windows.defender-remediation-failed
+    - endpoint.windows.credential-dump-command
+    - endpoint.windows.lsass-memory-access
+    - endpoint.windows.remote-thread-into-system-process
+    - endpoint.windows.proxy-binary-network-connection
+    - endpoint.windows.startup-folder-or-run-key-write
+    - endpoint.windows.recovery-inhibited-or-logs-wiped
+dedup: 2h
+tags: [attack.defense-evasion, attack.t1562.001, attack.credential-access, attack.t1003.001, attack.persistence, attack.t1547.001]
+alert:
+  title: "{{ computer }} triggered {{ count }} attack-stage alerts within {{ window }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Security testing and red-team exercises on a named host."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(endpoint.windows.*) \"{{
+    computer }}\" | table _time, rule_id, severity, title"
+  - "Sysmon process and network events on the computer: _type=windows:sysmon \"{{ computer }}\" |
+    stats count() as events by ecs.event.action, ecs.user.name | sort -events"
+  - "Logons to the computer: _type=windows:security ecs.resource.name={{ computer }}
+    ecs.event.action=logon | stats count() as logons by ecs.user.name, ecs.source.ip,
+    ecs.event.outcome"
+references:
+  - "https://attack.mitre.org/techniques/T1562/001/"
+  - "https://attack.mitre.org/techniques/T1003/001/"
+  - "https://attack.mitre.org/techniques/T1547/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 3 different alerts for one computer"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.lsass-memory-access",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.startup-folder-or-run-key-write",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+    expect: {alerts: 1, groups: ["WS-0417.corp.example.com"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:54:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.defender-protection-disabled",
+         "group": {"computer": "WS-0417.corp.example.com"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.lsass-memory-access",
+         "group": {"computer": "WS-0418.corp.example.com"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.windows.startup-folder-or-run-key-write",
+         "group": {"computer": "WS-0418.corp.example.com"}}
+    expect: {alerts: 0}

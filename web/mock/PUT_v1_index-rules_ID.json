@@ -1,0 +1,15 @@
+{
+ "id": "ir_01",
+ "name": "CloudTrail org trail",
+ "storage_account_id": "sa_01",
+ "prefix": "AWSLogs/111122223333/CloudTrail/",
+ "source_type": "aws:cloudtrail",
+ "index": "main",
+ "format": "cloudtrail",
+ "compression": "gzip",
+ "transforms": [],
+ "enabled": true,
+ "files_indexed": 184220,
+ "last_file_at": "2026-12-24T11:56:00Z",
+ "created_at": "2026-11-18T12:00:00Z"
+}

@@ -1,0 +1,126 @@
+# Evidence pack for SOC 2. The control texts below are our own short descriptions, not
+# the wording of the Trust Services Criteria. Read the criteria themselves for scope.
+id: soc2
+title: SOC 2, common criteria CC6 and CC7
+framework: SOC 2 (Trust Services Criteria 2017, with the 2022 points of focus)
+version: "2017"
+summary: >
+  Evidence for the criteria on logical access (CC6) and system operations (CC7). Left out
+  because logs do not show them: physical access (CC6.4), disposal of equipment (CC6.5)
+  and recovery from incidents (CC7.5).
+controls:
+  - id: CC6.1
+    title: Logical access to systems and data is restricted
+    description: >
+      Only known identities reach your systems, they prove who they are before they get in,
+      and the settings that guard access are protected themselves.
+    rule_tags: [attack.initial-access, attack.credential-access, account-takeover, "attack.t1078*"]
+    evidence:
+      - use: admin-console-signins
+      - use: root-account-use
+      - use: mfa-changes
+      - use: credentials-created
+      - use: role-definitions
+      - use: rule-coverage
+
+  - id: CC6.2
+    title: Accounts are authorized before they get access and removed when it ends
+    description: >
+      A new account exists because someone approved it, and an account whose owner left or
+      changed jobs loses its access.
+    rule_tags: [offboarding-gap, account-removal, "attack.t1136*"]
+    evidence:
+      - use: accounts-created
+      - use: accounts-removed
+      - use: role-assignments
+      - use: rule-coverage
+
+  - id: CC6.3
+    title: Access follows roles and least privilege, and changes with duties
+    description: >
+      People hold the access their job needs and no more. Grants, changes and removals of
+      privileges are deliberate and can be traced to a person.
+    rule_tags: [privilege-change, attack.privilege-escalation, "attack.t1098*"]
+    evidence:
+      - use: privilege-grants
+      - use: iam-policy-changes
+      - use: role-assignments
+      - use: access-changes
+      - use: rule-coverage
+
+  - id: CC6.6
+    title: Threats from outside the system boundary are kept out
+    description: >
+      Entry points that face the outside are protected: sign-ins resist guessing, and the
+      network rules that expose services are controlled.
+    rule_tags: ["attack.t1110*", attack.t1190, attack.t1133, attack.t1621]
+    evidence:
+      - use: failed-signins
+      - use: console-signin-without-mfa
+      - use: network-rule-changes
+      - use: rule-coverage
+
+  - id: CC6.7
+    title: Movement of information is restricted
+    description: >
+      Data leaves the environment only through approved paths, and changes that open
+      storage or copies of data to other parties are controlled.
+    rule_tags: [attack.exfiltration, data-exposure, attack.t1537, "attack.t1567*"]
+    evidence:
+      - use: storage-policy-changes
+      - use: shared-outside
+      - use: rule-coverage
+
+  - id: CC6.8
+    title: Unauthorized or malicious software is prevented or detected
+    description: >
+      Software that should not run is kept off your systems, and when it appears it is
+      noticed.
+    rule_tags: [attack.execution, malware, "attack.t1204*", "attack.t1059*"]
+    evidence:
+      - use: system-objects
+      - use: rule-coverage
+
+  - id: CC7.1
+    title: Changes to configuration and new weaknesses are detected
+    description: >
+      You notice when the configuration of your systems drifts, in particular when
+      someone weakens a safeguard or the logging that would show it.
+    rule_tags: [attack.defense-evasion, policy-weakened, security-setting, audit-tampering]
+    evidence:
+      - use: logging-switched-off
+      - use: trail-changes
+      - use: config-recorder-changes
+      - use: rule-changes
+      - use: rule-coverage
+
+  - id: CC7.2
+    title: Systems are monitored for anomalies that may be security events
+    description: >
+      Activity is collected continuously and examined for signs of attack, failure or
+      misuse, and gaps in that collection are known.
+    rule_tags: ["attack.*"]
+    evidence:
+      - use: events-by-source
+      - use: source-health
+      - use: retention
+      - use: rule-coverage
+        title: All enabled detection rules mapped to an attack technique
+
+  - id: CC7.3
+    title: Security events are evaluated
+    description: >
+      What monitoring raises is looked at by a person or a defined process, which decides
+      whether it is an incident.
+    evidence:
+      - use: alert-handling
+      - use: denied-api-calls
+
+  - id: CC7.4
+    title: Incidents are responded to
+    description: >
+      An incident is contained, investigated and closed by people with defined
+      responsibilities, and the work is recorded.
+    evidence:
+      - use: case-handling
+      - use: alert-handling

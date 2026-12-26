@@ -1,0 +1,240 @@
+---
+title: Landed objects
+description: Find the objects Trailgrep writes for pushed, pulled and streamed events, keep them in a bucket of your own, and set how long they are kept.
+order: 85
+---
+
+# Landed objects
+
+Events that reach Trailgrep by HTTP push, by an API pull or from a stream are not in a
+bucket of yours. Trailgrep writes them to object storage first and indexes them from
+there, so that what was indexed can be read again. These files are the landed objects.
+Read this page to find them, to keep them in your own bucket, and to decide how long
+they are kept.
+
+## The shortest example
+
+Keep landed objects for 30 days. In the [configuration file](../operations/configuration.md):
+
+```yaml
+landed_retention_days: 30
+```
+
+Or in the environment:
+
+```bash
+export TRAILGREP_LANDED_RETENTION_DAYS=30
+```
+
+The default is `0`, which keeps every landed object forever. The configuration loader
+read both forms in a test run.
+
+What follows ran against the server code with an in-memory search engine and a folder
+as the object store. Three events were posted to a push connection of the source type
+`custom:json`. Trailgrep wrote one object:
+
+```text
+collect/cr_01man3j0b1yppsekm5kv2akhqt/custom_json/2026/12/20/12/468f7ecf-119a-4a05-8bdb-0e5f109c3f01.ndjson.gz
+```
+
+Thirty-one days later the hourly sweep deleted it and the server log said so:
+
+```text
+connections: landed retention (30 days) deleted 1 object(s), 110 bytes, under collect/cr_01man3j0b1yppsekm5kv2akhqt/custom_json/, received from 2026-12-20T12:00:00Z to 2026-12-20T13:00:00Z
+```
+
+The events stayed searchable. This query still counted three:
+
+```query
+_index=custom-json user=alice | stats count() as events
+```
+
+## Where they are kept
+
+Landed objects are in the object store that the setting `objstore_url` names. Without
+the setting that is the folder `objects` in `data_dir`.
+
+Every key has this layout:
+
+```text
+collect/<collect rule id>/<source folder>/<yyyy>/<mm>/<dd>/<hh>/<uuid>.ndjson.gz
+```
+
+| Part | Holds |
+|---|---|
+| `collect/` | The same for every landed object |
+| `<collect rule id>` | The collect rule of the connection: `cr_` and 26 characters. `GET /v1/connections/{id}` shows it as `collect_rule_id` |
+| `<source folder>` | The source type, with every character other than letters, digits, `.`, `_` and `-` replaced by `_`: `okta:system` is `okta_system` |
+| `<yyyy>/<mm>/<dd>/<hh>` | The date and hour, in UTC, at which the server received the oldest event of the object. It is the server's clock, not the time inside the events |
+| `<uuid>` | A random name |
+
+An object is a gzip file of JSON lines: one event on each line, as it was received.
+Trailgrep adds nothing to the events in the file. `_time`, `_type` and the other
+reserved fields are added when the file is indexed. Each push request, each poll of a
+pull connection and each batch read from a stream writes an object of its own.
+
+On a folder store you can list the objects and read one with:
+
+```bash
+find trailgrep-data/objects/collect -name '*.ndjson.gz'
+gunzip -c trailgrep-data/objects/collect/cr_01man3j0b1yppsekm5kv2akhqt/custom_json/2026/12/20/12/468f7ecf-119a-4a05-8bdb-0e5f109c3f01.ndjson.gz
+```
+
+```text
+{"timestamp":"2026-12-20T12:00:00Z","user":"alice","message":"request 0 served"}
+{"timestamp":"2026-12-20T12:00:01Z","user":"alice","message":"request 1 served"}
+{"timestamp":"2026-12-20T12:00:02Z","user":"alice","message":"request 2 served"}
+```
+
+Which connections write landed objects:
+
+| Connection | Writes landed objects | Where the events can be read again |
+|---|---|---|
+| `push` (HTTP, Splunk HEC, OTLP, Elasticsearch bulk, syslog listeners) | Yes | The landed objects |
+| `pull` | Yes | The landed objects, and the vendor's API for as long as the vendor keeps the events |
+| `stream` | Yes | The landed objects, and the stream for as long as it keeps the records |
+| `s3` (a bucket or a folder) | No | Your own files, where they are |
+
+A bucket connection reads your files in place. Trailgrep does not copy them.
+
+## Keep them in your own bucket
+
+Set `objstore_url` to a bucket and a prefix:
+
+```yaml
+objstore_url: s3://example-trailgrep-data/landed?region=us-east-1
+landed_retention_days: 90
+```
+
+The configuration loader read this file in a test run. With it, the key above is
+stored as `landed/collect/cr_.../custom_json/2026/12/20/12/....ndjson.gz` in the bucket
+`example-trailgrep-data`.
+
+| URL | Store |
+|---|---|
+| `file:///absolute/folder` | A folder on the server |
+| `s3://bucket/prefix` | Amazon S3. Options after `?`: `region`, `endpoint`, `addressing_style`, `role_arn`, `external_id`, `profile` |
+| `gs://bucket/prefix` | Google Cloud Storage. Option: `endpoint` |
+| `az://container/prefix` | Azure Blob Storage. Options: `account`, `endpoint` |
+
+The server needs to list, read and write objects under the prefix. Retention also
+needs the permission to delete them.
+
+> **Note** No bucket was contacted while this page was written. The URL forms are the
+> ones the object store module accepts, and retention was tested against a folder
+> store. The sweep lists and deletes through the same interface for every kind of
+> store.
+
+Give the landed objects a bucket or a prefix of their own. Do not point `objstore_url`
+at the bucket and prefix that a bucket connection reads.
+
+## Retention
+
+With `landed_retention_days` set to a number from 1 to 36500, the server deletes old
+landed objects once an hour. The process that runs the scheduler does it; see the
+`scheduler` setting. The setting is read when the server starts.
+
+An object is deleted only when all of these hold:
+
+1. Its key matches the whole layout above: `collect/`, a collect rule id, a source
+   folder, a real date and hour, a UUID and `.ndjson.gz`.
+2. The hour in its key ended more than the retention ago. An object received at 11:01
+   on December 20 is in the hour that ends at 12:00, so with 30 days it can go from
+   12:00 on January 19.
+3. It was last modified more than the retention ago. An object that you restored or
+   copied back yesterday is kept, whatever its key says.
+4. It has been indexed. An object that still waits to be indexed is kept, however old
+   it is.
+
+Everything else is left alone:
+
+- The sweep lists only `collect/` in the store of `objstore_url`. It never opens the
+  storage account of a bucket connection, so the files of a bucket connection are never
+  deleted by Trailgrep, at any setting.
+- A file under `collect/` whose key does not match the layout is not deleted, even
+  when it is old. That covers a file you put there by hand, a key with another ending
+  and a key with a date that does not exist.
+- A test keeps a folder that is at once the object store and the folder of a bucket
+  connection. After the sweep the landed objects are gone, and the connection's own
+  files and seven look-alike keys are unchanged, byte for byte.
+
+One object that cannot be deleted does not stop the sweep. The failure is logged, the
+other objects are deleted, and the object is tried again an hour later.
+
+### What a sweep records
+
+A sweep that deleted something, or failed to, writes three things:
+
+- One line in the server log for each connection prefix, as in the example above.
+- One event in the `_audit` index with the action `landed_objects.delete` and the actor
+  `system`. Its `outcome` is `failure` when an object could not be deleted or the store
+  could not be listed.
+- A note for each collect rule, which a later backfill reads.
+
+A sweep that found nothing to delete writes nothing.
+
+```query
+_index=_audit action=landed_objects.delete | table _time, outcome, detail.retention_days, detail.removed, detail.bytes, detail.failed, detail.kept_pending
+```
+
+| Field of `detail` | Meaning |
+|---|---|
+| `retention_days` | The setting at the time of the sweep |
+| `cutoff` | Objects had to be older than this time |
+| `removed`, `bytes` | How many objects were deleted and their stored size |
+| `failed` | Objects that could not be deleted |
+| `kept_pending` | Old objects that were kept because they were not indexed yet |
+| `prefixes` | For up to 50 prefixes: the prefix, the number of objects, their bytes, and the oldest and newest hour deleted |
+| `prefixes_total` | The number of prefixes that objects were deleted under |
+
+### What is left after a deletion
+
+Deleting a landed object does not delete events. An index that was built from the
+object answers searches as before; how long the index keeps events is a separate
+setting, see [Retention and deletion](../operations/retention-and-deletion.md).
+
+What you lose is the way back. The events of a deleted object cannot be indexed again
+from Trailgrep's copy. A [backfill](backfill.md) over the prefix says so instead of
+finding nothing in silence. This is the `summary` of
+`POST /v1/backfills/estimate` for the connection of the example, after the sweep:
+
+```text
+0 objects, about 0.00 GB of events, about 0 seconds, about 0.00 USD at list price. No alerts are raised for this history. 1 object that Trailgrep had written under collect/cr_01man3j0b1yppsekm5kv2akhqt/ was deleted by retention (`landed_retention_days` was 30), the newest received before 2026-12-20T13:00:00Z, and cannot be read again. Events that were indexed from them stay searchable.
+```
+
+The same answer carries the figures as `removed_by_retention`, and a backfill that ran
+carries them in `progress.removed_by_retention` with the sentence in
+`progress.warning`:
+
+```json
+{
+  "prefix": "collect/cr_01man3j0b1yppsekm5kv2akhqt/",
+  "objects": 1,
+  "bytes": 110,
+  "newest": "2026-12-20T13:00:00Z",
+  "last_removed_at": "2027-01-20T12:00:10Z",
+  "retention_days": 30
+}
+```
+
+## Limits
+
+- Retention is one number for the whole server. There is no setting for one connection
+  or one source type.
+- Age is counted in whole hours of arrival, not from the time inside the events. A
+  file of last year's events that arrived today is kept for the full retention.
+- Changing the setting needs a restart. Lowering it deletes at the next sweep
+  everything that is older than the new number.
+- A deletion cannot be undone by Trailgrep. Turn on versioning in the bucket if you need
+  a way back.
+- The objects of a connection that you deleted stay in the store. Retention deletes
+  them like any other landed object once they are old enough. With retention off they
+  stay until you delete them.
+- A lifecycle rule of the bucket can delete landed objects too. Trailgrep does not
+  know about those deletions: a backfill then finds fewer objects and does not say
+  why. A lifecycle rule also does not wait for an object to be indexed.
+- A stream reader that you run in your own script writes under the prefix you give it,
+  without a collect rule id; see [Streams](streams/index.md). Retention does not touch
+  those files.
+- Retention was tested against a folder store only. No S3, Cloud Storage or Azure
+  bucket was contacted.

@@ -1,0 +1,53 @@
+id: google-workspace.trusted-domain-added
+name: Domain added to the trusted domains list
+description: >
+  A domain was added to the allow list for external sharing. Users can then share Drive files
+  and shared drives with accounts in that domain even where sharing outside the organisation is
+  otherwise blocked.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=ADD_TRUSTED_DOMAINS
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor.email }} trusted domain {{ events.parameters.value }} for sharing"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Domain, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "A new partner or subsidiary."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-domain-settings
+  - https://knowledge.workspace.google.com/admin/domains/allow-external-sharing-with-only-trusted-domains
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: domain added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: ADD_TRUSTED_DOMAINS, parameters: [{name: DOMAIN_NAME, value: example.net}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: domain removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: REMOVE_TRUSTED_DOMAINS, parameters: [{name: DOMAIN_NAME, value: example.net}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

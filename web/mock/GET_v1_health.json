@@ -1,0 +1,142 @@
+{
+ "id": "overall",
+ "name": "System health",
+ "status": "ok",
+ "level": "ok",
+ "summary": "All systems normal",
+ "reason": "All systems normal",
+ "fix": null,
+ "checked_at": "2026-12-24T12:02:49Z",
+ "unknown": [],
+ "components": [
+  {
+   "id": "engine",
+   "name": "Search engine",
+   "status": "ok",
+   "level": "ok",
+   "summary": "Reachable, 4 indexes",
+   "detail": "Reachable, 4 indexes",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/settings/health"
+  },
+  {
+   "id": "ingest",
+   "name": "Ingest",
+   "status": "ok",
+   "level": "ok",
+   "summary": "No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+   "detail": "No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/settings/health"
+  },
+  {
+   "id": "sources",
+   "name": "Sources",
+   "status": "ok",
+   "level": "ok",
+   "summary": "10 healthy",
+   "detail": "10 healthy",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/connections"
+  },
+  {
+   "id": "rules",
+   "name": "Detection rules",
+   "status": "ok",
+   "level": "ok",
+   "summary": "698 running",
+   "detail": "698 running",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/detections"
+  },
+  {
+   "id": "sinks",
+   "name": "Alert destinations",
+   "status": "ok",
+   "level": "ok",
+   "summary": "1 disabled",
+   "detail": "1 disabled",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/settings/sinks"
+  },
+  {
+   "id": "storage",
+   "name": "Storage",
+   "status": "ok",
+   "level": "ok",
+   "summary": "412.6 GB free of 500.0 GB (82%) for /var/lib/trailgrep/data; the data directory holds 29.7 MB, the store 17.0 MB",
+   "detail": "412.6 GB free of 500.0 GB (82%) for /var/lib/trailgrep/data; the data directory holds 29.7 MB, the store 17.0 MB",
+   "fix": null,
+   "since": "2026-12-24T12:01:22Z",
+   "path": "/settings/health"
+  }
+ ],
+ "since": "2026-12-24T12:01:22Z",
+ "history": [],
+ "platform": {
+  "checked_at": null,
+  "active": 0,
+  "items": [
+   {
+    "rule_id": "system.platform.engine-unreachable",
+    "component": "engine",
+    "name": "Search engine unreachable",
+    "severity": "critical",
+    "active": false,
+    "since": null,
+    "summary": null,
+    "notified": false
+   },
+   {
+    "rule_id": "system.platform.scheduler-stalled",
+    "component": "scheduler",
+    "name": "Scheduler stalled",
+    "severity": "high",
+    "active": false,
+    "since": null,
+    "summary": null,
+    "notified": false
+   },
+   {
+    "rule_id": "system.platform.disk-nearly-full",
+    "component": "disk",
+    "name": "Data directory disk nearly full",
+    "severity": "high",
+    "active": false,
+    "since": null,
+    "summary": null,
+    "notified": false
+   },
+   {
+    "rule_id": "system.platform.audit-writer-failing",
+    "component": "audit",
+    "name": "Audit writer failing",
+    "severity": "high",
+    "active": false,
+    "since": null,
+    "summary": null,
+    "notified": false
+   }
+  ]
+ },
+ "processes": {
+  "count": 1,
+  "role": "inactive",
+  "per_process": [
+   "rate_limits",
+   "idempotency_keys",
+   "health_history",
+   "metrics"
+  ],
+  "note": null,
+  "items": []
+ },
+ "lifecycle": {
+  "items": []
+ }
+}

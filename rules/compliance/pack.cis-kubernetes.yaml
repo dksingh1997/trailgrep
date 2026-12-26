@@ -1,0 +1,513 @@
+# Evidence pack for the CIS Kubernetes Benchmark, the policy and audit logging controls.
+# The control texts below are our own short descriptions, not the wording of the
+# benchmark. Control numbers follow version 1.9.0; other versions number some of these
+# controls differently.
+id: cis-kubernetes
+title: CIS Kubernetes Benchmark, policies and audit logging
+framework: CIS Kubernetes Benchmark
+version: "1.9.0"
+summary: >
+  Evidence for the part of the benchmark that the API server audit log can speak to:
+  audit logging (3.2), access rules and service accounts (5.1), pod security (5.2) and
+  network policies (5.3). That is 21 of about 130 controls. NOT covered: section 1
+  (control plane files, API server, controller manager, scheduler), section 2 (etcd) and
+  section 4 (worker nodes and kubelet), which are settings on the machines and need a
+  configuration scan of the nodes; authentication settings (3.1); secrets management
+  (5.4); admission of images (5.5); general policies (5.7); and, inside the covered
+  sections, 5.1.4, 5.1.6, 5.2.6 to 5.2.8, 5.2.10, 5.2.11, 5.2.13 and 5.3.1, for which
+  there is no shipped rule or no usable record. The controls describe how a cluster is
+  set up, and Trailgrep does not read that: the evidence is the requests the audit log
+  recorded and the enabled rules that watch them. Items that look inside a pod or a role
+  need an audit policy that records request bodies for those resources. Events of
+  self-managed clusters and of Amazon EKS are read; audit entries of Google Kubernetes
+  Engine arrive as Google Cloud audit logs and are not.
+controls:
+  # ------------------------------------------------------------------------ 3.2 Logging
+  - id: "3.2.1"
+    title: The API server writes an audit log
+    description: >
+      An audit policy exists, so the API server records the requests it serves instead
+      of recording nothing.
+    rule_ids: [k8s.audit.configuration-changed, aws.eks.control-plane-logging-disabled]
+    evidence:
+      - id: audit-events-by-level
+        title: Kubernetes audit events received, by audit level
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          How many audit events arrived, from how many identities, with the first and
+          last event, per audit level. Events at all show that a policy is in effect;
+          the level shows how much of each request it keeps.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action:*
+          | stats count() as events, dc(ecs.user.name) as identities, earliest() as first_event,
+              latest() as last_event by _type, level
+          | sort -events
+      - use: source-health
+      - use: rule-coverage
+
+  - id: "3.2.2"
+    title: The audit policy records the requests that matter for security
+    description: >
+      The audit policy keeps at least the requests an investigation would need: reads of
+      secrets, changes to workloads and to access rules, and interactive access to pods.
+    rule_ids: [k8s.audit.configuration-changed]
+    evidence:
+      - id: audit-coverage-by-resource
+        title: Audit events for security-relevant resources, by audit level
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          For secrets, config maps, token reviews, pods, deployments, access rules and
+          the exec, attach, port forward and proxy calls: how many events were recorded
+          and at which level. A resource that is in use and missing here is one the
+          policy does not record.
+        query: |
+          _type=(k8s:audit aws:eksaudit)
+          ecs.resource.type=(secrets configmaps tokenreviews pods deployments pods/exec pods/attach
+            pods/portforward pods/proxy services/proxy clusterroles clusterrolebindings roles
+            rolebindings)
+          | stats count() as events, latest() as last_seen by ecs.resource.type, level
+          | sort ecs.resource.type
+      - use: rule-coverage
+
+  # ---------------------------------------------- 5.1 Access rules and service accounts
+  - id: "5.1.1"
+    title: The cluster-admin role is bound only where it is needed
+    description: >
+      Few identities hold cluster-admin, which allows everything in every namespace, and
+      each binding to it has a reason.
+    rule_ids: [k8s.rbac.cluster-admin-binding, aws.eks.cluster-admin-access-granted]
+    evidence:
+      - id: cluster-admin-bindings
+        title: Bindings to cluster-admin created or changed
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Each request that bound a subject to cluster-admin or edited that binding, with
+          who made it. It reads the role name from the request body. Bindings older than
+          the period are not shown.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch)
+          ecs.resource.type=(clusterrolebindings rolebindings)
+          (requestObject.roleRef.name=cluster-admin or objectRef.name=cluster-admin)
+          | fields _time, ecs.user.name, ecs.event.action, ecs.resource.name, requestObject.subjects.name, ecs.event.outcome
+          | sort _time
+      - use: rule-coverage
+
+  - id: "5.1.2"
+    title: Few identities can read secrets
+    description: >
+      Reading, listing and watching secrets is limited to the identities that need the
+      values in them.
+    rule_ids: ["k8s.secret.*"]
+    evidence:
+      - id: secret-reads
+        title: Reads of secrets, by identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Who read, listed or watched secrets, how many different ones, and whether the
+          request was allowed. The identities in this table are the ones that use the
+          permission.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.resource.type=secrets ecs.event.action=(get list watch)
+          | stats count() as requests, dc(ecs.resource.name) as secrets, latest() as last_seen
+              by ecs.user.name, ecs.event.action, ecs.event.outcome
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.1.3"
+    title: Roles do not use wildcards
+    description: >
+      Roles name the verbs and resources they allow. A role that allows everything with
+      a star is the exception and has a reason.
+    rule_ids: [k8s.rbac.wildcard-role]
+    evidence:
+      - id: wildcard-roles
+        title: Roles created or changed with a wildcard
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Each role written in the period whose rules hold a star for verbs, resources or
+          API groups. It reads the rules from the request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch)
+          ecs.resource.type=(clusterroles roles)
+          (requestObject.rules.verbs="*" or requestObject.rules.resources="*"
+            or requestObject.rules.apiGroups="*")
+          | fields _time, ecs.user.name, ecs.event.action, ecs.resource.type, ecs.resource.name, ecs.event.outcome
+          | sort _time
+      - use: k8s-rbac-changes
+      - use: rule-coverage
+
+  - id: "5.1.5"
+    title: Default service accounts are not used by workloads
+    description: >
+      Workloads run under a service account made for them. The account named default,
+      which every namespace has, makes no requests of its own.
+    evidence:
+      - id: default-service-account-use
+        title: Requests made by default service accounts
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Every default service account that called the API in the period. A row means a
+          workload runs under that account and uses it.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.user.name=system:serviceaccount:*:default
+          | stats count() as requests, dc(ecs.resource.type) as resource_types, latest() as last_seen
+              by ecs.user.name, ecs.event.outcome
+          | sort -requests
+
+  - id: "5.1.7"
+    title: The system:masters group is not used for everyday access
+    description: >
+      The group that bypasses every access rule is kept for emergencies. People and
+      tools do their daily work under identities that the access rules apply to.
+    evidence:
+      - id: system-masters-use
+        title: Requests made as a member of system:masters
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Every identity that made requests while in the group system:masters, with how
+          many addresses it came from. It reads the audit field user.groups.
+        query: |
+          _type=(k8s:audit aws:eksaudit) user.groups=system:masters ecs.user.name:*
+          | stats count() as requests, dc(ecs.source.ip) as source_addresses, latest() as last_seen
+              by ecs.user.name
+          | sort -requests
+
+  - id: "5.1.8"
+    title: Bind, impersonate and escalate permissions are rare
+    description: >
+      The three permissions that let an identity give itself more rights, or act as
+      someone else, are granted to very few and their use is watched.
+    rule_ids: [k8s.rbac.escalation-verbs-granted, k8s.rbac.impersonation-used,
+               k8s.rbac.privileged-identity-impersonated]
+    evidence:
+      - id: impersonated-requests
+        title: Requests made while impersonating another identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Who acted as whom, how often, and whether the request was allowed.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.user.target.name:*
+          | stats count() as requests, latest() as last_seen
+              by ecs.user.name, ecs.user.target.name, ecs.event.outcome
+          | sort -requests
+      - id: escalation-verbs-granted
+        title: Roles created or changed that grant bind, impersonate or escalate
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Each role written in the period whose rules hold one of the three verbs. It
+          reads the rules from the request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch)
+          ecs.resource.type=(clusterroles roles) requestObject.rules.verbs=(escalate bind impersonate)
+          | fields _time, ecs.user.name, ecs.event.action, ecs.resource.type, ecs.resource.name, ecs.event.outcome
+          | sort _time
+      - use: rule-coverage
+
+  - id: "5.1.9"
+    title: Few identities can create persistent volumes
+    description: >
+      Creating a persistent volume can expose the disk of a node, so only the identities
+      that manage storage may do it.
+    rule_ids: [k8s.storage.hostpath-persistent-volume]
+    evidence:
+      - id: persistent-volumes-created
+        title: Persistent volumes created, by identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Who created persistent volumes in the period, and whether it was allowed.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=create ecs.resource.type=persistentvolumes
+          | stats count() as requests, latest() as last_seen by ecs.user.name, ecs.event.outcome
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.1.10"
+    title: Few identities can reach a kubelet through the node proxy
+    description: >
+      The proxy call on a node reaches the kubelet directly and goes around the usual
+      checks, so very few identities are allowed to make it.
+    rule_ids: ["k8s.node.proxy-*"]
+    evidence:
+      - id: node-proxy-requests
+        title: Requests to the node proxy, by identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Who called the proxy of a node, on how many nodes, and whether it was allowed.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.resource.type=nodes/proxy
+          | stats count() as requests, dc(ecs.resource.name) as nodes, latest() as last_seen
+              by ecs.user.name, ecs.event.outcome
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.1.11"
+    title: Few identities can approve certificate signing requests
+    description: >
+      Approving a signing request hands out a client certificate, which is a way into
+      the cluster, so approval is left to the control plane and a few named people.
+    rule_ids: [k8s.csr.approved-by-user]
+    evidence:
+      - id: certificate-approvals
+        title: Certificate signing requests approved, by identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Who approved or denied signing requests in the period.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.resource.type=certificatesigningrequests/approval
+          ecs.event.action=(update patch)
+          | stats count() as requests, latest() as last_seen by ecs.user.name, ecs.event.outcome
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.1.12"
+    title: Few identities can change admission webhooks
+    description: >
+      An admission webhook sees and can rewrite every object sent to the cluster, so the
+      right to add, change or remove one is tightly held.
+    rule_ids: ["k8s.admission.*webhook*"]
+    evidence:
+      - id: webhook-changes
+        title: Admission webhook configurations created, changed or deleted
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Every change to a mutating or validating webhook configuration, with who made it.
+        query: |
+          _type=(k8s:audit aws:eksaudit)
+          ecs.resource.type=(mutatingwebhookconfigurations validatingwebhookconfigurations)
+          ecs.event.action=(create update patch delete deletecollection)
+          | stats count() as changes, values(ecs.resource.name) as configurations, latest() as last_seen
+              by ecs.user.name, ecs.event.action, ecs.resource.type, ecs.event.outcome
+          | sort -changes
+      - use: rule-coverage
+
+  - id: "5.1.13"
+    title: Few identities can create service account tokens
+    description: >
+      A token for a service account lets its holder act as that account, so asking for
+      one is limited to the components that need it.
+    rule_ids: [k8s.serviceaccount.token-requested]
+    evidence:
+      - id: token-requests
+        title: Service account tokens requested, by identity
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: Who asked for tokens, for how many service accounts, and whether it was allowed.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.resource.type=serviceaccounts/token ecs.event.action=create
+          | stats count() as requests, dc(ecs.resource.name) as service_accounts, latest() as last_seen
+              by ecs.user.name, ecs.event.outcome
+          | sort -requests
+      - use: rule-coverage
+
+  # ------------------------------------------------------------------- 5.2 Pod security
+  - id: "5.2.1"
+    title: A pod security control is active
+    description: >
+      Something in the cluster decides which pods may run: Pod Security Admission set on
+      the namespaces, or an admission policy. It is not switched off or set to allow
+      everything.
+    rule_ids: [k8s.namespace.pod-security-weakened, k8s.admission.policy-deleted,
+               correlation.kubernetes.pod-security-weakened-then-privileged-workload]
+    evidence:
+      - id: pod-security-changes
+        title: Pod security levels of namespaces set, and admission policies changed
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Each request that set the enforced pod security level of a namespace, with the
+          level, and each change to a validating admission policy or its binding. The
+          level is read from the request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit)
+          ((ecs.resource.type=namespaces ecs.event.action=(create update patch)
+              requestObject.metadata.labels.pod-security.kubernetes.`io/enforce`:*)
+            or (ecs.resource.type=(validatingadmissionpolicies validatingadmissionpolicybindings)
+              ecs.event.action=(create update patch delete deletecollection)))
+          | fields _time, ecs.user.name, ecs.event.action, ecs.resource.type, ecs.resource.name, requestObject.metadata.labels.pod-security.kubernetes.`io/enforce`, ecs.event.outcome
+          | sort _time
+      - use: rule-coverage
+
+  - id: "5.2.2"
+    title: Privileged containers are not admitted as a rule
+    description: >
+      A privileged container has nearly the rights of the node it runs on. Such
+      containers are admitted only for the few workloads that need them.
+    rule_ids: [k8s.pod.privileged-container-created]
+    evidence:
+      - id: privileged-workloads
+        title: Workloads written with a privileged container
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with a privileged container and
+          accepted by the API server: how many, per identity, kind and namespace. It
+          reads the request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.securityContext.privileged=true
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.2.3"
+    title: Containers do not share the process namespace of the node
+    description: >
+      A pod that shares the process namespace of its node can see and signal every
+      process there. Such pods are admitted only where that is needed.
+    rule_ids: [k8s.pod.host-pid-or-ipc]
+    evidence:
+      - id: host-pid-workloads
+        title: Workloads written with hostPID
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with hostPID set and accepted
+          by the API server: how many, per identity, kind and namespace. It reads the
+          request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.hostPID=true
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.2.4"
+    title: Containers do not share the IPC namespace of the node
+    description: >
+      A pod that shares the inter-process communication namespace of its node can read
+      memory other processes share. Such pods are admitted only where that is needed.
+    rule_ids: [k8s.pod.host-pid-or-ipc]
+    evidence:
+      - id: host-ipc-workloads
+        title: Workloads written with hostIPC
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with hostIPC set and accepted
+          by the API server: how many, per identity, kind and namespace. It reads the
+          request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.hostIPC=true
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.2.5"
+    title: Containers do not share the network of the node
+    description: >
+      A pod on the network of its node can listen on the node's addresses and reach
+      services meant for the node only. Such pods are admitted only where that is needed.
+    rule_ids: [k8s.pod.host-network]
+    evidence:
+      - id: host-network-workloads
+        title: Workloads written with hostNetwork
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with hostNetwork set and
+          accepted by the API server: how many, per identity, kind and namespace. It
+          reads the request body.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.hostNetwork=true
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.2.9"
+    title: Containers are not given extra capabilities as a rule
+    description: >
+      Containers run with the default set of Linux capabilities or fewer. Adding one is
+      an exception with a reason.
+    rule_ids: [k8s.pod.dangerous-capabilities]
+    evidence:
+      - id: added-capabilities
+        title: Workloads written with added capabilities
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with a capability added and
+          accepted by the API server: how many, per identity, kind and namespace. It
+          reads the request body. The shipped rule watches only the capabilities that
+          allow a container escape.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.capabilities.add:*
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  - id: "5.2.12"
+    title: Host path volumes are not admitted as a rule
+    description: >
+      A volume taken from a directory of the node gives a container a way to the node's
+      files. Such volumes are admitted only for the workloads that need them.
+    rule_ids: [k8s.pod.sensitive-hostpath-mount, k8s.pod.container-runtime-socket-mount]
+    evidence:
+      - id: host-path-workloads
+        title: Workloads written with a host path volume
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Pods and workloads that were created or changed with a host path volume and
+          accepted by the API server: how many, per identity, kind and namespace. It
+          reads the request body. The shipped rules watch the sensitive directories and
+          the container runtime socket; persistent volumes are under 5.1.9.
+        query: |
+          _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch) ecs.event.outcome=success
+          ecs.resource.type=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+            replicationcontrollers)
+          requestObject.**.hostPath.path:*
+          | stats count() as requests, dc(ecs.resource.name) as objects, latest() as last_seen
+              by ecs.user.name, ecs.resource.type, objectRef.namespace
+          | sort -requests
+      - use: rule-coverage
+
+  # --------------------------------------------------------------- 5.3 Network policies
+  - id: "5.3.2"
+    title: Namespaces have network policies
+    description: >
+      Every namespace has at least one network policy, so that pods accept only the
+      traffic meant for them, and policies are not removed without a reason.
+    rule_ids: [k8s.network.policy-removed]
+    evidence:
+      - id: network-policy-changes
+        title: Network policies created, changed or deleted
+        type: query
+        sources: ["k8s:audit", aws:eksaudit]
+        why: >
+          Every change to a network policy, with who made it and in which namespaces. It
+          shows changes in the period, not which namespaces have a policy today.
+        query: |
+          _type=(k8s:audit aws:eksaudit)
+          ecs.resource.type=(networkpolicies ciliumnetworkpolicies ciliumclusterwidenetworkpolicies
+            globalnetworkpolicies)
+          ecs.event.action=(create update patch delete deletecollection)
+          | stats count() as changes, values(objectRef.namespace) as namespaces, latest() as last_seen
+              by ecs.user.name, ecs.event.action, ecs.resource.type, ecs.event.outcome
+          | sort -changes
+      - use: rule-coverage

@@ -1,0 +1,56 @@
+id: m365.site-collection-admin-added
+name: Site collection administrator added
+description: >
+  An account was made administrator of a SharePoint site or of someone's OneDrive. A site
+  administrator can read every file in it regardless of how the files are shared.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=(SharePoint OneDrive) Operation=SiteCollectionAdminAdded
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, attack.collection, attack.t1530, privilege-change]
+alert:
+  title: "{{ TargetUserOrGroupName }} made administrator of {{ ObjectId }} by {{ UserId }}"
+  fields:
+    - {label: Site, value: "{{ ObjectId }}"}
+    - {label: New administrator, value: "{{ TargetUserOrGroupName }}"}
+    - {label: Added by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+false_positives:
+  - "Access to a leaver's OneDrive granted to their manager."
+investigation:
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+  - https://learn.microsoft.com/en-us/purview/audit-log-sharing
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: administrator added to a personal OneDrive
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: SiteCollectionAdminAdded,
+         Workload: OneDrive, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 14, ObjectId: "https://sharepoint.example.com/personal/grace_example_com",
+         SiteUrl: "https://sharepoint.example.com/personal/grace_example_com",
+         TargetUserOrGroupName: bob@example.com, TargetUserOrGroupType: Member}
+    expect: {alerts: 1, groups: ["https://sharepoint.example.com/personal/grace_example_com"]}
+  - name: administrator removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: SiteCollectionAdminRemoved,
+         Workload: OneDrive, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 14, ObjectId: "https://sharepoint.example.com/personal/grace_example_com",
+         TargetUserOrGroupName: bob@example.com}
+    expect: {alerts: 0}

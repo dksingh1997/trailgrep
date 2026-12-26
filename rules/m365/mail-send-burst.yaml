@@ -1,0 +1,694 @@
+id: m365.mail-send-burst
+name: Mailbox sent an unusual number of messages
+description: >
+  One mailbox sent 150 or more messages in ten minutes. A compromised mailbox is most often used
+  to phish the owner's contacts, and the burst is the first thing anyone else can see.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation=(Send SendAs SendOnBehalf)
+  | stats count() as messages, values(ClientIPAddress) as source_ips by UserId
+  | where messages >= 150
+window: 10m
+every: 2m
+group_by: [UserId]
+dedup: 2h
+tags: [attack.lateral-movement, attack.t1534, attack.initial-access, attack.t1566, account-takeover]
+alert:
+  title: "{{ UserId }} sent {{ messages }} messages in ten minutes"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Messages, value: "{{ messages }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Mail merges and shared mailboxes used for announcements."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-mailboxes
+  - https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "150 messages in ten minutes"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "203.0.113.80",
+         MailboxOwnerUPN: carol@example.com}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: a dozen messages
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:25:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:28:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:29:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: Send, Workload: Exchange,
+         UserId: carol@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: Succeeded, RecordType: 2, LogonType: 0, ClientIPAddress: "198.51.100.24",
+         MailboxOwnerUPN: carol@example.com}
+    expect: {alerts: 0}

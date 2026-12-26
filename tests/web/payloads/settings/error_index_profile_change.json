@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "profile",
+   "message": "Only retention_days and description can be changed; an index keeps its name and its profile for life. Remove: profile."
+  }
+ },
+ "status": 400
+}

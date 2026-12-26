@@ -1,0 +1,69 @@
+id: correlation.web.probing-and-sensitive-file-served
+type: correlation
+name: Client probed administration paths and was served a sensitive file
+description: >
+  One client address probed for administration pages and configuration files, and within the same
+  two hours the server answered 200 for an environment file, key, repository metadata or database
+  dump requested by that address. Probing is background noise until it finds something; this is the
+  moment it did. The two alerts may come in either order, because the file is usually served in the
+  middle of the scan.
+severity: critical
+status: active
+entity: ecs.source.ip
+within: 2h
+all_of:
+  - network.web.admin-path-probing
+  - network.web.sensitive-file-served
+dedup: 2h
+tags: [attack.reconnaissance, attack.t1595.003, attack.credential-access, attack.t1552.001, attack.initial-access, attack.t1190]
+alert:
+  title: "{{ ecs.source.ip }} probed for sensitive paths and was served one"
+  fields:
+    - {label: "Client address", value: "{{ ecs.source.ip }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Applications that answer 200 with an error page for every path."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(network.web.admin-path-probing network.web.sensitive-file-served) \"{{ ecs.source.ip
+    }}\" | table _time, rule_id, severity, title"
+  - "Requests from the client that were answered 200: ecs.source.ip={{ ecs.source.ip }}
+    ecs.http.response.status_code=200 | stats count() as requests by _type, ecs.url.domain,
+    ecs.url.path | sort -requests"
+  - "Everything the address did in every source: ecs.source.ip={{ ecs.source.ip }} | stats count()
+    as events by _type, ecs.event.action, ecs.event.outcome | sort -events"
+references:
+  - "https://attack.mitre.org/techniques/T1595/003/"
+  - "https://attack.mitre.org/techniques/T1552/001/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when every alert is present for one client address, in any order"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.admin-path-probing", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.sensitive-file-served", "group": {"ecs.source.ip": "203.0.113.80",
+         "ecs.url.path": "/.env"}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet when only one of the rules fired"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.admin-path-probing", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.admin-path-probing", "group": {"ecs.source.ip": "203.0.113.80"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.admin-path-probing", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.sensitive-file-served", "group": {"ecs.source.ip": "203.0.113.81",
+         "ecs.url.path": "/.env"}}
+    expect: {alerts: 0}

@@ -1,0 +1,30 @@
+id: cross-source
+name: "Cross-source"
+description: >
+  Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every
+  source type that fills them in: sign-in abuse across identity providers, threat intelligence
+  matches, access-denied bursts, account removal, and network behaviour summed over all flow
+  sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user
+  email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and
+  `ecs.source.ip`.
+version: 1
+source_types:
+  - "*"
+maintainer: Trailgrep
+lookup_tables:
+  - name: feodo_tracker
+    provided_by: threat_feed
+    key_column: indicator
+    columns: [indicator, type, source, first_seen, last_seen, confidence, tags]
+    description: >
+      Addresses of botnet command-and-control servers from the abuse.ch Feodo Tracker feed. The
+      table exists once the threat feed `feodo_tracker` is turned on (setting `threat_feeds`);
+      until then `cross.threat-intel.connection-to-botnet-controller` is not evaluated.
+  - name: tor_exit_nodes
+    provided_by: threat_feed
+    key_column: indicator
+    columns: [indicator, type, source, first_seen, last_seen, confidence, tags]
+    description: >
+      Addresses of Tor exit relays from the Tor Project exit list. The table exists once the
+      threat feed `tor_exit_nodes` is turned on (setting `threat_feeds`); until then
+      `cross.threat-intel.sign-in-from-tor-exit-node` is not evaluated.

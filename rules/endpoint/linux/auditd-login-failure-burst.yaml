@@ -1,0 +1,105 @@
+id: endpoint.linux.auditd-authentication-failure-burst
+name: Burst of failed authentications recorded by auditd
+description: >
+  One remote address failed PAM authentication or login ten or more times in ten minutes. On an
+  internet-facing host this is background noise; on an internal host it means something inside the
+  network is guessing passwords.
+severity: medium
+status: active
+data_sources: ["linux:auditd"]
+query: |
+  _type=linux:auditd type=(USER_AUTH USER_LOGIN) res=failed addr:*
+  | stats count() as failures, dc(acct) as accounts by addr
+  | where failures >= 10
+window: 10m
+every: 1m
+group_by: [addr]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.t1110.003]
+alert:
+  title: "{{ failures }} failed authentications from {{ addr }}"
+  fields:
+    - {label: "Source address", value: "{{ addr }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Accounts tried", value: "{{ accounts }}"}
+false_positives:
+  - "Monitoring probes with a wrong credential."
+  - "Users mistyping after a password change."
+investigation:
+  - "Everything auditd recorded for the address: _type=linux:auditd addr={{ addr }} | stats count()
+    as records by type, acct, res"
+  - "Successful logins from the address: _type=linux:auditd type=(USER_AUTH USER_LOGIN USER_START)
+    res=success addr={{ addr }} | table _time, type, acct, exe"
+  - "The address in other sources: ecs.source.ip={{ addr }} | stats count() as events by _type,
+    ecs.event.action, ecs.event.outcome"
+references:
+  - "https://man7.org/linux/man-pages/man8/auditd.8.html"
+  - "https://attack.mitre.org/techniques/T1110/001/"
+  - "https://attack.mitre.org/techniques/T1110/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:03:00Z", "serial": 9220, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:50Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:50Z", "serial": 9230, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:40Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:40Z", "serial": 9240, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:30Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:30Z", "serial": 9250, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:20Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:20Z", "serial": 9260, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:10Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:10Z", "serial": 9270, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:00Z", "serial": 9280, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:01:50Z", "serial": 9290, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:01:40Z", "serial": 9300, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:01:30Z", "serial": 9310, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:01:20Z", "serial": 9320, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:01:10Z", "serial": 9330, "exe": "/usr/sbin/sshd",
+         "acct": "admin", "res": "failed", "addr": "203.0.113.80", "op": "PAM:authentication",
+         "auid": 4294967295}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for two failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:03:00Z", "serial": 9220, "exe": "/usr/sbin/sshd",
+         "acct": "alice", "res": "failed", "addr": "10.0.4.9", "op": "PAM:authentication",
+         "auid": 4294967295}
+      - {"_time": "2026-12-20T10:02:50Z", "_type": "linux:auditd", "type": "USER_AUTH",
+         "timestamp": "2026-12-20T10:02:50Z", "serial": 9230, "exe": "/usr/sbin/sshd",
+         "acct": "alice", "res": "failed", "addr": "10.0.4.9", "op": "PAM:authentication",
+         "auid": 4294967295}
+    expect: {alerts: 0}

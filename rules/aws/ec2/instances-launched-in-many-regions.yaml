@@ -1,0 +1,169 @@
+id: aws.ec2.instances-launched-in-many-regions
+name: Instances launched in three or more regions
+description: >
+  One principal started instances in three or more regions within 30 minutes. Normal deployments
+  target a known region set and run from a pipeline; spraying launches across regions is how
+  attackers get around per-region quotas when hijacking compute.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances
+    not userIdentity.invokedBy:*
+    not userIdentity.sessionContext.sessionIssuer.userName=AWSServiceRoleFor*
+  | stats dc(awsRegion) as regions, values(awsRegion) as region_names, count() as launches,
+      count(errorCode) as failures, values(sourceIPAddress) as source_ips by userIdentity.arn
+  | where regions >= 3
+window: 30m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.impact, attack.defense-evasion, attack.t1496.001, attack.t1535]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} launched instances in {{ regions }} regions: {{ region_names }}"
+  fields:
+    - {label: Principal, value: "{{ userIdentity.arn }}"}
+    - {label: Regions, value: "{{ region_names }}"}
+    - {label: "Launch calls", value: "{{ launches }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Multi-region deployment pipelines; exclude their roles.
+investigation:
+  - |-
+    What was launched where, and which attempts hit a quota?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances userIdentity.arn="{{ userIdentity.arn }}" | stats count() as launches by awsRegion, requestParameters.instanceType, errorCode
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RunInstances.html
+  - https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on launches in three regions, including failed attempts
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 5}]}, instanceType: c5.9xlarge}, responseElements: null,
+         eventID: "9cb683ce-e916-453e-abc4-08b004d94438", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:44:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:44:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: eu-west-3, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 5}]}, instanceType: c5.9xlarge}, responseElements: null,
+         eventID: ef8cb321-aa84-4432-aba8-01f104bc0159, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: eu-west-3}}}
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:48:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: ap-south-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         errorCode: Client.InstanceLimitExceeded,
+         errorMessage: "The request failed with Client.InstanceLimitExceeded.",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 5}]}, instanceType: c5.9xlarge}, responseElements: null,
+         eventID: ba1eeeae-8667-4506-a673-f5228cb30a7c, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: failure, provider: ec2.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: ap-south-1},
+         error: {code: Client.InstanceLimitExceeded,
+         message: "The request failed with Client.InstanceLimitExceeded."}}}
+    expect: {alerts: 1}
+  - name: quiet for launches in one region
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 1}]}, instanceType: t3.medium}, responseElements: null,
+         eventID: "6d910136-27c1-443c-aeef-3ef83f2f7ba2", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:44:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:44:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 1}]}, instanceType: t3.medium}, responseElements: null,
+         eventID: "08870b71-0517-4b5e-aa67-b70415301519", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:48:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 1}]}, instanceType: t3.medium}, responseElements: null,
+         eventID: "95445035-1699-4c91-a272-4a7360fb672f", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

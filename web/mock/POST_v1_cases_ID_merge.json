@@ -1,0 +1,116 @@
+{
+ "id": "case_0003",
+ "title": "Sign-ins from an unfamiliar address",
+ "severity": "medium",
+ "status": "open",
+ "owner": null,
+ "tags": [],
+ "resolution": null,
+ "alert_count": 0,
+ "note_count": 0,
+ "task_count": 0,
+ "tasks_done": 0,
+ "pin_count": 0,
+ "opened_at": "2026-12-24T12:03:30.000000Z",
+ "opened_by": "admin@example.com",
+ "resolved_at": null,
+ "merged_into": null,
+ "created_at": "2026-12-24T12:03:30.000000Z",
+ "updated_at": "2026-12-24T12:03:32.000000Z",
+ "version": 2,
+ "description": null,
+ "alert_ids": [],
+ "alerts": [],
+ "notes": [],
+ "tasks": [],
+ "pins": [],
+ "saved_queries": [],
+ "activity": [
+  {
+   "id": "act_0017",
+   "time": "2026-12-24T12:03:30.000000Z",
+   "kind": "created",
+   "actor": "admin@example.com",
+   "detail": {
+    "title": "Sign-ins from an unfamiliar address",
+    "severity": "medium",
+    "status": "open"
+   }
+  },
+  {
+   "id": "act_0018",
+   "time": "2026-12-24T12:03:31.000000Z",
+   "kind": "created",
+   "actor": "admin@example.com",
+   "detail": {
+    "title": "Sign-ins from an unfamiliar address (second report)",
+    "severity": "medium",
+    "status": "open"
+   },
+   "from_case": "case_0004"
+  },
+  {
+   "id": "act_0019",
+   "time": "2026-12-24T12:03:32.000000Z",
+   "kind": "merged",
+   "actor": "admin@example.com",
+   "detail": {
+    "alerts": 0,
+    "notes": 0,
+    "tasks": 0,
+    "pins": 0,
+    "from_case": "case_0004",
+    "title": "Sign-ins from an unfamiliar address (second report)"
+   }
+  }
+ ],
+ "merged_from": [
+  "case_0004"
+ ],
+ "timeline": [
+  {
+   "at": "2026-12-24T12:03:30.000Z",
+   "kind": "status",
+   "change": "case_opened",
+   "actor": "admin@example.com",
+   "text": "Case opened",
+   "ref": null,
+   "detail": {
+    "title": "Sign-ins from an unfamiliar address",
+    "severity": "medium",
+    "status": "open"
+   }
+  },
+  {
+   "at": "2026-12-24T12:03:31.000Z",
+   "kind": "status",
+   "change": "case_opened",
+   "actor": "admin@example.com",
+   "text": "Case case_0004 opened (Sign-ins from an unfamiliar address (second report))",
+   "ref": null,
+   "detail": {
+    "title": "Sign-ins from an unfamiliar address (second report)",
+    "severity": "medium",
+    "status": "open",
+    "from_case": "case_0004"
+   }
+  },
+  {
+   "at": "2026-12-24T12:03:32.000Z",
+   "kind": "status",
+   "change": "merged",
+   "actor": "admin@example.com",
+   "text": "Merged in case case_0004 (Sign-ins from an unfamiliar address (second report))",
+   "ref": null,
+   "detail": {
+    "alerts": 0,
+    "notes": 0,
+    "tasks": 0,
+    "pins": 0,
+    "from_case": "case_0004",
+    "title": "Sign-ins from an unfamiliar address (second report)"
+   }
+  }
+ ],
+ "created_by": "usr_0001"
+}

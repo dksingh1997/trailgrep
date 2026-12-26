@@ -1,0 +1,72 @@
+id: entra.export-legacy-authentication-success
+name: "Exported Entra sign-in logs: success with a legacy authentication protocol"
+description: >
+  A sign-in succeeded over a protocol that cannot do MFA (IMAP, POP, SMTP AUTH, ActiveSync basic
+  authentication and similar). A password alone was enough, which is why spraying targets these
+  endpoints.
+severity: medium
+status: active
+data_sources: ["azure:signin"]
+query: |
+  _type=azure:signin resultType=0
+    properties.clientAppUsed=("Exchange ActiveSync" IMAP4 POP3 "Authenticated SMTP" "Other clients" "Exchange Web Services"
+                              "MAPI Over HTTP" "Exchange Online PowerShell" AutoDiscover "Offline Address Book")
+window: 5m
+every: 1m
+group_by: [properties.userPrincipalName]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, attack.defense-evasion, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ properties.userPrincipalName }} signed in with legacy protocol {{ properties.clientAppUsed }}"
+  fields:
+    - {label: User, value: "{{ properties.userPrincipalName }}"}
+    - {label: Protocol, value: "{{ properties.clientAppUsed }}"}
+    - {label: Source IP, value: "{{ callerIpAddress }}"}
+    - {label: Country, value: "{{ location }}"}
+false_positives:
+  - "Scanners, old mail clients and monitoring mailboxes that still use basic authentication."
+investigation:
+  - "Sign-ins of the user around the alert: _type=azure:signin
+    properties.userPrincipalName=\"<user>\" | table _time, category, callerIpAddress, location,
+    properties.appDisplayName, properties.clientAppUsed, resultType, resultDescription"
+  - "Other identities signing in from the address: _type=azure:signin callerIpAddress=\"<ip>\" |
+    stats count() by properties.userPrincipalName, properties.servicePrincipalName, resultType"
+  - "Applications the user reached: _type=azure:signin properties.userPrincipalName=\"<user>\"
+    resultType=0 | stats count() by properties.appDisplayName, properties.resourceDisplayName,
+    callerIpAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: IMAP sign-in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "azure:signin", time: "2026-12-20T10:27:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:27:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 0}, location: {countryOrRegion: NL},
+         resourceDisplayName: Office 365 Exchange Online, userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         clientAppUsed: IMAP4, conditionalAccessStatus: notApplied, isInteractive: true,
+         authenticationRequirement: singleFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Bob Example}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: browser sign-in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "azure:signin", time: "2026-12-20T10:27:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "198.51.100.24", location: IE,
+         properties: {createdDateTime: "2026-12-20T10:27:00Z", ipAddress: "198.51.100.24",
+         status: {errorCode: 0}, location: {countryOrRegion: IE},
+         resourceDisplayName: Office 365 Exchange Online, userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         clientAppUsed: Browser, conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Bob Example}
+    expect: {alerts: 0}

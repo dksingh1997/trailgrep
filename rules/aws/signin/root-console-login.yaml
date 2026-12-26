@@ -1,0 +1,104 @@
+id: aws.signin.root-console-login
+name: Root user signed in to the console
+description: >
+  The root user signed in to the AWS console. Root is not limited by IAM policies and should be
+  used only for the few tasks that need it, so every sign-in deserves a check against a planned
+  change.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin userIdentity.type=Root
+    responseElements.ConsoleLogin=Success
+window: 5m
+every: 1m
+group_by: [recipientAccountId]
+dedup: 1h
+tags: [attack.initial-access, attack.privilege-escalation, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Root console sign-in to {{ recipientAccountId }} from {{ sourceIPAddress }}"
+  fields:
+    - {label: "MFA used", value: "{{ additionalEventData.MFAUsed }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Planned root tasks such as changing account settings or the support plan.
+investigation:
+  - |-
+    What did root do after signing in?
+    _type=aws:cloudtrail userIdentity.type=Root recipientAccountId="{{ recipientAccountId }}" not eventSource=signin.amazonaws.com | table _time, eventSource, eventName, sourceIPAddress, errorCode
+  - |-
+    Were there failed root sign-ins or a password recovery before this?
+    _type=aws:cloudtrail eventSource=signin.amazonaws.com userIdentity.type=Root | table _time, eventName, sourceIPAddress, responseElements.ConsoleLogin, errorMessage
+  - |-
+    Which other principals and actions came from the same address?
+    _type=aws:cloudtrail sourceIPAddress="{{ sourceIPAddress }}" | stats count() as calls, dc(eventName) as actions, earliest() as first_seen by userIdentity.arn | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html
+  - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a successful root sign-in
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: Root, principalId: "111122223333",
+         arn: "arn:aws:iam::111122223333:root", accountId: "111122223333"}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: "16afc56a-5428-4c8e-a5f7-59aeba105744",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: root, id: "arn:aws:iam::111122223333:root"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when the root sign-in failed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         errorMessage: "Failed authentication", userIdentity: {type: Root,
+         principalId: "111122223333", arn: "arn:aws:iam::111122223333:root",
+         accountId: "111122223333"}, requestParameters: null,
+         responseElements: {ConsoleLogin: Failure},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: e534280f-69b8-430b-a313-754e56700f90,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: failure, provider: signin.amazonaws.com},
+         user: {name: root, id: "arn:aws:iam::111122223333:root"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {message: "Failed authentication"}}}
+    expect: {alerts: 0}
+  - name: quiet for an IAM user
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: "2f2b4e44-1fed-4384-a0b6-e5e2bb93fc85",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

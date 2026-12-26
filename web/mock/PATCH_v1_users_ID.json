@@ -1,0 +1,12 @@
+{
+ "id": "usr_03",
+ "name": "Tomas Weber",
+ "email": "tomas@example.com",
+ "roles": [
+  "analyst"
+ ],
+ "status": "active",
+ "auth": "sso",
+ "last_seen_at": "2026-12-24T11:48:00Z",
+ "created_at": "2026-11-14T12:00:00Z"
+}

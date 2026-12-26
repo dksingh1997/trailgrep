@@ -1,0 +1,446 @@
+"""A reader: a process that reads chunks of the chunk engine for the searches another
+process plans.
+
+    trailgrep node search --listen 0.0.0.0:8291 --workers 8
+
+The process that plans a search (the server, or a `trailgrep search` command) knows
+which chunks can hold a match. It sends each node some of them, as the names of
+segments and the numbers of chunks in them, with the body of the search. A node
+reads those chunks from the place its own engine address names (the same bucket, or
+a folder it sees as well), with its own worker processes and its own cache, and
+answers per chunk with the count of matches, what the aggregations read, and which
+rows can be on the page: what a worker process of one machine answers
+(`engine.chunk.fanout`). The planner puts the answers together, so a search gives
+the same result whoever read the chunks.
+
+A node keeps nothing but its cache. It can be started and stopped at any time; the
+planner reads the chunks of a node that does not answer somewhere else.
+
+    GET  /healthz      {"ok": true, "role": "search", "workers": 8}   not signed
+    POST /v1/scan      the answers of `search.scan_chunk` for some chunks; with them the
+                       planner names the object that holds the footers of the segments
+    POST /v1/page      rows of some chunks, for the page of a search
+    GET  /v1/stats     what the node has done since it started
+
+Everything but `/healthz` has to be signed with the cluster key (`signing.py`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import os
+import re
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import Future
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..engine import EngineError
+from ..engine.chunk import fanout
+from ..engine.chunk.segment import Vanished
+from . import signing, wire
+
+__all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
+           "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES"]
+
+DEFAULT_PORT = 8291
+SCAN_PATH, PAGE_PATH, HEALTH_PATH, STATS_PATH = "/v1/scan", "/v1/page", "/healthz", "/v1/stats"
+MAX_REQUEST_BYTES = 64 << 20
+#: `<index folder>/<segment>.tgs`: all a node opens.
+_SEGMENT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*\.tgs\Z")
+#: The folder of an index, and the object in it that holds the footers of its segments.
+_INDEX_FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_FOOTERS_NAME = re.compile(r"footers\.[0-9]+-[0-9a-f]{8}\.tgf\Z")
+#: What a process reads itself, it reads one request at a time: the segments it has
+#: open and the job it is on are kept per process (`fanout`), not per node object.
+_SERIAL = threading.Lock()
+_JOBS = itertools.count(1)
+_SCAN_BYTES = 64 << 20
+_SCAN_ENTRIES = 65536
+_SCAN_ITEM_BYTES = 256 << 10
+
+
+class _Scans:
+    """Share work on immutable chunks, including across overlapping requests.
+
+    The planner still selects the current segments on *every* search. A node
+    serves only exact matches of body, segment, size, ordinal, index and scan
+    flags. Keep JSON bytes to bound resident payloads and isolate later users
+    from mutations. The second limit bounds storage for keys and tiny counts.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.saved: OrderedDict[bytes, bytes] = OrderedDict()
+        self.pending: Dict[bytes, Tuple[Future, int]] = {}
+        self.size = self.hits = self.shared = self.misses = 0
+
+    def read(self, payload: Any, items: List[Any], run: Any) -> List[Any]:
+        # Hash each item with the complete packed body, preserving key order.
+        # Never retain the request, including a potentially very large query.
+        body = hashlib.sha256(wire.dumps(payload["body"])).digest()
+        keys = [hashlib.sha256(body + wire.dumps(item)).digest() for item in payload["items"]]
+        flight: Future = Future()
+        owned: List[bytes] = []
+        todo = []
+        answers: List[Any] = []
+        with self.lock:
+            for key, item in zip(keys, items):
+                saved = self.saved.get(key)
+                if saved is not None:
+                    self.saved.move_to_end(key)
+                    self.hits += 1
+                    answers.append(saved)
+                    continue
+                if key not in self.pending:
+                    self.pending[key] = (flight, len(todo))
+                    owned.append(key)
+                    todo.append(item)
+                    self.misses += 1
+                else:
+                    self.shared += 1
+                answers.append(self.pending[key])
+
+        # Finish everything we own before waiting on other requests. No lock
+        # spans a bucket read, worker dispatch, encoding, or wait.
+        if todo:
+            try:
+                results = run(todo)
+                if len(results) != len(todo):
+                    raise wire.WireError("incomplete scan from a worker")
+                encoded = []
+                for key, result in zip(owned, results):
+                    raw = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                    if len(raw) <= _SCAN_ITEM_BYTES:
+                        encoded.append((key, raw))
+                with self.lock:
+                    for key, raw in encoded:
+                        self.saved[key] = raw
+                        self.size += len(raw)
+                        while self.size > _SCAN_BYTES or len(self.saved) > _SCAN_ENTRIES:
+                            self.size -= len(self.saved.popitem(last=False)[1])
+                flight.set_result(results)
+            except BaseException as error:
+                flight.set_exception(error)
+                raise
+            finally:
+                with self.lock:
+                    for key in owned:
+                        del self.pending[key]
+        return [json.loads(answer) if isinstance(answer, bytes) else answer[0].result()[answer[1]]
+                for answer in answers]
+
+    def stats(self) -> Dict[str, int]:
+        with self.lock:
+            return {"hits": self.hits, "shared": self.shared, "misses": self.misses,
+                    "entries": len(self.saved), "bytes": self.size, "pending": len(self.pending)}
+
+
+class SearchNode(object):
+    """What a node does with a request, without the HTTP around it.
+
+    engine: a chunk engine at the address the planner's engine has.
+    key: the cluster key. workers: worker processes; fewer than 2 reads in the
+    process itself, one request at a time.
+    """
+
+    def __init__(self, engine: Any, key: bytes, workers: Optional[int] = None) -> None:
+        if getattr(engine, "name", None) != "chunk":
+            raise ValueError("a search node reads the indexes of the chunk engine: set "
+                             "TRAILGREP_ENGINE=chunk and the engine address the server has")
+        if not key:
+            raise ValueError("a search node needs the cluster key: set %s"
+                             % (signing.KEY_VARIABLE,))
+        self.engine = engine
+        self.key = key
+        self.workers = max(0, int(engine.scan_workers if workers is None else workers))
+        self.reference = not engine.formats.compact
+        self._fan: Optional[fanout.Fan] = None
+        self._fan_lock = threading.Lock()
+        self._scans = _Scans()
+        self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
+                        "busy_seconds": 0.0}
+        self._count_lock = threading.Lock()
+        self.started = time.time()
+
+    # -- the chunks a request names ----------------------------------------------------
+
+    def _locator(self, key: Any, size: Any) -> Any:
+        """What opens a segment in a worker process (`Segment.locator`), from the name
+        the planner gave: only a segment of an index under this node's own address."""
+        if not isinstance(key, str) or not _SEGMENT_KEY.match(key) or ".." in key:
+            raise wire.WireError("not the name of a segment: %r" % (key,))
+        bucket = self.engine.bucket
+        if bucket is not None:
+            return ("bucket", bucket.spec, key, int(size))
+        return os.path.join(self.engine.root, *key.split("/"))
+
+    def _pool(self) -> Optional[fanout.Fan]:
+        if self.workers < 2:
+            return None
+        with self._fan_lock:
+            if self._fan is None or self._fan.workers < 2:
+                # The first use, or a pool that broke and gave up: a new one.
+                self._fan = fanout.Fan(self.workers, self.reference, 0)
+            return self._fan
+
+    def _check_footers(self, items: List[Any], footers: Any) -> None:
+        """Check even a request whose chunks are already cached."""
+        if self.engine.bucket is None or footers is None:
+            return
+        if not isinstance(footers, dict):
+            raise wire.WireError("the footers of a request are named in an object")
+        for group in {item[0][2].rpartition("/")[0] for item in items}:
+            if group not in footers:
+                continue
+            named = footers[group]
+            if not (_INDEX_FOLDER.match(group) and isinstance(named, list) and len(named) == 2
+                    and isinstance(named[0], str) and _FOOTERS_NAME.match(named[0])
+                    and isinstance(named[1], int) and not isinstance(named[1], bool)
+                    and named[1] >= 0):
+                raise wire.WireError("not the name of a footers object: %r" % (named,))
+
+    def _warm(self, pairs: List[Tuple[Any, int]], footers: Any = None) -> None:
+        """In a bucket: fetch the chunks that are about to be read, side by side, into
+        the cache the worker processes read from. `footers` is what the planner said
+        of the object that holds the footers of the segments of each index, as
+        `{index: [name, size]}`: the footers this node lacks come from it with one
+        request, and not from the end of every segment."""
+        bucket = self.engine.bucket
+        if bucket is None:
+            return
+        from ..engine.chunk.remote import open_bucket, warm
+
+        wanted: Dict[str, Dict[str, int]] = {}
+        if footers is not None:
+            for locator, _ in pairs:
+                group, _, name = locator[2].rpartition("/")
+                if group in footers:
+                    wanted.setdefault(group, {})[name[:-len(".tgs")]] = int(locator[3])
+        with _SERIAL:
+            for group in sorted(wanted):
+                named = footers[group]
+                # The bucket object the readers of this process share.
+                open_bucket(bucket.spec).install_footers(group, named[0], named[1],
+                                                         sorted(wanted[group].items()))
+            warm([(fanout._segment(locator, self.engine.formats), ordinal)
+                  for locator, ordinal in pairs])
+
+    def _count(self, name: str, amount: Any = 1) -> None:
+        with self._count_lock:
+            self._counts[name] += amount
+
+    # -- the requests --------------------------------------------------------------------
+
+    def scan(self, payload: Any) -> Any:
+        """`{"body": ..., "items": [[segment, size, chunk, index, inside, within,
+        paged], ...]}` to the packed answers, in the order of the items."""
+        started = time.monotonic()
+        body = wire.unpack(payload["body"])
+        if not isinstance(body, dict):
+            raise wire.WireError("the body of a search is an object")
+        items = [(self._locator(key, size), int(ordinal), str(index), bool(inside),
+                  bool(within), bool(paged))
+                 for key, size, ordinal, index, inside, within, paged in payload["items"]]
+        footers = payload.get("footers")
+        self._check_footers(items, footers)
+        results = self._scans.read(payload, items, lambda todo: self._scan(body, todo, footers))
+        self._count("scans")
+        self._count("chunks", len(items))
+        self._count("busy_seconds", time.monotonic() - started)
+        return results
+
+    def _scan(self, body: Dict[str, Any], items: List[Any], footers: Any) -> List[Any]:
+        self._warm([(item[0], item[1]) for item in items], footers)
+        results = None
+        pool = self._pool()
+        if pool is not None:
+            results = pool.scan(body, items)
+        if results is None:
+            with _SERIAL:
+                results = fanout.scan(("node-%d-%d" % (os.getpid(), next(_JOBS)), body,
+                                       self.reference, items))
+        return wire.pack_scanned(results)
+
+    def page(self, payload: Any) -> Any:
+        """`{"items": [[segment, size, chunk, index, rows], ...]}` to, for each item,
+        its rows as `[row, number of the event]`."""
+        started = time.monotonic()
+        items = [(self._locator(key, size), int(ordinal), str(index),
+                  [int(row) for row in rows])
+                 for key, size, ordinal, index, rows in payload["items"]]
+        self._check_footers(items, payload.get("footers"))
+        self._warm([(item[0], item[1]) for item in items], payload.get("footers"))
+        results = None
+        pool = self._pool()
+        if pool is not None:
+            results = pool.page(items)
+        if results is None:
+            with _SERIAL:
+                results = fanout.page((self.reference, items))
+        self._count("pages")
+        self._count("chunks", len(items))
+        self._count("busy_seconds", time.monotonic() - started)
+        return wire.pack(results)
+
+    def health(self) -> Dict[str, Any]:
+        return {"ok": True, "role": "search", "workers": max(1, self.workers)}
+
+    def stats(self) -> Dict[str, Any]:
+        with self._count_lock:
+            out: Dict[str, Any] = dict(self._counts)
+        out["busy_seconds"] = round(out["busy_seconds"], 3)
+        out["scan_cache"] = self._scans.stats()
+        out["workers"] = max(1, self.workers)
+        out["uptime_seconds"] = round(time.time() - self.started, 1)
+        bucket = self.engine.bucket
+        if bucket is not None:
+            # What this process asked of the bucket for the chunks it was sent: the
+            # object its readers share (`remote.open_bucket`), not the engine's own.
+            from ..engine.chunk.remote import open_bucket
+
+            out["bucket"] = open_bucket(bucket.spec).stats()
+        return out
+
+    def answer(self, path: str, payload: Any) -> Dict[str, Any]:
+        """The answer to a signed request, as `{"results": ...}` or `{"error": ...}`.
+        An error of the index is told as it is; the planner then does what it does
+        when a worker process of its own says the same."""
+        try:
+            if path == SCAN_PATH:
+                return {"results": self.scan(payload)}
+            if path == PAGE_PATH:
+                return {"results": self.page(payload)}
+            raise wire.WireError("no such request: %s" % (path,))
+        except Vanished as err:
+            return {"error": {"kind": "vanished", "message": str(err)}}
+        except EngineError as err:
+            return {"error": {"kind": "engine", "message": str(err),
+                              "status": getattr(err, "status", None)}}
+        except wire.WireError as err:
+            self._count("failed")
+            return {"error": {"kind": "wire", "message": str(err)}}
+        except (KeyError, TypeError, ValueError) as err:
+            self._count("failed")
+            return {"error": {"kind": "wire", "message": "%s: %s" % (type(err).__name__, err)}}
+        except Exception as err:  # noqa: BLE001 - said to the planner, which reads elsewhere
+            self._count("failed")
+            return {"error": {"kind": "node", "message": "%s: %s" % (type(err).__name__, err)}}
+
+    def close(self) -> None:
+        with self._fan_lock:
+            fan, self._fan = self._fan, None
+        if fan is not None:
+            fan.close()
+        self.engine.close()
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "trailgrep-node"
+    sys_version = ""
+
+    def log_message(self, *args: Any) -> None:    # the node keeps counts, not a log
+        return
+
+    def _send(self, status: int, body: bytes, signature: Optional[str] = None,
+              kind: str = "application/octet-stream") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if signature is not None:
+            self.send_header(signing.SIGNATURE_HEADER, signature)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _signed(self, method: str, body: bytes) -> Optional[str]:
+        """The signature of the request when it is good, else None after a 401."""
+        node: SearchNode = self.server.node     # type: ignore[attr-defined]
+        signature = self.headers.get(signing.SIGNATURE_HEADER)
+        if not signing.verify(node.key, method, self.path, body,
+                              self.headers.get(signing.TIME_HEADER), signature):
+            node._count("refused")
+            self._send(401, b"not signed with the cluster key\n")
+            return None
+        return signature
+
+    def _reply(self, request_signature: str, value: Any) -> None:
+        node: SearchNode = self.server.node     # type: ignore[attr-defined]
+        try:
+            body = wire.dumps(value)
+        except wire.WireError as err:
+            body = wire.dumps({"error": {"kind": "wire", "message": str(err)}})
+        self._send(200, body, signing.sign_reply(node.key, request_signature, 200, body))
+
+    def do_GET(self) -> None:  # noqa: N802 - the name http.server asks for
+        node: SearchNode = self.server.node     # type: ignore[attr-defined]
+        if self.path == HEALTH_PATH:
+            # Plain JSON: a load balancer and a person with curl read it as well.
+            body = json.dumps(node.health(), sort_keys=True).encode("utf-8") + b"\n"
+            self._send(200, body, kind="application/json")
+            return
+        if self.path == STATS_PATH:
+            signature = self._signed("GET", b"")
+            if signature is not None:
+                self._reply(signature, {"results": node.stats()})
+            return
+        self._send(404, b"not found\n")
+
+    def do_POST(self) -> None:  # noqa: N802
+        node: SearchNode = self.server.node     # type: ignore[attr-defined]
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_REQUEST_BYTES:
+            self.close_connection = True
+            self._send(413, b"the request is too large\n")
+            return
+        body = self.rfile.read(length)
+        signature = self._signed("POST", body)
+        if signature is None:
+            return
+        try:
+            payload = wire.loads(body)
+        except wire.WireError as err:
+            self._reply(signature, {"error": {"kind": "wire", "message": str(err)}})
+            return
+        self._reply(signature, node.answer(self.path, payload))
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+    def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
+        ThreadingHTTPServer.__init__(self, address, _Handler)
+        self.node = node
+
+
+def make_server(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> Any:
+    """The listening server of a node; `serve_forever` runs it, `server_address` says
+    where it listens (port 0 picks a free one)."""
+    return _Server((host, int(port)), node)
+
+
+def serve(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
+          ready: Any = None) -> None:
+    """Answer requests until Ctrl-C or SIGTERM, then stop the worker processes."""
+    from ..server.httpd import stop_on_terminate
+
+    server = make_server(node, host, port)
+    with stop_on_terminate():
+        try:
+            if ready is not None:
+                ready(server)
+            server.serve_forever(poll_interval=0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+            node.close()

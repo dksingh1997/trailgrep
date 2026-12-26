@@ -1,0 +1,127 @@
+{
+ "playbook_id": "pb_0001",
+ "playbook_name": "Record the hand-over",
+ "playbook_version": 1,
+ "status": "pending_approval",
+ "trigger": "manual",
+ "requested_by": "demo-analyst",
+ "requester": {
+  "kind": "user",
+  "id": "usr_0003",
+  "user_id": "usr_0003",
+  "key_id": null,
+  "name": "demo-analyst",
+  "behind": [
+   "usr_0003"
+  ]
+ },
+ "requested_at": "2026-12-24T12:00:57.000000Z",
+ "time": "2026-12-24T12:00:57.000000Z",
+ "touched_at": "2026-12-24T12:00:57.000000Z",
+ "alert_id": "alr_0001",
+ "alert": {
+  "id": "alr_0001",
+  "rule_id": "correlation.network.dns-command-and-control-indicators",
+  "rule_name": "Several DNS command-and-control indicators from one client",
+  "severity": "high",
+  "status": "acknowledged",
+  "title": "10.20.3.27 triggered 2 DNS command-and-control indicators",
+  "group": {
+   "ecs.source.ip": "10.20.3.27"
+  },
+  "tags": [
+   "attack.command-and-control",
+   "attack.t1071.004",
+   "attack.t1568.002",
+   "attack.exfiltration",
+   "attack.t1048.003"
+  ],
+  "time": "2026-12-22T04:07:00.000Z",
+  "created_at": "2026-12-22T04:07:00.000Z",
+  "detection_id": "d_v6gywydc67crsjl63haxzhzivv",
+  "assignee": "demo-analyst",
+  "count": 2,
+  "fields": [
+   {
+    "label": "Client address",
+    "value": "10.20.3.27"
+   },
+   {
+    "label": "Alerts joined",
+    "value": "2"
+   },
+   {
+    "label": "Latest alert",
+    "value": "10.20.3.27 sent 33 TXT or NULL queries for cdn-telemetry.example"
+   },
+   {
+    "label": "Period",
+    "value": "2h"
+   }
+  ],
+  "window_start": "2026-12-22T02:07:00.000Z",
+  "window_end": "2026-12-22T04:07:00.000Z",
+  "group_field": "ecs.source.ip",
+  "group_value": "10.20.3.27",
+  "source_type": "trailgrep:detection",
+  "source_types": [
+   "trailgrep:detection"
+  ],
+  "url": "http://127.0.0.1:8280/alerts/alr_0001"
+ },
+ "input": {
+  "ticket": "SEC-1042"
+ },
+ "requires_approval": true,
+ "approvals_required": 1,
+ "approvals": [],
+ "started_at": "2026-12-24T12:00:57.000000Z",
+ "waiting_since": "2026-12-24T12:00:57.000000Z",
+ "steps": [
+  {
+   "step": "picked-up",
+   "name": "Say who picked it up",
+   "action": "add_alert_note",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "idempotency_key": "stepkey_0001",
+   "status": "succeeded",
+   "attempts": 1,
+   "started_at": "2026-12-24T12:00:57.000000Z",
+   "finished_at": "2026-12-24T12:00:57.000000Z",
+   "summary": "Add a note to the alert",
+   "requests": [],
+   "detail": {
+    "note": "Picked up by demo-analyst. Ticket: SEC-1042"
+   },
+   "error": null
+  },
+  {
+   "step": "handed-over",
+   "name": "Record the hand-over",
+   "action": "add_alert_note",
+   "risk": "low",
+   "requires_approval": true,
+   "idempotent": false,
+   "idempotency_key": "stepkey_0002",
+   "status": "awaiting_approval",
+   "attempts": 0,
+   "started_at": null,
+   "finished_at": null,
+   "summary": "Add a note to the alert",
+   "requests": [],
+   "detail": {
+    "note": "Handed over to the on-call engineer (run run_0001)."
+   },
+   "error": null
+  }
+ ],
+ "id": "run_0001",
+ "run_id": "run_0001",
+ "version": 5,
+ "updated_at": "2026-12-24T12:00:57.000000Z",
+ "finished": false,
+ "approvals_remaining": 1,
+ "expires_at": "2026-12-31T12:00:57.000000Z"
+}

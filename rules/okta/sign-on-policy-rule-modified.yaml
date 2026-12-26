@@ -1,0 +1,63 @@
+id: okta.sign-on-policy-rule-modified
+name: Sign-on or authentication policy rule added or edited
+description: >
+  A rule of a global session policy or app authentication policy was added or edited. A new
+  higher-priority rule that allows password-only access from one address or for one group is a
+  targeted MFA bypass that leaves the rest of the policy looking intact.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(policy.rule.add policy.rule.update policy.lifecycle.update)
+    outcome.result=SUCCESS target.detailEntry.policyType=(OKTA_SIGN_ON ACCESS_POLICY)
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1556.006, attack.t1556.009, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} edited a sign-on policy rule ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Policy and rule, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Routine policy tuning by the identity team."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/concepts/policies/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: rule edited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: policy.rule.update,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: PolicyEntity, displayName: Admin apps,
+         detailEntry: {policyType: ACCESS_POLICY}}, {type: PolicyRule,
+         displayName: Require phishing-resistant}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: enrolment policy edited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: policy.rule.update,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: PolicyEntity, displayName: Default Policy,
+         detailEntry: {policyType: MFA_ENROLL}}, {type: PolicyRule, displayName: Default Rule}]}
+    expect: {alerts: 0}

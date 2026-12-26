@@ -1,0 +1,61 @@
+id: github.interactive-activity-from-three-countries
+name: Account active from three countries within an hour
+description: >
+  Web or git activity by one human account came from three or more countries in an hour, with no
+  token involved. A person can appear in two countries through a VPN; three points to a session
+  shared with someone else.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit actor_location.country_code:* not hashed_token:* not actor_is_bot=true
+  | stats dc(actor_location.country_code) as countries, values(actor_location.country_code) as seen_in, values(actor_ip) as source_ips by actor
+  | where countries >= 3
+window: 1h
+every: 5m
+group_by: [actor]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, attack.credential-access, attack.t1539, account-takeover]
+alert:
+  title: "{{ actor }} was active from {{ seen_in }} within an hour"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Privacy relays and multi-region corporate proxies."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "IE, NL and BR"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: org.audit_log_export,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org}
+      - {_time: "2026-12-20T10:20:00Z", _type: "github:audit", action: repo.access,
+         actor: alice-example, actor_ip: "203.0.113.44", actor_location: {country_code: BR},
+         org: example-org, repo: example-org/payments-api, visibility: private}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: two countries
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: org.audit_log_export,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org}
+    expect: {alerts: 0}

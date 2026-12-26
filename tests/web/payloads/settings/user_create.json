@@ -1,0 +1,24 @@
+{
+ "active": true,
+ "auth": "password",
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "display_name": "Ann Analyst",
+ "effective_roles": [
+  "analyst"
+ ],
+ "email": null,
+ "id": "usr_01makqwh80w27esxf8195j0gzk",
+ "invite_sent": false,
+ "last_seen_at": null,
+ "locked": false,
+ "name": "Ann Analyst",
+ "roles": [
+  "analyst"
+ ],
+ "source": "local",
+ "status": "active",
+ "type": "human",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "username": "ann@example.com",
+ "version": 1
+}

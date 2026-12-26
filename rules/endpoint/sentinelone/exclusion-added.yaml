@@ -1,0 +1,58 @@
+id: endpoint.sentinelone.exclusion-or-policy-weakened
+name: SentinelOne exclusion added or protection policy weakened
+description: >
+  A console activity mentions a new exclusion, or a policy switched to detect-only or with an engine
+  turned off. Exclusions and detect-only policies are how protection is removed without uninstalling
+  anything.
+severity: medium
+status: active
+data_sources: ["sentinelone:activities"]
+query: |
+  _type=sentinelone:activities ((primaryDescription:exclusion primaryDescription:(added created new))
+   or primaryDescription:("detect only" "detect mode" "mitigation mode" "anti tamper" "engine was disabled" "disabled engine"))
+window: 5m
+every: 1m
+group_by: [data.username]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "SentinelOne protection weakened: {{ primaryDescription }}"
+  fields:
+    - {label: "Activity", value: "{{ primaryDescription }}"}
+    - {label: "Console user", value: "{{ data.username }}"}
+    - {label: "Activity type", value: "{{ activityType }}"}
+false_positives:
+  - "Planned exclusions for line-of-business software with a change ticket."
+investigation:
+  - "Other console actions by the same user: _type=sentinelone:activities data.username=\"{{
+    data.username }}\" | table _time, activityType, primaryDescription"
+  - "Where the console user signed in from: _type=sentinelone:activities activityType=(27 133)
+    data.username=\"{{ data.username }}\" | table _time, activityType, data.ipAddress"
+  - "Threats reported after the change: _type=sentinelone:threats | stats count() as threats by
+    agentRealtimeInfo.agentComputerName, threatInfo.mitigationStatus"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a new path exclusion"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000180", "activityType": 3626,
+         "primaryDescription": "The management user Erin Admin added a new path exclusion C:\\Users\\Public\\* for Windows.",
+         "createdAt": "2026-12-20T10:07:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "Erin Admin"}}
+    expect: {alerts: 1}
+  - name: "quiet for a console login"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000180", "activityType": 27,
+         "primaryDescription": "The management user Erin Admin logged in to the management console.",
+         "createdAt": "2026-12-20T10:07:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "Erin Admin", "ipAddress": "198.51.100.24"}}
+    expect: {alerts: 0}

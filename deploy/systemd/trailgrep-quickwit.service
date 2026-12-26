@@ -1,0 +1,47 @@
+# Quickwit search engine for Trailgrep, on a plain Linux host.
+#
+# Install to /etc/systemd/system/trailgrep-quickwit.service. See README.md in this folder.
+# Status on 24 December 2026: checked structurally (tests/deploy), not run under systemd.
+
+[Unit]
+Description=Quickwit search engine for Trailgrep
+Documentation=https://quickwit.io/docs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trailgrep
+Group=trailgrep
+
+# Listen address, storage URIs and optional S3 settings.
+EnvironmentFile=/etc/trailgrep/quickwit.env
+Environment=QW_CONFIG=/etc/trailgrep/quickwit.yaml
+Environment=QW_DATA_DIR=/var/lib/trailgrep/engine
+
+# systemd creates /var/lib/trailgrep and /var/lib/trailgrep/engine, owned by the service user.
+StateDirectory=trailgrep trailgrep/engine
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/trailgrep/engine
+
+ExecStart=/opt/trailgrep/quickwit/quickwit run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+LimitNOFILE=65536
+
+# Hardening: no new privileges, read-only system, private /tmp, no access to /home.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/trailgrep
+
+[Install]
+WantedBy=multi-user.target

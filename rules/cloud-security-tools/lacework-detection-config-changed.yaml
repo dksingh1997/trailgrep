@@ -1,0 +1,56 @@
+id: cloudsec.lacework.detection-configuration-weakened
+name: "Lacework policy, alert rule, channel or integration deleted or disabled"
+description: >
+  A console user deleted or disabled a policy, an alert rule, an alert channel or a cloud
+  integration. Each removes a way for the platform to see or report an attack, so the change
+  deserves the same attention as disabling logging in the cloud account.
+severity: high
+status: active
+data_sources: ["lacework:audit"]
+query: |
+  _type=lacework:audit eventName:(policy "alert rule" "alert channel" "report rule" integration "cloud account" agent) userAction:(delete deleted disable disabled remove removed)
+window: 5m
+every: 1m
+group_by: [userName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.008]
+alert:
+  title: "Lacework detection configuration weakened by {{ userName }}: {{ userAction }}"
+  fields:
+    - {label: "User", value: "{{ userName }}"}
+    - {label: "Event", value: "{{ eventName }}"}
+    - {label: "Action", value: "{{ userAction }}"}
+    - {label: "Description", value: "{{ eventDescription }}"}
+false_positives:
+  - "Tuning by the cloud security team; integrations removed with a decommissioned account."
+investigation:
+  - "Other console actions by the user: _type=lacework:audit userName=\"{{ userName }}\" | table
+    _time, eventName, userAction, eventDescription"
+  - "How the user signed in: _type=lacework:audit eventName=\"User Login\" userName=\"{{ userName
+    }}\" | table _time, userAction, eventDescription"
+  - "Identity provider sign-ins for the user: ecs.user.email={{ userName }} ecs.event.action=*login*
+    | table _time, _type, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://docs.fortinet.com/product/lacework-forticnapp/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+  - "https://attack.mitre.org/techniques/T1562/008/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when an alert channel is deleted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T10:07:00Z",
+         "eventDescription": "User admin@example.com deleted alert channel security-pager",
+         "eventName": "Alert Channel", "userAction": "Delete Alert Channel",
+         "userName": "admin@example.com"}
+    expect: {alerts: 1, groups: ["admin@example.com"]}
+  - name: "quiet when a policy is created"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T10:07:00Z",
+         "eventDescription": "User admin@example.com created policy custom-1",
+         "eventName": "Policy", "userAction": "Create Policy", "userName": "admin@example.com"}
+    expect: {alerts: 0}

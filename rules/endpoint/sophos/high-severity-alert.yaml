@@ -1,0 +1,74 @@
+id: endpoint.sophos.high-severity-alert
+name: Sophos high-severity alert
+description: >
+  Sophos Central raised an alert of severity high. Sophos reserves high for conditions that need a
+  person: active threats, failed remediation and protection failures. The alert is grouped by the
+  endpoint address so that it can be joined with network detections for the same machine.
+severity: high
+status: active
+data_sources: ["sophos:alerts"]
+query: |
+  _type=sophos:alerts severity=high data.source_info.ip:*
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.execution, attack.t1204]
+alert:
+  title: "Sophos high-severity alert on {{ location }}: {{ description }}"
+  fields:
+    - {label: "Endpoint", value: "{{ location }}"}
+    - {label: "Type", value: "{{ type }}"}
+    - {label: "Severity", value: "{{ severity }}"}
+    - {label: "Description", value: "{{ description }}"}
+    - {label: "User", value: "{{ source }}"}
+    - {label: "Endpoint address", value: "{{ data.source_info.ip }}"}
+false_positives:
+  - "Repeated alerts for a known issue that has not been acknowledged in Sophos Central."
+investigation:
+  - "Alerts and events for the endpoint: _type=(sophos:alerts sophos:events) location=\"{{ location
+    }}\" | table _time, _type, type, severity, description, name"
+  - "The same detection type on other endpoints: _type=(sophos:alerts sophos:events) type=\"{{ type
+    }}\" | stats count() as events by location, source"
+  - "Network activity from the endpoint address: ecs.source.ip={{ data.source_info.ip }} | stats
+    count() as events by _type, ecs.destination.ip, ecs.destination.port"
+references:
+  - "https://developer.sophos.com/docs/siem-v1/1/overview"
+  - "https://attack.mitre.org/techniques/T1204/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a high-severity alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:alerts",
+         "id": "9b1f0c2d-1111-4a5b-8c6d-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000",
+         "type": "Event::Endpoint::Threat::CleanupFailed", "severity": "high",
+         "source": "FINANCE-LAPTOP-07\\alice", "location": "FINANCE-LAPTOP-07",
+         "threat": "Troj/Agent-EXMPL", "description": "Manual cleanup required: 'Troj/Agent-EXMPL'",
+         "data": {"endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "endpoint_type": "computer", "endpoint_platform": "windows",
+         "source_info": {"ip": "10.1.39.32"}}, "when": "2026-12-20T10:07:00Z",
+         "ecs": {"event": {"action": "Event::Endpoint::Threat::CleanupFailed", "outcome": "unknown",
+         "provider": "sophos"}, "user": {"name": "FINANCE-LAPTOP-07\\alice"},
+         "source": {"ip": "10.1.39.32"}, "resource": {"name": "FINANCE-LAPTOP-07",
+         "type": "computer"}}}
+    expect: {alerts: 1, groups: ["10.1.39.32"]}
+  - name: "quiet for a low-severity alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:alerts",
+         "id": "9b1f0c2d-1111-4a5b-8c6d-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000",
+         "type": "Event::Endpoint::Threat::Detected", "severity": "low",
+         "source": "FINANCE-LAPTOP-07\\alice", "location": "FINANCE-LAPTOP-07",
+         "description": "Malware cleaned up: 'EICAR-AV-Test'",
+         "data": {"endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "endpoint_type": "computer", "endpoint_platform": "windows",
+         "source_info": {"ip": "10.1.39.32"}}, "when": "2026-12-20T10:07:00Z",
+         "ecs": {"event": {"action": "Event::Endpoint::Threat::Detected", "outcome": "unknown",
+         "provider": "sophos"}, "user": {"name": "FINANCE-LAPTOP-07\\alice"},
+         "source": {"ip": "10.1.39.32"}, "resource": {"name": "FINANCE-LAPTOP-07",
+         "type": "computer"}}}
+    expect: {alerts: 0}

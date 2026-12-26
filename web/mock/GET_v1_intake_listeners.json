@@ -1,0 +1,43 @@
+{
+ "items": [
+  {
+   "id": "lsn_0001",
+   "name": "Firewall syslog",
+   "protocol": "udp",
+   "host": "0.0.0.0",
+   "port": 5514,
+   "receiver_id": "cr_0001",
+   "allow": [
+    "198.51.100.0/24"
+   ],
+   "tls": null,
+   "enabled": false,
+   "created_at": "2026-12-24T12:03:57.000000Z",
+   "updated_at": "2026-12-24T12:03:57.000000Z",
+   "max_message_bytes": 65536,
+   "status": "disabled",
+   "status_reason": null,
+   "last_error": null,
+   "counters": {
+    "received": 0,
+    "accepted": 0,
+    "stored": 0,
+    "dropped": {
+     "too_large": 0,
+     "not_allowed": 0,
+     "buffer_full": 0,
+     "malformed": 0,
+     "connection_limit": 0,
+     "no_receiver": 0,
+     "not_stored": 0
+    },
+    "dropped_total": 0,
+    "last_message_at": null,
+    "connections": 0,
+    "buffered": 0
+   }
+  }
+ ],
+ "next": null,
+ "total": 1
+}

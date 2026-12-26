@@ -1,0 +1,1460 @@
+{
+ "items": [
+  {
+   "id": "alr_0001",
+   "detection_id": "d_v6gywydc67crsjl63haxzhzivv",
+   "rule_id": "correlation.network.dns-command-and-control-indicators",
+   "rule_name": "Several DNS command-and-control indicators from one client",
+   "severity": "high",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "10.20.3.27 triggered 2 DNS command-and-control indicators",
+   "group": {
+    "ecs.source.ip": "10.20.3.27"
+   },
+   "group_field": "ecs.source.ip",
+   "group_value": "10.20.3.27",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-22T04:04:00.000Z",
+   "last_event_at": "2026-12-22T04:06:00.000Z",
+   "window_start": "2026-12-22T02:07:00.000Z",
+   "window_end": "2026-12-22T04:07:00.000Z",
+   "created_at": "2026-12-22T04:07:00.000Z",
+   "updated_at": "2026-12-24T12:01:03.000Z",
+   "acknowledged_at": "2026-12-22T04:24:01.880Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.command-and-control",
+    "attack.t1071.004",
+    "attack.t1568.002",
+    "attack.exfiltration",
+    "attack.t1048.003"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "ip",
+     "field": "ecs.source.ip",
+     "value": "10.20.3.27"
+    }
+   ],
+   "notes_count": 5,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": true,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-22T05:07:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 1022,
+    "resolve_due_at": "2026-12-23T04:07:00.000Z",
+    "resolve_breached": true,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0002",
+   "detection_id": "d_vgglopjaeumtrbxk5kib4hplws",
+   "rule_id": "correlation.kubernetes.privilege-escalation-signals",
+   "rule_name": "Several Kubernetes privilege escalation alerts for one identity",
+   "severity": "critical",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "system:serviceaccount:ci:deployer triggered 2 Kubernetes privilege escalation alerts",
+   "group": {
+    "user.username": "system:serviceaccount:ci:deployer"
+   },
+   "group_field": "user.username",
+   "group_value": "system:serviceaccount:ci:deployer",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-18T16:31:35.000Z",
+   "last_event_at": "2026-12-18T16:31:35.000Z",
+   "window_start": "2026-12-18T15:32:00.000Z",
+   "window_end": "2026-12-18T16:32:00.000Z",
+   "created_at": "2026-12-18T16:32:00.000Z",
+   "updated_at": "2026-12-18T16:39:11.664Z",
+   "acknowledged_at": "2026-12-18T16:39:11.664Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.privilege-escalation",
+    "attack.t1611",
+    "attack.t1078.004",
+    "attack.persistence",
+    "attack.t1098.006",
+    "attack.credential-access",
+    "attack.t1552.007"
+   ],
+   "case_id": "case_0001",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "user.username",
+     "value": "system:serviceaccount:ci:deployer"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": true,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-18T16:47:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 432,
+    "resolve_due_at": "2026-12-18T20:32:00.000Z",
+    "resolve_breached": true,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0003",
+   "detection_id": "d_zhlgxy7kshtjp5dqs5d2rdks7p",
+   "rule_id": "correlation.identity.okta-push-fatigue-then-cloud-credential",
+   "rule_name": "Okta push approved after denials, then a new cloud credential for the same user",
+   "severity": "critical",
+   "status": "closed",
+   "resolution": "true_positive",
+   "verdict": "true_positive",
+   "title": "maya.patel@example.com approved a push after denials and then created a cloud credential",
+   "group": {
+    "ecs.user.email": "maya.patel@example.com"
+   },
+   "group_field": "ecs.user.email",
+   "group_value": "maya.patel@example.com",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-14T02:10:07.000Z",
+   "last_event_at": "2026-12-14T02:16:47.000Z",
+   "window_start": "2026-12-13T14:17:00.000Z",
+   "window_end": "2026-12-14T02:17:00.000Z",
+   "created_at": "2026-12-14T02:17:00.000Z",
+   "updated_at": "2026-12-14T05:21:41.296Z",
+   "acknowledged_at": "2026-12-14T02:21:54.960Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-14T05:21:41.296Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-14T05:21:41.296Z",
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.credential-access",
+    "attack.t1621",
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "case_id": "case_0002",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "ecs.user.email",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-14T02:32:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 295,
+    "resolve_due_at": "2026-12-14T06:17:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 11081
+   }
+  },
+  {
+   "id": "alr_0004",
+   "detection_id": "d_dagi4nfcap5rcbov2qg2t6vfox",
+   "rule_id": "correlation.identity.okta-impossible-travel-then-cloud-console",
+   "rule_name": "Okta sign-ins too far apart to travel, then a cloud console session",
+   "severity": "high",
+   "status": "closed",
+   "resolution": "true_positive",
+   "verdict": "true_positive",
+   "title": "maya.patel@example.com: impossible travel in Okta followed by a cloud console session",
+   "group": {
+    "ecs.user.email": "maya.patel@example.com"
+   },
+   "group_field": "ecs.user.email",
+   "group_value": "maya.patel@example.com",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-14T02:10:08.000Z",
+   "last_event_at": "2026-12-14T02:11:56.000Z",
+   "window_start": "2026-12-13T20:12:00.000Z",
+   "window_end": "2026-12-14T02:12:00.000Z",
+   "created_at": "2026-12-14T02:12:00.000Z",
+   "updated_at": "2026-12-14T06:32:54.679Z",
+   "acknowledged_at": "2026-12-14T02:26:42.546Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-14T06:32:54.679Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-14T06:32:54.679Z",
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004",
+    "attack.lateral-movement",
+    "attack.t1550"
+   ],
+   "case_id": "case_0002",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "ecs.user.email",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-14T03:12:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 883,
+    "resolve_due_at": "2026-12-15T02:12:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 15655
+   }
+  },
+  {
+   "id": "alr_0005",
+   "detection_id": "d_6oozlnye2hasl6rvfzzfq7poeb",
+   "rule_id": "correlation.identity.account-takeover-signals",
+   "rule_name": "Two or more account takeover signals for one account",
+   "severity": "high",
+   "status": "closed",
+   "resolution": "false_positive",
+   "verdict": "false_positive",
+   "title": "maya.patel@example.com has 2 account takeover signals within 12h",
+   "group": {
+    "account": "maya.patel@example.com"
+   },
+   "group_field": "account",
+   "group_value": "maya.patel@example.com",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-14T02:15:00.000Z",
+   "last_event_at": "2026-12-14T02:16:47.000Z",
+   "window_start": "2026-12-13T14:17:00.000Z",
+   "window_end": "2026-12-14T02:17:00.000Z",
+   "created_at": "2026-12-14T02:17:00.000Z",
+   "updated_at": "2026-12-14T09:22:36.879Z",
+   "acknowledged_at": "2026-12-14T02:44:12.170Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-14T09:22:36.879Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-14T09:22:36.879Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.credential-access",
+    "attack.t1110",
+    "attack.persistence",
+    "attack.t1098"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-14T03:17:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 1632,
+    "resolve_due_at": "2026-12-15T02:17:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 25537
+   }
+  },
+  {
+   "id": "alr_0006",
+   "detection_id": "d_f2effe7fqteybipwcerhuoitvh",
+   "rule_id": "correlation.github.token-in-two-countries-then-bulk-clone",
+   "rule_name": "GitHub token used from two countries, then many repositories cloned",
+   "severity": "critical",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "dkim-example: token seen in two countries and then many repositories cloned",
+   "group": {
+    "actor": "dkim-example"
+   },
+   "group_field": "actor",
+   "group_value": "dkim-example",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-18T07:04:46.000Z",
+   "last_event_at": "2026-12-18T07:09:57.000Z",
+   "window_start": "2026-12-18T01:10:00.000Z",
+   "window_end": "2026-12-18T07:10:00.000Z",
+   "created_at": "2026-12-18T07:10:00.000Z",
+   "updated_at": "2026-12-18T07:17:23.644Z",
+   "acknowledged_at": "2026-12-18T07:17:23.644Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.credential-access",
+    "attack.t1528",
+    "attack.collection",
+    "attack.t1213.003",
+    "attack.exfiltration",
+    "attack.t1567"
+   ],
+   "case_id": "case_0001",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "actor",
+     "value": "dkim-example"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": true,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-18T07:25:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 444,
+    "resolve_due_at": "2026-12-18T11:10:00.000Z",
+    "resolve_breached": true,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0007",
+   "detection_id": "d_yg2qyqojtada3vgowva3inpozk",
+   "rule_id": "okta.correlation.multiple-takeover-signals",
+   "rule_name": "Two or more account takeover signals for one Okta user",
+   "severity": "critical",
+   "status": "open",
+   "resolution": null,
+   "verdict": null,
+   "title": "Several takeover signals for olivia.brown@example.com",
+   "group": {
+    "actor.alternateId": "olivia.brown@example.com"
+   },
+   "group_field": "actor.alternateId",
+   "group_value": "olivia.brown@example.com",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-24T08:29:15.000Z",
+   "last_event_at": "2026-12-24T08:29:15.000Z",
+   "window_start": "2026-12-23T08:30:00.000Z",
+   "window_end": "2026-12-24T08:30:00.000Z",
+   "created_at": "2026-12-24T08:30:00.000Z",
+   "updated_at": "2026-12-24T08:30:00.000Z",
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004",
+    "attack.credential-access",
+    "attack.t1621",
+    "account-takeover"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "actor.alternateId",
+     "value": "olivia.brown@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": true,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-24T08:45:00.000Z",
+    "acknowledge_breached": true,
+    "acknowledge_seconds": null,
+    "resolve_due_at": "2026-12-24T12:30:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0008",
+   "detection_id": "d_i5vtraxdjtmhmikmtuutdwfvvd",
+   "rule_id": "okta.correlation.multiple-takeover-signals",
+   "rule_name": "Two or more account takeover signals for one Okta user",
+   "severity": "critical",
+   "status": "closed",
+   "resolution": "true_positive",
+   "verdict": "true_positive",
+   "title": "Several takeover signals for maya.patel@example.com",
+   "group": {
+    "actor.alternateId": "maya.patel@example.com"
+   },
+   "group_field": "actor.alternateId",
+   "group_value": "maya.patel@example.com",
+   "source_type": "trailgrep:detection",
+   "count": 2,
+   "first_event_at": "2026-12-14T02:03:26.000Z",
+   "last_event_at": "2026-12-14T02:05:30.000Z",
+   "window_start": "2026-12-13T02:06:00.000Z",
+   "window_end": "2026-12-14T02:06:00.000Z",
+   "created_at": "2026-12-14T02:06:00.000Z",
+   "updated_at": "2026-12-14T03:42:36.096Z",
+   "acknowledged_at": "2026-12-14T02:16:35.587Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-14T03:42:36.096Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-14T03:42:36.096Z",
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004",
+    "attack.credential-access",
+    "attack.t1621",
+    "account-takeover"
+   ],
+   "case_id": "case_0002",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "actor.alternateId",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-14T02:21:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 636,
+    "resolve_due_at": "2026-12-14T06:06:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 5796
+   }
+  },
+  {
+   "id": "alr_0009",
+   "detection_id": "d_hhkp35fbw2bjdn6n2gdvk4l2pg",
+   "rule_id": "cross.auth.sign-in-from-multiple-countries",
+   "rule_name": "Account signed in from two or more countries within an hour",
+   "severity": "medium",
+   "status": "open",
+   "resolution": null,
+   "verdict": null,
+   "title": "olivia.brown@example.com signed in from 2 countries: BR, US",
+   "group": {
+    "account": "olivia.brown@example.com"
+   },
+   "group_field": "account",
+   "group_value": "olivia.brown@example.com",
+   "source_type": null,
+   "count": 1,
+   "first_event_at": "2026-12-24T07:30:00.000Z",
+   "last_event_at": "2026-12-24T08:30:00.000Z",
+   "window_start": "2026-12-24T07:30:00.000Z",
+   "window_end": "2026-12-24T08:30:00.000Z",
+   "created_at": "2026-12-24T08:30:00.000Z",
+   "updated_at": "2026-12-24T08:30:00.000Z",
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "olivia.brown@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": true,
+    "acknowledge_due_at": "2026-12-24T12:30:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": null,
+    "resolve_due_at": "2026-12-27T08:30:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0010",
+   "detection_id": "d_4iugxito44jqzzlambqmfhox3l",
+   "rule_id": "cross.auth.sign-in-from-multiple-countries",
+   "rule_name": "Account signed in from two or more countries within an hour",
+   "severity": "medium",
+   "status": "closed",
+   "resolution": "true_positive",
+   "verdict": "true_positive",
+   "title": "maya.patel@example.com signed in from 2 countries: NL, US",
+   "group": {
+    "account": "maya.patel@example.com"
+   },
+   "group_field": "account",
+   "group_value": "maya.patel@example.com",
+   "source_type": null,
+   "count": 1,
+   "first_event_at": "2026-12-14T01:15:00.000Z",
+   "last_event_at": "2026-12-14T02:15:00.000Z",
+   "window_start": "2026-12-14T01:15:00.000Z",
+   "window_end": "2026-12-14T02:15:00.000Z",
+   "created_at": "2026-12-14T02:15:00.000Z",
+   "updated_at": "2026-12-14T13:50:38.853Z",
+   "acknowledged_at": "2026-12-14T04:39:09.674Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-14T13:50:38.853Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-14T13:50:38.853Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-14T06:15:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 8650,
+    "resolve_due_at": "2026-12-17T02:15:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 41739
+   }
+  },
+  {
+   "id": "alr_0011",
+   "detection_id": "d_g3i5mwovfvzjd2w3ohg77rzcag",
+   "rule_id": "cross.cloud.long-lived-credential-created",
+   "rule_name": "Long-lived cloud or API credential created",
+   "severity": "low",
+   "status": "closed",
+   "resolution": "true_positive",
+   "verdict": "true_positive",
+   "title": "maya.patel@example.com created a long-lived credential (CreateAccessKey)",
+   "group": {
+    "account": "maya.patel@example.com"
+   },
+   "group_field": "account",
+   "group_value": "maya.patel@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-14T02:16:47.000Z",
+   "last_event_at": "2026-12-14T02:16:47.000Z",
+   "window_start": "2026-12-14T02:12:00.000Z",
+   "window_end": "2026-12-14T02:17:00.000Z",
+   "created_at": "2026-12-14T02:17:00.000Z",
+   "updated_at": "2026-12-15T07:48:36.961Z",
+   "acknowledged_at": "2026-12-14T07:22:46.252Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-15T07:48:36.961Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-15T07:48:36.961Z",
+   "reopened_count": 0,
+   "assignee": "demo-analyst",
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001",
+    "attack.t1136.003"
+   ],
+   "case_id": "case_0002",
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": "2026-12-15T02:17:00.000Z",
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 18346,
+    "resolve_due_at": "2026-12-21T02:17:00.000Z",
+    "resolve_breached": false,
+    "resolve_seconds": 106297
+   }
+  },
+  {
+   "id": "alr_0012",
+   "detection_id": "d_rnc66swv5ke74zkdms4bb7rlm6",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "chloe.dubois@example.com signed in to a cloud console from 198.51.100.70",
+   "group": {
+    "account": "chloe.dubois@example.com"
+   },
+   "group_field": "account",
+   "group_value": "chloe.dubois@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-23T18:48:46.000Z",
+   "last_event_at": "2026-12-23T18:48:46.000Z",
+   "window_start": "2026-12-23T18:44:00.000Z",
+   "window_end": "2026-12-23T18:49:00.000Z",
+   "created_at": "2026-12-23T18:49:00.000Z",
+   "updated_at": "2026-12-24T03:56:48.250Z",
+   "acknowledged_at": "2026-12-24T03:56:48.250Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "chloe.dubois@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 32868,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0013",
+   "detection_id": "d_pnv7v3us2k5eyax4335rkegtvc",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "open",
+   "resolution": null,
+   "verdict": null,
+   "title": "ben.carter@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "ben.carter@example.com"
+   },
+   "group_field": "account",
+   "group_value": "ben.carter@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-23T17:26:01.000Z",
+   "last_event_at": "2026-12-23T17:26:01.000Z",
+   "window_start": "2026-12-23T17:22:00.000Z",
+   "window_end": "2026-12-23T17:27:00.000Z",
+   "created_at": "2026-12-23T17:27:00.000Z",
+   "updated_at": "2026-12-23T17:27:00.000Z",
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "ben.carter@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": null,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0014",
+   "detection_id": "d_perfyztqgi7mk5c5z7jpvmpvwr",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "ines.costa@example.com signed in to a cloud console from 198.51.100.70",
+   "group": {
+    "account": "ines.costa@example.com"
+   },
+   "group_field": "account",
+   "group_value": "ines.costa@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-22T16:21:59.000Z",
+   "last_event_at": "2026-12-22T16:21:59.000Z",
+   "window_start": "2026-12-22T16:17:00.000Z",
+   "window_end": "2026-12-22T16:22:00.000Z",
+   "created_at": "2026-12-22T16:22:00.000Z",
+   "updated_at": "2026-12-22T23:46:38.260Z",
+   "acknowledged_at": "2026-12-22T23:46:38.260Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "ines.costa@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 26678,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0015",
+   "detection_id": "d_563ntkyaq7lqq3ad7wozylbpgk",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "benign",
+   "verdict": "benign",
+   "title": "daniel.kim@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "daniel.kim@example.com"
+   },
+   "group_field": "account",
+   "group_value": "daniel.kim@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-22T14:13:44.000Z",
+   "last_event_at": "2026-12-22T14:13:44.000Z",
+   "window_start": "2026-12-22T14:09:00.000Z",
+   "window_end": "2026-12-22T14:14:00.000Z",
+   "created_at": "2026-12-22T14:14:00.000Z",
+   "updated_at": "2026-12-23T14:08:10.853Z",
+   "acknowledged_at": "2026-12-22T18:18:47.487Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-23T14:08:10.853Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-23T14:08:10.853Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "daniel.kim@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 14687,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 86051
+   }
+  },
+  {
+   "id": "alr_0016",
+   "detection_id": "d_p423n42xqtturd37cplioa23dq",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "false_positive",
+   "verdict": "false_positive",
+   "title": "nina.petrova@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "nina.petrova@example.com"
+   },
+   "group_field": "account",
+   "group_value": "nina.petrova@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-21T17:58:30.000Z",
+   "last_event_at": "2026-12-21T17:58:30.000Z",
+   "window_start": "2026-12-21T17:54:00.000Z",
+   "window_end": "2026-12-21T17:59:00.000Z",
+   "created_at": "2026-12-21T17:59:00.000Z",
+   "updated_at": "2026-12-22T12:17:35.475Z",
+   "acknowledged_at": "2026-12-22T01:37:41.842Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-22T12:17:35.475Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-22T12:17:35.475Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "nina.petrova@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 27522,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 65915
+   }
+  },
+  {
+   "id": "alr_0017",
+   "detection_id": "d_yofsbgzb3xcxurusq3z2rwp2v2",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "benign",
+   "verdict": "benign",
+   "title": "maya.patel@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "maya.patel@example.com"
+   },
+   "group_field": "account",
+   "group_value": "maya.patel@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-21T15:30:44.000Z",
+   "last_event_at": "2026-12-21T15:30:44.000Z",
+   "window_start": "2026-12-21T15:26:00.000Z",
+   "window_end": "2026-12-21T15:31:00.000Z",
+   "created_at": "2026-12-21T15:31:00.000Z",
+   "updated_at": "2026-12-22T22:21:20.463Z",
+   "acknowledged_at": "2026-12-22T00:35:39.471Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-22T22:21:20.463Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-22T22:21:20.463Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "maya.patel@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 32679,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 111020
+   }
+  },
+  {
+   "id": "alr_0018",
+   "detection_id": "d_r6bd5dpzlkv7yusqysgksvgc4a",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "benign",
+   "verdict": "benign",
+   "title": "ethan.brooks@example.com signed in to a cloud console from 198.51.100.40",
+   "group": {
+    "account": "ethan.brooks@example.com"
+   },
+   "group_field": "account",
+   "group_value": "ethan.brooks@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-21T14:50:52.000Z",
+   "last_event_at": "2026-12-21T14:50:52.000Z",
+   "window_start": "2026-12-21T14:46:00.000Z",
+   "window_end": "2026-12-21T14:51:00.000Z",
+   "created_at": "2026-12-21T14:51:00.000Z",
+   "updated_at": "2026-12-22T08:44:52.617Z",
+   "acknowledged_at": "2026-12-21T21:45:38.325Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-22T08:44:52.617Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-22T08:44:52.617Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "ethan.brooks@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 24878,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 64433
+   }
+  },
+  {
+   "id": "alr_0019",
+   "detection_id": "d_ebufj4n3mcddtfgtg5fx45jchu",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "false_positive",
+   "verdict": "false_positive",
+   "title": "emma.larsen@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "emma.larsen@example.com"
+   },
+   "group_field": "account",
+   "group_value": "emma.larsen@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-20T17:45:13.000Z",
+   "last_event_at": "2026-12-20T17:45:13.000Z",
+   "window_start": "2026-12-20T17:41:00.000Z",
+   "window_end": "2026-12-20T17:46:00.000Z",
+   "created_at": "2026-12-20T17:46:00.000Z",
+   "updated_at": "2026-12-21T00:49:13.853Z",
+   "acknowledged_at": "2026-12-20T23:31:50.906Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-21T00:49:13.853Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-21T00:49:13.853Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "emma.larsen@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 20751,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 25394
+   }
+  },
+  {
+   "id": "alr_0020",
+   "detection_id": "d_wrdhkzjwnropyzyvinerhbt5yn",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "open",
+   "resolution": null,
+   "verdict": null,
+   "title": "yuki.sato@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "yuki.sato@example.com"
+   },
+   "group_field": "account",
+   "group_value": "yuki.sato@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-19T19:41:59.000Z",
+   "last_event_at": "2026-12-19T19:41:59.000Z",
+   "window_start": "2026-12-19T19:37:00.000Z",
+   "window_end": "2026-12-19T19:42:00.000Z",
+   "created_at": "2026-12-19T19:42:00.000Z",
+   "updated_at": "2026-12-19T19:42:00.000Z",
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "yuki.sato@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": null,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0021",
+   "detection_id": "d_7inspgeag7xlftjfltc5feisry",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "false_positive",
+   "verdict": "false_positive",
+   "title": "noah.fischer@example.com signed in to a cloud console from 198.51.100.40",
+   "group": {
+    "account": "noah.fischer@example.com"
+   },
+   "group_field": "account",
+   "group_value": "noah.fischer@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-18T19:19:42.000Z",
+   "last_event_at": "2026-12-18T19:19:42.000Z",
+   "window_start": "2026-12-18T19:15:00.000Z",
+   "window_end": "2026-12-18T19:20:00.000Z",
+   "created_at": "2026-12-18T19:20:00.000Z",
+   "updated_at": "2026-12-19T06:29:24.645Z",
+   "acknowledged_at": "2026-12-19T03:02:43.022Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-19T06:29:24.645Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-19T06:29:24.645Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "noah.fischer@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 27763,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 40165
+   }
+  },
+  {
+   "id": "alr_0022",
+   "detection_id": "d_hlzbqnnsxp7pwn2l6csykg5woa",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "false_positive",
+   "verdict": "false_positive",
+   "title": "nina.petrova@example.com signed in to a cloud console from 198.51.100.10",
+   "group": {
+    "account": "nina.petrova@example.com"
+   },
+   "group_field": "account",
+   "group_value": "nina.petrova@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-18T17:10:41.000Z",
+   "last_event_at": "2026-12-18T17:10:41.000Z",
+   "window_start": "2026-12-18T17:06:00.000Z",
+   "window_end": "2026-12-18T17:11:00.000Z",
+   "created_at": "2026-12-18T17:11:00.000Z",
+   "updated_at": "2026-12-20T07:30:37.663Z",
+   "acknowledged_at": "2026-12-19T02:17:47.060Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-20T07:30:37.663Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-20T07:30:37.663Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "nina.petrova@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 32807,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 137978
+   }
+  },
+  {
+   "id": "alr_0023",
+   "detection_id": "d_7uzrcwxkwzhalou2avsxde5adq",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "benign",
+   "verdict": "benign",
+   "title": "priya.raman@example.com signed in to a cloud console from 198.51.100.40",
+   "group": {
+    "account": "priya.raman@example.com"
+   },
+   "group_field": "account",
+   "group_value": "priya.raman@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-18T16:31:22.000Z",
+   "last_event_at": "2026-12-18T16:31:22.000Z",
+   "window_start": "2026-12-18T16:27:00.000Z",
+   "window_end": "2026-12-18T16:32:00.000Z",
+   "created_at": "2026-12-18T16:32:00.000Z",
+   "updated_at": "2026-12-20T03:49:12.988Z",
+   "acknowledged_at": "2026-12-18T22:50:43.187Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-20T03:49:12.988Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-20T03:49:12.988Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "priya.raman@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 22723,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 127033
+   }
+  },
+  {
+   "id": "alr_0024",
+   "detection_id": "d_onbl333oevoaddmrkyt5ojnkor",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "acknowledged",
+   "resolution": null,
+   "verdict": null,
+   "title": "noah.fischer@example.com signed in to a cloud console from 198.51.100.40",
+   "group": {
+    "account": "noah.fischer@example.com"
+   },
+   "group_field": "account",
+   "group_value": "noah.fischer@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-17T18:16:03.000Z",
+   "last_event_at": "2026-12-17T18:16:03.000Z",
+   "window_start": "2026-12-17T18:12:00.000Z",
+   "window_end": "2026-12-17T18:17:00.000Z",
+   "created_at": "2026-12-17T18:17:00.000Z",
+   "updated_at": "2026-12-17T19:40:36.254Z",
+   "acknowledged_at": "2026-12-17T19:40:36.254Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": null,
+   "closed_by": null,
+   "resolved_at": null,
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "noah.fischer@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 5016,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": null
+   }
+  },
+  {
+   "id": "alr_0025",
+   "detection_id": "d_4nxn23vyl53tfqhpunbkfhdrlh",
+   "rule_id": "cross.cloud.console-sign-in",
+   "rule_name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "closed",
+   "resolution": "benign",
+   "verdict": "benign",
+   "title": "hannah.weber@example.com signed in to a cloud console from 198.51.100.70",
+   "group": {
+    "account": "hannah.weber@example.com"
+   },
+   "group_field": "account",
+   "group_value": "hannah.weber@example.com",
+   "source_type": "aws:cloudtrail",
+   "count": 1,
+   "first_event_at": "2026-12-17T15:45:05.000Z",
+   "last_event_at": "2026-12-17T15:45:05.000Z",
+   "window_start": "2026-12-17T15:41:00.000Z",
+   "window_end": "2026-12-17T15:46:00.000Z",
+   "created_at": "2026-12-17T15:46:00.000Z",
+   "updated_at": "2026-12-18T21:58:40.720Z",
+   "acknowledged_at": "2026-12-18T04:09:28.471Z",
+   "acknowledged_by": "demo-analyst",
+   "closed_at": "2026-12-18T21:58:40.720Z",
+   "closed_by": "demo-analyst",
+   "resolved_at": "2026-12-18T21:58:40.720Z",
+   "reopened_count": 0,
+   "assignee": null,
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004"
+   ],
+   "case_id": null,
+   "entities": [
+    {
+     "kind": "user",
+     "field": "account",
+     "value": "hannah.weber@example.com"
+    }
+   ],
+   "notes_count": 0,
+   "origin": "live",
+   "opened_at": null,
+   "opened_by": null,
+   "sla": {
+    "breached": false,
+    "at_risk": false,
+    "acknowledge_due_at": null,
+    "acknowledge_breached": false,
+    "acknowledge_seconds": 44608,
+    "resolve_due_at": null,
+    "resolve_breached": false,
+    "resolve_seconds": 108761
+   }
+  }
+ ],
+ "next": "eyJrIjoiYWxlcnRzIiwibyI6ImRlc2MiLCJzIjo3MSwiZiI6IjQ0MTM2ZmEzNTViMyJ9",
+ "total": 95
+}

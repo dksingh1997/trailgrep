@@ -1,0 +1,44 @@
+# Writes a backup of Trailgrep's databases with `trailgrep backup`: a consistent copy of every
+# SQLite file in the data directory, taken while the server keeps running. Started by
+# trailgrep-backup.timer.
+#
+# The backup does not hold TRAILGREP_SECRET_KEY, the lookup table files or the logs in the
+# engine. This unit reads no environment file, so it never sees the secrets.
+#
+# Install to /etc/systemd/system/trailgrep-backup.service. See README.md in this folder.
+# Status on 24 December 2026: checked structurally (tests/deploy), not run under systemd.
+
+[Unit]
+Description=Trailgrep backup (databases of the data directory)
+After=trailgrep.service
+
+[Service]
+Type=oneshot
+User=trailgrep
+Group=trailgrep
+
+Environment=TRAILGREP_DATA_DIR=/var/lib/trailgrep
+Environment=PYTHONUNBUFFERED=1
+# Only when /etc/trailgrep/trailgrep.env sets TRAILGREP_ENGINE_INDEX_PREFIX: repeat the value here.
+# The backup records the index prefix of the environment it runs in, and a restore
+# compares it with its own; without this line the backup would record the default.
+# Environment=TRAILGREP_ENGINE_INDEX_PREFIX=acme-prod-
+
+# One file, replaced only when the new backup is complete and passed its integrity check.
+# Copy it to another machine after each run and keep several days of copies there.
+ExecStart=/opt/trailgrep/venv/bin/trailgrep backup /var/backups/trailgrep/trailgrep-backup.tar.gz --force
+TimeoutStartSec=3600
+Nice=10
+
+# Hardening: the same as trailgrep.service, plus write access to the backup folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/trailgrep /var/backups/trailgrep

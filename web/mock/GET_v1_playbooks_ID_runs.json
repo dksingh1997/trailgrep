@@ -1,0 +1,270 @@
+{
+ "items": [
+  {
+   "playbook_id": "pb_0001",
+   "playbook_name": "Record the hand-over",
+   "playbook_version": 1,
+   "status": "pending_approval",
+   "trigger": "manual",
+   "requested_by": "demo-analyst",
+   "requester": {
+    "kind": "user",
+    "id": "usr_0003",
+    "user_id": "usr_0003",
+    "key_id": null,
+    "name": "demo-analyst",
+    "behind": [
+     "usr_0003"
+    ]
+   },
+   "requested_at": "2026-12-24T12:01:03.000000Z",
+   "time": "2026-12-24T12:01:03.000000Z",
+   "touched_at": "2026-12-24T12:01:03.000000Z",
+   "alert_id": "alr_0001",
+   "input": {
+    "ticket": "SEC-1045"
+   },
+   "requires_approval": true,
+   "approvals_required": 1,
+   "approvals": [],
+   "started_at": "2026-12-24T12:01:03.000000Z",
+   "waiting_since": "2026-12-24T12:01:03.000000Z",
+   "steps": [
+    {
+     "step": "picked-up",
+     "name": "Say who picked it up",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": false,
+     "status": "succeeded",
+     "summary": "Add a note to the alert",
+     "error": null
+    },
+    {
+     "step": "handed-over",
+     "name": "Record the hand-over",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": true,
+     "status": "awaiting_approval",
+     "summary": "Add a note to the alert",
+     "error": null
+    }
+   ],
+   "id": "run_0002",
+   "run_id": "run_0002",
+   "version": 5,
+   "updated_at": "2026-12-24T12:01:03.000000Z",
+   "finished": false,
+   "approvals_remaining": 1,
+   "expires_at": "2026-12-31T12:01:03.000000Z"
+  },
+  {
+   "playbook_id": "pb_0001",
+   "playbook_name": "Record the hand-over",
+   "playbook_version": 1,
+   "status": "cancelled",
+   "trigger": "manual",
+   "requested_by": "demo-analyst",
+   "requester": {
+    "kind": "user",
+    "id": "usr_0003",
+    "user_id": "usr_0003",
+    "key_id": null,
+    "name": "demo-analyst",
+    "behind": [
+     "usr_0003"
+    ]
+   },
+   "requested_at": "2026-12-24T12:01:01.000000Z",
+   "time": "2026-12-24T12:01:01.000000Z",
+   "touched_at": "2026-12-24T12:01:01.000000Z",
+   "alert_id": "alr_0001",
+   "input": {
+    "ticket": "SEC-1044"
+   },
+   "requires_approval": true,
+   "approvals_required": 1,
+   "approvals": [],
+   "started_at": "2026-12-24T12:01:01.000000Z",
+   "waiting_since": "2026-12-24T12:01:01.000000Z",
+   "finished_at": "2026-12-24T12:01:02.000000Z",
+   "cancelled_by": "demo-analyst",
+   "cancelled_at": "2026-12-24T12:01:02.000000Z",
+   "reason": "Asked for by mistake.",
+   "steps": [
+    {
+     "step": "picked-up",
+     "name": "Say who picked it up",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": false,
+     "status": "succeeded",
+     "summary": "Add a note to the alert",
+     "error": null
+    },
+    {
+     "step": "handed-over",
+     "name": "Record the hand-over",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": true,
+     "status": "skipped",
+     "summary": "Add a note to the alert",
+     "error": null
+    }
+   ],
+   "id": "run_0003",
+   "run_id": "run_0003",
+   "version": 6,
+   "updated_at": "2026-12-24T12:01:02.000000Z",
+   "finished": true,
+   "approvals_remaining": 0,
+   "expires_at": null
+  },
+  {
+   "playbook_id": "pb_0001",
+   "playbook_name": "Record the hand-over",
+   "playbook_version": 1,
+   "status": "rejected",
+   "trigger": "manual",
+   "requested_by": "demo-analyst",
+   "requester": {
+    "kind": "user",
+    "id": "usr_0003",
+    "user_id": "usr_0003",
+    "key_id": null,
+    "name": "demo-analyst",
+    "behind": [
+     "usr_0003"
+    ]
+   },
+   "requested_at": "2026-12-24T12:00:59.000000Z",
+   "time": "2026-12-24T12:00:59.000000Z",
+   "touched_at": "2026-12-24T12:00:59.000000Z",
+   "alert_id": "alr_0001",
+   "input": {
+    "ticket": "SEC-1043"
+   },
+   "requires_approval": true,
+   "approvals_required": 1,
+   "approvals": [],
+   "started_at": "2026-12-24T12:00:59.000000Z",
+   "waiting_since": "2026-12-24T12:00:59.000000Z",
+   "finished_at": "2026-12-24T12:01:00.000000Z",
+   "rejected_by": "admin@example.com",
+   "rejected_at": "2026-12-24T12:01:00.000000Z",
+   "reason": "Already handed over by phone.",
+   "steps": [
+    {
+     "step": "picked-up",
+     "name": "Say who picked it up",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": false,
+     "status": "succeeded",
+     "summary": "Add a note to the alert",
+     "error": null
+    },
+    {
+     "step": "handed-over",
+     "name": "Record the hand-over",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": true,
+     "status": "skipped",
+     "summary": "Add a note to the alert",
+     "error": null
+    }
+   ],
+   "id": "run_0004",
+   "run_id": "run_0004",
+   "version": 6,
+   "updated_at": "2026-12-24T12:01:00.000000Z",
+   "finished": true,
+   "approvals_remaining": 0,
+   "expires_at": null
+  },
+  {
+   "playbook_id": "pb_0001",
+   "playbook_name": "Record the hand-over",
+   "playbook_version": 1,
+   "status": "succeeded",
+   "trigger": "manual",
+   "requested_by": "demo-analyst",
+   "requester": {
+    "kind": "user",
+    "id": "usr_0003",
+    "user_id": "usr_0003",
+    "key_id": null,
+    "name": "demo-analyst",
+    "behind": [
+     "usr_0003"
+    ]
+   },
+   "requested_at": "2026-12-24T12:00:57.000000Z",
+   "time": "2026-12-24T12:00:57.000000Z",
+   "touched_at": "2026-12-24T12:00:58.000000Z",
+   "alert_id": "alr_0001",
+   "input": {
+    "ticket": "SEC-1042"
+   },
+   "requires_approval": true,
+   "approvals_required": 1,
+   "approvals": [
+    {
+     "by": "admin@example.com",
+     "at": "2026-12-24T12:00:58.000000Z",
+     "comment": "Checked with the on-call engineer."
+    }
+   ],
+   "started_at": "2026-12-24T12:00:57.000000Z",
+   "waiting_since": "2026-12-24T12:00:57.000000Z",
+   "approved_by": "admin@example.com",
+   "approver": {
+    "kind": "user",
+    "id": "usr_0001",
+    "user_id": "usr_0001",
+    "key_id": null,
+    "name": "admin@example.com",
+    "behind": [
+     "usr_0001"
+    ]
+   },
+   "approved_at": "2026-12-24T12:00:58.000000Z",
+   "approval_comment": "Checked with the on-call engineer.",
+   "finished_at": "2026-12-24T12:00:58.000000Z",
+   "steps": [
+    {
+     "step": "picked-up",
+     "name": "Say who picked it up",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": false,
+     "status": "succeeded",
+     "summary": "Add a note to the alert",
+     "error": null
+    },
+    {
+     "step": "handed-over",
+     "name": "Record the hand-over",
+     "action": "add_alert_note",
+     "risk": "low",
+     "requires_approval": true,
+     "status": "succeeded",
+     "summary": "Add a note to the alert",
+     "error": null
+    }
+   ],
+   "id": "run_0001",
+   "run_id": "run_0001",
+   "version": 9,
+   "updated_at": "2026-12-24T12:00:58.000000Z",
+   "finished": true,
+   "approvals_remaining": 0,
+   "expires_at": null
+  }
+ ],
+ "total": 4,
+ "next": null
+}

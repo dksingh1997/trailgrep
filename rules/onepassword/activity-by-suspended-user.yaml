@@ -1,0 +1,69 @@
+id: onepassword.activity-by-suspended-user
+name: Activity by a 1Password user after suspension
+description: >
+  A user who was suspended in the last day signed in or used an item afterwards, without being
+  reactivated in between. A device or service token of the suspended user still works.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events ((object_type=user action=(suspend reactive)) or category=success or item_uuid:*)
+  | eval change = if(object_type = "user", 1, 0)
+  | eval account = if(change = 1, object_uuid, coalesce(target_user.uuid, user.uuid))
+  | stats min(if(action = "suspend" and change = 1, to_epoch(_time), null)) as suspended_at,
+          count(action = "reactive" and change = 1) as reactivated,
+          max(if(change = 0, to_epoch(_time), null)) as last_active,
+          values(client.ip_address) as source_ips, values(coalesce(user.email, target_user.email)) as users by account
+  | where last_active > suspended_at and reactivated = 0
+window: 1d
+every: 15m
+group_by: [account]
+dedup: 1d
+tags: [attack.persistence, attack.defense-evasion, attack.t1078, offboarding-gap]
+alert:
+  title: "Suspended 1Password user {{ account }} is still active"
+  fields:
+    - {label: Account UUID, value: "{{ account }}"}
+    - {label: User, value: "{{ users }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user suspended and reactivated outside the window."
+investigation:
+  - "Items used by the account: _type=1password:events item_uuid:* user.uuid=\"<account>\" | table
+    _time, action, vault_uuid, item_uuid, client.ip_address"
+  - "Sign-ins by the account: _type=1password:events category:* target_user.uuid=\"<account>\" |
+    table _time, category, type, client.ip_address, location.country"
+  - "Who suspended the account: _type=1password:events object_type=user object_uuid=\"<account>\" |
+    table _time, action, actor_details.email, session.ip"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "suspended at 09:00, reveals an item at 13:00"
+    now: "2026-12-20T13:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:00:00Z", _type: "1password:events", action: suspend,
+         object_type: user, actor_details: {uuid: EXAMPLEUSERADMIN, name: Erin Admin,
+         email: admin@example.com}, object_details: {name: Frank Example},
+         session: {ip: "198.51.100.77"}, location: {country: IE}, object_uuid: EXAMPLEUSERFRANK}
+      - {_time: "2026-12-20T13:00:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM0000000000000C3,
+         user: {uuid: EXAMPLEUSERFRANK, name: Frank Example, email: frank@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+    expect: {alerts: 1, groups: [EXAMPLEUSERFRANK]}
+  - name: last use was before the suspension
+    now: "2026-12-20T13:30:00Z"
+    events:
+      - {_time: "2026-12-20T08:30:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM0000000000000C3,
+         user: {uuid: EXAMPLEUSERFRANK, name: Frank Example, email: frank@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+      - {_time: "2026-12-20T09:00:00Z", _type: "1password:events", action: suspend,
+         object_type: user, actor_details: {uuid: EXAMPLEUSERADMIN, name: Erin Admin,
+         email: admin@example.com}, object_details: {name: Frank Example},
+         session: {ip: "198.51.100.77"}, location: {country: IE}, object_uuid: EXAMPLEUSERFRANK}
+    expect: {alerts: 0}

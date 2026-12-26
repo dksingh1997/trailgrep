@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_query",
+  "message": "expected a value after `=`, found `|` (at character 3)",
+  "position": 3
+ }
+}

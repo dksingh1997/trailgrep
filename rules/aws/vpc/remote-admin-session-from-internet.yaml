@@ -1,0 +1,100 @@
+id: aws.vpc.remote-admin-session-from-internet
+name: Sustained SSH or RDP session from a public address
+description: >
+  A public address held an accepted SSH or RDP conversation with a private address that carried
+  at least 200 packets within 30 minutes. That volume is an interactive session or a file
+  transfer, not a scanner's probe. Administration from the open internet should not exist where
+  a bastion, VPN or Session Manager is the rule.
+severity: medium
+query: |
+  _type=aws:vpcflow ecs.event.action=ACCEPT ecs.destination.port=(22 3389)
+    not ecs.source.ip=10.0.0.0/8 not ecs.source.ip=172.16.0.0/12 not ecs.source.ip=192.168.0.0/16
+    (ecs.destination.ip=10.0.0.0/8 or ecs.destination.ip=172.16.0.0/12
+    or ecs.destination.ip=192.168.0.0/16)
+  | stats sum(packets) as packets, sum(bytes) as bytes, count() as flows by ecs.source.ip,
+      ecs.destination.ip, ecs.destination.port
+  | where packets >= 200
+window: 30m
+every: 10m
+group_by: [ecs.source.ip, ecs.destination.ip, ecs.destination.port]
+dedup: 12h
+tags: [attack.initial-access, attack.lateral-movement, attack.t1133, attack.t1021.004]
+data_sources: ["aws:vpcflow"]
+alert:
+  title: "{{ ecs.source.ip }} had a session on port {{ ecs.destination.port }} of {{ ecs.destination.ip }}"
+  fields:
+    - {label: Source, value: "{{ ecs.source.ip }}"}
+    - {label: Destination, value: "{{ ecs.destination.ip }}"}
+    - {label: Port, value: "{{ ecs.destination.port }}"}
+    - {label: Packets, value: "{{ packets }}"}
+    - {label: Bytes, value: "{{ bytes }}"}
+false_positives:
+  - Known office or VPN egress addresses; add them as exceptions.
+  - Git or SFTP services that are meant to be public.
+investigation:
+  - |-
+    Has this address connected before, and to what else?
+    _type=aws:vpcflow ecs.source.ip="{{ ecs.source.ip }}" | stats count() as flows, sum(bytes) as bytes, earliest() as first_seen by ecs.destination.ip, ecs.destination.port, ecs.event.action
+  - |-
+    What did the target host connect to afterwards?
+    _type=aws:vpcflow ecs.source.ip="{{ ecs.destination.ip }}" ecs.event.action=ACCEPT | stats count() as flows, sum(bytes) as bytes by ecs.destination.ip, ecs.destination.port | sort -bytes
+  - |-
+    Which security group rule lets the address in?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=AuthorizeSecurityGroupIngress | table _time, userIdentity.arn, requestParameters.groupId, requestParameters.ipPermissions.items.fromPort, requestParameters.ipPermissions.items.ipRanges.items.cidrIp
+references:
+  - https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on an SSH session from a public address
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "203.0.113.80",
+         dstaddr: "10.0.1.25", srcport: 44321, dstport: 22, protocol: 6, packets: 150, bytes: 24000,
+         start: 1797766800, end: 1797766860, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "203.0.113.80", port: 44321}, destination: {ip: "10.0.1.25", port: 22},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "203.0.113.80",
+         dstaddr: "10.0.1.25", srcport: 44322, dstport: 22, protocol: 6, packets: 150, bytes: 24000,
+         start: 1797767280, end: 1797767340, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "203.0.113.80", port: 44322}, destination: {ip: "10.0.1.25", port: 22},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80|10.0.1.25|22"]}
+  - name: quiet for a single probe packet
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "203.0.113.80",
+         dstaddr: "10.0.1.25", srcport: 44321, dstport: 22, protocol: 6, packets: 3, bytes: 180,
+         start: 1797767880, end: 1797767940, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "203.0.113.80", port: 44321}, destination: {ip: "10.0.1.25", port: 22},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}
+  - name: quiet for SSH from a private address
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.9.9",
+         dstaddr: "10.0.1.25", srcport: 44321, dstport: 22, protocol: 6, packets: 150, bytes: 24000,
+         start: 1797766800, end: 1797766860, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.9.9", port: 44321}, destination: {ip: "10.0.1.25", port: 22},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.9.9",
+         dstaddr: "10.0.1.25", srcport: 44322, dstport: 22, protocol: 6, packets: 150, bytes: 24000,
+         start: 1797767280, end: 1797767340, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.9.9", port: 44322}, destination: {ip: "10.0.1.25", port: 22},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}

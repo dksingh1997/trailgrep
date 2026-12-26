@@ -1,0 +1,37 @@
+{
+ "changed": [],
+ "created": [
+  "aws.accessanalyzer.analyzer-deleted",
+  "aws.account.contact-information-changed",
+  "aws.account.region-enabled",
+  "aws.acm.certificate-exported",
+  "aws.backup.recovery-points-or-vault-deleted",
+  "aws.bedrock.guardrail-deleted-or-changed",
+  "aws.bedrock.invocation-logging-removed",
+  "aws.bedrock.many-models-invoked-with-long-term-key",
+  "aws.bedrock.model-access-requested",
+  "aws.bedrock.model-invocation-probing",
+  "aws.bedrock.models-invoked-in-many-regions",
+  "aws.bedrock.provisioned-throughput-or-model-job-created"
+ ],
+ "demoted": [],
+ "errors": [],
+ "forced": false,
+ "id": "aws",
+ "kept_modified": [],
+ "lookup_tables": {
+  "created": [],
+  "errors": [],
+  "existing": [],
+  "waiting": []
+ },
+ "name": "Amazon Web Services",
+ "needs_promote": [],
+ "previous_version": null,
+ "removed": [],
+ "rule_count": 221,
+ "status": "installed",
+ "unchanged": [],
+ "updated": [],
+ "version": "1"
+}

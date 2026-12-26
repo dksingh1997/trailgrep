@@ -1,0 +1,92 @@
+id: gcp.billing.project-billing-changed
+name: Billing account of a project changed or removed
+description: >
+  The billing account linked to a project was changed or removed. Removing billing stops the
+  project's paid services, which is an outage. Linking a project to a different billing account
+  moves its cost, and is how hijacked projects are made to spend someone else's money.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=cloudbilling.googleapis.com
+    protoPayload.methodName=*.CloudBilling.UpdateProjectBillingInfo ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.impact, attack.t1496, attack.t1489]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Billing of {{ protoPayload.resourceName }} changed by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Project, value: "{{ protoPayload.resourceName }}"}
+    - {label: "New billing account", value: "{{ protoPayload.request.projectBillingInfo.billingAccountName }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Finance moving projects between billing accounts.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/billing/docs/how-to/modify-project
+  - https://docs.cloud.google.com/billing/docs/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when billing is removed from a project
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudbilling.googleapis.com,
+         methodName: google.cloud.billing.v1.CloudBilling.UpdateProjectBillingInfo,
+         authorizationInfo: [{resource: "projects/example-project/billingInfo",
+         permission: cloudbilling.updateProjectBillingInfo, granted: true}],
+         resourceName: "projects/example-project/billingInfo",
+         request: {name: "projects/example-project", projectBillingInfo: {billingAccountName: ""}}},
+         insertId: "53ee5a5a9383c8a3", resource: {type: project,
+         labels: {project_id: example-project}}, timestamp: "2026-12-20T11:58:00.000Z",
+         severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.billing.v1.CloudBilling.UpdateProjectBillingInfo,
+         outcome: success, provider: cloudbilling.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/billingInfo", type: project}}}
+    expect: {alerts: 1}
+  - name: quiet when billing information is read
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudbilling.googleapis.com,
+         methodName: google.cloud.billing.v1.CloudBilling.GetProjectBillingInfo,
+         authorizationInfo: [{resource: "projects/example-project/billingInfo",
+         permission: cloudbilling.getProjectBillingInfo, granted: true}],
+         resourceName: "projects/example-project/billingInfo"}, insertId: "9963d87c39714a6f",
+         resource: {type: project, labels: {project_id: example-project}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.billing.v1.CloudBilling.GetProjectBillingInfo,
+         outcome: success, provider: cloudbilling.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/billingInfo", type: project}}}
+    expect: {alerts: 0}

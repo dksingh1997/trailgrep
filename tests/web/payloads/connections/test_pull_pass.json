@@ -1,0 +1,25 @@
+{
+ "checks": [
+  {
+   "detail": "Every required field is filled in.",
+   "fix": null,
+   "id": "config",
+   "label": "Check the fields",
+   "name": "Check the fields",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "The vendor accepted the credentials and returned 2 events from the last 24 hours.",
+   "fix": null,
+   "id": "read",
+   "label": "Read from the vendor",
+   "name": "Read from the vendor",
+   "ok": true,
+   "status": "pass"
+  }
+ ],
+ "method": "pull",
+ "ok": true,
+ "source_type": "okta:system"
+}

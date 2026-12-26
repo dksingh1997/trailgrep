@@ -1,0 +1,77 @@
+id: endpoint.crowdstrike.console-privileged-account-change
+name: "Falcon console user, role or API client created or changed"
+description: >
+  A console user was created or given roles, a password or MFA secret was reset for another account,
+  or an API client was created or had its secret reset. Each of these is a way to keep access to the
+  EDR after the original compromised account is recovered.
+severity: medium
+status: active
+data_sources: ["crowdstrike:events"]
+query: |
+  _type=crowdstrike:events metadata.eventType=AuthActivityAuditEvent event.Success=true
+  event.OperationName:(createUser grantUserRoles resetAuthSecret activateUser *apiclient* *api_client*)
+window: 5m
+every: 1m
+group_by: [event.UserId]
+dedup: 1h
+tags: [attack.persistence, attack.t1098, attack.t1136.003]
+alert:
+  title: "{{ event.UserId }} ran {{ event.OperationName }} in the Falcon console"
+  fields:
+    - {label: "Console user", value: "{{ event.UserId }}"}
+    - {label: "Operation", value: "{{ event.OperationName }}"}
+    - {label: "Source IP", value: "{{ event.UserIp }}"}
+    - {label: "Target", value: "{{ event.AuditKeyValues.ValueString }}"}
+false_positives:
+  - "Onboarding of new analysts and planned rotation of API client secrets."
+investigation:
+  - "Other console actions by the same account: _type=crowdstrike:events event.UserId=\"{{
+    event.UserId }}\" | table _time, metadata.eventType, event.OperationName, event.ServiceName,
+    event.UserIp, event.Success"
+  - "Earlier sign-ins by the acting account and their addresses: _type=crowdstrike:events
+    metadata.eventType=AuthActivityAuditEvent event.UserId=\"{{ event.UserId }}\"
+    event.OperationName=(userAuthenticate twoFactorAuthenticate) | stats count() as sign_ins by
+    event.UserIp, event.Success"
+  - "What the new or changed account did next: _type=crowdstrike:events event.UserId=\"{{
+    event.AuditKeyValues.ValueString }}\" | table _time, metadata.eventType, event.OperationName,
+    event.UserIp"
+references:
+  - "https://www.falconpy.io/Service-Collections/Event-Streams.html"
+  - "https://attack.mitre.org/techniques/T1098/"
+  - "https://attack.mitre.org/techniques/T1136/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when roles are granted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "mallory@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "grantUserRoles", "ServiceName": "CrowdStrike Authentication",
+         "Success": true, "AuditKeyValues": [{"Key": "target_name",
+         "ValueString": "newadmin@example.com"}, {"Key": "roles",
+         "ValueString": "falconhost_admin"}], "UTCTimestamp": 1797761220}}
+    expect: {alerts: 1}
+  - name: "fires when an API client is created"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "mallory@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "createApiClient", "ServiceName": "CrowdStrike Authentication",
+         "Success": true, "AuditKeyValues": [{"Key": "client_name", "ValueString": "export"}],
+         "UTCTimestamp": 1797761220}}
+    expect: {alerts: 1}
+  - name: "quiet for an ordinary sign-in"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "alice@example.com", "UserIp": "198.51.100.24",
+         "OperationName": "twoFactorAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": true, "UTCTimestamp": 1797761220}}
+    expect: {alerts: 0}

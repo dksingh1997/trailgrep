@@ -1,0 +1,90 @@
+id: aws.ec2.instance-connect-ssh-key-pushed
+name: Temporary SSH key pushed to an instance
+description: >
+  A principal used EC2 Instance Connect to place a one-time SSH public key on an instance, or on
+  its serial console. For 60 seconds the caller can log in as the chosen operating system user.
+  It is a legitimate access path and also a lateral movement path for anyone holding the right
+  IAM permission.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ec2-instance-connect.amazonaws.com not errorCode:*
+    eventName:(SendSSHPublicKey SendSerialConsoleSSHPublicKey)
+window: 5m
+every: 1m
+group_by: [userIdentity.arn, requestParameters.instanceId]
+dedup: 6h
+tags: [attack.lateral-movement, attack.t1021.004, attack.t1098.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} pushed an SSH key to {{ requestParameters.instanceId }} as {{ requestParameters.instanceOSUser }}"
+  fields:
+    - {label: Instance, value: "{{ requestParameters.instanceId }}"}
+    - {label: "OS user", value: "{{ requestParameters.instanceOSUser }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Engineers who use Instance Connect for daily access. Exclude their roles, or keep the rule for
+    production accounts only.
+investigation:
+  - |-
+    What else happened to this instance?
+    _type=aws:cloudtrail "{{ requestParameters.instanceId }}" readOnly=false | table _time, userIdentity.arn, eventSource, eventName, sourceIPAddress
+  - |-
+    Which instances has this principal connected to?
+    _type=aws:cloudtrail eventSource=ec2-instance-connect.amazonaws.com userIdentity.arn="{{ userIdentity.arn }}" | stats count() as pushes by requestParameters.instanceId, requestParameters.instanceOSUser, sourceIPAddress
+  - |-
+    What did the instance's role do after the login?
+    _type=aws:cloudtrail userIdentity.arn:"{{ requestParameters.instanceId }}" | stats count() as calls by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/ec2-instance-connect/latest/APIReference/API_SendSSHPublicKey.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a key is pushed for root
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2-instance-connect.amazonaws.com,
+         eventName: SendSSHPublicKey, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718, instanceOSUser: root,
+         sSHPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 example"}, responseElements: null,
+         eventID: "93ef232b-1a8c-4244-a336-9bfc2ad3aa1e", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: SendSSHPublicKey, outcome: success,
+         provider: ec2-instance-connect.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"}}}
+    expect: {alerts: 1}
+  - name: quiet when the push is denied
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2-instance-connect.amazonaws.com,
+         eventName: SendSSHPublicKey, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         errorCode: AccessDeniedException,
+         errorMessage: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: ec2-instance-connect:SendSSHPublicKey",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718, instanceOSUser: root},
+         responseElements: null, eventID: d02d9e92-7790-4b28-acc1-22eb1d91e4f1, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: SendSSHPublicKey, outcome: failure,
+         provider: ec2-instance-connect.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"},
+         error: {code: AccessDeniedException,
+         message: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: ec2-instance-connect:SendSSHPublicKey"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,99 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Web traffic",
+    "description": "HTTP requests from load balancers, CDNs, web servers and Zeek: status, hosts, paths, clients and user agents.",
+    "tags": [
+      "network",
+      "web"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Requests per hour by status class",
+        "chart": "area",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | timechart span=1h count() by ecs.http.response.status_code | eval class=case(ecs.http.response.status_code >= 600, \"other\", ecs.http.response.status_code >= 500, \"5xx\", ecs.http.response.status_code >= 400, \"4xx\", ecs.http.response.status_code >= 300, \"3xx\", ecs.http.response.status_code >= 200, \"2xx\", ecs.http.response.status_code >= 100, \"1xx\", \"other\") | timechart span=1h sum(count) as requests by class",
+        "w": 8,
+        "h": 4,
+        "description": "Requests logged without a response status are not drawn."
+      },
+      {
+        "title": "Server errors (5xx)",
+        "chart": "stat",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host ecs.http.response.status_code>=500 ecs.http.response.status_code<600 | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Top hosts",
+        "chart": "bar",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | top 10 ecs.url.domain",
+        "w": 6,
+        "h": 5,
+        "description": "By the Host of the request. Requests logged without one are left out: the default nginx and Apache log formats do not record it."
+      },
+      {
+        "title": "Server errors by host",
+        "chart": "bar",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host ecs.http.response.status_code>=500 ecs.http.response.status_code<600 | top 10 ecs.url.domain",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Paths with the most client errors (4xx)",
+        "chart": "table",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host ecs.http.response.status_code>=400 ecs.http.response.status_code<500 | top 15 ecs.url.path",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Paths with the most server errors (5xx)",
+        "chart": "table",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host ecs.http.response.status_code>=500 ecs.http.response.status_code<600 | top 15 ecs.url.path",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Top clients",
+        "chart": "bar",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Clients requesting the most distinct paths",
+        "chart": "table",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | stats dc(ecs.url.path) as paths, count() as requests by ecs.source.ip | sort -paths, -requests | head 15",
+        "w": 6,
+        "h": 5,
+        "description": "A client that asks for many different paths is crawling or scanning. The number of paths is an estimate. With more than 10,000 clients in the range, only the 10,000 busiest may be counted; the panel then says that its result is partial."
+      },
+      {
+        "title": "Top user agents",
+        "chart": "table",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | top 15 ecs.user_agent.original",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Methods",
+        "chart": "pie",
+        "query": "_type=(\"zeek:http\" \"aws:alb\" \"aws:cloudfront\" \"cloudflare:http\" \"nginx:access\" \"apache:access\" \"fastly:http\") ecs.url.domain=$host | stats count() by ecs.http.request.method",
+        "w": 6,
+        "h": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+id: aws
+name: Amazon Web Services
+description: >
+  Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC
+  flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM
+  privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret
+  and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of
+  buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for
+  mining, and abuse of Bedrock and SES.
+version: 1
+source_types:
+  - "aws:cloudtrail"
+  - "aws:guardduty"
+  - "aws:securityhub"
+  - "aws:config"
+  - "aws:s3access"
+  - "aws:vpcflow"
+maintainer: Trailgrep

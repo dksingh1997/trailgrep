@@ -1,0 +1,285 @@
+{
+ "compression": "gzip",
+ "events": [
+  {
+   "dropped": false,
+   "file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+   "normalised": {
+    "cloud": {
+     "account": {
+      "id": "111122223333"
+     },
+     "provider": "aws",
+     "region": "us-east-1"
+    },
+    "event": {
+     "action": "CreateAccessKey",
+     "outcome": "success",
+     "provider": "iam.amazonaws.com"
+    },
+    "resource": {
+     "name": "deploy-bot",
+     "type": "AWS::IAM::User"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "id": "arn:aws:iam::111122223333:user/alice",
+     "name": "alice",
+     "target": {
+      "name": "deploy-bot"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"
+    }
+   },
+   "parsed": {
+    "awsRegion": "us-east-1",
+    "eventCategory": "Management",
+    "eventID": "event-20-0",
+    "eventName": "CreateAccessKey",
+    "eventSource": "iam.amazonaws.com",
+    "eventTime": "2026-12-20T11:20:00Z",
+    "eventType": "AwsApiCall",
+    "eventVersion": "1.09",
+    "managementEvent": true,
+    "readOnly": false,
+    "recipientAccountId": "111122223333",
+    "requestID": "0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11",
+    "requestParameters": {
+     "userName": "deploy-bot"
+    },
+    "responseElements": {
+     "accessKey": {
+      "accessKeyId": "AKIAI44QH8DHBEXAMPLE",
+      "createDate": "Dec 20, 2026 10:00:01 AM",
+      "status": "Active",
+      "userName": "deploy-bot"
+     }
+    },
+    "sourceIPAddress": "198.51.100.24",
+    "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+    "userIdentity": {
+     "accessKeyId": "AKIAIOSFODNN7EXAMPLE",
+     "accountId": "111122223333",
+     "arn": "arn:aws:iam::111122223333:user/alice",
+     "principalId": "AIDACKCEVSQ6C2EXAMPLE",
+     "type": "IAMUser",
+     "userName": "alice"
+    }
+   },
+   "raw": "{\"eventVersion\":\"1.09\",\"userIdentity\":{\"type\":\"IAMUser\",\"principalId\":\"AIDACKCEVSQ6C2EXAMPLE\",\"arn\":\"arn:aws:iam::111122223333:user/alice\",\"accountId\":\"111122223333\",\"accessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"userName\":\"alice\"},\"eventTime\":\"2026-12-20T11:20:00Z\",\"eventSource\":\"iam.amazonaws.com\",\"eventName\":\"CreateAccessKey\",\"awsRegion\":\"us-east-1\",\"sourceIPAddress\":\"198.51.100.24\",\"userAgent\":\"aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64\",\"requestParameters\":{\"userName\":\"deploy-bot\"},\"responseElements\":{\"accessKey\":{\"accessKeyId\":\"AKIAI44QH8DHBEXAMPLE\",\"status\":\"Active\",\"userName\":\"deploy-bot\",\"createDate\":\"Dec 20, 2026 10:00:01 AM\"}},\"requestID\":\"0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11\",\"eventID\":\"event-20-0\",\"readOnly\":false,\"eventType\":\"AwsApiCall\",\"managementEvent\":true,\"recipientAccountId\":\"111122223333\",\"eventCategory\":\"Management\"}",
+   "time": "2026-12-20T11:20:00.000Z",
+   "time_source": "eventTime",
+   "timestamp": {
+    "explanation": "Read from the field `eventTime`.",
+    "field": "eventTime",
+    "source": "field",
+    "value": "2026-12-20T11:20:00.000Z"
+   },
+   "warnings": []
+  },
+  {
+   "dropped": false,
+   "file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+   "normalised": {
+    "cloud": {
+     "account": {
+      "id": "111122223333"
+     },
+     "provider": "aws",
+     "region": "us-east-1"
+    },
+    "event": {
+     "action": "CreateAccessKey",
+     "outcome": "success",
+     "provider": "iam.amazonaws.com"
+    },
+    "resource": {
+     "name": "deploy-bot",
+     "type": "AWS::IAM::User"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "id": "arn:aws:iam::111122223333:user/alice",
+     "name": "alice",
+     "target": {
+      "name": "deploy-bot"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"
+    }
+   },
+   "parsed": {
+    "awsRegion": "us-east-1",
+    "eventCategory": "Management",
+    "eventID": "event-20-1",
+    "eventName": "CreateAccessKey",
+    "eventSource": "iam.amazonaws.com",
+    "eventTime": "2026-12-20T11:20:01Z",
+    "eventType": "AwsApiCall",
+    "eventVersion": "1.09",
+    "managementEvent": true,
+    "readOnly": false,
+    "recipientAccountId": "111122223333",
+    "requestID": "0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11",
+    "requestParameters": {
+     "userName": "deploy-bot"
+    },
+    "responseElements": {
+     "accessKey": {
+      "accessKeyId": "AKIAI44QH8DHBEXAMPLE",
+      "createDate": "Dec 20, 2026 10:00:01 AM",
+      "status": "Active",
+      "userName": "deploy-bot"
+     }
+    },
+    "sourceIPAddress": "198.51.100.24",
+    "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+    "userIdentity": {
+     "accessKeyId": "AKIAIOSFODNN7EXAMPLE",
+     "accountId": "111122223333",
+     "arn": "arn:aws:iam::111122223333:user/alice",
+     "principalId": "AIDACKCEVSQ6C2EXAMPLE",
+     "type": "IAMUser",
+     "userName": "alice"
+    }
+   },
+   "raw": "{\"eventVersion\":\"1.09\",\"userIdentity\":{\"type\":\"IAMUser\",\"principalId\":\"AIDACKCEVSQ6C2EXAMPLE\",\"arn\":\"arn:aws:iam::111122223333:user/alice\",\"accountId\":\"111122223333\",\"accessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"userName\":\"alice\"},\"eventTime\":\"2026-12-20T11:20:01Z\",\"eventSource\":\"iam.amazonaws.com\",\"eventName\":\"CreateAccessKey\",\"awsRegion\":\"us-east-1\",\"sourceIPAddress\":\"198.51.100.24\",\"userAgent\":\"aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64\",\"requestParameters\":{\"userName\":\"deploy-bot\"},\"responseElements\":{\"accessKey\":{\"accessKeyId\":\"AKIAI44QH8DHBEXAMPLE\",\"status\":\"Active\",\"userName\":\"deploy-bot\",\"createDate\":\"Dec 20, 2026 10:00:01 AM\"}},\"requestID\":\"0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11\",\"eventID\":\"event-20-1\",\"readOnly\":false,\"eventType\":\"AwsApiCall\",\"managementEvent\":true,\"recipientAccountId\":\"111122223333\",\"eventCategory\":\"Management\"}",
+   "time": "2026-12-20T11:20:01.000Z",
+   "time_source": "eventTime",
+   "timestamp": {
+    "explanation": "Read from the field `eventTime`.",
+    "field": "eventTime",
+    "source": "field",
+    "value": "2026-12-20T11:20:01.000Z"
+   },
+   "warnings": []
+  },
+  {
+   "dropped": false,
+   "file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1100Z_old.json.gz",
+   "normalised": {
+    "cloud": {
+     "account": {
+      "id": "111122223333"
+     },
+     "provider": "aws",
+     "region": "us-east-1"
+    },
+    "event": {
+     "action": "CreateAccessKey",
+     "outcome": "success",
+     "provider": "iam.amazonaws.com"
+    },
+    "resource": {
+     "name": "deploy-bot",
+     "type": "AWS::IAM::User"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "id": "arn:aws:iam::111122223333:user/alice",
+     "name": "alice",
+     "target": {
+      "name": "deploy-bot"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"
+    }
+   },
+   "parsed": {
+    "awsRegion": "us-east-1",
+    "eventCategory": "Management",
+    "eventID": "event-10-0",
+    "eventName": "CreateAccessKey",
+    "eventSource": "iam.amazonaws.com",
+    "eventTime": "2026-12-20T11:10:00Z",
+    "eventType": "AwsApiCall",
+    "eventVersion": "1.09",
+    "managementEvent": true,
+    "readOnly": false,
+    "recipientAccountId": "111122223333",
+    "requestID": "0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11",
+    "requestParameters": {
+     "userName": "deploy-bot"
+    },
+    "responseElements": {
+     "accessKey": {
+      "accessKeyId": "AKIAI44QH8DHBEXAMPLE",
+      "createDate": "Dec 20, 2026 10:00:01 AM",
+      "status": "Active",
+      "userName": "deploy-bot"
+     }
+    },
+    "sourceIPAddress": "198.51.100.24",
+    "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+    "userIdentity": {
+     "accessKeyId": "AKIAIOSFODNN7EXAMPLE",
+     "accountId": "111122223333",
+     "arn": "arn:aws:iam::111122223333:user/alice",
+     "principalId": "AIDACKCEVSQ6C2EXAMPLE",
+     "type": "IAMUser",
+     "userName": "alice"
+    }
+   },
+   "raw": "{\"eventVersion\":\"1.09\",\"userIdentity\":{\"type\":\"IAMUser\",\"principalId\":\"AIDACKCEVSQ6C2EXAMPLE\",\"arn\":\"arn:aws:iam::111122223333:user/alice\",\"accountId\":\"111122223333\",\"accessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"userName\":\"alice\"},\"eventTime\":\"2026-12-20T11:10:00Z\",\"eventSource\":\"iam.amazonaws.com\",\"eventName\":\"CreateAccessKey\",\"awsRegion\":\"us-east-1\",\"sourceIPAddress\":\"198.51.100.24\",\"userAgent\":\"aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64\",\"requestParameters\":{\"userName\":\"deploy-bot\"},\"responseElements\":{\"accessKey\":{\"accessKeyId\":\"AKIAI44QH8DHBEXAMPLE\",\"status\":\"Active\",\"userName\":\"deploy-bot\",\"createDate\":\"Dec 20, 2026 10:00:01 AM\"}},\"requestID\":\"0d6f2c1e-7a4b-4e1f-9c3d-5b8a2e1f0c11\",\"eventID\":\"event-10-0\",\"readOnly\":false,\"eventType\":\"AwsApiCall\",\"managementEvent\":true,\"recipientAccountId\":\"111122223333\",\"eventCategory\":\"Management\"}",
+   "time": "2026-12-20T11:10:00.000Z",
+   "time_source": "eventTime",
+   "timestamp": {
+    "explanation": "Read from the field `eventTime`.",
+    "field": "eventTime",
+    "source": "field",
+    "value": "2026-12-20T11:10:00.000Z"
+   },
+   "warnings": []
+  }
+ ],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 2,
+   "key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+   "last_modified": "2026-12-20T11:01:00Z",
+   "modified_at": "2026-12-20T11:01:00Z",
+   "size": 556
+  },
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 1,
+   "key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1100Z_old.json.gz",
+   "last_modified": "2026-12-20T11:00:00Z",
+   "modified_at": "2026-12-20T11:00:00Z",
+   "size": 567
+  }
+ ],
+ "format": "cloudtrail",
+ "index": "aws-cloudtrail",
+ "method": "s3",
+ "origin": "files",
+ "source_type": "aws:cloudtrail",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 3,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": []
+}

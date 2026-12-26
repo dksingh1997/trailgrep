@@ -1,0 +1,106 @@
+{
+ "items": [
+  {
+   "alerts_7d": 1,
+   "events": 24,
+   "events_7d": 24,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail",
+    "okta:system"
+   ],
+   "tags": [],
+   "value": "alice",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 18,
+   "events_7d": 18,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-20T19:10:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail"
+   ],
+   "tags": [],
+   "value": "alice@example.com",
+   "watched": false
+  },
+  {
+   "alerts_7d": 1,
+   "events": 15,
+   "events_7d": 15,
+   "first_seen_at": "2026-12-20T03:10:00.000Z",
+   "kind": "ip",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail",
+    "okta:system"
+   ],
+   "tags": [],
+   "value": "198.51.100.7",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 10,
+   "events_7d": 10,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "ip",
+   "last_seen_at": "2026-12-21T09:00:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail",
+    "github:audit"
+   ],
+   "tags": [],
+   "value": "203.0.113.9",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 5,
+   "events_7d": 5,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "host",
+   "last_seen_at": "2026-12-20T18:10:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail"
+   ],
+   "tags": [],
+   "value": "build-01",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 1,
+   "events_7d": 1,
+   "first_seen_at": "2026-12-21T09:00:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-21T09:00:00.000Z",
+   "notes": 0,
+   "sources": [
+    "github:audit"
+   ],
+   "tags": [],
+   "value": "bob",
+   "watched": false
+  }
+ ],
+ "next": null,
+ "notes": [],
+ "partial": false,
+ "sampled_events": 25,
+ "total": 6,
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-12-14T12:00:01Z"
+ }
+}

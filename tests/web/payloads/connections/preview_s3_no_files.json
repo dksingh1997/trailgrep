@@ -1,0 +1,27 @@
+{
+ "compression": "gzip",
+ "events": [],
+ "files": [],
+ "format": "cloudtrail",
+ "index": "aws-cloudtrail",
+ "method": "s3",
+ "origin": "files",
+ "source_type": "aws:cloudtrail",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 0,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": [
+  "No file under this prefix matches this source type yet. Check the prefix with Discover, or paste events into `samples`."
+ ]
+}

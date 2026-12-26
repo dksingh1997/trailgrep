@@ -1,0 +1,60 @@
+id: endpoint.linux.sudo-sensitive-command
+name: sudo used to read credentials or change access
+description: >
+  A sudo command read /etc/shadow, edited sudoers, changed authorized_keys, created or modified an
+  account, or set the setuid bit. Each is a step from a normal user session toward permanent root
+  access.
+severity: medium
+status: active
+data_sources: ["syslog:rfc3164", "syslog:rfc5424"]
+query: |
+  _type=(syslog:rfc3164 syslog:rfc5424) ecs.event.action=sudo.command message:("etc shadow" "etc sudoers" visudo "authorized keys" useradd usermod "chmod 4755" "chmod u s" "passwd root")
+window: 5m
+every: 1m
+group_by: [hostname, ecs.user.name]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1548.003, attack.credential-access, attack.t1003.008]
+alert:
+  title: "Sensitive sudo command by {{ ecs.user.name }} on {{ hostname }}"
+  fields:
+    - {label: "Host", value: "{{ hostname }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Message", value: "{{ message }}"}
+false_positives:
+  - "Administrators doing account maintenance by hand."
+investigation:
+  - "sudo commands on the host: _type=(syslog:rfc3164 syslog:rfc5424) ecs.event.action=sudo.command
+    hostname=\"{{ hostname }}\" | table _time, ecs.user.name, message"
+  - "How the user logged in: _type=(syslog:rfc3164 syslog:rfc5424) ecs.event.action=ssh.login
+    ecs.user.name=\"{{ ecs.user.name }}\" | table _time, hostname, ecs.source.ip, ecs.event.outcome"
+  - "What happened on the host afterwards: _type=(syslog:rfc3164 syslog:rfc5424) hostname=\"{{
+    hostname }}\" | table _time, appname, message"
+references:
+  - "https://www.sudo.ws/docs/man/sudoers.man/"
+  - "https://attack.mitre.org/techniques/T1548/003/"
+  - "https://attack.mitre.org/techniques/T1003/008/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when sudo reads the shadow file"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T10:07:00Z", "hostname": "bastion-01", "appname": "sudo",
+         "procid": "20114",
+         "message": "   alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/cat /etc/shadow",
+         "ecs": {"event": {"action": "sudo.command", "provider": "syslog", "outcome": "success"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "alice",
+         "target": {"name": "root"}}}}
+    expect: {alerts: 1, groups: ["bastion-01|alice"]}
+  - name: "quiet for a service restart"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T10:07:00Z", "hostname": "bastion-01", "appname": "sudo",
+         "procid": "20114",
+         "message": "   alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx",
+         "ecs": {"event": {"action": "sudo.command", "provider": "syslog", "outcome": "success"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "alice",
+         "target": {"name": "root"}}}}
+    expect: {alerts: 0}

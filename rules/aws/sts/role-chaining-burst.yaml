@@ -1,0 +1,251 @@
+id: aws.sts.role-chaining-burst
+name: One role session assumed several other roles
+description: >
+  A session that is itself an assumed role went on to assume four or more different roles within
+  15 minutes. Hopping from role to role is how an intruder moves between accounts and searches
+  for one with more access.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole
+    userIdentity.type=AssumedRole not errorCode:* not userIdentity.invokedBy:*
+    not userIdentity.sessionContext.sessionIssuer.userName=AWSServiceRoleFor*
+  | stats dc(requestParameters.roleArn) as roles, values(requestParameters.roleArn) as role_arns,
+      values(sourceIPAddress) as source_ips by userIdentity.arn
+  | where roles >= 4
+window: 15m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 2h
+tags: [attack.lateral-movement, attack.privilege-escalation, attack.t1550.001, attack.t1548.005]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} assumed {{ roles }} different roles in {{ window }}"
+  fields:
+    - {label: Session, value: "{{ userIdentity.arn }}"}
+    - {label: "Roles assumed", value: "{{ role_arns }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Hub roles of deployment or scanning tools that fan out to every account. Exclude them.
+investigation:
+  - |-
+    Which credentials did each hop return? Follow each key to see what it did.
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole userIdentity.arn="{{ userIdentity.arn }}" | table _time, requestParameters.roleArn, responseElements.credentials.accessKeyId, sourceIPAddress, errorCode
+  - |-
+    Which role assumptions were refused?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by requestParameters.roleArn
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when one session assumes four roles
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:48:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null,
+         eventID: "0b04e96b-105e-4664-ae37-13f639af2ad4", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:49:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:49:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/OrgAdmin",
+         roleSessionName: x}, responseElements: null,
+         eventID: "657f31d6-7d6b-4495-a952-fa79e24959fa", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/OrgAdmin", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/billing-read",
+         roleSessionName: x}, responseElements: null, eventID: a4919d5b-926b-4dbe-af91-824f8eb85ca4,
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/billing-read", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/ops-breakglass",
+         roleSessionName: x}, responseElements: null,
+         eventID: "696d3768-c877-40a6-a8bc-1058ef52b2c9", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/ops-breakglass", type: "AWS::IAM::Role"}}}
+    expect: {alerts: 1,
+      groups: ["arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com"]}
+  - name: quiet when a session assumes the same role repeatedly
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:48:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null, eventID: b976f0ff-3437-4d69-a249-de3bdd2f426e,
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:49:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:49:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null, eventID: f6540b7f-95b1-462e-a5a9-2ec6f868674e,
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null,
+         eventID: "51e28947-5780-4d94-a204-ae78361fad53", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null, eventID: fcdac924-380a-41be-adf4-94be3200f195,
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: x}, responseElements: null,
+         eventID: "1c90d06c-6200-4965-a884-558d7e0a6188", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+    expect: {alerts: 0}

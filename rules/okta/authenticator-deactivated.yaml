@@ -1,0 +1,60 @@
+id: okta.authenticator-deactivated
+name: Authenticator disabled for the whole org
+description: >
+  An authenticator or factor type was deactivated at org level. Turning off WebAuthn or Okta
+  Verify removes the strong option for everyone and pushes sign-ins to weaker factors that can
+  be phished or intercepted.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(security.authenticator.lifecycle.deactivate system.mfa.factor.deactivate) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.persistence, attack.t1556.006, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} deactivated authenticator {{ target.displayName }}"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Authenticator, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Retirement of a legacy factor such as voice call."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/mfa/about-mfa.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: WebAuthn turned off
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: security.authenticator.lifecycle.deactivate, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: Authenticator,
+         displayName: Security Key or Biometric}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: authenticator turned on
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: security.authenticator.lifecycle.activate, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: Authenticator,
+         displayName: Security Key or Biometric}]}
+    expect: {alerts: 0}

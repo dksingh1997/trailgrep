@@ -1,0 +1,18 @@
+{
+ "id": "sa_03",
+ "name": "New bucket",
+ "kind": "s3",
+ "bucket": "example-new-bucket",
+ "region": "us-east-1",
+ "role_arn": "arn:aws:iam::111122223333:role/trailgrep-read-example-new-bucket",
+ "external_id": "plx-4f1d0c7a9e22",
+ "status": "unchecked",
+ "last_checked_at": "2026-12-24T11:48:00Z",
+ "created_at": "2026-11-18T12:00:00Z",
+ "connections": 1,
+ "setup": {
+  "cloudformation_url": "https://console.aws.amazon.com/cloudformation/home#/stacks/quickcreate?stackName=trailgrep-read&param_ExternalId=plx-4f1d0c7a9e22",
+  "terraform": "module \"trailgrep_read\" {\n  source      = \"./trailgrep-read\"\n  bucket      = \"example-new-bucket\"\n  external_id = \"plx-4f1d0c7a9e22\"\n}\n",
+  "cli": "aws iam create-role --role-name trailgrep-read-example-new-bucket --assume-role-policy-document file://trust.json"
+ }
+}

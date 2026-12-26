@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "storage_account",
+   "message": "Send the new credential: `sas_token`, or `account_key`. Either one replaces the credential the storage account has now."
+  }
+ },
+ "status": 400
+}

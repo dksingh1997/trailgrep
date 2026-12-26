@@ -1,0 +1,544 @@
+id: network.waf.cloudflare-block-burst-from-client
+name: Cloudflare blocked a burst of requests from one client
+description: >
+  Cloudflare security rules blocked fifty or more requests from one client address in five minutes.
+  As with any WAF, the blocks are the visible part of a scan; the question is what the same client
+  was allowed to do.
+severity: low
+status: active
+data_sources: ["cloudflare:http"]
+query: |
+  _type=cloudflare:http SecurityAction=block
+  | stats count() as blocked, dc(ClientRequestPath) as paths, values(ClientRequestHost) as hosts by ClientIP
+  | where blocked >= 50
+window: 5m
+every: 1m
+group_by: [ClientIP]
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1595.002, attack.initial-access, attack.t1190]
+alert:
+  title: "Cloudflare blocked {{ blocked }} requests from {{ ClientIP }}"
+  fields:
+    - {label: "Client", value: "{{ ClientIP }}"}
+    - {label: "Blocked", value: "{{ blocked }}"}
+    - {label: "Distinct paths", value: "{{ paths }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+false_positives:
+  - "A custom rule that is too broad for one integration."
+investigation:
+  - "Everything the client sent: _type=cloudflare:http ClientIP={{ ClientIP }} | stats count() as
+    requests by SecurityAction, ClientRequestPath, EdgeResponseStatus | sort -requests"
+  - "Requests from the client that reached the origin: _type=cloudflare:http ClientIP={{ ClientIP }}
+    not SecurityAction=block | table _time, ClientRequestMethod, ClientRequestHost,
+    ClientRequestPath, EdgeResponseStatus"
+  - "The client in other sources: ecs.source.ip={{ ClientIP }} not _type=cloudflare:http | stats
+    count() as events by _type, ecs.event.action"
+references:
+  - "https://developers.cloudflare.com/logs/reference/log-fields/zone/http_requests/"
+  - "https://attack.mitre.org/techniques/T1595/002/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on sixty blocks"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/0", "ClientRequestURI": "/p/0",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:07:00Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:58Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/1", "ClientRequestURI": "/p/1",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:58Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b6", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:56Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/2", "ClientRequestURI": "/p/2",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:56Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b8", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:54Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/3", "ClientRequestURI": "/p/3",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:54Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ba", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:52Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/4", "ClientRequestURI": "/p/4",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:52Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000bc", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/5", "ClientRequestURI": "/p/5",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:50Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000be", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:48Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/6", "ClientRequestURI": "/p/6",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:48Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000c0", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:46Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/7", "ClientRequestURI": "/p/7",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:46Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000c2", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:44Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/8", "ClientRequestURI": "/p/8",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:44Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000c4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:42Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/9", "ClientRequestURI": "/p/9",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:42Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000c6", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/10", "ClientRequestURI": "/p/10",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:40Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000c8", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:38Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/11", "ClientRequestURI": "/p/11",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:38Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ca", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:36Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/12", "ClientRequestURI": "/p/12",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:36Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000cc", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:34Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/13", "ClientRequestURI": "/p/13",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:34Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ce", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:32Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/14", "ClientRequestURI": "/p/14",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:32Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000d0", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:30Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/15", "ClientRequestURI": "/p/15",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:30Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000d2", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:28Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/16", "ClientRequestURI": "/p/16",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:28Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000d4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:26Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/17", "ClientRequestURI": "/p/17",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:26Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000d6", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:24Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/18", "ClientRequestURI": "/p/18",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:24Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000d8", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:22Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/19", "ClientRequestURI": "/p/19",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:22Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000da", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:20Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/20", "ClientRequestURI": "/p/20",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:20Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000dc", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:18Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/21", "ClientRequestURI": "/p/21",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:18Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000de", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:16Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/22", "ClientRequestURI": "/p/22",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:16Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000e0", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:14Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/23", "ClientRequestURI": "/p/23",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:14Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000e2", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:12Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/24", "ClientRequestURI": "/p/24",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:12Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000e4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:10Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/25", "ClientRequestURI": "/p/25",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:10Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000e6", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:08Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/26", "ClientRequestURI": "/p/26",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:08Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000e8", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:06Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/27", "ClientRequestURI": "/p/27",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:06Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ea", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:04Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/28", "ClientRequestURI": "/p/28",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:04Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ec", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:02Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/29", "ClientRequestURI": "/p/29",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:02Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000ee", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/30", "ClientRequestURI": "/p/30",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:00Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000f0", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:58Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/31", "ClientRequestURI": "/p/31",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:58Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000f2", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:56Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/32", "ClientRequestURI": "/p/32",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:56Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000f4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:54Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/33", "ClientRequestURI": "/p/33",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:54Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000f6", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:52Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/34", "ClientRequestURI": "/p/34",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:52Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000f8", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:50Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/35", "ClientRequestURI": "/p/35",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:50Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000fa", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:48Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/36", "ClientRequestURI": "/p/36",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:48Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000fc", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:46Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/37", "ClientRequestURI": "/p/37",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:46Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000fe", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:44Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/38", "ClientRequestURI": "/p/38",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:44Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000100", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:42Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/39", "ClientRequestURI": "/p/39",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:42Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000102", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:40Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/40", "ClientRequestURI": "/p/40",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:40Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000104", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:38Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/41", "ClientRequestURI": "/p/41",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:38Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000106", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:36Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/42", "ClientRequestURI": "/p/42",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:36Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000108", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:34Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/43", "ClientRequestURI": "/p/43",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:34Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00010a", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:32Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/44", "ClientRequestURI": "/p/44",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:32Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00010c", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:30Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/45", "ClientRequestURI": "/p/45",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:30Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00010e", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:28Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/46", "ClientRequestURI": "/p/46",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:28Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000110", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:26Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/47", "ClientRequestURI": "/p/47",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:26Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000112", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:24Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/48", "ClientRequestURI": "/p/48",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:24Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000114", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:22Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/49", "ClientRequestURI": "/p/49",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:22Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000116", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:20Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/50", "ClientRequestURI": "/p/50",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:20Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000118", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:18Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/51", "ClientRequestURI": "/p/51",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:18Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00011a", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:16Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/52", "ClientRequestURI": "/p/52",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:16Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00011c", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:14Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/53", "ClientRequestURI": "/p/53",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:14Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00011e", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:12Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/54", "ClientRequestURI": "/p/54",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:12Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000120", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:10Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/55", "ClientRequestURI": "/p/55",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:10Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000122", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:08Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/56", "ClientRequestURI": "/p/56",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:08Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000124", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:06Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/57", "ClientRequestURI": "/p/57",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:06Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000126", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:04Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/58", "ClientRequestURI": "/p/58",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:04Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e000128", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+      - {"_time": "2026-12-20T10:05:02Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/59", "ClientRequestURI": "/p/59",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:05:02Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e00012a", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"]}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for two blocks"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "198.51.100.24", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/1", "ClientRequestURI": "/p/1",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:07:00Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b4", "SecurityAction": "block", "ZoneName": "example.com"}
+      - {"_time": "2026-12-20T10:06:59Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "198.51.100.24", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/p/1", "ClientRequestURI": "/p/1",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:06:59Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b5", "SecurityAction": "block", "ZoneName": "example.com"}
+    expect: {alerts: 0}

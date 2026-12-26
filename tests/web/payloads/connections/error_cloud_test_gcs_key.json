@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "access_key_id",
+   "message": "A Google Cloud Storage account needs an HMAC key: `access_key_id` (the access ID, which starts with GOOG) and `secret_access_key` (the secret, shown once when the key is created). Create one for a service account that may read the bucket: gcloud storage hmac create SERVICE_ACCOUNT_EMAIL. A service-account JSON key file cannot be used: Trailgrep signs requests to Cloud Storage with an HMAC key only.",
+   "reason": "missing_field"
+  }
+ },
+ "status": 400
+}

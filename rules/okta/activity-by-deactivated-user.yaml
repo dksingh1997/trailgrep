@@ -1,0 +1,81 @@
+id: okta.activity-by-deactivated-user
+name: Deactivated or suspended user is still active
+description: >
+  An account signed in, passed MFA or opened an application after it was deactivated or
+  suspended and before any reactivation. Offboarding did not take effect for some path, or a
+  session or token survived it.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system outcome.result=SUCCESS
+    eventType=(user.lifecycle.deactivate user.lifecycle.suspend user.lifecycle.reactivate user.lifecycle.activate
+               user.lifecycle.unsuspend user.session.start user.authentication.sso user.authentication.auth_via_mfa)
+  | eval user = if(startswith(eventType, "user.lifecycle."), target.alternateId, actor.alternateId)
+  | stats max(if(in(eventType, "user.lifecycle.deactivate", "user.lifecycle.suspend"), to_epoch(_time), null)) as disabled_at,
+          max(if(in(eventType, "user.lifecycle.reactivate", "user.lifecycle.activate", "user.lifecycle.unsuspend"), to_epoch(_time), null)) as restored_at,
+          max(if(not startswith(eventType, "user.lifecycle."), to_epoch(_time), null)) as active_at,
+          values(client.ipAddress) as source_ips by user
+  | where active_at > disabled_at and (isnull(restored_at) or restored_at < disabled_at)
+window: 1d
+every: 15m
+group_by: [user]
+dedup: 1d
+tags: [attack.persistence, attack.t1078.004, offboarding-gap]
+alert:
+  title: "{{ user }} was active after being deactivated"
+  fields:
+    - {label: User, value: "{{ user }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Events that arrive out of order around the moment of deactivation."
+investigation:
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "API tokens and OAuth grants tied to the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=(system.api_token.create app.oauth2.token.grant.access_token) | table _time,
+    eventType, target.displayName"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/users-groups-profiles/usgp-deactivate-user-account.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app opened two hours after deactivation
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T06:00:00Z", _type: "okta:system", eventType: user.lifecycle.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u7ghijKLMNopqrs1j3", type: User, alternateId: frank@example.com,
+         displayName: Frank Example}]}
+      - {_time: "2026-12-20T08:10:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u7ghijKLMNopqrs1j3", type: User, alternateId: frank@example.com,
+         displayName: Frank Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example Payroll}]}
+    expect: {alerts: 1, groups: [frank@example.com]}
+  - name: reactivated before signing in again
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T06:00:00Z", _type: "okta:system", eventType: user.lifecycle.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u7ghijKLMNopqrs1j3", type: User, alternateId: frank@example.com,
+         displayName: Frank Example}]}
+      - {_time: "2026-12-20T07:00:00Z", _type: "okta:system", eventType: user.lifecycle.reactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u7ghijKLMNopqrs1j3", type: User, alternateId: frank@example.com,
+         displayName: Frank Example}]}
+      - {_time: "2026-12-20T08:10:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u7ghijKLMNopqrs1j3", type: User, alternateId: frank@example.com,
+         displayName: Frank Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example Payroll}]}
+    expect: {alerts: 0}

@@ -1,0 +1,140 @@
+{
+ "version": 1,
+ "at": "2026-12-24T12:00:01.000000Z",
+ "by": "demo",
+ "change": "create",
+ "current": true,
+ "name": "1Password account recovery started or completed",
+ "status": "active",
+ "severity": "medium",
+ "changed": [],
+ "rule": {
+  "alert": {
+   "fields": [
+    {
+     "label": "User",
+     "value": "{{ object_details.name }}"
+    },
+    {
+     "label": "Action",
+     "value": "{{ action }}"
+    },
+    {
+     "label": "Started by",
+     "value": "{{ actor_details.email }}"
+    },
+    {
+     "label": "Source IP",
+     "value": "{{ session.ip }}"
+    },
+    {
+     "label": "Country",
+     "value": "{{ location.country }}"
+    }
+   ],
+   "title": "1Password recovery {{ action }} for {{ object_details.name }} by {{ actor_details.email }}"
+  },
+  "author": "Trailgrep",
+  "data_sources": [
+   "1password:events"
+  ],
+  "dedup": "6h",
+  "description": "Recovery was begun or completed for a user. Recovery gives the user a new account password and Secret Key; started by a compromised administrator for an account whose mailbox they also control, it hands that user's vaults over.\n",
+  "every": "1m",
+  "false_positives": [
+   "A user who forgot their account password; confirm with them out of band."
+  ],
+  "group_by": [
+   "object_details.name"
+  ],
+  "id": "onepassword.account-recovery-started-or-completed",
+  "investigation": [
+   "Other administrative actions by the actor: _type=1password:events object_type:* actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name, aux_details.email, session.ip",
+   "Account changes in the same period: _type=1password:events object_type:* | stats count() by action, object_type, actor_details.email",
+   "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats count() by target_user.email, user.email, category, action"
+  ],
+  "license": "Apache-2.0",
+  "name": "1Password account recovery started or completed",
+  "pack": "onepassword",
+  "query": "_type=1password:events object_type=user action=(beginr completr)\n",
+  "references": [
+   "https://www.1password.dev/events-api/v2/audit-events",
+   "https://www.1password.dev/events-api/v2/reference"
+  ],
+  "severity": "medium",
+  "status": "active",
+  "tags": [
+   "attack.persistence",
+   "attack.credential-access",
+   "attack.t1098",
+   "attack.t1555.005",
+   "account-takeover"
+  ],
+  "tests": [
+   {
+    "events": [
+     {
+      "_time": "2026-12-20T10:27:00Z",
+      "_type": "1password:events",
+      "action": "beginr",
+      "actor_details": {
+       "email": "helpdesk@example.com",
+       "name": "Hana Helpdesk",
+       "uuid": "EXAMPLEUSERHELPDESK"
+      },
+      "location": {
+       "country": "NL"
+      },
+      "object_details": {
+       "name": "Grace Example"
+      },
+      "object_type": "user",
+      "session": {
+       "ip": "203.0.113.80"
+      }
+     }
+    ],
+    "expect": {
+     "alerts": 1,
+     "groups": [
+      "Grace Example"
+     ]
+    },
+    "name": "recovery begun",
+    "now": "2026-12-20T10:30:00Z"
+   },
+   {
+    "events": [
+     {
+      "_time": "2026-12-20T10:27:00Z",
+      "_type": "1password:events",
+      "action": "cancelr",
+      "actor_details": {
+       "email": "helpdesk@example.com",
+       "name": "Hana Helpdesk",
+       "uuid": "EXAMPLEUSERHELPDESK"
+      },
+      "location": {
+       "country": "IE"
+      },
+      "object_details": {
+       "name": "Grace Example"
+      },
+      "object_type": "user",
+      "session": {
+       "ip": "198.51.100.77"
+      }
+     }
+    ],
+    "expect": {
+     "alerts": 0
+    },
+    "name": "recovery cancelled",
+    "now": "2026-12-20T10:30:00Z"
+   }
+  ],
+  "version": "1",
+  "window": "5m"
+ },
+ "yaml": "alert:\n  fields:\n  - label: User\n    value: '{{ object_details.name }}'\n  - label: Action\n    value: '{{ action }}'\n  - label: Started by\n    value: '{{ actor_details.email }}'\n  - label: Source IP\n    value: '{{ session.ip }}'\n  - label: Country\n    value: '{{ location.country }}'\n  title: 1Password recovery {{ action }} for {{ object_details.name }} by {{ actor_details.email }}\nauthor: Trailgrep\ndata_sources:\n- 1password:events\ndedup: 6h\ndescription: 'Recovery was begun or completed for a user. Recovery gives the user a new account password\n  and Secret Key; started by a compromised administrator for an account whose mailbox they also control,\n  it hands that user''s vaults over.\n\n  '\nevery: 1m\nfalse_positives:\n- A user who forgot their account password; confirm with them out of band.\ngroup_by:\n- object_details.name\nid: onepassword.account-recovery-started-or-completed\ninvestigation:\n- 'Other administrative actions by the actor: _type=1password:events object_type:* actor_details.email=\"<actor>\"\n  | table _time, action, object_type, object_details.name, aux_details.email, session.ip'\n- 'Account changes in the same period: _type=1password:events object_type:* | stats count() by action,\n  object_type, actor_details.email'\n- 'Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats count()\n  by target_user.email, user.email, category, action'\nlicense: Apache-2.0\nname: 1Password account recovery started or completed\npack: onepassword\nquery: '_type=1password:events object_type=user action=(beginr completr)\n\n  '\nreferences:\n- https://www.1password.dev/events-api/v2/audit-events\n- https://www.1password.dev/events-api/v2/reference\nseverity: medium\nstatus: active\ntags:\n- attack.persistence\n- attack.credential-access\n- attack.t1098\n- attack.t1555.005\n- account-takeover\ntests:\n- events:\n  - _time: '2026-12-20T10:27:00Z'\n    _type: 1password:events\n    action: beginr\n    actor_details:\n      email: helpdesk@example.com\n      name: Hana Helpdesk\n      uuid: EXAMPLEUSERHELPDESK\n    location:\n      country: NL\n    object_details:\n      name: Grace Example\n    object_type: user\n    session:\n      ip: 203.0.113.80\n  expect:\n    alerts: 1\n    groups:\n    - Grace Example\n  name: recovery begun\n  now: '2026-12-20T10:30:00Z'\n- events:\n  - _time: '2026-12-20T10:27:00Z'\n    _type: 1password:events\n    action: cancelr\n    actor_details:\n      email: helpdesk@example.com\n      name: Hana Helpdesk\n      uuid: EXAMPLEUSERHELPDESK\n    location:\n      country: IE\n    object_details:\n      name: Grace Example\n    object_type: user\n    session:\n      ip: 198.51.100.77\n  expect:\n    alerts: 0\n  name: recovery cancelled\n  now: '2026-12-20T10:30:00Z'\nversion: '1'\nwindow: 5m\n"
+}

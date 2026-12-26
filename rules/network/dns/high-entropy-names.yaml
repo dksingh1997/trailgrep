@@ -1,0 +1,291 @@
+id: network.dns.high-entropy-domain-names
+name: Lookups of many random-looking domain names
+description: >
+  One client looked up ten or more different domains whose registered label is at least twelve
+  characters long with character entropy above 3.6 bits. Names made by a domain generation algorithm
+  look like keyboard noise; words and brand names score lower.
+severity: medium
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  ecs.event.action=dns.query ecs.dns.question.name:*
+  not ecs.dns.question.name=(*.amazonaws.com *.cloudfront.net *.akamaiedge.net *.akadns.net *.windows.net *.googleapis.com *.in-addr.arpa *.ip6.arpa *.local *.internal)
+  | eval label = extract(ecs.dns.question.name, /([^.]+)\.[^.]+$/)
+  | where len(label) >= 12 and entropy(label) >= 3.6
+  | stats dc(label) as domains, count() as queries, values(label) as labels by ecs.source.ip
+  | where domains >= 10
+window: 10m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1568.002]
+alert:
+  title: "{{ ecs.source.ip }} looked up {{ domains }} random-looking domains"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Domains", value: "{{ domains }}"}
+    - {label: "Labels", value: "{{ labels }}"}
+    - {label: "Queries", value: "{{ queries }}"}
+false_positives:
+  - "Advertising and tracking hosts with generated names."
+  - "Browsers probing random names to detect DNS interception."
+investigation:
+  - "Everything the client looked up: ecs.event.action=dns.query ecs.source.ip={{ ecs.source.ip }} |
+    stats count() as lookups by ecs.dns.question.name, ecs.dns.response_code | sort -lookups"
+  - "Which of the names resolved: ecs.event.action=dns.query ecs.source.ip={{ ecs.source.ip }} |
+    stats count() as lookups by ecs.dns.response_code"
+  - "Connections from the client: ecs.source.ip={{ ecs.source.ip }} _type=(aws:vpcflow zeek:conn) |
+    stats count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+references:
+  - "https://docs.zeek.org/en/master/logs/dns.html"
+  - "https://attack.mitre.org/techniques/T1568/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve random-looking domains"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "zeek:dns", "ts": 1797760920.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "xkqzvbnmtyplrw.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "xkqzvbnmtyplrw.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "xkqzvbnmtyplrw.com", "type": "domain"},
+         "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "zeek:dns", "ts": 1797760910.0,
+         "uid": "CtPZjS20MLrsMUOJ10", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "qwrtzpsdfghjklx.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "qwrtzpsdfghjklx.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "qwrtzpsdfghjklx.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "zeek:dns", "ts": 1797760900.0,
+         "uid": "CtPZjS20MLrsMUOJ20", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "mnbvcxzlkjhgfdp.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "mnbvcxzlkjhgfdp.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "mnbvcxzlkjhgfdp.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "zeek:dns", "ts": 1797760890.0,
+         "uid": "CtPZjS20MLrsMUOJ30", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "plokmijnuhbygvt.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "plokmijnuhbygvt.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "plokmijnuhbygvt.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "zeek:dns", "ts": 1797760880.0,
+         "uid": "CtPZjS20MLrsMUOJ40", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "zaqxswcdevfrbgt.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "zaqxswcdevfrbgt.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "zaqxswcdevfrbgt.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "zeek:dns", "ts": 1797760870.0,
+         "uid": "CtPZjS20MLrsMUOJ50", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "yhnujmikolpqazw.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "yhnujmikolpqazw.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "yhnujmikolpqazw.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "zeek:dns", "ts": 1797760860.0,
+         "uid": "CtPZjS20MLrsMUOJ60", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "wsxedcrfvtgbyhn.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "wsxedcrfvtgbyhn.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "wsxedcrfvtgbyhn.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:00:50Z", "_type": "zeek:dns", "ts": 1797760850.0,
+         "uid": "CtPZjS20MLrsMUOJ70", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "ujmikolpzaqxswc.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "ujmikolpzaqxswc.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "ujmikolpzaqxswc.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "zeek:dns", "ts": 1797760840.0,
+         "uid": "CtPZjS20MLrsMUOJ80", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "tgbyhnujmqazwsx.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "tgbyhnujmqazwsx.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "tgbyhnujmqazwsx.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:00:30Z", "_type": "zeek:dns", "ts": 1797760830.0,
+         "uid": "CtPZjS20MLrsMUOJ90", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "rfvtgbyhnplokmi.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "rfvtgbyhnplokmi.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "rfvtgbyhnplokmi.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "zeek:dns", "ts": 1797760820.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "edcrfvtgbzaqwsx.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "edcrfvtgbzaqwsx.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "edcrfvtgbzaqwsx.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+      - {"_time": "2026-12-20T10:00:10Z", "_type": "zeek:dns", "ts": 1797760810.0,
+         "uid": "CtPZjS20MLrsMUOJ10", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "ikolpmjunhybgtv.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 3,
+         "rcode_name": "NXDOMAIN", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "failure"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "ikolpmjunhybgtv.com", "type": "A"},
+         "response_code": "NXDOMAIN"}, "resource": {"name": "ikolpmjunhybgtv.com",
+         "type": "domain"}, "error": {"code": "NXDOMAIN"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for ordinary long names"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "zeek:dns", "ts": 1797760920.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "googleusercontent.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "googleusercontent.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "googleusercontent.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "zeek:dns", "ts": 1797760910.0,
+         "uid": "CtPZjS20MLrsMUOJ10", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "windowsupdate.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "windowsupdate.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "windowsupdate.com", "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "zeek:dns", "ts": 1797760900.0,
+         "uid": "CtPZjS20MLrsMUOJ20", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp",
+         "query": "cloudflareinsights.com", "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1,
+         "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR",
+         "ecs": {"event": {"provider": "zeek", "action": "dns.query", "outcome": "success"},
+         "source": {"ip": "10.0.1.25", "port": 53211}, "destination": {"ip": "10.0.0.2",
+         "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "cloudflareinsights.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "cloudflareinsights.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "zeek:dns", "ts": 1797760890.0,
+         "uid": "CtPZjS20MLrsMUOJ30", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp",
+         "query": "examplecorporation.com", "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1,
+         "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR",
+         "ecs": {"event": {"provider": "zeek", "action": "dns.query", "outcome": "success"},
+         "source": {"ip": "10.0.1.25", "port": 53211}, "destination": {"ip": "10.0.0.2",
+         "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "examplecorporation.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "examplecorporation.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "zeek:dns", "ts": 1797760880.0,
+         "uid": "CtPZjS20MLrsMUOJ40", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "microsoftonline.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "microsoftonline.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "microsoftonline.com", "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "zeek:dns", "ts": 1797760870.0,
+         "uid": "CtPZjS20MLrsMUOJ50", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "amazonwebservices.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "amazonwebservices.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "amazonwebservices.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "zeek:dns", "ts": 1797760860.0,
+         "uid": "CtPZjS20MLrsMUOJ60", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "stackoverflowblog.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "stackoverflowblog.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "stackoverflowblog.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:50Z", "_type": "zeek:dns", "ts": 1797760850.0,
+         "uid": "CtPZjS20MLrsMUOJ70", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "documentation.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "documentation.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "documentation.com", "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "zeek:dns", "ts": 1797760840.0,
+         "uid": "CtPZjS20MLrsMUOJ80", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "internationalnews.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "internationalnews.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "internationalnews.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:30Z", "_type": "zeek:dns", "ts": 1797760830.0,
+         "uid": "CtPZjS20MLrsMUOJ90", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "weatherforecast.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "weatherforecast.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "weatherforecast.com", "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "zeek:dns", "ts": 1797760820.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp",
+         "query": "applicationinsights.com", "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1,
+         "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR",
+         "ecs": {"event": {"provider": "zeek", "action": "dns.query", "outcome": "success"},
+         "source": {"ip": "10.0.1.25", "port": 53211}, "destination": {"ip": "10.0.0.2",
+         "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "applicationinsights.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "applicationinsights.com",
+         "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:10Z", "_type": "zeek:dns", "ts": 1797760810.0,
+         "uid": "CtPZjS20MLrsMUOJ10", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "librarycatalogue.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "librarycatalogue.com", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "librarycatalogue.com",
+         "type": "domain"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "name_taken",
+   "field": "name",
+   "message": "A listener named 'Firewall syslog' already exists. Choose another name."
+  }
+ },
+ "status": 409
+}

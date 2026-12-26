@@ -1,0 +1,101 @@
+id: slack.public-file-link-burst
+name: Many public links created for Slack files
+description: >
+  One account created public links for ten or more files in an hour. A public link opens the
+  file to anyone on the internet who has the address.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=file_public_link_created
+  | stats dc(entity.file.id) as files, values(context.ip_address) as source_ips by actor.user.email
+  | where files >= 10
+window: 1h
+every: 5m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ actor.user.email }} created public links for {{ files }} Slack files"
+  fields:
+    - {label: User, value: "{{ actor.user.email }}"}
+    - {label: Files, value: "{{ files }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Marketing staff sharing public material."
+investigation:
+  - "Files the account downloaded or shared: _type=slack:audit action=(file_downloaded file_shared
+    file_public_link_created) actor.user.email=\"<user>\" | stats count() by action,
+    context.location.name"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten public links
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE000, name: export-000.csv, filetype: csv,
+         title: export-000}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE001, name: export-001.csv, filetype: csv,
+         title: export-001}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE002, name: export-002.csv, filetype: csv,
+         title: export-002}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE003, name: export-003.csv, filetype: csv,
+         title: export-003}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE004, name: export-004.csv, filetype: csv,
+         title: export-004}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE005, name: export-005.csv, filetype: csv,
+         title: export-005}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:11:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE006, name: export-006.csv, filetype: csv,
+         title: export-006}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:12:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE007, name: export-007.csv, filetype: csv,
+         title: export-007}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:13:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE008, name: export-008.csv, filetype: csv,
+         title: export-008}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+      - {_time: "2026-12-20T10:14:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE009, name: export-009.csv, filetype: csv,
+         title: export-009}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one public link
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "slack:audit", action: file_public_link_created,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE001, name: export-001.csv, filetype: csv,
+         title: export-001}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

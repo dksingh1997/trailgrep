@@ -1,0 +1,230 @@
+---
+title: Audit log
+description: See who changed what, who signed in, and what was refused, and query the audit log like any other index.
+order: 8
+---
+
+# Audit log
+
+The audit log records every change to the workspace, every sign-in and every refused
+request, with who did it and when. Use it to answer "who changed this rule?", to review
+administrator activity, and to show an auditor that access is controlled. You query it
+with the same language as your logs, in the built-in `_audit` index.
+
+Reading the audit log needs the `audit:read` permission. Of the built-in roles, `admin`
+and `detection_engineer` have it.
+
+## The shortest example
+
+Who was refused, and for which permission?
+
+```query
+_index=_audit action=access.denied | stats count() by actor.name, detail.permission | sort -count
+```
+
+`GET /v1/audit?start=&end=&actor=&action=` is a convenience read of the same data.
+
+> **Note** The queries on this page were checked by the query parser. They were not run
+> against a live `_audit` index while writing this page, because that needs the server
+> and the search engine running.
+
+## What is recorded
+
+| Event | Action | Outcome |
+|---|---|---|
+| A record is created, changed or deleted | `<kind>.create`, `<kind>.update`, `<kind>.delete`, for example `rule.update`, `role.create`, `api_key.delete` | `success` |
+| A password sign-in | `auth.login` | `success` or `failure` |
+| A single sign-on sign-in | `auth.login` with `detail.via` set to `sso` | `success` |
+| A single sign-on attempt that fails | `auth.sso` | `failure` |
+| An account locks after repeated failures | `auth.lockout` | `failure` |
+| An administrator unlocks an account | `auth.unlock` | `success` |
+| An API key is refused | `auth.api_key` | `failure` |
+| A SCIM token is refused | `auth.scim` | `failure` |
+| A permission check fails, or a CSRF token is missing | `access.denied` | `denied` |
+| A session starts or ends | `session.create`, `session.delete` | `success` |
+| A user or an administrator ends a session | `session.revoke` | `success` |
+| A user changes their password | `auth.password_change` | `success` or `failure` |
+| Two-step sign-in is turned on, turned off, or reset by an administrator | `mfa.enroll`, `mfa.disable`, `mfa.reset` | `success` |
+| A wrong code at the second step | `auth.mfa` | `failure` |
+| A recovery code is used, or the codes are replaced | `mfa.recovery_code_used`, `mfa.recovery_codes` | `success` |
+| An API key is made for another person | `api_key.create_for_other`, next to the `api_key.create` event | `success` |
+| A caller goes over the rate limit, once per caller and minute | `rate_limit.exceeded` | `denied` |
+| The secret encryption key is rotated | `secrets.rotate` | `success` |
+
+Other parts of Trailgrep add their own events, such as queries that were run. Those are
+described with the built-in indexes. An event for a request that the server answered
+also carries `request_id` and `source`. [The audit index](../system-indexes/audit.md)
+lists both.
+
+A change and its audit event are written in one database transaction. Either both exist
+or neither does. There is no way to change a record through the store without leaving an
+event.
+
+## What an event looks like
+
+This is the event for the role created on the
+[Roles and permissions](roles-and-permissions.md) page, as the store wrote it:
+
+```json
+{
+  "event_id": "aud_01majetabpq92v6t11fqja5gcg",
+  "_time": "2026-12-23T22:02:15.798660Z",
+  "_type": "trailgrep:audit",
+  "actor": {
+    "id": "usr_01majet9tvzphep1rqvzc6z0a6",
+    "type": "user",
+    "name": "alice@example.com",
+    "via": "password",
+    "user_id": "usr_01majet9tvzphep1rqvzc6z0a6",
+    "session_id": "ses_01majeta01gkvtjce3a5s9rp43"
+  },
+  "action": "role.create",
+  "outcome": "success",
+  "resource": {
+    "kind": "roles",
+    "id": "emea-analyst",
+    "name": "emea-analyst"
+  },
+  "after": {
+    "name": "emea-analyst",
+    "description": "Analysts for the EU accounts",
+    "permissions": ["query:run", "indexes:read", "alerts:read"],
+    "indexes": ["prod-*"],
+    "restriction_filter": "cloud.region:eu-*",
+    "masked_fields": ["user.email", "**.password"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `event_id` | Stable ID of the event. The same event is never indexed twice |
+| `_time` | When it happened, in UTC |
+| `actor` | Who did it: `id`, `type` (`user`, `api_key`, `scim`, `sso`, `system` or `anonymous`), and when known `name`, `ip`, `via`, `user_id`, `key_id`, `session_id` |
+| `action` | What was done |
+| `outcome` | `success`, `failure` or `denied` |
+| `resource` | What it was done to: `kind`, `id` and `name`. In the `_audit` index this object is named `target` |
+| `before`, `after` | The record before and after a change |
+| `changed` | The paths of the fields that changed, for updates |
+| `detail` | Anything else, such as the reason for a failure or the permission that was missing |
+
+An update shows both sides and names what changed. A refusal looks like this:
+
+```json
+{
+  "action": "access.denied",
+  "outcome": "denied",
+  "detail": {
+    "permission": "rules:write",
+    "reason": "missing permission rules:write"
+  }
+}
+```
+
+### Secrets never appear
+
+- Secret fields are shown as `********` in `before` and `after`. When a secret changes,
+  its path is listed in `changed`, so you can see that it changed but not to what.
+- Password hashes, API key hashes and token hashes are left out entirely.
+- In `detail`, any field whose name looks like a secret is replaced by `********`.
+- Long text is cut at 500 characters.
+
+A failed password sign-in records the user name that was typed. People sometimes type a
+password into the user name box, so treat the audit log as sensitive.
+
+## Useful queries
+
+Failed sign-ins by user name:
+
+```query
+_index=_audit action=auth.login outcome=failure | stats count() by detail.username | sort -count | head 20
+```
+
+Every change to roles:
+
+```query
+_index=_audit action=role.* | table _time, actor.name, action, target.id, changed
+```
+
+Users whose roles changed:
+
+```query
+_index=_audit target.kind=users changed=roles | table _time, actor.name, target.name
+```
+
+API keys that were created, and for whom:
+
+```query
+_index=_audit action=api_key.create | table _time, actor.name, after.name, after.user_id, after.expires_at
+```
+
+Everything your identity provider did through SCIM:
+
+```query
+_index=_audit actor.type=scim | table _time, action, target.name, changed
+```
+
+Why single sign-on attempts failed:
+
+```query
+_index=_audit action=auth.sso outcome=failure | stats count() by detail.reason
+```
+
+Account lockouts per hour:
+
+```query
+_index=_audit action=auth.lockout | timechart span=1h count()
+```
+
+You can also write detection rules on `_audit`, for example to alert when someone gains
+the `admin` role.
+
+## How events reach the index
+
+The store writes each event to an outbox table in the metadata database. A background
+task moves events from the outbox to the `_audit` index:
+
+```python
+events = store.drain_audit(500)                 # oldest first; nothing is removed yet
+# ... index the events ...
+store.ack_audit([event["id"] for event in events])
+```
+
+- Delivery is at least once. If indexing fails, or the process stops between the two
+  calls, the events stay in the outbox and are drained again. The `event_id` lets the
+  indexer drop a repeat.
+- `store.audit_backlog()` returns the number of events waiting. A number that keeps
+  growing means the background task is not running.
+- Until an event is indexed, it exists only in `trailgrep.db`.
+
+## What is not recorded here
+
+- Reads of records. Listing rules or opening a dashboard leaves no event in the store.
+- The frequent, automatic updates of "last used" times on API keys, sessions and SCIM
+  tokens.
+- Records that are high-volume by nature and have their own index or history: detections,
+  alert deliveries, query jobs and pending single sign-on attempts.
+- Allowed permission checks. Only refusals are recorded.
+
+## Protecting the audit log
+
+- Nobody can edit or delete an audit event through the API.
+- Someone with write access to the `trailgrep.db` file or to the index storage can. Limit
+  that access at the operating system and the cloud account, and ship a copy of `_audit`
+  to storage that the server's operators cannot change if you need tamper evidence.
+- Events are not signed or chained.
+- Retention follows the retention of the `_audit` index.
+
+## Usage counters
+
+The store also keeps daily counters that the usage pages and the `_usage` index are built
+from: bytes and events collected, ingested, indexed and scanned, and queries run, by
+index and by actor.
+
+```python
+store.add_usage(index="prod-aws", bytes_ingested=1048576, events_ingested=1200)
+store.add_usage(actor=user.id, queries_run=1, bytes_scanned=52428800)
+rows = store.usage(start="2026-12-01", end="2026-12-31", group_by=("day", "index"))
+```
+
+Reading usage needs the `usage:read` permission.

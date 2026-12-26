@@ -1,0 +1,311 @@
+{
+  "about": "Every setting of a Trailgrep deployment on several machines, with its default. This file is a reference: Trailgrep reads environment variables and command-line options, not this file. tests/cluster/test_cluster_settings_doc.py keeps the defaults in step with the code.",
+  "engine": "chunk (built in), the default: the engine a deployment uses when TRAILGREP_ENGINE is not set. Quickwit is the second engine, kept for now as the reference the benchmarks compare the built-in engine with and as a stand-in for a deployment that wants a separate search service. For Quickwit, see quickwit_setup at the end.",
+  "engine_default": "chunk",
+  "engine_order": ["chunk", "quickwit"],
+
+  "shared_by_every_machine": {
+    "TRAILGREP_ENGINE": {"value": "chunk", "default": "chunk", "meaning": "the built-in engine. It is the default since 26 December 2026, so the variable can be left out; the shipped node units and the cluster Compose file set it all the same"},
+    "TRAILGREP_ENGINE_URL": {
+      "meaning": "where the index is; the only thing writers, readers and the server have in common besides the key",
+      "values": ["s3://bucket/prefix", "gs://bucket/prefix", "az://container/prefix", "a folder every machine sees at the same path"]
+    },
+    "bucket_access": {
+      "s3": ["AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "TRAILGREP_S3_ROLE_ARN", "TRAILGREP_S3_ENDPOINT", "TRAILGREP_S3_REGION", "TRAILGREP_S3_ADDRESSING_STYLE"],
+      "gcs": ["TRAILGREP_GCS_HMAC_ACCESS_ID", "TRAILGREP_GCS_HMAC_SECRET"],
+      "azure": ["TRAILGREP_AZURE_STORAGE_ACCOUNT", "TRAILGREP_AZURE_STORAGE_KEY"]
+    },
+    "TRAILGREP_CLUSTER_KEY": {
+      "meaning": "signs requests between the server and the search nodes (HMAC-SHA256)",
+      "needed_on": ["server", "search nodes"],
+      "min_length": 16
+    }
+  },
+
+  "server": {
+    "command": "trailgrep serve",
+    "how_many": "1 (a second one on the same data directory is a standby)",
+    "does": ["API and web app", "detections", "plans every search", "merges the answers of the search nodes"],
+    "settings": {
+      "TRAILGREP_CHUNK_SEARCH_NODES": {"default": "", "meaning": "the reader fleet: http://host:port addresses separated by commas; a DNS name that resolves to several machines stands for all of them"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
+      "TRAILGREP_CHUNK_SCAN_WORKERS": {"default": "processors - 1, at most 8", "meaning": "worker processes of the server itself; they read when no search node answers. 0: none"},
+      "TRAILGREP_CHUNK_SCAN_MIN_ROWS": {"default": 40000, "meaning": "a search that reads fewer events is not spread at all"},
+      "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
+      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_CHUNK_LIST_SECONDS": {"default_seconds": 0, "meaning": "how long a listing of the index is used again. Each search then asks, with two small requests, whether the commit record of that listing is still the newest: a deletion or a merge on another machine, and an index that was deleted and created again, are seen at once, and only new events are seen later"},
+      "TRAILGREP_CHUNK_GRACE_SECONDS": {"default_seconds": 300, "meaning": "how long a segment that a merge replaced stays readable"}
+    },
+    "fixed_in_code": {
+      "node_health_check_every_seconds": 10,
+      "node_health_timeout_seconds": 2,
+      "fewest_chunks_before_a_search_is_spread": 4,
+      "threads_that_talk_to_nodes": 64
+    }
+  },
+
+  "readers": {
+    "command": "trailgrep node search --listen 0.0.0.0:8291 --workers 8",
+    "how_many": "any number; each is one VM or container",
+    "holds": "nothing but a cache of what it read",
+    "attach_a_vm": [
+      "start the command on the VM with TRAILGREP_ENGINE, TRAILGREP_ENGINE_URL, TRAILGREP_CLUSTER_KEY and bucket access",
+      "add its address to TRAILGREP_CHUNK_SEARCH_NODES on the server and restart the server, OR put every node behind one DNS name: the server finds a new node within 10 seconds, with no restart"
+    ],
+    "detach_a_vm": "stop it. Chunks it had not answered are read by the other nodes in the same search",
+    "settings": {
+      "--listen": {"default": "127.0.0.1:8291"},
+      "--workers": {"default": "TRAILGREP_CHUNK_SCAN_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [0, 64], "meaning": "processes of this node that read chunks; the server gives a node work in proportion to this number"},
+      "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
+      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"}
+    },
+    "fixed_in_code": {
+      "requests_served_at_once": 1,
+      "largest_request_bytes": 67108864,
+      "signature_valid_for_seconds": 300
+    }
+  },
+
+  "writers": {
+    "command": "trailgrep node ingest s3://logs/prefix --source aws:cloudtrail --index cloudtrail --workers 8",
+    "how_many": "any number; each is one VM or container",
+    "holds": "nothing; progress is written next to the index",
+    "attach_a_vm": "start the same command on it with TRAILGREP_ENGINE, TRAILGREP_ENGINE_URL and bucket access. It joins the job; nothing else is told",
+    "detach_a_vm": "stop it (Ctrl-C or SIGTERM). It writes its progress and lets go; another node goes on at once",
+    "settings": {
+      "--workers": {"default": "TRAILGREP_INGEST_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [1, 64], "meaning": "worker processes of this node; each ingests one part at a time. sizing.worker_processes_per_node has what a job of six small files measured with 14 and with 1"},
+      "--partitions": {"default": 64, "range": [1, 4096], "meaning": "parts the files are spread over; at most this many worker processes work at once over all nodes"},
+      "--batch-events": {"default": 16000, "meaning": "events in one request to the engine; also the most events one killed worker process can cause to be ingested twice"},
+      "--lease-seconds": {"default": 60, "min": 3, "meaning": "how long the work of a node that went away stays held before another node takes it"},
+      "--watch": {"default": false, "meaning": "keep looking for new files"},
+      "--interval": {"default_seconds": 30, "meaning": "with --watch, how often"},
+      "--job": {"default": "made from the index, the path and the source type"},
+      "--state": {"default": "next to the index", "meaning": "another bucket or folder for the job; needed with an engine other than chunk"},
+      "--profile": {"default": "lean"},
+      "--all-files": {"default": "TRAILGREP_INGEST_ALL_FILES in the environment of the node (1 or 0), else false", "meaning": "take every file under the path; without it only files whose names look like the source type are taken, and the node says on its standard error how many it leaves alone. Nodes with and without it work on the same job"}
+    },
+    "sizes_of_what_is_written": {
+      "TRAILGREP_CHUNK_ROWS": {"default": 8000, "range": [100, 1000000], "meaning": "events in a chunk; set the same on every writer. A chunk is what a search fetches and decodes whole"},
+      "TRAILGREP_CHUNK_SEGMENT_CHUNKS": {"default": 256, "range": [2, 4096], "meaning": "the most chunks in a merged segment (one object in the bucket); 2 means never merge. The default was 64 until 26 December 2026: segments written with it count as small and are merged as events come in, or at once by `trailgrep engine compact`"},
+      "TRAILGREP_CHUNK_MERGE_AT": {"default": 8, "range": [2, 64], "meaning": "small segments of about one size are merged into one once this many have gathered; fewer means fewer segments to read and more bytes written again. Fixed in the code at 8 until 26 December 2026"},
+      "TRAILGREP_CHUNK_SLICE_KEYS": {"default": 32768, "range": [64, 4194304], "meaning": "the most entries (a word in a chunk) in a slice of the word index, about 50 KB a slice; 0 cuts no word index into slices. A search fetches the slice a word is in"},
+      "fixed_in_code": {
+        "largest_chunk_text_bytes": "12 MiB, or 1536 bytes for each event of TRAILGREP_CHUNK_ROWS when that is more"
+      }
+    },
+    "rewrite_what_is_there": {
+      "command": "trailgrep engine compact",
+      "options": {"--index": {"default": "every index of this deployment", "meaning": "merge this index only; repeat it or separate names with commas"}},
+      "does": "merges the segments of an index up to TRAILGREP_CHUNK_SEGMENT_CHUNKS chunks each, whatever their number; writes again a segment whose word index is in one piece, with the index cut into slices; writes the footers object of the index. Searches and ingest go on while it runs",
+      "run_it": "after an upgrade from the default of 64 chunks in a segment or from a version that did not cut the word index into slices, or after raising TRAILGREP_CHUNK_SEGMENT_CHUNKS",
+      "runs_on": "a machine that can reach the engine and may write to the bucket; it talks to the engine, not to the server"
+    },
+    "fixed_in_code": {
+      "lease_renewed_every": "lease-seconds / 3",
+      "clock_difference_allowed_seconds": 5,
+      "engine_request_retried_after_seconds": 5,
+      "engine_failures_in_a_row_before_a_worker_gives_up": 5,
+      "attempts_to_read_a_damaged_file": 3,
+      "largest_request_bytes": 67108864,
+      "source_listed_again_every_seconds": 30,
+      "index_merge_lease_seconds": 90,
+      "index_merge_lease_is": "one object per index, taken with a write that succeeds for one writer only; renewed every 30 s by its holder"
+    }
+  },
+
+  "how_a_bucket_is_read": {
+    "about": "Settings of a machine that reads the index in a bucket: the server, each search node, each ingest node. Each is read from the environment when a process starts. They were numbers fixed in the code until 26 December 2026. A value that is not a number or a size is ignored and the default is used; one outside its range is moved to the nearest end. A size is a number of bytes or carries a unit (64KiB, 4MB; a unit counts in powers of 1024).",
+    "settings": {
+      "TRAILGREP_CHUNK_TAIL_BYTES": {"default": "256KiB", "default_bytes": 262144, "range": [64, 67108864], "meaning": "how much of the end of a segment a reader asks for when it has no footer of it; a segment up to this size comes whole"},
+      "TRAILGREP_CHUNK_RUN_GAP_BYTES": {"default": "64KiB", "default_bytes": 65536, "range": [0, 67108864], "meaning": "two parts of a segment this close to each other are fetched with one request, and what lies between is read over"},
+      "TRAILGREP_CHUNK_RUN_BYTES": {"default": "16MiB", "default_bytes": 16777216, "range": [65536, 1073741824], "meaning": "the most one request fetches"},
+      "TRAILGREP_CHUNK_FETCH_THREADS": {"default": 16, "range": [1, 256], "meaning": "requests to the bucket that one process sends at a time"},
+      "TRAILGREP_CHUNK_REQUEST_BYTES": {"default": "1MiB", "default_bytes": 1048576, "range": [0, 1073741824], "meaning": "what one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. Raise it where a request is slow and bytes are cheap"}
+    }
+  },
+
+  "footers_object": {
+    "object": "<index>/footers.<count>-<crc32 of the names, 8 hex digits>.tgf, one for each index in a bucket",
+    "holds": "a copy of the footer of every live segment that is larger than TRAILGREP_CHUNK_TAIL_BYTES, the oldest TRAILGREP_CHUNK_FOOTERS_SEGMENTS of them, with the list of the slices of its word index; and the names of the segments a merge replaced that are still in the bucket",
+    "for": "a search on an empty cache fetches the footers with one request instead of one request for the end of each segment",
+    "is": "a copy that nothing depends on: the listing says which segments there are, and a segment the object does not list is read by its end as before. No segment is changed. Delete it and searches give the same answers with more requests",
+    "read_by": "every machine that searches, when that is less to read than the ends of the segments it has no footer of, a request counted as TRAILGREP_CHUNK_REQUEST_BYTES. A machine with read-only credentials uses it and never writes it",
+    "written_by": "a machine that may write to the bucket and holds the lease of the index: an ingest node, at most once in TRAILGREP_CHUNK_FOOTERS_SECONDS while events come in; the server at once after a deletion and on its hourly retention run; `trailgrep engine compact`",
+    "settings": {
+      "TRAILGREP_CHUNK_FOOTERS_SEGMENTS": {"default": 1024, "range": [0, 65535], "meaning": "the most segments the footers object of an index lists; 0 writes and reads no such object"},
+      "TRAILGREP_CHUNK_FOOTERS_SECONDS": {"default_seconds": 60, "range": [0, 86400], "meaning": "the least time between two footers objects of an index while events come in"}
+    },
+    "fixed_in_code": {
+      "fewest_segments_it_is_written_for": 2
+    },
+    "not_there_for": ["an index in a folder", "an index of which it would say something about fewer than 2 segments"],
+    "not_read_or_written_by": "a machine whose cache is turned off (TRAILGREP_CHUNK_CACHE_BYTES=0)"
+  },
+
+  "commit_record": {
+    "object": "<index>/commit.<number, 12 digits>-<identity of the index>, one for each index, in a folder and in a bucket. A record written before the name carried the identity has the number alone and is read as before",
+    "holds": "the name and size of every segment that is part of the index, and the names of the segments that are no longer part of it and are still stored",
+    "for": "a segment that a merge, a deletion or retention wrote is part of the index only when the newest record names it. A segment that arrives late, from a request that got no answer, is part of nothing; so is what a writer left that lost its lease",
+    "written_by": "whoever holds the lock of the index, with a request that succeeds only when no record has that number: of two writers that both think they hold the lock, one is refused, and what it wrote is removed. The first one, which names no segment, is written when the index is created, before its settings",
+    "read_by": "every search: once, and again when a listing shows a newer one",
+    "new_events": "a segment of new events is part of the index from the moment its receipt is stored (see receipts). The next record names it, and its receipt goes: at the next rewrite, or once it is TRAILGREP_CHUNK_SEAL_SECONDS old and a writer finds the lock free. In a folder that is the call that stored it; in a bucket it is a minute later",
+    "a_deletion": "one record, whatever number of segments it rewrites (a deletion by query, and retention): every segment that loses events is written again first, one record puts the new ones in the place of the old ones, and then the old ones are removed, at once in a bucket too. A search sees the index before the deletion or after it. One that fails on the way takes nothing out; one that stops after its record has taken everything out, and what is left of the old segments is removed by whoever rewrites the index next",
+    "a_segment_the_record_names_is_gone": "searches of the index fail and say which segment; `trailgrep engine repair --index NAME` writes a record of what is stored",
+    "the_record_is_gone": "searches of the index fail and say so: without it nothing says which segments are part of the index. Put it back from a copy. `trailgrep engine repair --index NAME` stops and changes nothing; with --without-record it writes one from what the stored segments say of each other, which can bring back events that were deleted, because a merged segment whose upload arrived late looks like one that is part of the index. An index copied without its commit.* object is in this state",
+    "settings": {
+      "TRAILGREP_CHUNK_SEAL_SECONDS": {"default_seconds": {"in_a_bucket": 60, "in_a_folder": 0}, "range": [0, 86400], "meaning": "how old a segment of new events may get before a commit record names it. Until then its receipt says that it has to be stored; in an index without receipts its loss is not noticed. Not set: a folder names it in the call that stored it (one small file more: 8.19 to 9.03 ms for a call of 10 events, 52.21 to 53.57 ms for one of 2,000, measured), a bucket after a minute (it takes the lease of the index and three requests). Set: that number for both"}
+    },
+    "fixed_in_code": {
+      "a_rewritten_segment_no_record_names_is_removed_after_seconds": 3600
+    },
+    "an_index_from_before_26_december_2026": "has no record, and its settings do not say that it goes by records: it is read by what its segments say, until its first rewrite writes a record"
+  },
+
+  "receipts": {
+    "object": "<index>/added.<segment>.<size in bytes>.<identity of the index>, without content, one for each segment of new events until a commit record names that segment",
+    "for": "a segment of new events is part of the index when a receipt or the commit record names it, and not before. So the loss of such a segment is noticed from the moment the ingest call returns, and an upload that arrives after its call failed is part of nothing",
+    "written_by": "the ingest call, after the segment, without the lock, with a request that succeeds only when no object has that name",
+    "removed_by": "whoever writes the commit record that names the segment, after that record is stored",
+    "a_receipt_whose_segment_is_gone": "searches of the index fail and name the segment, as for a segment the record names; `trailgrep engine repair --index NAME` goes on without it",
+    "a_segment_without_a_receipt": "is not read. One whose upload was given up has a void receipt and is removed once it is an hour old",
+    "a_segment_with_neither_a_receipt_nor_a_void_one": "was left by a writer that was stopped between its two requests, or has lost its receipt; what is stored does not say which. It is not read, and it is kept for TRAILGREP_CHUNK_UNACKED_SECONDS. `trailgrep engine repair --index NAME` counts the ones older than two minutes; `--unacknowledged adopt` takes them into the index, which stores events twice when their writer's caller sent them again, and `--unacknowledged drop` removes them",
+    "a_receipt_request_without_an_answer": "the call writes a void receipt under the same name, and the store keeps the first of the two. When the void one is refused the receipt had arrived and the call succeeds. When it is stored the call reads the commit record: a record that names the segment means another machine took the receipt in between, and the call succeeds; a segment that is stored and not named means the call fails and its events are not in the index. When the store answers neither request, or the record cannot be read, the call fails and says that it does not know",
+    "an_ingest_call_that_does_not_know": "its error carries what it did not know (pending), and the engine can be asked later (resolve): stored, not stored, or still not known. `trailgrep collect`, connections and ingest nodes ask for TRAILGREP_INGEST_RESOLVE_SECONDS before they send the batch again; the writer of the built-in indexes asks once",
+    "costs": "one request more for each segment that is ingested, and one delete later. In a folder on one laptop a call of 10 events took 8.90 and 9.42 ms without receipts and 9.27 and 9.47 ms with them, and a call of 2,000 events 52.52 and 53.20 ms without and 53.54 and 54.28 ms with them, in two runs each",
+    "settings": {
+      "TRAILGREP_CHUNK_RECEIPTS": {"default": "on", "meaning": "0 creates new indexes without receipts, as indexes were made before: one request less for each segment, the loss of a segment of new events is not noticed until a record names it, and an upload that arrives late is read. An index keeps what it was created with. Read when a process starts"},
+      "TRAILGREP_CHUNK_CHECK_SECONDS": {"default_seconds": 8, "range": [0, 600], "meaning": "how long an ingest call goes on asking whether the index is still the one it wrote its events for, when the store does not answer. After that the call fails with status 503 and says that it does not know whether the events are stored"},
+      "TRAILGREP_CHUNK_UNACKED_SECONDS": {"default_seconds": 604800, "range": [3600, 315360000], "meaning": "how long a segment of new events that has neither a receipt nor a void one is kept before whoever holds the lock removes it. Read when a process starts"},
+      "TRAILGREP_INGEST_RESOLVE_SECONDS": {"default_seconds": 300, "range": [0, 86400], "meaning": "how long the ingest runner goes on asking the engine what became of a batch whose ingest call did not know, before it counts the request as failed and leaves the batch to be sent again. 0 asks once. Read when a process starts"}
+    },
+    "fixed_in_code": {
+      "a_segment_whose_upload_was_given_up_is_removed_after_seconds": 3600,
+      "a_void_receipt_is_removed_after_seconds": 3600,
+      "a_segment_without_a_receipt_is_counted_by_repair_after_seconds": 120,
+      "pauses_between_two_looks_at_the_index_seconds": [0.05, 1.0],
+      "pauses_between_two_questions_of_the_ingest_runner_seconds": [0.2, 5.0]
+    },
+    "an_index_without_receipts": "one created before receipts or with TRAILGREP_CHUNK_RECEIPTS=0 (its settings say \"commits\": 1 or nothing; with receipts, 2). It gets none, and nothing switches it"
+  },
+
+  "index_settings": {
+    "object": "<index>/index.json: the profile, the retention period, the delete tasks, the identity of the index",
+    "written": "by whoever holds the lock, only on the settings that were read: If-Match on Amazon S3 and Azure Blob Storage, the generation of the object on Google Cloud Storage, a lock of the store for a folder read as a bucket. The first settings of an index are written only when none are there",
+    "a_request_that_arrives_late": "is refused by the store: it does not put an old retention period back",
+    "a_deleted_index": "in a bucket the object is never deleted. Deleting the index writes over it, only on the settings that were read, 25 bytes that say the index is deleted (TGGONE1, a newline, 16 random hex digits, a newline), and then deletes every other object of the index. A request to delete that arrives after the index was created again is refused by the store. An index.json of that size is no index: listings pass it over, and creating the index writes the new settings over it. It stays until the name is used again. A store without the condition has the object deleted, as before",
+    "settings_changed_since_they_were_read": "the change is not written and fails with status 409. Run again, it starts from the settings as they are",
+    "a_store_without_the_condition": "is written to without one, as before",
+    "in_a_folder": "the lock and the rename of a file: nothing arrives late there"
+  },
+
+  "failures": {
+    "reader_does_not_answer_health": "gets no work until it answers again (looked at every 10 s)",
+    "reader_dies_or_times_out_in_a_search": "its chunks go to the other readers in the same search; the search does not fail",
+    "every_reader_gone": "the server's own worker processes read (TRAILGREP_CHUNK_SCAN_WORKERS >= 2), else the search reads the chunks itself; slower, does not fail",
+    "writer_stopped": "writes progress, releases its parts; another writer goes on at once, in the middle of the file",
+    "writer_killed_or_vm_lost": "its parts are free after --lease-seconds; another writer goes on after the last request written down; at most --batch-events events per worker process of the lost node are ingested twice (same _id)",
+    "writer_killed_while_it_merged": "the other writers go on writing and do not merge until its merge lease ends, 95 s after its last renewal; then one of them merges what gathered. Searches are slower in between (more small segments), nothing is lost",
+    "writer_paused_longer_than_its_lease": "it notices before its next request, sends none and gives the part up",
+    "writer_paused_while_it_merged_or_deleted": "another writer takes the lease and rewrites the index; the first one's commit record is refused (status 409), what it wrote is removed, and it runs again from the index as it is now",
+    "upload_of_a_merged_segment_arrives_late": "no commit record names it: it is not read, and it is removed an hour later",
+    "upload_of_new_events_arrives_late": "its ingest call failed and wrote a void receipt for it: the segment is not read, and it is removed an hour later. The events that were sent again are in the index once",
+    "delete_request_of_an_index_arrives_late": "the store refuses it: the settings of a deleted index are written over on the settings that were read, never deleted, so the index created since keeps its settings",
+    "receipt_taken_by_another_machine_before_its_answer_came": "the writer reads the commit record, finds its segment named, and the ingest call succeeds; the events are in the index once",
+    "receipt_lost_before_a_record_names_its_segment": "the segment is not read and no search says so; it is kept for TRAILGREP_CHUNK_UNACKED_SECONDS, and `trailgrep engine repair --index NAME` counts it and takes it in with --unacknowledged adopt",
+    "settings_request_arrives_late": "the store refuses it: the settings are written only on the settings that were read",
+    "store_silent_when_ingest_checks_its_index_or_writes_a_receipt": "the call fails and says that it does not know whether its events are stored (unknown on the error). Its caller asks the engine again before it sends anything a second time, for TRAILGREP_INGEST_RESOLVE_SECONDS; a caller that gets no answer in that time, or is stopped before it has one, sends the events again and stores them twice when they were stored",
+    "index_deleted_and_created_again_under_a_kept_listing": "a reader that keeps its listing asks for the commit record of that listing by its name, which carries the identity of the index: it is gone, and the reader lists the new index",
+    "segment_lost_from_the_bucket_or_the_disk": "searches of that index fail and name it; put it back, or go on without it with `trailgrep engine repair --index NAME`. A segment of new events is missed from the moment its receipt is stored. In an index without receipts, one that no record names yet (TRAILGREP_CHUNK_SEAL_SECONDS: in a bucket, the last minute of events) is not missed",
+    "search_beside_a_deletion": "a search that was reading a segment the deletion removed is run again, once, and reads by the record of the deletion; it does not fail. A deletion is one record and one removal, not one for each segment, so a search does not meet it again and again",
+    "commit_record_lost_or_not_copied": "searches of that index fail and say so; put it back from a copy. `trailgrep engine repair --index NAME` stops and changes nothing, and with --without-record writes it again from the segments that are stored, which can bring back events that were deleted",
+    "bucket_unreachable_for_a_writer": "request tried again every 5 s; after 5 failures in a row the worker ends with an error and the part is released",
+    "damaged_file": "tried 3 times, marked failed, left; the node ends with status 1 and `trailgrep node status` counts it",
+    "server_dies": "searches and detections stop until it is back, or a standby on the same data directory takes over after 30 s; writers go on",
+    "delivery": "at least once"
+  },
+
+  "failure_handling_you_can_set": {
+    "--lease-seconds (writers, 60)": "how soon the work of a lost writer is taken over",
+    "--batch-events (writers, 16000)": "the most events a lost worker process causes to be ingested twice",
+    "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, 120 s)": "how long a silent reader is waited for before its chunks go to the others",
+    "TRAILGREP_CHUNK_SCAN_WORKERS (server)": "the server's own processes, which read when every reader is gone",
+    "not_settable": ["retry every 5 s and give up after 5 failures", "3 attempts on a damaged file", "reader health check every 10 s", "merge lease 90 s", "clocks within 5 s"]
+  },
+
+  "processes_and_threads": {
+    "writer_node": "--workers processes (1 to 64; when not given, TRAILGREP_INGEST_WORKERS, else one for each processor), each ingests one part at a time; no thread pool to size",
+    "reader_node": "--workers processes (0 to 64; when not given, TRAILGREP_CHUNK_SCAN_WORKERS, else one for each processor) that read chunks; one request served at a time",
+    "server": "TRAILGREP_CHUNK_SCAN_WORKERS processes of its own (when not set: the processors less one, at most 8); up to 64 threads that wait for reader nodes (fixed)",
+    "node_workers_at_most": 64,
+    "server_workers_at_most_when_not_set": 8,
+    "bucket_reads": "threads of each process that fetch chunks side by side (TRAILGREP_CHUNK_FETCH_THREADS)",
+    "bucket_fetch_threads_per_process": 16
+  },
+
+  "sizing": {
+    "measured_on": "one laptop (Apple M4 Pro), 14 processors of which 10 are fast, index in a local S3 stand-in, one data set (the public flaws.cloud CloudTrail set and ten copies of it); the bucket with latency is a stand-in that adds 15 ms to every request and sends 100 MB a second; figures in bench/results/chunk-engine-sizing.json. Nothing ran on separate machines or against a cloud bucket; the nodes ran in containers on the same laptop on 26 December 2026 (bench/results/chunk-engine-containers.json)",
+    "worker_processes_per_node": {
+      "set_to": "nothing: a node starts one process for each processor of its VM, at most 64, for readers and for writers. Set --workers, or TRAILGREP_CHUNK_SCAN_WORKERS on a reader and TRAILGREP_INGEST_WORKERS on a writer, when the VM has other work as well or the job is a handful of files",
+      "why": "a process keeps one processor busy and waits for the bucket in 16 threads of its own",
+      "measured": "searches got faster up to 10 to 14 processes; 29 processes (2 x processors + 1) were no faster than 14, and ingested no faster than 10",
+      "a_small_job": "starting the processes takes time: an ingest job of 6 small files took 2.3 s with 14 worker processes and 0.5 s with --workers 1. It took 6.3 s with 14 before a fix of 26 December 2026: idle processes left a part that had been held alone for 5 s although its holder had finished it; a process now looks again as soon as the lease object of the part changes"
+    },
+    "events_in_a_chunk": {
+      "set_to": 8000,
+      "measured": "1,000: index 10.0% of raw instead of 9.2% and 241 bucket requests instead of 41 for a selective search; 16,000: one event in 37 ms instead of 24 ms"
+    },
+    "chunks_in_a_segment": {
+      "set_to": "256 (default since 26 December 2026; it was 64)",
+      "measured": "one event by its _id on an empty cache, 24 GB index, with the footers object: 57 requests and 3.9 MB with 64, 16 requests and 1.3 MB with 256; 0.29 s against 0.21 s behind a bucket with latency; no difference on a filled cache. Before the footers object: 108 requests and 17.1 MB with 64, 26 requests and 4.0 MB with 256; 0.42 s against 0.22 s. Merging wrote each byte of the index 2 to 3 times instead of once. More than 256 was not measured",
+      "segments_written_with_64": "count as small and are merged as events come in; `trailgrep engine compact` merges them at once"
+    },
+    "word_index_in_slices": {
+      "set_to": "TRAILGREP_CHUNK_SLICE_KEYS 32768 (default)",
+      "measured": "one event on an empty cache, 24 GB index in 52 segments: 17.1 MB fetched instead of 329.7 MB, 144 ms instead of 686 ms, 415 ms instead of 1016 ms behind a bucket with latency; no difference on a filled cache; ingest 37.0 against 36.7 MB a second; word index 314.3 MB instead of 315.0 MB",
+      "segments_from_before": "keep a whole word index until a merge or `trailgrep engine compact` writes them again"
+    },
+    "footers_object": {
+      "set_to": "TRAILGREP_CHUNK_FOOTERS_SEGMENTS 1024 and TRAILGREP_CHUNK_FOOTERS_SECONDS 60 (defaults)",
+      "measured": "one event by its _id on an empty cache, before and with the object. 24 GB index in 52 segments: 108 requests and 17.1 MB, then 57 and 3.9 MB; 415 ms, then 292 ms behind a bucket with latency. In 11 segments: 26 requests and 4.0 MB, then 16 and 1.3 MB; 219 ms, then 205 ms, which is as close as two runs of one. 1.9 million events in 5 segments: 14 requests and 2.2 MB, then 10 and 0.9 MB; 195 ms, then 168 ms. No difference on a filled cache. Each time is the lower of two runs",
+      "object_bytes": {"52_segments": 351514, "11_segments": 197757, "136_segments_of_2_chunks_135_listed": 160267, "34_segments": 79218, "13_segments": 50852, "5_segments": 33145, "2_segments": 25911},
+      "written_in_seconds_for_52_segments": 0.04,
+      "segments_changed": 0
+    },
+    "reader_cache": "room for the chunks that are searched often and for the word index, 1.3% of the raw logs when every slice has been read (TRAILGREP_CHUNK_CACHE_BYTES, default 8GiB)",
+    "bucket_requests_of_one_search_on_an_empty_cache": {
+      "list_and_settings": 3,
+      "footers": "1 for the footers object of the index, which holds the footer of every segment it lists and the list of the slices of its word index: 7 KB for each segment of 64 chunks, 18 KB for each of 256. 1 more, of at most 256 KiB, for each segment the object does not list: one written since, or a small one",
+      "word_index": "1 for each segment in the time range, the slice a word is in: about 50 KB; 1 more for each further word in the segments that hold the first; none for a search that names no word",
+      "chunks": "1 for each run of neighbouring chunks, at most 16 MiB",
+      "commit_record": "1, asked for side by side with index.json, so it is no round trip more. Read again only when a listing shows a newer one. None for an index from before 26 December 2026 that was not rewritten since",
+      "one_event_by_its_id": "6 and 1 more for each segment: 2 listings, index.json and the commit record side by side, the footers object, 1 slice of word index for each segment, the chunk. Measured as 5 before there were commit records",
+      "on_a_filled_cache": "the list of segments only"
+    },
+    "decided_by_the_owner_on_2026_12_26": [
+      {"choice": "default of --workers on a node", "decided": "the number of processors, at most 64", "state": "built: TRAILGREP_CHUNK_SCAN_WORKERS (readers) or TRAILGREP_INGEST_WORKERS (writers) in the environment of the node come before it"},
+      {"choice": "events in a chunk", "decided": "keep 8,000", "state": "kept: TRAILGREP_CHUNK_ROWS is unchanged"},
+      {"choice": "default of TRAILGREP_CHUNK_SEGMENT_CHUNKS", "decided": "256 instead of 64", "state": "built; TRAILGREP_CHUNK_MERGE_AT is a setting as well"},
+      {"choice": "one object for each index that holds the footers of all its segments", "decided": "build it", "state": "built and measured: see footers_object"},
+      {"choice": "a command that writes again the segments from before", "decided": "build it", "state": "built: `trailgrep engine compact`"},
+      {"choice": "a run of the nodes in containers on a public Python base image", "decided": "run it", "state": "run on 26 December 2026 on one laptop: the image (python:3.12-slim-bookworm, with the native chunk reader built in a stage of its own) was built, deploy/docker/docker-compose.cluster.yml ran a server, 2 search nodes and 2 ingest nodes, and the harness timed 1, 2 and 4 ingest nodes and 1 and 4 search nodes of 2 CPUs each. 2.39 GB of CloudTrail took 162 s on 1 node and 78 s on 4 in the first run, and 316 s, 183 s and 120 s on 1, 2 and 4 in the second, where the nodes waited for the bucket and 32,000 events of 1,939,207 were ingested twice after a node lost two leases. A rare word on a filled cache took 281 ms on 4 nodes and 1,045 ms on 1 with the native reader, 488 ms and 1,668 ms with the Python reader. Some searches on empty caches took 8 to 62 s for a reason that was not found. Figures in bench/results/chunk-engine-containers.json"}
+    ],
+    "waits_for_the_owner": [],
+    "decided_and_not_done": [],
+    "not_done_and_not_decided": [
+      "the cause of the waits of 8 to 62 seconds between containers and the stand-in bucket on one laptop",
+      "a run on separate VMs",
+      "a run against a bucket of a cloud provider",
+      "a second data set"
+    ]
+  },
+
+  "quickwit_setup": {
+    "TRAILGREP_ENGINE": "quickwit",
+    "TRAILGREP_ENGINE_URL": "http://quickwit:7280",
+    "name_the_engine": "TRAILGREP_ENGINE=quickwit has to be set. The address of a service (http:// or https://) with no engine named is refused with an error, because the default engine keeps a folder or a bucket and would never ask the service",
+    "index_and_search_scale": "Quickwit's own indexer and searcher nodes and its metastore; set up in Quickwit, not in Trailgrep",
+    "trailgrep_writers": "trailgrep node ingest ... --engine quickwit --state s3://bucket/jobs  (several VMs parse and send; Quickwit builds the index)",
+    "trailgrep_readers": "not used: trailgrep node search is for the chunk engine",
+    "shipped_deploy_files": "the files under deploy/ for the server run one Quickwit node and name it with TRAILGREP_ENGINE=quickwit. Rewriting them to the built-in engine is a follow-up that is not done. The node units and the cluster Compose file are for the built-in engine"
+  }
+}

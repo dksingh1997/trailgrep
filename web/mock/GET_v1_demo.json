@@ -1,0 +1,678 @@
+{
+ "present": true,
+ "state": "ready",
+ "summary": {
+  "seeded_at": "2026-12-24T12:00:00Z",
+  "start": "2026-12-10T12:00:00Z",
+  "end": "2026-12-24T12:00:00Z",
+  "days": 14,
+  "seed": 1,
+  "events": 3114,
+  "sources": {
+   "aws:cloudtrail": 551,
+   "aws:vpcflow": 762,
+   "okta:system": 196,
+   "github:audit": 134,
+   "google:workspace": 167,
+   "k8s:audit": 270,
+   "zeek:dns": 823,
+   "slack:audit": 37,
+   "1password:events": 72,
+   "osquery:results": 102
+  },
+  "indexes": [
+   {
+    "name": "demo-cloud",
+    "profile": "full",
+    "events": 955
+   },
+   {
+    "name": "demo-identity",
+    "profile": "full",
+    "events": 472
+   },
+   {
+    "name": "demo-endpoint",
+    "profile": "lean",
+    "events": 102
+   },
+   {
+    "name": "demo-network",
+    "profile": "lean",
+    "events": 1585
+   }
+  ],
+  "connections": 10,
+  "rule_packs": [
+   "aws",
+   "okta",
+   "github",
+   "google-workspace",
+   "kubernetes",
+   "network",
+   "slack",
+   "onepassword",
+   "endpoint",
+   "cross-source",
+   "correlation"
+  ],
+  "rules": 698,
+  "rules_run": 693,
+  "rules_fired": 46,
+  "alerts": {
+   "total": 95,
+   "by_severity": {
+    "critical": 5,
+    "high": 22,
+    "medium": 21,
+    "low": 16,
+    "info": 31
+   },
+   "by_status": {
+    "open": 17,
+    "acknowledged": 18,
+    "closed": 60,
+    "assigned": 33,
+    "in_case": 28
+   }
+  },
+  "detections": 294,
+  "cases": [
+   {
+    "id": "case_0002",
+    "title": "Okta push fatigue led to AWS access and a database backup download",
+    "severity": "critical",
+    "alerts": 13,
+    "stories": [
+     "okta-to-aws-takeover"
+    ],
+    "status": "resolved",
+    "opened_at": "2026-12-14T02:50:00Z",
+    "resolved_at": "2026-12-15T16:50:00Z"
+   },
+   {
+    "id": "case_0001",
+    "title": "Stolen GitHub token reached the production cluster",
+    "severity": "critical",
+    "alerts": 15,
+    "stories": [
+     "github-token-theft",
+     "kubernetes-node-breakout"
+    ],
+    "status": "in_progress",
+    "opened_at": "2026-12-18T17:00:00Z",
+    "resolved_at": null
+   }
+  ],
+  "stories": [
+   {
+    "id": "okta-to-aws-takeover",
+    "title": "Push fatigue on Okta, then AWS data theft",
+    "summary": "Maya Patel was sent Okta push after push until one was approved. The intruder signed in to the production AWS account from Amsterdam, made an access key for a service user, stopped a trail and downloaded the database backups.",
+    "severity": "critical",
+    "start": "2026-12-14T02:00:00Z",
+    "end": "2026-12-14T02:33:36Z",
+    "rules": [
+     "okta.mfa-push-flood",
+     "okta.mfa-push-denied-repeatedly",
+     "okta.mfa-push-denied-then-approved",
+     "okta.signin-new-device-and-new-country",
+     "okta.impossible-travel",
+     "okta.session-used-from-two-countries",
+     "okta.correlation.multiple-takeover-signals",
+     "correlation.identity.okta-impossible-travel-then-cloud-console",
+     "cross.cloud.long-lived-credential-created",
+     "aws.iam.access-key-created-for-another-user",
+     "aws.cloudtrail.logging-stopped",
+     "aws.s3.bulk-download",
+     "correlation.identity.okta-push-fatigue-then-cloud-credential"
+    ],
+    "steps": [
+     {
+      "time": "2026-12-14T02:00:00Z",
+      "source": "okta:system",
+      "title": "Ten Okta pushes in ten minutes, four denied, one approved",
+      "query": "_type=okta:system actor.alternateId=maya.patel@example.com eventType=(system.push.send_factor_verify_push user.mfa.okta_verify.deny_push user.authentication.auth_via_mfa) | stats count() by eventType, outcome.result"
+     },
+     {
+      "time": "2026-12-14T02:10:08Z",
+      "source": "okta:system",
+      "title": "Okta session from Amsterdam, 35 minutes after Boston",
+      "query": "_type=okta:system eventType=user.session.start actor.alternateId=maya.patel@example.com | stats count() by client.ipAddress, client.geographicalContext.country"
+     },
+     {
+      "time": "2026-12-14T02:11:56Z",
+      "source": "aws:cloudtrail",
+      "title": "AWS console sign-in from the same address",
+      "query": "_type=aws:cloudtrail eventName=ConsoleLogin sourceIPAddress=203.0.113.66"
+     },
+     {
+      "time": "2026-12-14T02:16:47Z",
+      "source": "aws:cloudtrail",
+      "title": "Access key created for the service user svc-backup",
+      "query": "_type=aws:cloudtrail eventName=CreateAccessKey requestParameters.userName=svc-backup"
+     },
+     {
+      "time": "2026-12-14T02:19:37Z",
+      "source": "aws:cloudtrail",
+      "title": "The account's own trail stopped (the organization trail kept recording)",
+      "query": "_type=aws:cloudtrail eventName=StopLogging"
+     },
+     {
+      "time": "2026-12-14T02:24:17Z",
+      "source": "aws:cloudtrail",
+      "title": "48 backup parts, about 16 GB, read with the new key",
+      "query": "_type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-corp-db-backups | stats count() as objects, sum(additionalEventData.bytesTransferredOut) as bytes by userIdentity.arn, sourceIPAddress"
+     }
+    ],
+    "alerts": [
+     {
+      "id": "alr_0073",
+      "rule_id": "okta.mfa-push-denied-repeatedly",
+      "severity": "high",
+      "time": "2026-12-14T02:04:00.000Z"
+     },
+     {
+      "id": "alr_0072",
+      "rule_id": "okta.session-used-from-two-countries",
+      "severity": "high",
+      "time": "2026-12-14T02:05:00.000Z"
+     },
+     {
+      "id": "alr_0008",
+      "rule_id": "okta.correlation.multiple-takeover-signals",
+      "severity": "critical",
+      "time": "2026-12-14T02:06:00.000Z"
+     },
+     {
+      "id": "alr_0071",
+      "rule_id": "okta.mfa-push-flood",
+      "severity": "medium",
+      "time": "2026-12-14T02:06:00.000Z"
+     },
+     {
+      "id": "alr_0070",
+      "rule_id": "okta.signin-new-device-and-new-country",
+      "severity": "medium",
+      "time": "2026-12-14T02:11:00.000Z"
+     },
+     {
+      "id": "alr_0004",
+      "rule_id": "correlation.identity.okta-impossible-travel-then-cloud-console",
+      "severity": "high",
+      "time": "2026-12-14T02:12:00.000Z"
+     },
+     {
+      "id": "alr_0068",
+      "rule_id": "okta.mfa-push-denied-then-approved",
+      "severity": "high",
+      "time": "2026-12-14T02:12:00.000Z"
+     },
+     {
+      "id": "alr_0067",
+      "rule_id": "okta.impossible-travel",
+      "severity": "high",
+      "time": "2026-12-14T02:15:00.000Z"
+     },
+     {
+      "id": "alr_0065",
+      "rule_id": "aws.iam.access-key-created-for-another-user",
+      "severity": "high",
+      "time": "2026-12-14T02:17:00.000Z"
+     },
+     {
+      "id": "alr_0003",
+      "rule_id": "correlation.identity.okta-push-fatigue-then-cloud-credential",
+      "severity": "critical",
+      "time": "2026-12-14T02:17:00.000Z"
+     },
+     {
+      "id": "alr_0011",
+      "rule_id": "cross.cloud.long-lived-credential-created",
+      "severity": "low",
+      "time": "2026-12-14T02:17:00.000Z"
+     },
+     {
+      "id": "alr_0066",
+      "rule_id": "aws.cloudtrail.logging-stopped",
+      "severity": "high",
+      "time": "2026-12-14T02:20:00.000Z"
+     },
+     {
+      "id": "alr_0064",
+      "rule_id": "aws.s3.bulk-download",
+      "severity": "medium",
+      "time": "2026-12-14T02:30:00.000Z"
+     }
+    ]
+   },
+   {
+    "id": "github-token-theft",
+    "title": "Stolen GitHub token clones the organization",
+    "summary": "Daniel Kim's personal access token, normally used from Boston, was used from Singapore to clone 28 repositories in a quarter of an hour.",
+    "severity": "critical",
+    "start": "2026-12-18T07:00:00Z",
+    "end": "2026-12-18T07:12:01Z",
+    "rules": [
+     "github.token-used-from-two-countries",
+     "github.bulk-repository-clone",
+     "correlation.github.token-in-two-countries-then-bulk-clone"
+    ],
+    "steps": [
+     {
+      "time": "2026-12-18T07:00:00Z",
+      "source": "github:audit",
+      "title": "The same token from the United States and Singapore",
+      "query": "_type=github:audit actor=dkim-example hashed_token:* | stats count() by actor_location.country_code, actor_ip"
+     },
+     {
+      "time": "2026-12-18T07:01:00Z",
+      "source": "github:audit",
+      "title": "28 repositories cloned from one address",
+      "query": "_type=github:audit action=git.clone actor_ip=203.0.113.141 | stats dc(repository) as repositories by actor"
+     }
+    ],
+    "alerts": [
+     {
+      "id": "alr_0026",
+      "rule_id": "github.token-used-from-two-countries",
+      "severity": "high",
+      "time": "2026-12-18T07:05:00.000Z"
+     },
+     {
+      "id": "alr_0006",
+      "rule_id": "correlation.github.token-in-two-countries-then-bulk-clone",
+      "severity": "critical",
+      "time": "2026-12-18T07:10:00.000Z"
+     },
+     {
+      "id": "alr_0027",
+      "rule_id": "github.bulk-repository-clone",
+      "severity": "medium",
+      "time": "2026-12-18T07:10:00.000Z"
+     }
+    ]
+   },
+   {
+    "id": "kubernetes-node-breakout",
+    "title": "Privileged pod and a shell on a cluster node",
+    "summary": "The deployment pipeline's service account, used from the address that cloned the repositories, started a privileged pod with the node's root file system mounted and opened a reverse shell from the node.",
+    "severity": "critical",
+    "start": "2026-12-18T16:30:00Z",
+    "end": "2026-12-18T16:45:00Z",
+    "rules": [
+     "k8s.serviceaccount.used-from-public-address",
+     "k8s.pod.privileged-container-created",
+     "k8s.pod.sensitive-hostpath-mount",
+     "k8s.pod.host-pid-or-ipc",
+     "k8s.pod.host-network",
+     "k8s.pod.exec",
+     "k8s.pod.exec-attack-tool-command",
+     "correlation.kubernetes.privilege-escalation-signals",
+     "endpoint.osquery.process-running-from-temporary-directory",
+     "endpoint.osquery.shell-or-netcat-outbound-connection",
+     "network.flow.outbound-uncommon-port",
+     "aws.vpc.mining-pool-port-connection"
+    ],
+    "steps": [
+     {
+      "time": "2026-12-18T16:31:35Z",
+      "source": "k8s:audit",
+      "title": "Privileged pod with the node's root mounted",
+      "query": "_type=k8s:audit verb=create objectRef.resource=pods objectRef.namespace=payments user.username=\"system:serviceaccount:ci:deployer\""
+     },
+     {
+      "time": "2026-12-18T16:32:50Z",
+      "source": "k8s:audit",
+      "title": "Shell opened in the pod",
+      "query": "_type=k8s:audit objectRef.subresource=exec objectRef.name=debug-shell"
+     },
+     {
+      "time": "2026-12-18T16:33:52Z",
+      "source": "osquery:results",
+      "title": "bash on the node connects out to the intruder",
+      "query": "_type=osquery:results hostIdentifier=ip-10-0-1-11.ec2.internal columns.remote_address=203.0.113.141"
+     },
+     {
+      "time": "2026-12-18T16:34:00Z",
+      "source": "aws:vpcflow",
+      "title": "The flow logs show the connection leaving the VPC",
+      "query": "_type=aws:vpcflow dstaddr=203.0.113.141 dstport=4444 | stats sum(bytes) as bytes, count() as records by srcaddr"
+     }
+    ],
+    "alerts": [
+     {
+      "id": "alr_0002",
+      "rule_id": "correlation.kubernetes.privilege-escalation-signals",
+      "severity": "critical",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0028",
+      "rule_id": "k8s.pod.host-network",
+      "severity": "medium",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0029",
+      "rule_id": "k8s.pod.host-pid-or-ipc",
+      "severity": "high",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0030",
+      "rule_id": "k8s.pod.privileged-container-created",
+      "severity": "high",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0031",
+      "rule_id": "k8s.pod.sensitive-hostpath-mount",
+      "severity": "high",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0032",
+      "rule_id": "k8s.serviceaccount.used-from-public-address",
+      "severity": "medium",
+      "time": "2026-12-18T16:32:00.000Z"
+     },
+     {
+      "id": "alr_0033",
+      "rule_id": "k8s.pod.exec",
+      "severity": "low",
+      "time": "2026-12-18T16:33:00.000Z"
+     },
+     {
+      "id": "alr_0034",
+      "rule_id": "k8s.pod.exec-attack-tool-command",
+      "severity": "high",
+      "time": "2026-12-18T16:33:00.000Z"
+     },
+     {
+      "id": "alr_0035",
+      "rule_id": "endpoint.osquery.process-running-from-temporary-directory",
+      "severity": "medium",
+      "time": "2026-12-18T16:34:00.000Z"
+     },
+     {
+      "id": "alr_0036",
+      "rule_id": "endpoint.osquery.shell-or-netcat-outbound-connection",
+      "severity": "high",
+      "time": "2026-12-18T16:34:00.000Z"
+     },
+     {
+      "id": "alr_0037",
+      "rule_id": "network.flow.outbound-uncommon-port",
+      "severity": "medium",
+      "time": "2026-12-18T16:35:00.000Z"
+     },
+     {
+      "id": "alr_0038",
+      "rule_id": "aws.vpc.mining-pool-port-connection",
+      "severity": "medium",
+      "time": "2026-12-18T16:40:00.000Z"
+     }
+    ]
+   },
+   {
+    "id": "dns-tunnel",
+    "title": "DNS tunneling from a workstation",
+    "summary": "A program started from /tmp on Liam Murphy's workstation and sent 260 long, unique lookups under cdn-telemetry.example in 25 minutes, most of them TXT.",
+    "severity": "high",
+    "start": "2026-12-22T04:00:00Z",
+    "end": "2026-12-22T04:25:41Z",
+    "rules": [
+     "endpoint.osquery.process-running-from-temporary-directory",
+     "network.dns.long-label-queries",
+     "network.dns.unique-subdomain-volume",
+     "network.dns.txt-or-null-query-volume",
+     "correlation.network.dns-command-and-control-indicators"
+    ],
+    "steps": [
+     {
+      "time": "2026-12-22T04:00:00Z",
+      "source": "osquery:results",
+      "title": "A program started from /tmp",
+      "query": "_type=osquery:results hostIdentifier=ws-lmurphy.corp.example.com columns.path=/tmp/*"
+     },
+     {
+      "time": "2026-12-22T04:00:45Z",
+      "source": "zeek:dns",
+      "title": "Long, unique names under one rare domain",
+      "query": "_type=zeek:dns query=*.cdn-telemetry.example | stats count() as lookups, dc(query) as names by id.orig_h, qtype_name"
+     }
+    ],
+    "alerts": [
+     {
+      "id": "alr_0074",
+      "rule_id": "endpoint.osquery.process-running-from-temporary-directory",
+      "severity": "medium",
+      "time": "2026-12-22T04:01:00.000Z"
+     },
+     {
+      "id": "alr_0039",
+      "rule_id": "network.dns.long-label-queries",
+      "severity": "high",
+      "time": "2026-12-22T04:04:00.000Z"
+     },
+     {
+      "id": "alr_0040",
+      "rule_id": "network.dns.txt-or-null-query-volume",
+      "severity": "medium",
+      "time": "2026-12-22T04:06:00.000Z"
+     },
+     {
+      "id": "alr_0001",
+      "rule_id": "correlation.network.dns-command-and-control-indicators",
+      "severity": "high",
+      "time": "2026-12-22T04:07:00.000Z"
+     },
+     {
+      "id": "alr_0041",
+      "rule_id": "network.dns.unique-subdomain-volume",
+      "severity": "medium",
+      "time": "2026-12-22T04:08:00.000Z"
+     }
+    ]
+   },
+   {
+    "id": "finance-account-impossible-travel",
+    "title": "Finance account used from two continents within minutes",
+    "summary": "Olivia Brown signed in from Boston and, twenty minutes later, from Sao Paulo. The second session opened the finance vault in 1Password, forwarded her mail to an outside address and downloaded 64 files from Drive.",
+    "severity": "high",
+    "start": "2026-12-24T08:29:15Z",
+    "end": "2026-12-24T08:51:27Z",
+    "rules": [
+     "okta.signin-from-new-country",
+     "okta.signin-new-device-and-new-country",
+     "okta.impossible-travel",
+     "okta.session-used-from-two-countries",
+     "okta.correlation.multiple-takeover-signals",
+     "google-workspace.suspicious-login",
+     "google-workspace.mail-forwarding-out-of-domain",
+     "google-workspace.drive-mass-download",
+     "onepassword.signin-from-distant-locations",
+     "onepassword.item-reveal-burst",
+     "cross.auth.sign-in-from-multiple-countries",
+     "slack.anomaly-session-takeover-signals"
+    ],
+    "steps": [
+     {
+      "time": "2026-12-24T08:29:15Z",
+      "source": "okta:system",
+      "title": "Okta session from Sao Paulo, 20 minutes after Boston",
+      "query": "_type=okta:system eventType=user.session.start actor.alternateId=olivia.brown@example.com | stats count() by client.ipAddress, client.geographicalContext.country"
+     },
+     {
+      "time": "2026-12-24T08:30:00Z",
+      "source": "google:workspace",
+      "title": "Google sign-in from Sao Paulo, 20 minutes after Boston",
+      "query": "_type=google:workspace id.applicationName=login actor.email=olivia.brown@example.com | stats count() by ipAddress, events.name"
+     },
+     {
+      "time": "2026-12-24T08:33:00Z",
+      "source": "1password:events",
+      "title": "1Password sign-in from the same address",
+      "query": "_type=1password:events target_user.email=olivia.brown@example.com | stats count() by location.country, client.ip_address"
+     },
+     {
+      "time": "2026-12-24T08:34:00Z",
+      "source": "slack:audit",
+      "title": "Slack flags the session for a new network",
+      "query": "_type=slack:audit action=anomaly actor.user.email=olivia.brown@example.com"
+     },
+     {
+      "time": "2026-12-24T08:35:00Z",
+      "source": "1password:events",
+      "title": "34 items of the finance vault revealed or copied",
+      "query": "_type=1password:events user.email=olivia.brown@example.com action=(reveal secure-copy) client.ip_address=203.0.113.201 | stats dc(item_uuid) as items, count() as uses by action"
+     },
+     {
+      "time": "2026-12-24T08:40:10Z",
+      "source": "google:workspace",
+      "title": "Mail forwarded to an outside address",
+      "query": "_type=google:workspace events.name=email_forwarding_out_of_domain"
+     },
+     {
+      "time": "2026-12-24T08:44:00Z",
+      "source": "google:workspace",
+      "title": "64 finance files downloaded from Drive",
+      "query": "_type=google:workspace id.applicationName=drive events.name=download ipAddress=203.0.113.201 | stats count() as downloads by actor.email"
+     }
+    ],
+    "alerts": [
+     {
+      "id": "alr_0009",
+      "rule_id": "cross.auth.sign-in-from-multiple-countries",
+      "severity": "medium",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0007",
+      "rule_id": "okta.correlation.multiple-takeover-signals",
+      "severity": "critical",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0043",
+      "rule_id": "okta.impossible-travel",
+      "severity": "high",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0044",
+      "rule_id": "okta.session-used-from-two-countries",
+      "severity": "high",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0051",
+      "rule_id": "okta.signin-from-new-country",
+      "severity": "low",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0050",
+      "rule_id": "okta.signin-new-device-and-new-country",
+      "severity": "medium",
+      "time": "2026-12-24T08:30:00.000Z"
+     },
+     {
+      "id": "alr_0049",
+      "rule_id": "google-workspace.suspicious-login",
+      "severity": "medium",
+      "time": "2026-12-24T08:31:00.000Z"
+     },
+     {
+      "id": "alr_0046",
+      "rule_id": "onepassword.signin-from-distant-locations",
+      "severity": "high",
+      "time": "2026-12-24T08:35:00.000Z"
+     },
+     {
+      "id": "alr_0047",
+      "rule_id": "slack.anomaly-session-takeover-signals",
+      "severity": "high",
+      "time": "2026-12-24T08:35:00.000Z"
+     },
+     {
+      "id": "alr_0045",
+      "rule_id": "onepassword.item-reveal-burst",
+      "severity": "high",
+      "time": "2026-12-24T08:40:00.000Z"
+     },
+     {
+      "id": "alr_0042",
+      "rule_id": "google-workspace.mail-forwarding-out-of-domain",
+      "severity": "high",
+      "time": "2026-12-24T08:41:00.000Z"
+     },
+     {
+      "id": "alr_0048",
+      "rule_id": "google-workspace.drive-mass-download",
+      "severity": "medium",
+      "time": "2026-12-24T08:50:00.000Z"
+     }
+    ]
+   }
+  ],
+  "saved_queries": 7,
+  "dashboards": [
+   "Overview",
+   "AWS activity",
+   "Identity sign-ins",
+   "Kubernetes audit",
+   "DNS activity",
+   "Network flows",
+   "GitHub activity",
+   "Detections and alerts",
+   "Ingest and usage",
+   "Audit of this product"
+  ],
+  "users": [
+   "demo-admin",
+   "demo-agent",
+   "demo-analyst",
+   "demo-detection-engineer",
+   "demo-ingest",
+   "demo-reader"
+  ],
+  "watchlist": [
+   {
+    "kind": "ip",
+    "value": "203.0.113.141"
+   },
+   {
+    "kind": "user",
+    "value": "system:serviceaccount:ci:deployer"
+   },
+   {
+    "kind": "user",
+    "value": "maya.patel@example.com"
+   }
+  ],
+  "skipped_records": {
+   "osquery:results": 9
+  },
+  "requests": {
+   "refused": 3,
+   "queries": 3,
+   "keys_refused": 1,
+   "sign_ins": 1
+  },
+  "sink": "Example: security team webhook",
+  "not_replayed": [
+   "cross.threat-intel.connection-to-botnet-controller",
+   "cross.threat-intel.sign-in-from-tor-exit-node",
+   "google-workspace.oauth-app-first-seen",
+   "network.dns.newly-seen-domain",
+   "okta.admin-console-first-access"
+  ],
+  "rule_errors": {},
+  "line": "Demo data loaded: 3114 events of 10 source types over 14 days in 4 indexes (demo-cloud, demo-identity, demo-endpoint, demo-network), 10 connections, 698 active rules of which 46 fired, 95 alerts (5 critical, 22 high, 21 medium, 16 low, 31 info; 17 open), 2 cases, 10 dashboards.",
+  "seconds": 0
+ },
+ "progress": null,
+ "error": null
+}

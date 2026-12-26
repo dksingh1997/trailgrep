@@ -1,0 +1,184 @@
+{
+ "name": "aws-activity",
+ "title": "AWS activity",
+ "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+ "tags": [
+  "aws",
+  "cloudtrail"
+ ],
+ "panel_count": 10,
+ "variables": [
+  "account",
+  "user"
+ ],
+ "installed": [
+  "dash_0003"
+ ],
+ "format": "trailgrep.dashboard/v1",
+ "dashboard": {
+  "name": "AWS activity",
+  "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+  "tags": [
+   "aws",
+   "cloudtrail"
+  ],
+  "range": {
+   "start": "-24h",
+   "end": "now"
+  },
+  "refresh_seconds": 300,
+  "variables": [
+   {
+    "name": "account",
+    "label": "Account",
+    "type": "query",
+    "multi": true,
+    "all": true,
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id:* | stats count() by ecs.cloud.account.id | sort -count | fields ecs.cloud.account.id",
+    "default": {
+     "all": true
+    }
+   },
+   {
+    "name": "user",
+    "label": "User",
+    "type": "text",
+    "multi": false,
+    "all": true,
+    "default": null
+   }
+  ],
+  "panels": [
+   {
+    "id": "pnl_01",
+    "title": "API calls per hour",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | timechart span=1h count()",
+    "chart": "line",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   {
+    "id": "pnl_02",
+    "title": "Failed calls",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user ecs.event.outcome=failure | count",
+    "chart": "stat",
+    "range": null,
+    "options": {},
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   {
+    "id": "pnl_03",
+    "title": "Calls by service",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | stats count() by eventSource | sort -count | head 15",
+    "chart": "bar",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_04",
+    "title": "Top callers",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | top 10 ecs.user.name",
+    "chart": "bar",
+    "range": null,
+    "options": {},
+    "x": 6,
+    "y": 4,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_05",
+    "title": "Errors",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user errorCode:* | stats count() as calls, dc(ecs.user.name) as users by errorCode | sort -calls | head 20",
+    "chart": "table",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 9,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_06",
+    "title": "Calls by region",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | stats count() by ecs.cloud.region",
+    "chart": "pie",
+    "range": null,
+    "options": {},
+    "x": 6,
+    "y": 9,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_07",
+    "title": "Console sign-ins",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user eventName=ConsoleLogin | stats count() as sign_ins, latest() as last_seen by ecs.user.name, ecs.source.ip, ecs.event.outcome | sort -sign_ins | head 25",
+    "chart": "table",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 14,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_08",
+    "title": "Services by hour",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | timechart span=1h count() by eventSource",
+    "chart": "heatmap",
+    "range": null,
+    "options": {},
+    "x": 6,
+    "y": 14,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_09",
+    "title": "Where calls come from",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+    "chart": "map-table",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 19,
+    "w": 6,
+    "h": 5
+   },
+   {
+    "id": "pnl_10",
+    "title": "Identity and access changes",
+    "description": "",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user eventSource=iam.amazonaws.com eventName=(CreateUser CreateAccessKey AttachUserPolicy AttachRolePolicy PutUserPolicy PutRolePolicy CreateLoginProfile UpdateAssumeRolePolicy DeleteUser) | stats count() as calls, latest() as last_seen by eventName, ecs.user.name | sort -calls",
+    "chart": "table",
+    "range": null,
+    "options": {},
+    "x": 6,
+    "y": 19,
+    "w": 6,
+    "h": 5
+   }
+  ]
+ }
+}

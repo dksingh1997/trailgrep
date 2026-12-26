@@ -1,0 +1,74 @@
+{
+ "verify": {
+  "status": 403,
+  "body": {
+   "error": {
+    "code": "mfa_required",
+    "message": "enter the 6-digit code from your authenticator app to finish signing in",
+    "expires_in": 300,
+    "methods": [
+     "totp",
+     "recovery_code"
+    ]
+   },
+   "mfa": {
+    "required": true,
+    "step": "verify",
+    "methods": [
+     "totp",
+     "recovery_code"
+    ],
+    "expires_in": 300,
+    "csrf_token": "token_0020",
+    "next": {
+     "method": "POST",
+     "path": "/v1/auth/mfa/verify"
+    }
+   }
+  }
+ },
+ "enroll": {
+  "status": 403,
+  "body": {
+   "error": {
+    "code": "mfa_enrollment_required",
+    "message": "this workspace requires two-step sign-in; set it up with an authenticator app to finish signing in",
+    "expires_in": 300,
+    "methods": [
+     "totp"
+    ]
+   },
+   "mfa": {
+    "required": true,
+    "step": "enroll",
+    "methods": [
+     "totp"
+    ],
+    "expires_in": 300,
+    "csrf_token": "token_0021",
+    "next": {
+     "method": "POST",
+     "path": "/v1/auth/mfa/setup"
+    }
+   }
+  }
+ },
+ "wrong_code": {
+  "status": 401,
+  "body": {
+   "error": {
+    "code": "unauthenticated",
+    "message": "that code is not right or was already used; wait for the next code in your authenticator app, or use a recovery code"
+   }
+  }
+ },
+ "expired": {
+  "status": 401,
+  "body": {
+   "error": {
+    "code": "unauthenticated",
+    "message": "This sign-in has expired or was already used. Start again with your password."
+   }
+  }
+ }
+}

@@ -1,0 +1,58 @@
+id: network.flow.outbound-uncommon-port
+name: Outbound connection on a port favoured by backdoors and IRC bots
+description: >
+  An internal host connected to a public address on a port that legitimate services seldom use but
+  default tool configurations do (4444, 1337, 31337, 6667, 9001 and similar). Rare ports are a
+  cheap, high-signal indicator of commodity implants.
+severity: medium
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=ACCEPT protocol=6 dstport=(1337 4444 4445 5555 6666 6667 6697 9001 9030 12345 31337 54321)
+  | where is_private_ip(srcaddr) and not is_private_ip(dstaddr)
+window: 5m
+every: 1m
+group_by: [srcaddr, dstaddr]
+dedup: 6h
+tags: [attack.command-and-control, attack.t1571]
+alert:
+  title: "{{ srcaddr }} connected to {{ dstaddr }} on uncommon port {{ dstport }}"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Destination", value: "{{ dstaddr }}"}
+    - {label: "Port", value: "{{ dstport }}"}
+    - {label: "Bytes", value: "{{ bytes }}"}
+false_positives:
+  - "Applications that happen to use one of these ports; exclude the destination."
+  - "Ephemeral source ports of return traffic when the log has no direction field."
+investigation:
+  - "Everything the source address sent: _type=aws:vpcflow log-status=OK srcaddr={{ srcaddr }} |
+    stats count() as flows, sum(bytes) as bytes by dstaddr, dstport, action | sort -flows"
+  - "The source address in other sources: ecs.source.ip={{ srcaddr }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+  - "How common the port is in your network: _type=aws:vpcflow log-status=OK dstport={{ dstport }}
+    action=ACCEPT | stats dc(srcaddr) as sources, count() as flows by dstaddr"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1571/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on port 4444"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 4444,
+         "protocol": 6, "packets": 40, "bytes": 9000, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 1}
+  - name: "quiet for port 443"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 40, "bytes": 9000, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 0}

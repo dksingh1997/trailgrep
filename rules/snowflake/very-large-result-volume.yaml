@@ -1,0 +1,98 @@
+id: snowflake.very-large-result-volume
+name: One Snowflake user pulled an unusually large number of rows
+description: >
+  SELECT statements run by one user returned fifty million rows or more in an hour. Dashboards
+  and analysts aggregate; this volume means tables are being read out whole.
+severity: medium
+status: active
+data_sources: ["snowflake:query"]
+query: |
+  _type=snowflake:query EXECUTION_STATUS=SUCCESS QUERY_TYPE=SELECT
+  | eval rows = tonumber(ROWS_PRODUCED)
+  | stats sum(rows) as total_rows, count() as statements, values(ROLE_NAME) as roles by USER_NAME
+  | where total_rows >= 50000000
+window: 1h
+every: 10m
+group_by: [USER_NAME]
+dedup: 6h
+tags: [attack.collection, attack.t1530, attack.t1213, attack.exfiltration, data-exposure]
+alert:
+  title: "{{ USER_NAME }} retrieved {{ total_rows }} rows from Snowflake in an hour"
+  fields:
+    - {label: User, value: "{{ USER_NAME }}"}
+    - {label: Rows, value: "{{ total_rows }}"}
+    - {label: Statements, value: "{{ statements }}"}
+    - {label: Roles, value: "{{ roles }}"}
+false_positives:
+  - "Extract jobs and data science workloads; exclude service users by name."
+investigation:
+  - "What the user ran: _type=snowflake:query USER_NAME=\"<user>\" | table _time, QUERY_TYPE,
+    ROLE_NAME, DATABASE_NAME, ROWS_PRODUCED, EXECUTION_STATUS, QUERY_TEXT"
+  - "Logins of the user: _type=snowflake:login USER_NAME=\"<user>\" | table _time, CLIENT_IP,
+    REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR, SECOND_AUTHENTICATION_FACTOR, IS_SUCCESS,
+    ERROR_MESSAGE"
+  - "Objects the user read or wrote: _type=snowflake:access USER_NAME=\"<user>\" | stats count() by
+    DIRECT_OBJECTS_ACCESSED.objectName, OBJECTS_MODIFIED.objectName"
+references:
+  - https://docs.snowflake.com/en/sql-reference/account-usage/query_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five full table reads
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-000018e97d60",
+         QUERY_TEXT: "select * from SALES.PUBLIC.CUSTOMERS_0", DATABASE_NAME: SALES,
+         SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "12000000"}
+      - {_time: "2026-12-20T10:06:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-000026e069c2",
+         QUERY_TEXT: "select * from SALES.PUBLIC.CUSTOMERS_1", DATABASE_NAME: SALES,
+         SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "12000000"}
+      - {_time: "2026-12-20T10:07:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-00008730ffd7",
+         QUERY_TEXT: "select * from SALES.PUBLIC.CUSTOMERS_2", DATABASE_NAME: SALES,
+         SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "12000000"}
+      - {_time: "2026-12-20T10:08:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-000046141121",
+         QUERY_TEXT: "select * from SALES.PUBLIC.CUSTOMERS_3", DATABASE_NAME: SALES,
+         SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "12000000"}
+      - {_time: "2026-12-20T10:09:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000e0cd2fe8",
+         QUERY_TEXT: "select * from SALES.PUBLIC.CUSTOMERS_4", DATABASE_NAME: SALES,
+         SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH, ROLE_NAME: ANALYST,
+         EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "12000000"}
+    expect: {alerts: 1, groups: [JSMITH]}
+  - name: ordinary reporting queries
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000f6756b64",
+         QUERY_TEXT: "select region, sum(total) from SALES.PUBLIC.ORDERS group by region",
+         DATABASE_NAME: SALES, SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH,
+         ROLE_NAME: ANALYST, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "24"}
+      - {_time: "2026-12-20T10:06:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-000035508937",
+         QUERY_TEXT: "select region, sum(total) from SALES.PUBLIC.ORDERS group by region",
+         DATABASE_NAME: SALES, SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH,
+         ROLE_NAME: ANALYST, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "24"}
+      - {_time: "2026-12-20T10:07:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000c29cd539",
+         QUERY_TEXT: "select region, sum(total) from SALES.PUBLIC.ORDERS group by region",
+         DATABASE_NAME: SALES, SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH,
+         ROLE_NAME: ANALYST, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "24"}
+      - {_time: "2026-12-20T10:08:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000bbccb2a4",
+         QUERY_TEXT: "select region, sum(total) from SALES.PUBLIC.ORDERS group by region",
+         DATABASE_NAME: SALES, SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH,
+         ROLE_NAME: ANALYST, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "24"}
+      - {_time: "2026-12-20T10:09:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-00004c00eeaa",
+         QUERY_TEXT: "select region, sum(total) from SALES.PUBLIC.ORDERS group by region",
+         DATABASE_NAME: SALES, SCHEMA_NAME: PUBLIC, QUERY_TYPE: SELECT, USER_NAME: JSMITH,
+         ROLE_NAME: ANALYST, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "24"}
+    expect: {alerts: 0}

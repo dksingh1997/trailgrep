@@ -1,0 +1,84 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Network flows",
+    "description": "Flow logs: who talks to whom, on which ports, and what was rejected.",
+    "tags": [
+      "network"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "address",
+        "label": "IP address",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Flows per hour by outcome",
+        "chart": "area",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) | timechart span=1h count() by ecs.event.outcome",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Rejected flows",
+        "chart": "stat",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) ecs.event.outcome=failure | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Top talkers",
+        "chart": "bar",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Top destination ports",
+        "chart": "bar",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) ecs.destination.port:* | top 15 ecs.destination.port",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Rejected, by destination port",
+        "chart": "table",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) ecs.event.outcome=failure | stats count() as flows, dc(ecs.source.ip) as sources by ecs.destination.port, ecs.network.transport | sort -flows | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Transport",
+        "chart": "pie",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) | stats count() by ecs.network.transport",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Bytes per hour (AWS flow logs)",
+        "chart": "line",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\") (ecs.source.ip=$address or ecs.destination.ip=$address) bytes:* | timechart span=1h sum(bytes) as bytes",
+        "w": 6,
+        "h": 5,
+        "options": {
+          "unit": "bytes"
+        }
+      },
+      {
+        "title": "Where flows come from",
+        "chart": "map-table",
+        "query": "_type=(\"aws:vpcflow\" \"aws:tgwflow\" \"gcp:vpcflow\" \"zeek:conn\" \"tailscale:network\") (ecs.source.ip=$address or ecs.destination.ip=$address) ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+        "w": 6,
+        "h": 5
+      }
+    ]
+  }
+}

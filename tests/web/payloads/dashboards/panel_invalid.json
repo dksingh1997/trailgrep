@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_resource",
+  "field": "panels.0.query",
+  "message": "panels.0.query is required"
+ }
+}

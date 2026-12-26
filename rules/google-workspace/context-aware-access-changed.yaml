@@ -1,0 +1,54 @@
+id: google-workspace.context-aware-access-changed
+name: Context-Aware Access switched or reassigned
+description: >
+  Context-Aware Access was switched on or off, or the access levels assigned to apps were
+  changed. These levels keep unmanaged devices and unexpected networks out of mail and Drive;
+  without them a stolen session works from anywhere.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(TOGGLE_CAA_ENABLEMENT CHANGE_CAA_APP_ASSIGNMENTS)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1556.009, idp-tampering]
+alert:
+  title: "{{ actor.email }} changed Context-Aware Access ({{ events.name }})"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Roll-out of new access levels."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-security-settings
+  - https://knowledge.workspace.google.com/admin/security/protect-your-business-with-context-aware-access
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: CAA disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: TOGGLE_CAA_ENABLEMENT,
+         parameters: [{name: NEW_VALUE, value: DISABLED}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: error message edited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: CHANGE_CAA_ERROR_MESSAGE,
+         parameters: [{name: NEW_VALUE, value: Contact IT}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

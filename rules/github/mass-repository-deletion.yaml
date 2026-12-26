@@ -1,0 +1,63 @@
+id: github.mass-repository-deletion
+name: Several repositories deleted by one account
+description: >
+  One account deleted five or more repositories in thirty minutes. Deletion removes code, issues
+  and CI history together and is used both to destroy work and to cover a copy made earlier.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=repo.destroy
+  | stats dc(repo) as repos, values(actor_ip) as source_ips by actor
+  | where repos >= 5
+window: 30m
+every: 5m
+group_by: [actor]
+dedup: 6h
+tags: [attack.impact, attack.t1485, availability]
+alert:
+  title: "{{ actor }} deleted {{ repos }} repositories"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repositories, value: "{{ repos }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Clean-up of forks and prototypes."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+  - "Git traffic by the actor: _type=github:audit actor=\"<actor>\" action=(git.clone git.fetch
+    git.push) | stats count() by repository, actor_ip"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five repositories
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-00}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-01}
+      - {_time: "2026-12-20T10:12:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-02}
+      - {_time: "2026-12-20T10:13:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-03}
+      - {_time: "2026-12-20T10:14:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-04}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: one repository
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: repo.destroy,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/old-prototype}
+    expect: {alerts: 0}

@@ -1,0 +1,90 @@
+id: aws.iam.policy-default-version-changed
+name: Default version of a managed policy switched
+description: >
+  The default version of a customer managed policy was switched to another existing version. Old
+  versions often carry broader permissions than the current one, so rolling back is a quiet
+  escalation that creates no new policy document.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=SetDefaultPolicyVersion not errorCode:*
+    not userIdentity.invokedBy:*
+window: 5m
+every: 1m
+group_by: [requestParameters.policyArn]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1098.003]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Policy {{ requestParameters.policyArn }} switched to {{ requestParameters.versionId }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: Policy, value: "{{ requestParameters.policyArn }}"}
+    - {label: Version, value: "{{ requestParameters.versionId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - A deliberate rollback after a bad policy release.
+investigation:
+  - |-
+    Which versions of this policy exist and who made them?
+    _type=aws:cloudtrail requestParameters.policyArn="{{ requestParameters.policyArn }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName, userIdentity.arn | sort first_seen
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    Was the principal probing permissions before or after this?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by eventSource, eventName, errorCode | sort -failures
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_SetDefaultPolicyVersion.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a switch to an older version
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: SetDefaultPolicyVersion, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {policyArn: "arn:aws:iam::111122223333:policy/developer-access",
+         versionId: v1}, responseElements: null, eventID: "098fc343-62cf-4a49-affc-4b37764e3191",
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: SetDefaultPolicyVersion, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:policy/developer-access",
+         type: "AWS::IAM::Policy"}}}
+    expect: {alerts: 1}
+  - name: quiet when the call was denied
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: SetDefaultPolicyVersion, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         errorCode: AccessDenied,
+         errorMessage: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: iam:SetDefaultPolicyVersion",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {policyArn: "arn:aws:iam::111122223333:policy/developer-access",
+         versionId: v1}, responseElements: null, eventID: "098fc343-62cf-4a49-affc-4b37764e3191",
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: SetDefaultPolicyVersion, outcome: failure,
+         provider: iam.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:policy/developer-access",
+         type: "AWS::IAM::Policy"}, error: {code: AccessDenied,
+         message: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: iam:SetDefaultPolicyVersion"}}}
+    expect: {alerts: 0}

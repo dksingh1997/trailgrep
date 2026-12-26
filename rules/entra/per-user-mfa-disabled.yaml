@@ -1,0 +1,62 @@
+id: entra.per-user-mfa-disabled
+name: MFA requirement removed from a user
+description: >
+  Per-user multifactor authentication was disabled for an account. Unless a Conditional Access
+  policy also covers the user, the account is now protected by its password alone.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Disable Strong Authentication" result=success
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 1d
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "MFA requirement removed from {{ targetResources.userPrincipalName }} by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: User, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Migration from per-user MFA to Conditional Access."
+investigation:
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: MFA disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Disable Strong Authentication, category: UserManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: User, userPrincipalName: dave@example.com,
+         displayName: Dave Example,
+         modifiedProperties: [{displayName: StrongAuthenticationRequirement,
+         oldValue: "[{\"RelyingParty\":\"*\",\"State\":2}]", newValue: "[]"}]}]}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: MFA enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Enable Strong Authentication, category: UserManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: dave@example.com,
+         displayName: Dave Example,
+         modifiedProperties: [{displayName: StrongAuthenticationRequirement, oldValue: "[]",
+         newValue: "[{\"RelyingParty\":\"*\",\"State\":1}]"}]}]}
+    expect: {alerts: 0}

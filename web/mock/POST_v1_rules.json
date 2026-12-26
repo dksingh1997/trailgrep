@@ -1,0 +1,56 @@
+{
+ "id": "rul_017",
+ "name": "New rule",
+ "severity": "medium",
+ "status": "staging",
+ "type": "new_value",
+ "source_types": [
+  "aws:cloudtrail"
+ ],
+ "tags": [
+  "attack.t1078.004",
+  "attack.initial_access"
+ ],
+ "techniques": [
+  "T1078.004"
+ ],
+ "tactics": [
+  "Initial Access"
+ ],
+ "hits_7d": 0,
+ "last_fired_at": null,
+ "errors_24h": 0,
+ "last_error": null,
+ "noise": {
+  "alerts_per_day": 0.9,
+  "false_positive_share": 0.33
+ },
+ "pack_id": "pack_aws",
+ "exceptions_count": 0,
+ "updated_at": "2026-12-21T10:18:00Z",
+ "updated_by": "priya@example.com",
+ "description": "Raises an alert when this happens: access key used from a new country.",
+ "query": "_type=aws:cloudtrail userIdentity.accessKeyId:* | stats values(ecs.source.geo.country_iso_code) by userIdentity.accessKeyId",
+ "window": null,
+ "group_by": [
+  "ecs.user.name"
+ ],
+ "schedule": "every 1m",
+ "runbook_url": "https://runbooks.example.com/access-key-used-from-a-new-country",
+ "sinks": [
+  "snk_01"
+ ],
+ "yaml": "id: access-key-used-from-a-new-country\nname: Access key used from a new country\nseverity: medium\nstatus: staging\ntype: new_value\nquery: |\n  _type=aws:cloudtrail userIdentity.accessKeyId:* | stats values(ecs.source.geo.country_iso_code) by userIdentity.accessKeyId\ntags:\n  - attack.t1078.004\n",
+ "tests": [
+  {
+   "name": "fires on a matching event",
+   "expect": "alert"
+  },
+  {
+   "name": "ignores an unrelated event",
+   "expect": "no_alert"
+  }
+ ],
+ "created_at": "2026-11-16T12:00:00Z",
+ "created_by": "priya@example.com"
+}

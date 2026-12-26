@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_request",
+  "field": "start",
+  "message": "`start` must be a time such as 2026-12-20T10:00:00Z or -7d."
+ }
+}

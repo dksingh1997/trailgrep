@@ -1,0 +1,847 @@
+"""Ingest nodes (`cluster.ingestnode`): any number of processes ingest the objects of
+one source, each object once, and go on where one of them stopped or died."""
+
+import json
+import os
+import sys
+import threading
+import time
+import zlib
+
+import pytest
+
+from trailgrep.cluster import ingestnode
+from trailgrep.cluster.ingestnode import Claimer, NodeSettings, job_status, partition_of, run_node
+from trailgrep.objstore.lease import Lease
+from trailgrep.engine import EngineError, open_engine
+from trailgrep.engine.fake import FakeEngine
+from trailgrep.objstore import LocalStore
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "ingest"))
+from test_ingest_support import cloudtrail_file, sample_event  # noqa: E402
+
+INDEX = "trail"
+# The source type has a pattern for the keys CloudTrail writes; these objects have
+# other names.
+RULE = dict(id="r1", name="Trail", index=INDEX, source_type="aws:cloudtrail", prefix="trail/",
+            key_regex=r"\.json\.gz$")
+PER_OBJECT = 50
+BATCH = 40
+
+
+class Clock(object):
+    def __init__(self, now=1798000000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+class Killed(BaseException):
+    """Stands for a process that is gone: nothing after it runs to its end."""
+
+
+def fill(tmp_path, objects=24, start=0, per_object=PER_OBJECT):
+    """Objects of CloudTrail in the source folder; the `sequence` numbers they hold."""
+    store = LocalStore(str(tmp_path / "source"))
+    for number in range(start, start + objects):
+        records = [sample_event(number * per_object + offset) for offset in range(per_object)]
+        store.put("trail/2026/12/%02d/file-%03d.json.gz" % (number % 5, number),
+                  cloudtrail_file(records))
+    return list(range(start * per_object, (start + objects) * per_object))
+
+
+def settings_of(tmp_path, **changes):
+    values = dict(source="file://" + str(tmp_path / "source"), rule=dict(RULE), job="trail-job",
+                  engine="chunk", engine_url=str(tmp_path / "chunks"), partitions=8,
+                  batch_events=BATCH, lease_seconds=60.0, list_seconds=0.0,
+                  options={"scan_workers": 0, "chunk_rows": 100})
+    values.update(changes)
+    return NodeSettings(**values)
+
+
+def engine_of(tmp_path):
+    return open_engine("chunk", str(tmp_path / "chunks"), scan_workers=0, search_nodes=(),
+                       chunk_rows=100)
+
+
+def sequences(tmp_path):
+    """The `sequence` of every event in the index, sorted: a number twice is an event
+    that was ingested twice."""
+    engine = engine_of(tmp_path)
+    found = engine.search([INDEX], {"query": {"match_all": {}}, "size": 10000,
+                                    "track_total_hits": True})
+    assert found["hits"]["total"]["value"] <= 10000
+    return sorted(hit["_source"]["sequence"] for hit in found["hits"]["hits"])
+
+
+def state_of(tmp_path, job="trail-job"):
+    """What the state objects of a job say: key of the object to `[status, events]`."""
+    root = os.path.join(str(tmp_path / "chunks"), "_ingest", job, "parts")
+    out = {}
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if name.endswith(".state.json"):
+            with open(os.path.join(root, name)) as handle:
+                for key, item in json.load(handle)["files"].items():
+                    out[key] = [item[1], item[2]]
+    return out
+
+
+class Counting(object):
+    """An engine in front of another that counts the requests and can do something
+    before or after one of them."""
+
+    def __init__(self, engine, before=None, after=None):
+        self.engine = engine
+        self.before = before or {}
+        self.after = after or {}
+        self.requests = 0
+        self.events = 0
+
+    def ingest(self, index, events):
+        number = self.requests + 1
+        if number in self.before:
+            self.before[number]()
+        reply = self.engine.ingest(index, events)
+        self.requests = number
+        self.events += len(events)
+        if number in self.after:
+            self.after[number]()
+        return reply
+
+    def __getattr__(self, name):
+        return getattr(self.engine, name)
+
+
+class Mortal(object):
+    """A store that stops answering when its process "dies"."""
+
+    def __init__(self, store):
+        self.store = store
+        self.dead = False
+
+    def __getattr__(self, name):
+        inner = getattr(self.store, name)
+
+        def call(*args, **options):
+            if self.dead:
+                raise Killed()
+            return inner(*args, **options)
+
+        return call
+
+
+# --------------------------------------------------------------------------- one and many
+
+
+def test_one_claimer_ingests_every_object_once(tmp_path):
+    wanted = fill(tmp_path)
+    report = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert report["ok"] is True and report["errors"] == []
+    assert (report["objects"], report["events"], report["failed"]) == (24, len(wanted), 0)
+    assert report["parts"] == len(set(partition_of(key, 8) for key in state_of(tmp_path)))
+    assert sequences(tmp_path) == wanted
+    recorded = state_of(tmp_path)
+    assert len(recorded) == 24
+    assert all(item == ["done", PER_OBJECT] for item in recorded.values())
+    # Nobody holds anything when the work is done.
+    status = job_status(settings_of(tmp_path))
+    assert (status["objects"], status["done"], status["left"], status["held"]) == (24, 24, 0, 0)
+    assert status["events"] == len(wanted)
+
+
+def test_files_left_alone_by_their_names_are_counted_and_said_once(tmp_path):
+    fill(tmp_path, objects=4)
+    store = LocalStore(str(tmp_path / "source"))
+    for name in ("trail/notes.txt", "trail/2026/12/01/digest.json"):
+        store.put(name, b"not a log")
+    said = []
+    claimer = Claimer(settings_of(tmp_path), threading.Event(), notice=said.append)
+    report = claimer.run()
+    assert report["ok"] is True
+    assert (report["files_seen"], report["files_matching"], report["objects"]) == (6, 4, 4)
+    assert len(said) == 1 and "2 of the 6 files under file://" in said[0]
+    assert "aws:cloudtrail" in said[0] and "--all-files" in said[0]
+    # The same listing again says nothing; a listing that changed says it again.
+    claimer._parts()
+    assert len(said) == 1
+    store.put("trail/more.txt", b"x")
+    claimer._parts()
+    assert len(said) == 2 and "3 of the 7 files" in said[1]
+    # One file, and one that is left alone, are said in the singular.
+    alone = []
+    single = Claimer(settings_of(tmp_path, job="one", rule=dict(RULE, prefix="trail/more")),
+                     threading.Event(), notice=alone.append)
+    single.run()
+    assert "1 of the 1 file under" in alone[0] and "has a name" in alone[0]
+    assert "is left alone" in alone[0]
+
+
+def test_a_job_written_with_the_pattern_of_the_names_goes_on(tmp_path):
+    """An earlier release kept `key_regex` in the settings of a job and refused a node
+    with another one."""
+    wanted = fill(tmp_path, objects=3)
+    Claimer(settings_of(tmp_path), threading.Event()).run()
+    path = tmp_path / "chunks" / "_ingest" / "trail-job" / "job.json"
+    job = json.loads(path.read_text(encoding="utf-8"))
+    assert "key_regex" not in job["rule"]
+    job["rule"]["key_regex"] = "an-old-pattern"
+    path.write_text(json.dumps(job), encoding="utf-8")
+    more = fill(tmp_path, objects=2, start=3)
+    report = Claimer(settings_of(tmp_path, rule=dict(RULE, key_regex=".*")),
+                     threading.Event()).run()
+    assert report["ok"] is True and report["objects"] == 2
+    assert sequences(tmp_path) == wanted + more
+    # What a job cannot change is still refused.
+    other = Claimer(settings_of(tmp_path, rule=dict(RULE, index="other")),
+                    threading.Event()).run()
+    assert other["ok"] is False and "another rule" in other["errors"][0]
+
+
+def test_nothing_is_said_when_every_name_is_taken_or_nobody_listens(tmp_path, capsys):
+    fill(tmp_path, objects=3)
+    said = []
+    report = Claimer(settings_of(tmp_path), threading.Event(), notice=said.append).run()
+    assert said == [] and (report["files_seen"], report["files_matching"]) == (3, 3)
+    LocalStore(str(tmp_path / "source")).put("trail/readme.txt", b"x")
+    quiet = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert (quiet["files_seen"], quiet["files_matching"]) == (4, 3)
+    assert capsys.readouterr().err == ""
+    # A node says it on its standard error, as a note.
+    from trailgrep.cluster.ingestnode import run_node
+    summed = run_node(settings_of(tmp_path, workers=1))
+    assert (summed["files_seen"], summed["files_matching"]) == (4, 3)
+    assert capsys.readouterr().err.startswith("note: 1 of the 4 files under file://")
+
+
+def test_a_second_run_reads_nothing_again(tmp_path):
+    wanted = fill(tmp_path)
+    Claimer(settings_of(tmp_path), threading.Event()).run()
+    report = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert report["ok"] is True
+    assert (report["objects"], report["events"], report["parts"]) == (0, 0, 0)
+    assert sequences(tmp_path) == wanted
+
+
+def test_objects_that_arrive_later_are_ingested_by_the_next_run(tmp_path):
+    wanted = fill(tmp_path, objects=10)
+    Claimer(settings_of(tmp_path), threading.Event()).run()
+    wanted += fill(tmp_path, objects=6, start=10)
+    report = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert (report["objects"], report["events"]) == (6, 6 * PER_OBJECT)
+    assert sequences(tmp_path) == wanted
+
+
+def test_several_claimers_share_the_work_and_no_object_is_read_twice(tmp_path):
+    wanted = fill(tmp_path, objects=60)
+    reports = []
+
+    def work():
+        reports.append(Claimer(settings_of(tmp_path, partitions=16), threading.Event()).run())
+
+    threads = [threading.Thread(target=work) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert len(reports) == 5 and all(report["ok"] for report in reports), reports
+    assert sum(report["objects"] for report in reports) == 60
+    assert sum(report["events"] for report in reports) == len(wanted)
+    assert sum(1 for report in reports if report["objects"]) >= 2, "more than one worked"
+    assert len(set(report["owner"] for report in reports)) == 5
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_node_with_worker_processes(tmp_path):
+    wanted = fill(tmp_path, objects=30)
+    report = run_node(settings_of(tmp_path, workers=3))
+    assert report["ok"] is True and report["errors"] == [], report
+    assert (report["workers"], report["objects"], report["events"]) == (3, 30, len(wanted))
+    assert report["cpu_seconds"] > 0 and report["seconds"] > 0
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_node_of_one_claimer_runs_in_its_own_process(tmp_path):
+    wanted = fill(tmp_path, objects=4)
+    report = run_node(settings_of(tmp_path))
+    assert report["ok"] is True and report["workers"] == 1
+    assert report["events"] == len(wanted) and sequences(tmp_path) == wanted
+
+
+# --------------------------------------------------------------------------- stopping
+
+
+def test_a_claimer_told_to_stop_sends_no_further_request(tmp_path):
+    wanted = fill(tmp_path)
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={2: stop.set})
+    report = Claimer(one_part(tmp_path), stop, engine=engine).run()
+    assert report["ok"] is True and report["errors"] == [], "a stop is not a failure"
+    assert engine.requests == 2 and report["events"] == 2 * BATCH
+    assert len(sequences(tmp_path)) == 2 * BATCH
+    # How far it got is written down, and the part is free at once.
+    recorded = state_of(tmp_path)
+    assert sum(item[1] for item in recorded.values()) == 2 * BATCH
+    assert [item[0] for item in recorded.values()].count("partial") == 1
+    assert job_status(one_part(tmp_path))["held"] == 0
+    # The next claimer goes on after those events.
+    report = Claimer(one_part(tmp_path), threading.Event()).run()
+    assert report["ok"] and report["events"] == len(wanted) - 2 * BATCH
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_claimer_that_is_stopped_before_it_starts_does_nothing(tmp_path):
+    fill(tmp_path, objects=3)
+    stop = threading.Event()
+    stop.set()
+    report = Claimer(settings_of(tmp_path), stop).run()
+    assert report["ok"] is True and report["events"] == 0
+
+
+# --------------------------------------------------------------------------- dying
+
+
+def one_part(tmp_path, **changes):
+    """Settings with one part: every request but the last is full, in a known order."""
+    return settings_of(tmp_path, partitions=1, **changes)
+
+
+def killed_claimer(tmp_path, clock, **hooks):
+    """A claimer whose process "dies" at a request: `(claimer, engine, store)`."""
+    settings = one_part(tmp_path)
+    root = str(tmp_path / "chunks")
+    os.makedirs(root, exist_ok=True)
+    store = Mortal(LocalStore(root))
+
+    def die():
+        store.dead = True
+        raise Killed()
+
+    def cut():
+        store.dead = True
+
+    engine = Counting(engine_of(tmp_path),
+                      before=dict((number, die) for number in hooks.get("before", ())),
+                      after=dict((number, cut) for number in hooks.get("after", ())))
+    claimer = Claimer(settings, threading.Event(), engine=engine,
+                      state=(store, "_ingest/%s/" % settings.job), clock=clock)
+    return claimer, engine, store
+
+
+def test_a_part_whose_claimer_died_is_taken_when_the_lease_has_run_out(tmp_path):
+    wanted = fill(tmp_path)
+    clock = Clock()
+    claimer, engine, _ = killed_claimer(tmp_path, clock, before=[4])
+    claimer.open()
+    with pytest.raises(Killed):
+        claimer._pass(ingestnode._new_report())
+    assert engine.requests == 3 and len(sequences(tmp_path)) == 3 * BATCH
+    before = state_of(tmp_path)
+    assert sorted(item[0] for item in before.values()) == ["done", "done", "partial"]
+    assert sum(item[1] for item in before.values()) == 3 * BATCH
+    assert job_status(one_part(tmp_path), clock=clock)["holders"] == [
+        {"owner": claimer.owner, "parts": 1}]
+
+    # While the lease is in force nobody touches the part.
+    clock.now += 30
+    second = Claimer(one_part(tmp_path), threading.Event(), clock=clock)
+    done = []
+    thread = threading.Thread(target=lambda: done.append(second.run()))
+    thread.start()
+    time.sleep(2.5)         # it has looked more than once by now
+    assert not done, "it waits for the part that is held"
+    assert state_of(tmp_path) == before and len(sequences(tmp_path)) == 3 * BATCH
+    # The lease runs out: the part is taken and finished from where it stood.
+    clock.now += 40
+    thread.join(60)
+    assert done and done[0]["ok"] is True
+    assert done[0]["events"] == len(wanted) - 3 * BATCH
+    assert sequences(tmp_path) == wanted, "nothing twice: every request was written down"
+    assert job_status(one_part(tmp_path))["held"] == 0
+
+
+class Asked(object):
+    """A store in front of another that writes down what is asked of it."""
+
+    def __init__(self, store):
+        self.store = store
+        self.calls = []
+
+    def __getattr__(self, name):
+        inner = getattr(self.store, name)
+
+        def call(*args, **options):
+            self.calls.append((name, args[0] if args else ""))
+            return inner(*args, **options)
+
+        return call
+
+
+def test_a_part_its_holder_let_go_of_is_looked_at_again_at_once(tmp_path):
+    """A part that is held is left alone for five seconds, so that a claimer that waits
+    asks little. When its holder is done it must not be left alone: a node of many
+    worker processes on a handful of files would end five seconds after its work."""
+    wanted = fill(tmp_path, objects=4)
+    clock = Clock()
+    settings = one_part(tmp_path)
+    root = str(tmp_path / "chunks")
+    os.makedirs(root, exist_ok=True)
+    store = Asked(LocalStore(root))
+    claimer = Claimer(settings, threading.Event(), clock=clock,
+                      state=(store, "_ingest/%s/" % settings.job))
+    claimer.open()
+    other = Lease(LocalStore(root), claimer._part(0), "another-node", seconds=60.0, clock=clock)
+    assert other.take()
+    report = ingestnode._new_report()
+    assert claimer._pass(report) == ingestnode._BUSY and report["events"] == 0
+
+    # Held as before: the listing says so, and nothing else is asked.
+    del store.calls[:]
+    assert claimer._pass(report) == ingestnode._BUSY
+    assert [name for name, _ in store.calls] == ["list"]
+    # The holder writes its lease again, as it does while it works: one look, no more.
+    assert other.renew()
+    assert claimer._pass(report) == ingestnode._BUSY
+    del store.calls[:]
+    assert claimer._pass(report) == ingestnode._BUSY
+    assert [name for name, _ in store.calls] == ["list"]
+
+    # The holder lets go. No time has passed, and the next look takes the part.
+    other.release()
+    assert claimer._pass(report) == ingestnode._WORKED
+    assert report["events"] == len(wanted) and sequences(tmp_path) == wanted
+
+
+def test_after_publication_before_progress_recovers_from_receipt(tmp_path):
+    wanted = fill(tmp_path)
+    clock = Clock()
+    # The engine accepts the third request, and the process is gone before it can say so.
+    claimer, engine, _ = killed_claimer(tmp_path, clock, after=[3])
+    claimer.open()
+    with pytest.raises(Killed):
+        claimer._pass(ingestnode._new_report())
+    assert engine.requests == 3
+    clock.now += 70
+    report = Claimer(one_part(tmp_path), threading.Event(), clock=clock).run()
+    assert report["ok"] is True
+    found = sequences(tmp_path)
+    assert found == wanted, "the takeover confirmed the last receipt before sending"
+
+
+def test_a_holder_whose_lease_ran_out_sends_and_writes_nothing_more(tmp_path):
+    wanted = fill(tmp_path)
+    clock = Clock()
+    settings = one_part(tmp_path)
+
+    def held_up():
+        clock.now += 100        # longer than the lease, as a machine that slept
+
+    engine = Counting(engine_of(tmp_path), before={2: held_up})
+    claimer = Claimer(settings, threading.Event(), engine=engine, clock=clock)
+    claimer.open()
+    report = ingestnode._new_report()
+    assert claimer._pass(report) == "failed"
+    assert "lease" in report["errors"][0]
+    # The second request was in flight. The expired worker cannot publish it.
+    assert engine.requests == 1
+    assert sum(item[1] for item in state_of(tmp_path).values()) == BATCH
+    other = Claimer(one_part(tmp_path), threading.Event(), clock=clock).run()
+    assert other["ok"] is True
+    found = sequences(tmp_path)
+    assert found == wanted
+
+
+def test_an_engine_that_fails_is_tried_again_and_then_given_up(tmp_path, monkeypatch):
+    wanted = fill(tmp_path, objects=6)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+
+    class Broken(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if self.requests > 2:
+                raise EngineError("the engine is away", status=503)
+            return self.engine.ingest(index, events)
+
+    engine = Broken(engine_of(tmp_path))
+    report = Claimer(settings_of(tmp_path), threading.Event(), engine=engine).run()
+    assert report["ok"] is False
+    assert report["errors"] and all("the engine is away" in text for text in report["errors"])
+    assert engine.requests == 2 + ingestnode.MAX_FAILURES
+    assert job_status(settings_of(tmp_path))["held"] == 0
+    # Nothing was lost or doubled: a claimer with an engine that works goes on.
+    report = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert report["ok"] is True
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_request_the_engine_cannot_tell_of_is_asked_about_and_not_sent_again(tmp_path):
+    """The built-in engine stores a batch and then cannot look whether the index is
+    still the one it wrote to: it does not know whether the events are searchable
+    (`EngineError.unknown`). The claimer asks the engine what became of them
+    (`resolve`) before it sends anything again, hears that they are stored, and goes
+    on. It used to send the batch a second time at once, and every event of it was
+    stored twice."""
+    wanted = fill(tmp_path, objects=1, per_object=6)
+    inner = engine_of(tmp_path)
+    inner.create_index(INDEX)
+    inner.check_seconds = 0             # look at the index after every request
+    folder = inner._folder(INDEX)
+    unsure = []
+
+    def away(*args, **options):
+        raise EngineError("cannot look at the index just now", status=503)
+
+    class Unsure(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if unsure:
+                return self.engine.ingest(index, events)
+            folder.uid = away           # the look after the write fails, once
+            try:
+                return self.engine.ingest(index, events)
+            except EngineError as err:
+                unsure.append((err.unknown, sorted(err.pending or {})))
+                raise
+            finally:
+                del folder.uid
+
+    engine = Unsure(inner)
+    report = Claimer(settings_of(tmp_path), threading.Event(), engine=engine).run()
+    assert unsure == [(True, ["accepted", "index", "kind", "rejected", "segments", "uid"])]
+    assert report["ok"] is True and not report["errors"]
+    assert engine.requests == 1, "one request for the six events, and none again"
+    assert sequences(tmp_path) == wanted
+    assert Claimer(settings_of(tmp_path), threading.Event()).run()["ok"]
+    assert sequences(tmp_path) == wanted, "and the next run has nothing left to send"
+
+
+def test_a_claimer_that_has_to_stop_does_not_ask_what_became_of_a_request():
+    asked = []
+
+    class Engine(object):
+        def resolve(self, index, pending):
+            asked.append((index, pending))
+            return True
+
+    stopped = ingestnode._Guarded(Engine(), lambda: False)
+    with pytest.raises(ingestnode._Halted):
+        stopped.resolve(INDEX, {"kind": "index"})
+    assert stopped.halted is True and asked == []
+    going = ingestnode._Guarded(Engine(), lambda: True)
+    assert going.resolve(INDEX, {"kind": "index"}) is True and going.halted is False
+    assert asked == [(INDEX, {"kind": "index"})]
+
+
+def test_an_object_that_cannot_be_read_is_tried_three_times(tmp_path):
+    wanted = fill(tmp_path, objects=4)
+    whole = cloudtrail_file([sample_event(number) for number in range(9000, 9050)])
+    LocalStore(str(tmp_path / "source")).put("trail/2026/12/00/broken.json.gz",
+                                             whole[:len(whole) // 2])   # cut off
+    report = Claimer(settings_of(tmp_path), threading.Event()).run()
+    assert report["ok"] is True, "a bad object is not a failure of the node"
+    assert (report["objects"], report["failed"]) == (4, 3)
+    assert state_of(tmp_path)["trail/2026/12/00/broken.json.gz"][0] == "failed"
+    status = job_status(settings_of(tmp_path))
+    assert (status["done"], status["failed"], status["left"]) == (4, 1, 0)
+    found = sequences(tmp_path)
+    assert [number for number in found if number < 9000] == wanted
+    assert len(found) == len(set(found)), "what came before the damage is there once"
+
+
+# --------------------------------------------------------------------------- the job
+
+
+def test_every_node_of_a_job_has_to_have_its_settings(tmp_path):
+    fill(tmp_path, objects=2)
+    assert Claimer(settings_of(tmp_path), threading.Event()).run()["ok"]
+    for change, word in (({"partitions": 16}, "partitions"),
+                         ({"rule": dict(RULE, prefix="trail/2026/")}, "rule"),
+                         ({"source": "file://" + str(tmp_path / "elsewhere")}, "source")):
+        report = Claimer(settings_of(tmp_path, **change), threading.Event()).run()
+        assert report["ok"] is False and report["events"] == 0
+        assert "another %s" % word in report["errors"][0] and "--job" in report["errors"][0]
+    # Under another name it is another job, with its own state (and the events twice).
+    report = Claimer(settings_of(tmp_path, partitions=16, job="second"),
+                     threading.Event()).run()
+    assert report["ok"] is True and report["objects"] == 2
+
+
+def test_what_the_job_looks_like_in_the_store(tmp_path):
+    fill(tmp_path, objects=5)
+    Claimer(settings_of(tmp_path), threading.Event()).run()
+    root = str(tmp_path / "chunks" / "_ingest" / "trail-job")
+    with open(os.path.join(root, "job.json")) as handle:
+        job = json.load(handle)
+    assert job["partitions"] == 8 and job["rule"]["source_type"] == "aws:cloudtrail"
+    assert job["source"] == "file://" + str(tmp_path / "source")
+    listed = sorted(os.listdir(os.path.join(root, "parts")))
+    states = [name for name in listed if name.endswith(".state.json")]
+    leases = [name for name in listed if ".lease." in name]
+    assert states and len(states) == len(leases), listed
+    assert all(name[:1] == "p" and name[1:5].isdigit() for name in listed)
+    for name in leases:
+        with open(os.path.join(root, "parts", name)) as handle:
+            assert json.load(handle)["released"] is True
+    # The engine does not take the folder for an index.
+    assert engine_of(tmp_path).list_indexes() == [INDEX]
+
+
+def test_the_job_can_be_kept_in_a_store_of_its_own(tmp_path):
+    wanted = fill(tmp_path, objects=5)
+    engine = FakeEngine()
+    settings = settings_of(tmp_path, state="file://" + str(tmp_path / "state"))
+    report = Claimer(settings, threading.Event(), engine=engine).run()
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert os.path.isfile(str(tmp_path / "state" / "ingest" / "trail-job" / "job.json"))
+    assert not os.path.exists(str(tmp_path / "chunks" / "_ingest"))
+    found = engine.search([INDEX], {"query": {"match_all": {}}, "size": 0,
+                                    "track_total_hits": True})
+    assert found["hits"]["total"]["value"] == len(wanted)
+
+
+def test_two_nodes_that_create_the_index_in_the_same_moment(tmp_path):
+    """Both find no index; the engine refuses the second create, as Quickwit does."""
+    wanted = fill(tmp_path, objects=3)
+
+    class Raced(Counting):
+        asked = 0
+
+        def index_exists(self, name):
+            self.asked += 1
+            return False if self.asked == 1 else self.engine.index_exists(name)
+
+        def create_index(self, name, **options):
+            self.engine.create_index(name, **options)       # the other node, first
+            raise EngineError("index %s already exists" % name, status=400)
+
+    engine = Raced(FakeEngine())
+    settings = settings_of(tmp_path, state="file://" + str(tmp_path / "state"))
+    report = Claimer(settings, threading.Event(), engine=engine).run()
+    assert report["ok"] is True and report["events"] == len(wanted)
+
+    class Refusing(Counting):
+        def create_index(self, name, **options):
+            raise EngineError("no room for an index", status=507)
+
+    report = Claimer(settings_of(tmp_path, job="other", state="file://" + str(tmp_path / "s2")),
+                     threading.Event(), engine=Refusing(FakeEngine())).run()
+    assert report["ok"] is False and "no room for an index" in report["errors"][0]
+
+
+def test_an_engine_without_files_needs_a_place_for_the_job(tmp_path):
+    fill(tmp_path, objects=2)
+    report = Claimer(settings_of(tmp_path), threading.Event(), engine=FakeEngine()).run()
+    assert report["ok"] is False and "--state" in report["errors"][0]
+
+
+def test_the_status_of_a_job_that_is_half_done(tmp_path):
+    fill(tmp_path, objects=12)
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={5: stop.set})
+    Claimer(one_part(tmp_path), stop, engine=engine).run()
+    status = job_status(one_part(tmp_path))
+    assert status["job"] == "trail-job" and status["partitions"] == 1
+    assert status["objects"] == 12 and status["events"] == 5 * BATCH
+    assert (status["done"], status["partial"], status["failed"]) == (4, 0, 0)
+    assert status["left"] == 8
+    assert status["held"] == 0 and status["holders"] == []
+
+
+def test_the_part_of_an_object_is_the_same_everywhere():
+    assert partition_of("a", 64) == 3
+    assert partition_of("trail/2026/12/00/file-000.json.gz", 8) == \
+        zlib.crc32(b"trail/2026/12/00/file-000.json.gz") % 8
+    spread = [partition_of("AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/%04d.json.gz"
+                           % number, 16) for number in range(400)]
+    assert len(set(spread)) == 16 and max(spread.count(part) for part in range(16)) < 60
+
+
+@pytest.mark.parametrize("change", [{"job": "Has Capitals"}, {"job": ""}, {"job": "-dash"},
+                                    {"job": "a" * 64}, {"partitions": 0}, {"partitions": 5000},
+                                    {"workers": 0}, {"batch_events": 0}, {"batch_bytes": 0},
+                                    {"lease_seconds": 1}])
+def test_settings_that_cannot_be(tmp_path, change):
+    with pytest.raises(ValueError):
+        settings_of(tmp_path, **change).check()
+    with pytest.raises(ValueError):
+        run_node(settings_of(tmp_path, **change))
+
+
+def test_a_lease_of_a_part_is_where_the_status_looks(tmp_path):
+    fill(tmp_path, objects=3)
+    settings = settings_of(tmp_path)
+    Claimer(settings, threading.Event()).run()
+    store = LocalStore(str(tmp_path / "chunks"))
+    part = partition_of("trail/2026/12/00/file-000.json.gz", 8)
+    lease = Lease(store, "_ingest/trail-job/parts/p%04d" % part, "someone")
+    assert lease.take()
+    status = job_status(settings)
+    assert status["held"] == 1 and status["holders"] == [{"owner": "someone", "parts": 1}]
+
+
+# --------------------------------------------------------------------------- watching
+
+
+def test_a_claimer_that_keeps_watching_takes_what_arrives(tmp_path):
+    wanted = fill(tmp_path, objects=4)
+    stop = threading.Event()
+    settings = settings_of(tmp_path, once=False, interval=0.05)
+    done = []
+    thread = threading.Thread(target=lambda: done.append(Claimer(settings, stop).run()))
+    thread.start()
+    try:
+        deadline = time.time() + 30
+        while job_status(settings_of(tmp_path))["done"] < 4 and time.time() < deadline:
+            time.sleep(0.05)
+        assert not done, "it does not end when nothing is left"
+        wanted += fill(tmp_path, objects=3, start=4)
+        while job_status(settings_of(tmp_path))["done"] < 7 and time.time() < deadline:
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join(30)
+    assert done and done[0]["ok"] is True and done[0]["objects"] == 7
+    assert sequences(tmp_path) == wanted
+
+
+def test_the_worker_processes_of_a_node_do_not_end_on_a_signal_to_the_group(monkeypatch):
+    """Ctrl-C in a terminal and `systemctl stop` signal every process of the node at
+    once. A worker process must not die of it in the middle of a request: the node
+    tells it to stop, and it then writes down how far it got."""
+    import signal
+
+    from trailgrep.cluster import ingestnode
+
+    set_to = {}
+    monkeypatch.setattr(signal, "signal", lambda number, handler: set_to.update(
+        {number: handler}))
+
+    class Ended(Exception):
+        pass
+
+    def claimer(settings, halt, **options):
+        raise Ended()
+
+    monkeypatch.setattr(ingestnode, "Claimer", claimer)
+
+    class Results(object):
+        def __init__(self):
+            self.items = []
+
+        def put(self, item):
+            self.items.append(item)
+
+    results = Results()
+    ingestnode._claimer_main(None, None, results)
+    assert set_to[signal.SIGINT] is signal.SIG_IGN
+    assert set_to[signal.SIGTERM] is signal.SIG_IGN
+    assert results.items and results.items[0]["ok"] is False, "it still reports"
+
+
+def test_unknown_request_survives_lease_handover_and_runner_timeout(tmp_path, monkeypatch):
+    from trailgrep.ingest import runner
+    monkeypatch.setattr(runner, "RESOLVE_SECONDS", 0.0)
+    monkeypatch.setattr(ingestnode, "MAX_FAILURES", 1)
+    expected = fill(tmp_path, objects=2, per_object=3)
+    engine = engine_of(tmp_path)
+    engine.create_index(INDEX)
+    engine.check_seconds = 0
+    folder = engine._folder(INDEX)
+    ingest = engine.ingest
+    settings = one_part(tmp_path)
+
+    def unavailable(*args):
+        raise EngineError("temporarily unable to verify the write")
+
+    def unknown(*args, **kwargs):
+        with monkeypatch.context() as patcher:
+            patcher.setattr(folder, "uid", unavailable)
+            return ingest(*args, **kwargs)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(engine, "ingest", unknown)
+        patcher.setattr(engine, "resolve", lambda *args: None)
+        first = Claimer(settings, threading.Event(), engine=engine).run()
+    assert not first["ok"] and sequences(tmp_path) == expected
+    assert job_status(settings)["left"] == 2
+    second = Claimer(settings, threading.Event()).run()
+    assert second["ok"] and second["events"] == 0
+    assert sequences(tmp_path) == expected and job_status(settings)["left"] == 0
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+@pytest.mark.parametrize("published", [False, True])
+def test_takeover_at_receipt_boundary(tmp_path, monkeypatch, as_bucket, published):
+    """A worker dies on the second segment of a request spanning three files.
+
+    At the cut, the first file has one settled and one uncertain position. A
+    replacement must be free to change the request size and the segment layout.
+    """
+    from trailgrep.engine.chunk import maintain
+
+    wanted = fill(tmp_path, objects=3, per_object=5)
+    settings = one_part(tmp_path, batch_events=15)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "first"),
+                            lease_settle=0, chunk_rows=3)
+    clock = Clock()
+    claimer = Claimer(settings, threading.Event(), clock=clock)
+    claimer.open()
+    folder = claimer.engine._folder(INDEX)
+    original = folder._acknowledge
+    calls = []
+
+    def interrupt(*args):
+        calls.append(args[0])
+        if len(calls) == 2:
+            if published:
+                original(*args)
+            raise Killed()
+        original(*args)
+
+    init = maintain.SegmentWriter.__init__
+
+    def small(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.segment_chunks = 1
+
+    with monkeypatch.context() as changed:
+        changed.setattr(maintain.SegmentWriter, "__init__", small)
+        changed.setattr(folder, "_acknowledge", interrupt)
+        with pytest.raises(Killed):
+            claimer._pass(ingestnode._new_report())
+    assert len(calls) == 2
+    settings.batch_events = 4
+    settings.options.update(cache_dir=str(tmp_path / "second"), chunk_rows=100)
+    clock.now += 70
+    again = Claimer(settings, threading.Event(), clock=clock)
+    assert again.run()["ok"]
+    assert sequences(tmp_path) == wanted
+    assert again.engine.search([INDEX], {"size": 0, "track_total_hits": True,
+                                         "query": {"match_all": {}}}).get("partial") is not True
+
+
+def test_recover_checkpointed_part_before_fresh_work(tmp_path, monkeypatch):
+    """A dead writer can leave searches partial until its receipt is resolved.
+    A backlog of never-started parts must not defer that check until the end."""
+    fill(tmp_path, objects=16, per_object=3)
+    claimer = Claimer(settings_of(tmp_path), threading.Event())
+    claimer.open()
+    parts, _ = claimer._parts()
+    assert len(parts) > 1
+    number = max(parts)
+    info = parts[number][0]
+    state = ingestnode._PartState(claimer.state_store, claimer._part(number) + ".state.json",
+                                  claimer.rule.id, generation=1, epoch=claimer.epoch)
+    state.progress([(info.key, info.etag, 0)])
+    # The random order puts the interrupted part last.
+    monkeypatch.setattr(ingestnode.random, "shuffle", lambda choices: choices.sort())
+    taken = []
+
+    def work(part, *args):
+        taken.append(part)
+        return ingestnode._WORKED
+
+    monkeypatch.setattr(claimer, "_work", work)
+    assert claimer._pass(ingestnode._new_report()) == ingestnode._WORKED
+    assert taken == [number]

@@ -1,0 +1,64 @@
+id: cloudsec.falco.miner-or-reverse-shell
+name: Falco saw coin mining or a reverse shell
+description: >
+  A Falco rule about mining pools, miner binaries, netcat remote execution or a shell with its input
+  and output redirected to the network fired. These are payloads, not precursors: the workload is
+  already running the attacker's code.
+severity: critical
+status: active
+data_sources: ["falco:alerts"]
+query: |
+  _type=falco:alerts rule:(miner miners mining stratum "reverse shell" "netcat remote code execution" "redirect stdout stdin to network" "system procs network activity")
+window: 5m
+every: 1m
+group_by: [hostname, rule]
+dedup: 1h
+tags: [attack.impact, attack.t1496, attack.execution, attack.t1059.004]
+alert:
+  title: "Falco: {{ rule }} on {{ hostname }}"
+  fields:
+    - {label: "Rule", value: "{{ rule }}"}
+    - {label: "Priority", value: "{{ priority }}"}
+    - {label: "Host", value: "{{ hostname }}"}
+    - {label: "Output", value: "{{ output }}"}
+false_positives:
+  - "Blockchain workloads that mine by design."
+investigation:
+  - "Other Falco alerts on the host: _type=falco:alerts hostname=\"{{ hostname }}\" | stats count()
+    as alerts by rule, priority | sort -alerts"
+  - "Network flows from the node: _type=aws:vpcflow action=ACCEPT | stats sum(bytes) as bytes by
+    srcaddr, dstaddr, dstport | sort -bytes"
+  - "Kubernetes API activity around the alert: _type=(k8s:audit aws:eksaudit) verb=(create patch
+    delete) objectRef.resource=(pods deployments daemonsets) | table _time, user.username, verb,
+    objectRef.namespace, objectRef.name, objectRef.subresource"
+references:
+  - "https://falco.org/docs/reference/rules/default-rules/"
+  - "https://attack.mitre.org/techniques/T1496/"
+  - "https://attack.mitre.org/techniques/T1059/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a mining pool rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Detect outbound connections to common miner pool ports",
+         "priority": "Critical", "rule": "Detect outbound connections to common miner pool ports",
+         "source": "syscall", "tags": ["network", "mitre_impact", "T1496"],
+         "time": "2026-12-20T10:07:00Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root",
+         "fd.sip": "203.0.113.80", "fd.sport": 3333,
+         "proc.cmdline": "xmrig -o pool.example.net:3333"}}
+    expect: {alerts: 1}
+  - name: "quiet for a package management rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Error Launch Package Management Process in Container", "priority": "Error",
+         "rule": "Launch Package Management Process in Container", "source": "syscall",
+         "tags": ["container", "process", "mitre_persistence"], "time": "2026-12-20T10:07:00Z",
+         "output_fields": {"k8s.ns.name": "default", "k8s.pod.name": "web-7d9c5b6f4-x2kqp",
+         "container.id": "ee97d9c4186f", "container.image.repository": "registry.example.com/web",
+         "user.name": "root"}}
+    expect: {alerts: 0}

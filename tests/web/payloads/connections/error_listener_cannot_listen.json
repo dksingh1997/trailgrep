@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "cannot_listen",
+   "field": "port",
+   "message": "The server is not allowed to listen on TCP port 6010 on 0.0.0.0. Ports below 1024 need administrator rights; choose a port above 1024 (5514 is common) and, if senders must use 514, forward that port to it."
+  }
+ },
+ "status": 400
+}

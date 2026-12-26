@@ -1,0 +1,421 @@
+{
+ "items": [
+  {
+   "alert": {
+    "id": "alr_0062",
+    "title": "dkim-example was active from SG for the first time",
+    "severity": "low",
+    "status": "closed",
+    "rule_id": "github.activity-from-new-country",
+    "time": "2026-12-18T07:05:00.000Z",
+    "created_at": "2026-12-18T07:05:00.000000Z",
+    "case_id": null
+   },
+   "shared": [
+    {
+     "kind": "user",
+     "value": "1000006"
+    },
+    {
+     "kind": "user",
+     "value": "dkim-example"
+    },
+    {
+     "kind": "ip",
+     "value": "203.0.113.141"
+    },
+    {
+     "kind": "access_key",
+     "value": "H164YbChhapEmLa5Sb+e9BC8OEFzEMjI5PFYjSN8g10="
+    },
+    {
+     "kind": "resource",
+     "value": "example-corp/analytics-models"
+    },
+    {
+     "kind": "resource",
+     "value": "example-corp/data-pipeline"
+    },
+    {
+     "kind": "resource",
+     "value": "example-corp/design-system"
+    },
+    {
+     "kind": "resource",
+     "value": "example-corp/infra-terraform"
+    },
+    {
+     "kind": "resource",
+     "value": "example-corp/k8s-manifests"
+    }
+   ],
+   "score": 9
+  },
+  {
+   "alert": {
+    "id": "alr_0063",
+    "title": "system:serviceaccount:ci:deployer opened a shell in payments for the first time",
+    "severity": "low",
+    "status": "closed",
+    "rule_id": "k8s.pod.exec-first-in-namespace",
+    "time": "2026-12-18T16:35:00.000Z",
+    "created_at": "2026-12-18T16:35:00.000000Z",
+    "case_id": null
+   },
+   "shared": [
+    {
+     "kind": "user",
+     "value": "7c48048e-9e19-4977-8bcb-57fe55464755"
+    },
+    {
+     "kind": "user",
+     "value": "system:serviceaccount:ci:deployer"
+    },
+    {
+     "kind": "ip",
+     "value": "203.0.113.141"
+    },
+    {
+     "kind": "resource",
+     "value": "payments/debug-shell"
+    }
+   ],
+   "score": 4
+  },
+  {
+   "alert": {
+    "id": "alr_0064",
+    "title": "arn:aws:iam::123456789012:user/svc-backup downloaded 11093382356 bytes from example-corp-db-backups",
+    "severity": "medium",
+    "status": "closed",
+    "rule_id": "aws.s3.bulk-download",
+    "time": "2026-12-14T02:30:00.000Z",
+    "created_at": "2026-12-14T02:30:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "user",
+     "value": "arn:aws:iam::123456789012:user/svc-backup"
+    },
+    {
+     "kind": "user",
+     "value": "svc-backup"
+    },
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    },
+    {
+     "kind": "access_key",
+     "value": "AKIAN1O3QLJY0EXAMPLE"
+    }
+   ],
+   "score": 4
+  },
+  {
+   "alert": {
+    "id": "alr_0065",
+    "title": "Access key created for svc-backup by arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_66298f1318643bd1/maya.patel@example.com",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "time": "2026-12-14T02:17:00.000Z",
+    "created_at": "2026-12-14T02:17:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "user",
+     "value": "svc-backup"
+    },
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 2
+  },
+  {
+   "alert": {
+    "id": "alr_0011",
+    "title": "maya.patel@example.com created a long-lived credential (CreateAccessKey)",
+    "severity": "low",
+    "status": "closed",
+    "rule_id": "cross.cloud.long-lived-credential-created",
+    "time": "2026-12-14T02:17:00.000Z",
+    "created_at": "2026-12-14T02:17:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "user",
+     "value": "svc-backup"
+    },
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 2
+  },
+  {
+   "alert": {
+    "id": "alr_0066",
+    "title": "Logging stopped on arn:aws:cloudtrail:us-east-1:123456789012:trail/prod-data-events by arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_66298f1318643bd1/maya.patel@example.com",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "aws.cloudtrail.logging-stopped",
+    "time": "2026-12-14T02:20:00.000Z",
+    "created_at": "2026-12-14T02:20:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0067",
+    "title": "maya.patel@example.com signed in from Netherlands, United States within an hour",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "okta.impossible-travel",
+    "time": "2026-12-14T02:15:00.000Z",
+    "created_at": "2026-12-14T02:15:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0068",
+    "title": "maya.patel@example.com approved MFA after denying a push",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "okta.mfa-push-denied-then-approved",
+    "time": "2026-12-14T02:12:00.000Z",
+    "created_at": "2026-12-14T02:12:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0069",
+    "title": "maya.patel@example.com signed in to a cloud console from 203.0.113.66",
+    "severity": "info",
+    "status": "closed",
+    "rule_id": "cross.cloud.console-sign-in",
+    "time": "2026-12-14T02:12:00.000Z",
+    "created_at": "2026-12-14T02:12:00.000000Z",
+    "case_id": null
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0070",
+    "title": "maya.patel@example.com signed in from a new device in Netherlands",
+    "severity": "medium",
+    "status": "closed",
+    "rule_id": "okta.signin-new-device-and-new-country",
+    "time": "2026-12-14T02:11:00.000Z",
+    "created_at": "2026-12-14T02:11:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0071",
+    "title": "Push flood: 6 Okta Verify prompts for maya.patel@example.com",
+    "severity": "medium",
+    "status": "closed",
+    "rule_id": "okta.mfa-push-flood",
+    "time": "2026-12-14T02:06:00.000Z",
+    "created_at": "2026-12-14T02:06:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0072",
+    "title": "Session of maya.patel@example.com used from Netherlands, United States",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "okta.session-used-from-two-countries",
+    "time": "2026-12-14T02:05:00.000Z",
+    "created_at": "2026-12-14T02:05:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  },
+  {
+   "alert": {
+    "id": "alr_0073",
+    "title": "maya.patel@example.com denied 2 Okta Verify pushes",
+    "severity": "high",
+    "status": "closed",
+    "rule_id": "okta.mfa-push-denied-repeatedly",
+    "time": "2026-12-14T02:04:00.000Z",
+    "created_at": "2026-12-14T02:04:00.000000Z",
+    "case_id": "case_0002"
+   },
+   "shared": [
+    {
+     "kind": "ip",
+     "value": "203.0.113.66"
+    }
+   ],
+   "score": 1
+  }
+ ],
+ "entities": [
+  {
+   "kind": "user",
+   "value": "0"
+  },
+  {
+   "kind": "user",
+   "value": "1000006"
+  },
+  {
+   "kind": "user",
+   "value": "7c48048e-9e19-4977-8bcb-57fe55464755"
+  },
+  {
+   "kind": "user",
+   "value": "arn:aws:iam::123456789012:user/svc-backup"
+  },
+  {
+   "kind": "user",
+   "value": "dkim-example"
+  },
+  {
+   "kind": "user",
+   "value": "svc-backup"
+  },
+  {
+   "kind": "user",
+   "value": "system:serviceaccount:ci:deployer"
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.1.11"
+  },
+  {
+   "kind": "ip",
+   "value": "203.0.113.141"
+  },
+  {
+   "kind": "ip",
+   "value": "203.0.113.66"
+  },
+  {
+   "kind": "host",
+   "value": "ip-10-0-1-11.ec2.internal"
+  },
+  {
+   "kind": "access_key",
+   "value": "AKIAN1O3QLJY0EXAMPLE"
+  },
+  {
+   "kind": "access_key",
+   "value": "H164YbChhapEmLa5Sb+e9BC8OEFzEMjI5PFYjSN8g10="
+  },
+  {
+   "kind": "resource",
+   "value": "eni-09b3e6bcc71e67b5a"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/admin-console"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/analytics-models"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/ci-images"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/customer-portal"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/data-pipeline"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/design-system"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/infra-terraform"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/k8s-manifests"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/release-tooling"
+  },
+  {
+   "kind": "resource",
+   "value": "example-corp/secrets-bootstrap"
+  },
+  {
+   "kind": "resource",
+   "value": "payments/debug-shell"
+  }
+ ],
+ "window": {
+  "start": "2026-11-14T02:23:37Z",
+  "end": "2027-01-17T16:40:00Z"
+ }
+}

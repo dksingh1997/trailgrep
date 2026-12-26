@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "not_found",
+   "message": "There is no connection with the id conn_missing. GET /v1/connections lists them."
+  }
+ },
+ "status": 404
+}

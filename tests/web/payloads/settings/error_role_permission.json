@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "permissions",
+   "message": "unknown permission 'query:fly'; see the permission catalogue (names look like rules:write, or use rules:*, *:read or *)"
+  }
+ },
+ "status": 400
+}

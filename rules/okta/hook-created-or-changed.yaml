@@ -1,0 +1,59 @@
+id: okta.hook-created-or-changed
+name: Event hook or inline hook created or changed
+description: >
+  An event hook or inline hook was created or updated. Event hooks copy identity events to an
+  external URL; inline hooks let an external service alter tokens, SAML assertions and password
+  imports, so a rogue hook both leaks data and forges claims.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(event_hook.created event_hook.updated inline_hook.created inline_hook.updated) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.t1556, attack.exfiltration, attack.t1567, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} set up hook {{ target.displayName }} ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Hook, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Integration work by the identity team."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/concepts/event-hooks/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: inline hook created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: inline_hook.created,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: InlineHook, displayName: token-enricher}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: hook deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: event_hook.deleted,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: EventHook, displayName: siem-forwarder}]}
+    expect: {alerts: 0}

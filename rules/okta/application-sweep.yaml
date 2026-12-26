@@ -1,0 +1,144 @@
+id: okta.application-sweep
+name: User opened an unusually large number of applications
+description: >
+  One account signed on to fifteen or more different applications in ten minutes. People open
+  the few apps they need; an intruder with a fresh session walks the whole dashboard to see what
+  the account can reach.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.authentication.sso outcome.result=SUCCESS
+  | eval app = target.displayName
+  | stats dc(app) as apps, values(client.ipAddress) as source_ips by actor.alternateId
+  | where apps >= 15
+window: 10m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.discovery, attack.t1526, attack.lateral-movement, attack.t1021.007, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} opened {{ apps }} applications in ten minutes"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Applications, value: "{{ apps }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Browser extensions or uptime monitors that open every dashboard tile."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fifteen apps
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 00}]}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 01}]}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 02}]}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 03}]}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 04}]}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 05}]}
+      - {_time: "2026-12-20T10:26:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 06}]}
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 07}]}
+      - {_time: "2026-12-20T10:28:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 08}]}
+      - {_time: "2026-12-20T10:29:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 09}]}
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 10}]}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 11}]}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 12}]}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 13}]}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 14}]}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: four apps
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 00}]}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 01}]}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 02}]}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example App 03}]}
+    expect: {alerts: 0}

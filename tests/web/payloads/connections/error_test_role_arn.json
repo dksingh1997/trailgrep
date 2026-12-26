@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "role_arn",
+   "message": "`role_arn` must be an IAM role ARN such as arn:aws:iam::111122223333:role/trailgrep-log-access. Copy the RoleArn output of the stack you created."
+  }
+ },
+ "status": 400
+}

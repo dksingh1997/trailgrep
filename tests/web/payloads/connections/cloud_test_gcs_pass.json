@@ -1,0 +1,47 @@
+{
+ "checks": [
+  {
+   "cause": null,
+   "detail": "Trailgrep signs requests to Google Cloud Storage with the HMAC key. Google checks the key when the bucket is listed.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Check the HMAC key",
+   "name": "Check the HMAC key",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": null,
+   "detail": "Found 1 object under gs://example-org-audit-logs/cloudaudit.googleapis.com/.",
+   "fix": null,
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": null,
+   "detail": "Read the start of cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json.",
+   "fix": null,
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": null,
+   "detail": "Trailgrep does not read Pub/Sub notifications for a Cloud Storage bucket. It lists the prefix once a minute.",
+   "fix": null,
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": true,
+   "status": "skipped"
+  }
+ ],
+ "method": "s3",
+ "ok": true,
+ "source_type": "gcp:audit"
+}

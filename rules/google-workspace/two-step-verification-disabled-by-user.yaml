@@ -1,0 +1,52 @@
+id: google-workspace.two-step-verification-disabled-by-user
+name: User turned off 2-step verification
+description: >
+  A user disabled 2-step verification on their own account. Users seldom do this themselves; an
+  intruder does it so the stolen password keeps working after the session ends.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=(login user_accounts) events.name=2sv_disable
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.persistence, attack.defense-evasion, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ actor.email }} turned off 2-step verification"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Users replacing a lost phone who re-enrol straight away."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/user-accounts
+  - https://knowledge.workspace.google.com/admin/security/protect-your-business-with-2-step-verification
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "2SV disabled"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace",
+         id: {applicationName: user_accounts, customerId: C01exmpl2},
+         actor: {email: dave@example.com}, events: [{type: "2sv_change", name: "2sv_disable"}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: "2SV enrolled"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace",
+         id: {applicationName: user_accounts, customerId: C01exmpl2},
+         actor: {email: dave@example.com}, events: [{type: "2sv_change", name: "2sv_enroll"}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

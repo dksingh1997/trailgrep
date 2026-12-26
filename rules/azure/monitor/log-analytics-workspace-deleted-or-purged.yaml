@@ -1,0 +1,108 @@
+id: azure.monitor.log-analytics-workspace-deleted-or-purged
+name: Log Analytics workspace deleted or data purged
+description: >
+  A Log Analytics workspace or one of its tables was deleted, or a purge was run against it. The
+  workspace is where Azure and Microsoft Sentinel keep their logs; a purge removes selected
+  records permanently.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:("Microsoft.OperationalInsights/workspaces/delete"
+    "Microsoft.OperationalInsights/workspaces/purge/action"
+    "Microsoft.OperationalInsights/workspaces/tables/delete") ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.impact, attack.t1070, attack.t1485]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} deleted or purged log data: {{ ecs.resource.name }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Purges for privacy requests, which should be ticketed.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/azure-monitor/logs/delete-workspace
+  - https://learn.microsoft.com/en-us/azure/azure-monitor/logs/personal-data-mgmt
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a purge
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-MONITORING/PROVIDERS/MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/LAW-SECURITY",
+         operationName: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/PURGE/ACTION",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: d8adfb8e-f7ea-4ec8-ac65-19b37e7da8b0,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-monitoring/providers/Microsoft.OperationalInsights/workspaces/law-security",
+         action: "Microsoft.OperationalInsights/workspaces/purge/action",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-monitoring/providers/Microsoft.OperationalInsights/workspaces/law-security",
+         message: "Microsoft.OperationalInsights/workspaces/purge/action", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/PURGE/ACTION",
+         outcome: success, provider: MICROSOFT.OPERATIONALINSIGHTS},
+         user: {name: "alice@example.com", id: c160f8cc-69a4-40bf-ab03-62752353d060,
+         email: "alice@example.com"}, source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-MONITORING/PROVIDERS/MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/LAW-SECURITY",
+         type: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES"}}}
+    expect: {alerts: 1}
+  - name: quiet when a workspace is updated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-MONITORING/PROVIDERS/MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/LAW-SECURITY",
+         operationName: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: d95ec15a-48e8-4e85-a312-b6ebe53322c9,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-monitoring/providers/Microsoft.OperationalInsights/workspaces/law-security",
+         action: "Microsoft.OperationalInsights/workspaces/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-monitoring/providers/Microsoft.OperationalInsights/workspaces/law-security",
+         message: "Microsoft.OperationalInsights/workspaces/write", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/WRITE", outcome: success,
+         provider: MICROSOFT.OPERATIONALINSIGHTS}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-MONITORING/PROVIDERS/MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/LAW-SECURITY",
+         type: "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES"}}}
+    expect: {alerts: 0}

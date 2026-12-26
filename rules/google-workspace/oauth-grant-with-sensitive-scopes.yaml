@@ -1,0 +1,63 @@
+id: google-workspace.oauth-grant-with-sensitive-scopes
+name: "User granted an app full access to mail, Drive or the directory"
+description: >
+  A user authorised an OAuth app for full Gmail, full Drive, directory administration or the
+  whole Cloud Platform. The app keeps a refresh token that reads that data without the password
+  or second factor, which is the aim of consent phishing.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=token events.name=authorize
+    events.parameters.multiValue=("https://mail.google.com/" "https://www.googleapis.com/auth/gmail.readonly"
+      "https://www.googleapis.com/auth/gmail.modify" "https://www.googleapis.com/auth/drive"
+      "https://www.googleapis.com/auth/drive.readonly" "https://www.googleapis.com/auth/admin.directory.user"
+      "https://www.googleapis.com/auth/cloud-platform")
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.credential-access, attack.t1528, attack.persistence, attack.t1671, attack.collection, attack.t1114.002, oauth-abuse]
+alert:
+  title: "{{ actor.email }} granted an app broad access ({{ events.parameters.value }})"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: App and client, value: "{{ events.parameters.value }}"}
+    - {label: Scopes, value: "{{ events.parameters.multiValue }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Mail clients and backup tools that the organisation has approved; add them to the trusted
+    list."
+investigation:
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Who else authorised the same client: _type=google:workspace id.applicationName=token
+    events.name=authorize events.parameters.value=\"<client id>\" | stats count() by actor.email"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token
+  - https://knowledge.workspace.google.com/admin/apps/control-which-apps-access-google-workspace-data
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: full mail access
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: token,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: auth,
+         name: authorize, parameters: [{name: app_name, value: Inbox Cleaner}, {name: client_id,
+         value: "1234567890-abc.apps.googleusercontent.com"}, {name: client_type, value: WEB},
+         {name: scope, multiValue: ["https://mail.google.com/"]}]}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: sign-in scopes only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: token,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: auth,
+         name: authorize, parameters: [{name: app_name, value: Example Notes}, {name: client_id,
+         value: "1234567890-abc.apps.googleusercontent.com"}, {name: client_type, value: WEB},
+         {name: scope, multiValue: [openid, "https://www.googleapis.com/auth/userinfo.email"]}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

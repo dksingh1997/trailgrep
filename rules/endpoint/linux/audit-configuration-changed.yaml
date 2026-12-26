@@ -1,0 +1,52 @@
+id: endpoint.linux.audit-rules-removed-or-auditing-disabled
+name: Audit rules removed or auditing disabled
+description: >
+  auditd recorded a configuration change that removed a rule or set audit_enabled to 0, or the
+  daemon stopped. Without audit rules the host stops reporting file access and command execution, so
+  this is the first thing a careful intruder does.
+severity: high
+status: active
+data_sources: ["linux:auditd"]
+query: |
+  _type=linux:auditd ((type=CONFIG_CHANGE (op=remove_rule or audit_enabled=0)) or type=DAEMON_END)
+window: 5m
+every: 1m
+group_by: [auid]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.012]
+alert:
+  title: "Audit configuration weakened on a Linux host by login user {{ auid }}"
+  fields:
+    - {label: "Record type", value: "{{ type }}"}
+    - {label: "Login user ID", value: "{{ auid }}"}
+    - {label: "Operation", value: "{{ op }}"}
+false_positives:
+  - "Configuration management reloading the audit rule set (removes and re-adds rules)."
+  - "Planned reboots."
+investigation:
+  - "Other records for the login user: _type=linux:auditd auid={{ auid }} | stats count() as records
+    by type, exe, key"
+  - "Rule changes around the alert: _type=linux:auditd type=CONFIG_CHANGE | table _time, op, key,
+    auid, res"
+  - "Commands the login user ran before: _type=linux:auditd type=(SYSCALL EXECVE) auid={{ auid }} |
+    table _time, exe, comm, key"
+references:
+  - "https://man7.org/linux/man-pages/man8/auditd.8.html"
+  - "https://attack.mitre.org/techniques/T1562/012/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a rule is removed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "CONFIG_CHANGE",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "auid": 1000, "ses": 4,
+         "op": "remove_rule", "key": "shadow_read", "list": 4, "res": 1}
+    expect: {alerts: 1}
+  - name: "quiet when a rule is added"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "CONFIG_CHANGE",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "auid": 1000, "ses": 4,
+         "op": "add_rule", "key": "shadow_read", "list": 4, "res": 1}
+    expect: {alerts: 0}

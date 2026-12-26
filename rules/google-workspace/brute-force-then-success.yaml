@@ -1,0 +1,107 @@
+id: google-workspace.brute-force-then-success
+name: "Repeated failed Google sign-ins for one user, then a success"
+description: >
+  An account failed sign-in eight or more times in fifteen minutes and then signed in. The
+  source addresses show whether the owner remembered the password or someone guessed it.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=(login_failure login_success)
+  | stats count(events.name = "login_failure") as failures,
+          max(if(events.name = "login_failure", to_epoch(_time), null)) as last_failure,
+          max(if(events.name = "login_success", to_epoch(_time), null)) as success_at,
+          values(ipAddress) as source_ips by actor.email
+  | where failures >= 8 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.email }} signed in after {{ failures }} failed attempts"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user back from leave trying old passwords from their usual device."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "eight failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:17:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:18:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:19:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:26:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_success, parameters: [{name: login_type, value: google_password}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: "two failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:17:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_failure, parameters: [{name: login_type, value: google_password},
+         {name: login_failure_type, value: login_failure_invalid_password}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:26:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_success, parameters: [{name: login_type, value: google_password}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

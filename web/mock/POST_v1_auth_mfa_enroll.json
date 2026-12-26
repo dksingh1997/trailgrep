@@ -1,0 +1,9 @@
+{
+ "secret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+ "otpauth_uri": "otpauth://totp/Trailgrep%3Ademo-analyst?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Trailgrep&algorithm=SHA1&digits=6&period=30",
+ "issuer": "Trailgrep",
+ "account": "demo-analyst",
+ "algorithm": "SHA1",
+ "digits": 6,
+ "period": 30
+}

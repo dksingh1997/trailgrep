@@ -1,0 +1,8 @@
+{
+ "error": {
+  "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+  "case_id": "case_01mak30gc3hfjkk2e10kzw8na5",
+  "code": "conflict",
+  "message": "alert alr_01mak30gc0k9fmqtbrjqe6sqmd is already in case case_01mak30gc3hfjkk2e10kzw8na5; merge the two cases, or unlink the alert there first"
+ }
+}

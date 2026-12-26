@@ -1,0 +1,104 @@
+id: gcp.iam.custom-role-with-escalation-permissions
+name: Custom role created or updated with permissions that allow escalation
+description: >
+  A custom role was created or changed and includes a permission that leads to more access:
+  setting IAM policies, creating service account keys or tokens, acting as a service account, or
+  editing roles. A custom role with an innocent name is a way to hold these rights without
+  holding a role that reviewers look for.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=iam.googleapis.com
+    protoPayload.methodName=(google.iam.admin.v1.CreateRole google.iam.admin.v1.UpdateRole)
+    ecs.event.outcome=success
+    protoPayload.request.role.included_permissions=(resourcemanager.projects.setIamPolicy
+    resourcemanager.organizations.setIamPolicy iam.serviceAccountKeys.create
+    iam.serviceAccounts.getAccessToken iam.serviceAccounts.actAs iam.serviceAccounts.setIamPolicy
+    iam.roles.update iam.serviceAccounts.signBlob iam.serviceAccounts.implicitDelegation
+    deploymentmanager.deployments.create cloudfunctions.functions.setIamPolicy)
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Custom role {{ protoPayload.resourceName }} carries escalation permissions (by {{ protoPayload.authenticationInfo.principalEmail }})"
+  fields:
+    - {label: Role, value: "{{ protoPayload.resourceName }}"}
+    - {label: Permissions, value: "{{ protoPayload.request.role.included_permissions }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Purpose-built roles for deployment pipelines, reviewed by the security team.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/iam/docs/creating-custom-roles
+  - https://docs.cloud.google.com/iam/docs/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a role includes setIamPolicy
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: iam.googleapis.com, methodName: google.iam.admin.v1.CreateRole,
+         authorizationInfo: [{resource: "projects/example-project/roles/supportHelper",
+         permission: iam.createRole, granted: true}],
+         resourceName: "projects/example-project/roles/supportHelper",
+         request: {parent: "projects/example-project", role_id: supportHelper,
+         role: {title: "Support helper", included_permissions: [logging.logEntries.list,
+         resourcemanager.projects.setIamPolicy]}}}, insertId: d8af90d7acca43b2,
+         resource: {type: iam_role, labels: {project_id: example-project,
+         role_name: "projects/example-project/roles/supportHelper"}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.iam.admin.v1.CreateRole, outcome: success,
+         provider: iam.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/roles/supportHelper", type: iam_role}}}
+    expect: {alerts: 1}
+  - name: quiet for a role with read permissions
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: iam.googleapis.com, methodName: google.iam.admin.v1.CreateRole,
+         authorizationInfo: [{resource: "projects/example-project/roles/logReader",
+         permission: iam.createRole, granted: true}],
+         resourceName: "projects/example-project/roles/logReader",
+         request: {parent: "projects/example-project", role_id: logReader,
+         role: {title: "Log reader", included_permissions: [logging.logEntries.list]}}},
+         insertId: "36e0e76a69d217a6", resource: {type: iam_role,
+         labels: {project_id: example-project,
+         role_name: "projects/example-project/roles/logReader"}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.iam.admin.v1.CreateRole, outcome: success,
+         provider: iam.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/roles/logReader", type: iam_role}}}
+    expect: {alerts: 0}

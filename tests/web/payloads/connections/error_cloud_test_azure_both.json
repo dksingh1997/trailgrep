@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "sas_token",
+   "message": "Send `account_key` or `sas_token`, not both: Trailgrep signs in with one of them."
+  }
+ },
+ "status": 400
+}

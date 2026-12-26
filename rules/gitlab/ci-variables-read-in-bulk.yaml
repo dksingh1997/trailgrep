@@ -1,0 +1,95 @@
+id: gitlab.ci-variables-read-in-bulk
+name: Many GitLab CI/CD variables or secrets read through the API
+description: >
+  One account read CI/CD variable values or secrets manager secrets ten or more times in ten
+  minutes. Variables hold deployment keys and cloud credentials; reading them one after another
+  is credential harvesting.
+severity: high
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(variable_viewed_api variable_viewed_graphql secrets_manager_read_project_secret secrets_manager_read_group_secret)
+  | stats count() as reads, dc(details.entity_path) as projects, values(details.ip_address) as source_ips by details.author_email
+  | where reads >= 10
+window: 10m
+every: 2m
+group_by: [details.author_email]
+dedup: 2h
+tags: [attack.credential-access, attack.t1552, attack.t1555, credential-harvest]
+alert:
+  title: "{{ details.author_email }} read {{ reads }} CI/CD variables in ten minutes"
+  fields:
+    - {label: User, value: "{{ details.author_email }}"}
+    - {label: Reads, value: "{{ reads }}"}
+    - {label: Projects, value: "{{ projects }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Infrastructure-as-code tools that sync variables with a user token."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten variables read
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-1}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-2}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-3}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-4}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-5}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-6}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-7}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-8}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "203.0.113.80", entity_path: example-org/service-9}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one variable read
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "gitlab:audit", entity_type: "Ci::Variable",
+         event_name: variable_viewed_api, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: "Ci::Variable", target_details: DEPLOY_KEY,
+         ip_address: "198.51.100.24", entity_path: example-org/billing}}
+    expect: {alerts: 0}

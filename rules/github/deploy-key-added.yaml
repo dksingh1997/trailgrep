@@ -1,0 +1,53 @@
+id: github.deploy-key-added
+name: Deploy key added to a repository
+description: >
+  An SSH deploy key was added to a repository. A deploy key is a credential that belongs to no
+  user, survives offboarding and SSO, and with write access can push code; attackers add one to
+  keep access to a repository after their session ends.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=public_key.create repo:*
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001, credential-added]
+alert:
+  title: "{{ actor }} added deploy key {{ title }} to {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Key title, value: "{{ title }}"}
+    - {label: Read only, value: "{{ read_only }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Deployment tooling set up by the repository's own team."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Git traffic on the repository after the key was added: _type=github:audit repository=\"<repo>\"
+    action=(git.clone git.push) | stats count() by actor, actor_ip, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: deploy key with write access
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: public_key.create,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/payments-api, title: ci-sync, read_only: "false"}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: "personal SSH key, no repository"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: public_key.create,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         title: laptop}
+    expect: {alerts: 0}

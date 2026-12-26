@@ -1,0 +1,181 @@
+/* Library: saved queries, lookup tables and feeds. Colours come from tokens.css. */
+
+.library-nav {
+  margin-bottom: var(--s-3);
+}
+
+.library-intro {
+  margin: 0 0 var(--s-3);
+  max-width: 80ch;
+}
+
+.library-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.library-filters .field {
+  margin: 0;
+  min-width: 160px;
+}
+
+.library-filters .field:first-child {
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+
+.library-filters > .btn {
+  margin-left: auto;
+}
+
+.library-summary {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.library-name {
+  display: block;
+  font-weight: 600;
+}
+
+.library-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-open:hover {
+  text-decoration: underline;
+}
+
+.library-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.library-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--s-3);
+}
+
+.library-table-detail {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.library-table-description {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.library-table-badges,
+.library-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.library-rows {
+  margin-top: var(--s-2);
+}
+
+.library-refs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.library-refs > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.library-refs > li:first-child {
+  border-top: 0;
+}
+
+/* Threat feeds tab: the list of feeds, the presets and the result of a test. */
+.library-threat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+
+.library-threat-feeds,
+.library-threat-presets,
+.library-threat-sample {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.library-threat-feed h3,
+.library-threat-preset h3 {
+  margin: 0;
+}
+
+.library-threat-preset p,
+.library-threat-reason,
+.library-threat-managed {
+  margin: 0;
+}
+
+.library-threat-reason {
+  font-size: var(--fs-sm);
+}
+
+.library-threat-test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.library-threat-sample {
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
+}
+
+.library-threat-preset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+/* A long title wraps beside its button; the button does not drop under it. */
+.library-threat-preset-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.library-threat-preset-head h3 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The slots for a refusal and a test result take no room until they have content. */
+.library-threat-problem:empty,
+.library-threat-result:empty {
+  display: none;
+}

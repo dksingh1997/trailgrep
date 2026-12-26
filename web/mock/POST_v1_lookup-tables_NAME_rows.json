@@ -1,0 +1,25 @@
+{
+ "name": "vip_users",
+ "columns": [
+  "user",
+  "team"
+ ],
+ "rows": 3,
+ "size_bytes": 153,
+ "key_column": "user",
+ "key_type": "exact",
+ "format": "jsonl",
+ "description": "Accounts watched more closely.",
+ "updated_by": "usr_0001",
+ "updated_at": "2026-12-24T12:03:35.000Z",
+ "version": 2,
+ "content_version": "7742844ed3ccf7e0",
+ "checksum": "token_0014",
+ "refresh": null,
+ "id": "lkp_0001",
+ "builtin": false,
+ "created_at": "2026-12-24T12:03:33.000000Z",
+ "can_rollback": true,
+ "previous_version": 1,
+ "appended": 1
+}

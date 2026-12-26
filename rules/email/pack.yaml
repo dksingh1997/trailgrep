@@ -1,0 +1,13 @@
+id: email
+name: "Email"
+description: >
+  Detections for email-borne attacks: messages flagged by Sublime Security and what recipients
+  did with them, changes to the email security platform itself, and Gmail alerts from the Google
+  Workspace alert center. Exchange Online inbox rules, forwarding, delegation, transport rules
+  and protection policies are in the Microsoft 365 pack, which reads the Microsoft 365 audit log.
+version: 1
+source_types:
+  - "sublime:messages"
+  - "sublime:audit"
+  - "google:alerts"
+maintainer: Trailgrep

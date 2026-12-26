@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "roles",
+   "message": "an API key can only carry roles its owner holds; not held: nope"
+  }
+ },
+ "status": 400
+}

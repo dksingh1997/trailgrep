@@ -1,0 +1,15 @@
+{
+ "id": "cr_02",
+ "name": "Okta system log",
+ "kind": "pull",
+ "source_type": "okta:system",
+ "config": {
+  "domain": "example.okta.com",
+  "interval_seconds": 60,
+  "token": "set"
+ },
+ "status": "healthy",
+ "last_run_at": "2026-12-24T11:59:00Z",
+ "last_error": null,
+ "created_at": "2026-11-18T12:00:00Z"
+}

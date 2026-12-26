@@ -1,0 +1,258 @@
+{
+ "items": [
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-13",
+   "index": "main",
+   "line": "2026-12-20T15:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T15:10:00.000Z"
+  },
+  {
+   "action": "CreateAccessKey",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    },
+    {
+     "kind": "host",
+     "role": "host",
+     "value": "build-01"
+    }
+   ],
+   "event_id": "ct-12",
+   "index": "main",
+   "line": "2026-12-20T14:10:00.000Z aws:cloudtrail CreateAccessKey success user=alice@example.com ip=203.0.113.9 host=build-01",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "CreateAccessKey by alice",
+   "time": "2026-12-20T14:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-11",
+   "index": "main",
+   "line": "2026-12-20T13:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T13:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    }
+   ],
+   "event_id": "ct-10",
+   "index": "main",
+   "line": "2026-12-20T12:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=203.0.113.9",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T12:10:00.000Z"
+  },
+  {
+   "action": "CreateAccessKey",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-09",
+   "index": "main",
+   "line": "2026-12-20T11:10:00.000Z aws:cloudtrail CreateAccessKey success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "CreateAccessKey by alice",
+   "time": "2026-12-20T11:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    },
+    {
+     "kind": "host",
+     "role": "host",
+     "value": "build-01"
+    }
+   ],
+   "event_id": "ct-08",
+   "index": "main",
+   "line": "2026-12-20T10:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=203.0.113.9 host=build-01",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T10:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-07",
+   "index": "main",
+   "line": "2026-12-20T09:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T09:10:00.000Z"
+  },
+  {
+   "action": "CreateAccessKey",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    }
+   ],
+   "event_id": "ct-06",
+   "index": "main",
+   "line": "2026-12-20T08:10:00.000Z aws:cloudtrail CreateAccessKey success user=alice@example.com ip=203.0.113.9",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "CreateAccessKey by alice",
+   "time": "2026-12-20T08:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-05",
+   "index": "main",
+   "line": "2026-12-20T07:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T07:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    },
+    {
+     "kind": "host",
+     "role": "host",
+     "value": "build-01"
+    }
+   ],
+   "event_id": "ct-04",
+   "index": "main",
+   "line": "2026-12-20T06:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=203.0.113.9 host=build-01",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T06:10:00.000Z"
+  }
+ ],
+ "kind": "user",
+ "next": "eyJ0IjoiMjAyNi0xMi0yMFQwNjoxMDowMC4wMDBaIiwiayI6WyJjdC0wNCJdLCJuIjoyNH0",
+ "partial": false,
+ "total": 24,
+ "value": "alice",
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-11-21T12:00:01Z"
+ }
+}

@@ -1,0 +1,75 @@
+id: k8s.network.policy-removed
+name: Network policy deleted
+description: >
+  A NetworkPolicy (or its Cilium or Calico equivalent) was deleted. Removing the policy that
+  isolates a namespace opens direct paths to databases and internal services from any compromised
+  pod, and it is easy to miss because nothing stops working.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(delete deletecollection) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  objectRef.resource=(networkpolicies ciliumnetworkpolicies ciliumclusterwidenetworkpolicies globalnetworkpolicies)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.004, attack.lateral-movement]
+alert:
+  title: "{{ user.username }} deleted network policy {{ objectRef.namespace }}/{{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+false_positives:
+  - "Replacing policies during a migration between CNI plugins."
+  - "Developers removing a policy that blocked a legitimate connection."
+investigation:
+  - "Objects created or changed in the same namespace around the alert: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" verb=(create update patch
+    delete) responseStatus.code<400 | stats count() as changes by user.username, verb,
+    objectRef.resource | sort -changes"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
+  - "https://attack.mitre.org/techniques/T1562/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on deletion of a default-deny policy"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/networking.k8s.io/v1/namespaces/payments/networkpolicies/default-deny-ingress",
+         "verb": "delete", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "networkpolicies", "namespace": "payments",
+         "name": "default-deny-ingress", "apiGroup": "networking.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet when a policy is created"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/networking.k8s.io/v1/namespaces/payments/networkpolicies",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "networkpolicies", "namespace": "payments",
+         "apiGroup": "networking.k8s.io", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 201}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

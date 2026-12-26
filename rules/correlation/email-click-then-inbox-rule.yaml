@@ -1,0 +1,78 @@
+id: correlation.email.phishing-click-then-inbox-rule
+type: correlation
+name: "Phishing link clicked, then an inbox rule that forwards or hides mail"
+description: >
+  A person clicked a link in a flagged message and within a day their mailbox gained a rule that
+  forwards mail out or hides messages. This is the business email compromise sequence: the mailbox
+  is taken through the link and the rule keeps the owner from seeing the replies to the fraud that
+  follows.
+severity: critical
+status: active
+entity: account
+within: 24h
+sequence:
+  - email.sublime.link-clicked-in-flagged-message
+  - "m365.inbox-rule-forwards-mail | m365.inbox-rule-hides-mail"
+dedup: 1d
+tags: [attack.initial-access, attack.t1566.002, attack.collection, attack.t1114.003, attack.defense-evasion, attack.t1564.008]
+alert:
+  title: "{{ account }} clicked a flagged link and then gained a forwarding or hiding inbox rule"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "A person who files or forwards mail by rule and happened to click a flagged newsletter."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(email.sublime.link-clicked-in-flagged-message m365.inbox-rule-forwards-mail
+    m365.inbox-rule-hides-mail) \"{{ account }}\" | table _time, rule_id,
+    severity, title"
+  - "Sign-ins for the account and where they came from: ecs.event.action=(user.session.start
+    user.authentication.* ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure
+    authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok
+    password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed
+    \"PAM:authentication\" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f
+    fp fu) (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Mailbox rules and permissions changed for the account: _type=m365:audit UserId={{ account }}
+    Operation=(New-InboxRule Set-InboxRule UpdateInboxRules Set-Mailbox Add-MailboxPermission) |
+    table _time, Operation, ClientIP, Parameters.Name, Parameters.Value"
+references:
+  - "https://attack.mitre.org/techniques/T1566/002/"
+  - "https://attack.mitre.org/techniques/T1114/003/"
+  - "https://attack.mitre.org/techniques/T1564/008/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one account"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "email.sublime.link-clicked-in-flagged-message",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "m365.inbox-rule-forwards-mail",
+         "group": {"account": "bob@example.com"}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "email.sublime.link-clicked-in-flagged-message",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "m365.inbox-rule-hides-mail",
+         "group": {"account": "bob@example.com"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "email.sublime.link-clicked-in-flagged-message",
+         "group": {"account": "bob@example.com"}}
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "m365.inbox-rule-hides-mail",
+         "group": {"account": "alice@example.com"}}
+    expect: {alerts: 0}

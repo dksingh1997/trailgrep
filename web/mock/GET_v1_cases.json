@@ -1,0 +1,56 @@
+{
+ "items": [
+  {
+   "id": "case_0001",
+   "title": "Stolen GitHub token reached the production cluster",
+   "severity": "critical",
+   "status": "in_progress",
+   "owner": "demo-analyst",
+   "tags": [
+    "demo",
+    "source-code",
+    "kubernetes"
+   ],
+   "resolution": null,
+   "alert_count": 15,
+   "note_count": 3,
+   "task_count": 3,
+   "tasks_done": 1,
+   "pin_count": 4,
+   "opened_at": "2026-12-18T17:00:00.000000Z",
+   "opened_by": "demo-analyst",
+   "resolved_at": null,
+   "merged_into": null,
+   "created_at": "2026-12-18T17:00:00.000000Z",
+   "updated_at": "2026-12-24T12:01:18.000000Z",
+   "version": 12
+  },
+  {
+   "id": "case_0002",
+   "title": "Okta push fatigue led to AWS access and a database backup download",
+   "severity": "critical",
+   "status": "resolved",
+   "owner": "demo-analyst",
+   "tags": [
+    "demo",
+    "account-takeover",
+    "data-theft"
+   ],
+   "resolution": "Account takeover through push fatigue. Sessions ended, the stolen key deleted, the trail restarted, number matching switched on for Okta Verify. The backup download is with legal.",
+   "alert_count": 13,
+   "note_count": 4,
+   "task_count": 4,
+   "tasks_done": 4,
+   "pin_count": 0,
+   "opened_at": "2026-12-14T02:50:00.000000Z",
+   "opened_by": "demo-analyst",
+   "resolved_at": "2026-12-15T16:50:00.000000Z",
+   "merged_into": null,
+   "created_at": "2026-12-14T02:50:00.000000Z",
+   "updated_at": "2026-12-15T16:50:00.000000Z",
+   "version": 14
+  }
+ ],
+ "total": 2,
+ "next": null
+}

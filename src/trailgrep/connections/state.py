@@ -1,0 +1,490 @@
+"""What a running connection remembers between ticks.
+
+The metadata store holds what a person configured; every change there is audited and
+versioned. The values here change every few seconds (cursors, counters, the time of the
+last event), so they live in a few small tables of their own, in `connections.db` in the
+data directory, or in memory when there is none:
+
+    connection_state   one JSON object per connection: cursor, last event, error streaks
+    connection_hours   per connection and hour: events, bytes, arrivals, errors
+    connection_delays  per connection and 15 minutes: how long after data became
+                       available it was indexed, for live-tailed data only
+    pending_objects    collect buffers that were written and are not indexed yet
+    backfill_progress  one JSON object per backfill
+    connection_rejects the last records a connection could not use (`rejects.py`)
+    landed_removed     per collect prefix: how many landed objects retention deleted
+                       (`landed.py`), so a later backfill can say that they are gone
+
+Nothing here holds a secret a person configured. A collector cursor is opaque JSON
+that, by the collector contract, never contains credentials. `connection_rejects` is
+the one table that holds customer data: the start of a record that was refused. It is
+bounded (`REJECTS_KEPT` rows per connection, `KEEP_REJECT_SECONDS`), and what is
+written to it has been through the connection's masks before it gets here.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from typing import Any, Callable, Dict, List, Optional
+
+HOUR = 3600
+#: Hours of history kept per connection: four weeks, so weekly cycles can be learned.
+KEEP_HOURS = 28 * 24
+#: Lag values kept per connection and hour. Above twice this, every second one is dropped.
+LAG_SAMPLES = 200
+#: The length of one delay window, and how many values one window keeps.
+DELAY_WINDOW = 900
+DELAY_SAMPLES = 200
+#: Delay windows kept per connection: two days.
+KEEP_DELAY_WINDOWS = 2 * 24 * HOUR // DELAY_WINDOW
+#: Rejected records kept per connection, and for how long.
+REJECTS_KEPT = 500
+KEEP_REJECT_SECONDS = 7 * 24 * HOUR
+#: Connections asked about in one query of `reject_summaries`.
+_SUMMARY_IDS = 400
+
+_COUNTERS = ("events", "bytes", "arrivals", "bad_records", "api_errors", "throttled",
+             "files")
+#: Counters about the data itself, added later: an older `connections.db` gets the
+#: columns when it is opened. `checked` is the events the live reader looked at; the
+#: next three are how many of them had a fallback time, came out of a normalizing
+#: source type without `ecs`, or still carried their JSON document as text.
+#: `failed_objects` is objects that were given up on after the last attempt.
+_QUALITY_COUNTERS = ("checked", "time_fallbacks", "empty_ecs", "wrapped_json",
+                     "failed_objects")
+
+
+def hour_of(when: float) -> int:
+    """The index of the hour that holds an epoch time."""
+    return int(when // HOUR)
+
+
+def window_of(when: float) -> int:
+    """The index of the delay window that holds an epoch time."""
+    return int(when // DELAY_WINDOW)
+
+
+class RuntimeState(object):
+    """Runtime state of connections and backfills. Safe to share between threads.
+
+    path: a SQLite file, or `:memory:`.
+    """
+
+    def __init__(self, path: str = ":memory:"):
+        self.path = path
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
+                                   check_same_thread=False)
+        if path != ":memory:":
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute("CREATE TABLE IF NOT EXISTS connection_state ("
+                         "id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS connection_hours ("
+            "id TEXT NOT NULL, hour INTEGER NOT NULL, "
+            "events INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, "
+            "arrivals INTEGER NOT NULL DEFAULT 0, bad_records INTEGER NOT NULL DEFAULT 0, "
+            "api_errors INTEGER NOT NULL DEFAULT 0, throttled INTEGER NOT NULL DEFAULT 0, "
+            "files INTEGER NOT NULL DEFAULT 0, lags TEXT NOT NULL DEFAULT '[]', "
+            "PRIMARY KEY (id, hour))")
+        have = set(row[1] for row in self._db.execute("PRAGMA table_info(connection_hours)"))
+        for name in _QUALITY_COUNTERS:
+            if name not in have:
+                self._db.execute("ALTER TABLE connection_hours ADD COLUMN %s "
+                                 "INTEGER NOT NULL DEFAULT 0" % (name,))
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS connection_delays ("
+            "id TEXT NOT NULL, win INTEGER NOT NULL, events INTEGER NOT NULL DEFAULT 0, "
+            "basis TEXT NOT NULL DEFAULT '', samples TEXT NOT NULL DEFAULT '[]', "
+            "PRIMARY KEY (id, win))")
+        self._db.execute("CREATE TABLE IF NOT EXISTS backfill_progress ("
+                         "id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS pending_objects ("
+                         "seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, "
+                         "key TEXT NOT NULL, UNIQUE (id, key))")
+        # `dedupe` names what an entry is about, so that reading an object a second
+        # time does not keep its bad records twice. The index covers the summary a list
+        # of connections asks for: no row of the table is read for it.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS connection_rejects ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, at REAL NOT NULL, "
+            "reason TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, body TEXT NOT NULL, "
+            "dedupe TEXT, UNIQUE (id, dedupe))")
+        self._db.execute("CREATE INDEX IF NOT EXISTS connection_rejects_summary "
+                         "ON connection_rejects (id, reason, at, count)")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS landed_removed ("
+            "prefix TEXT PRIMARY KEY, objects INTEGER NOT NULL DEFAULT 0, "
+            "bytes INTEGER NOT NULL DEFAULT 0, newest REAL, at REAL, "
+            "retention_days INTEGER)")
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- one JSON object per connection ------------------------------------------------
+
+    def _read(self, table: str, ident: str) -> Dict[str, Any]:
+        row = self._db.execute("SELECT body FROM %s WHERE id = ?" % table,
+                               (ident,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def _write(self, table: str, ident: str, body: Dict[str, Any]) -> None:
+        self._db.execute("INSERT OR REPLACE INTO %s (id, body) VALUES (?, ?)" % table,
+                         (ident, json.dumps(body, separators=(",", ":"))))
+
+    def get(self, connection_id: str) -> Dict[str, Any]:
+        """The state of a connection; an empty dict when it has none yet."""
+        with self._lock:
+            return self._read("connection_state", connection_id)
+
+    def update(self, connection_id: str, **changes: Any) -> Dict[str, Any]:
+        """Set fields (None removes one) and return the new state."""
+        with self._lock:
+            body = self._read("connection_state", connection_id)
+            for name, value in changes.items():
+                if value is None:
+                    body.pop(name, None)
+                else:
+                    body[name] = value
+            self._write("connection_state", connection_id, body)
+            return body
+
+    def mutate(self, connection_id: str,
+               change: Callable[[Dict[str, Any]], Any]) -> Dict[str, Any]:
+        """Read, change in place and write one connection's state atomically."""
+        with self._lock:
+            body = self._read("connection_state", connection_id)
+            change(body)
+            self._write("connection_state", connection_id, body)
+            return body
+
+    def delete(self, connection_id: str) -> None:
+        """Forget a connection: its state, its hourly history and its rejected records."""
+        with self._lock:
+            self._db.execute("DELETE FROM connection_state WHERE id = ?", (connection_id,))
+            self._db.execute("DELETE FROM connection_hours WHERE id = ?", (connection_id,))
+            self._db.execute("DELETE FROM connection_delays WHERE id = ?", (connection_id,))
+            self._db.execute("DELETE FROM pending_objects WHERE id = ?", (connection_id,))
+            self._db.execute("DELETE FROM connection_rejects WHERE id = ?", (connection_id,))
+
+    # -- rejected records --------------------------------------------------------------
+
+    def add_rejects(self, connection_id: str, rows: Any, keep: int = REJECTS_KEPT) -> None:
+        """Keep entries about records a connection could not use, then drop all but
+        its newest `keep`.
+
+        rows: `(at, reason, count, body, dedupe, merge)` each. `body` is a JSON object.
+        An entry whose `dedupe` the connection already has is not added again; with
+        `merge` its count is added to the one that is there instead, and that one gets
+        the new time. `dedupe` None is always a new entry.
+        """
+        rows = list(rows)
+        if not rows:
+            return
+        insert = ("INSERT %sINTO connection_rejects (id, at, reason, count, body, dedupe) "
+                  "VALUES (?, ?, ?, ?, ?, ?)")
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                for at, reason, count, body, dedupe, merge in rows:
+                    values = (connection_id, float(at), str(reason), max(1, int(count)),
+                              json.dumps(body, separators=(",", ":")), dedupe)
+                    if merge and dedupe is not None:
+                        self._db.execute(
+                            insert % ("",) + " ON CONFLICT (id, dedupe) DO UPDATE SET "
+                            "count = count + excluded.count, at = excluded.at", values)
+                    else:
+                        self._db.execute(insert % ("OR IGNORE ",), values)
+                self._db.execute(
+                    "DELETE FROM connection_rejects WHERE id = ? AND seq <= COALESCE(("
+                    "SELECT seq FROM connection_rejects WHERE id = ? "
+                    "ORDER BY seq DESC LIMIT 1 OFFSET ?), 0)",
+                    (connection_id, connection_id, max(0, int(keep))))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
+    def rejects(self, connection_id: str, since: float, limit: int = 50,
+                before: Optional[int] = None,
+                reason: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Entries of a connection that are not older than `since`, the newest first:
+        `{"seq", "at", "reason", "count", "body"}`. before: only entries with a smaller
+        `seq`, which is how the next page is asked for."""
+        query = ("SELECT seq, at, reason, count, body FROM connection_rejects "
+                 "WHERE id = ? AND at >= ?")
+        params: List[Any] = [connection_id, float(since)]
+        if reason is not None:
+            query += " AND reason = ?"
+            params.append(reason)
+        if before is not None:
+            query += " AND seq < ?"
+            params.append(int(before))
+        params.append(int(limit))
+        with self._lock:
+            rows = self._db.execute(query + " ORDER BY seq DESC LIMIT ?", params).fetchall()
+        return [{"seq": row[0], "at": row[1], "reason": row[2], "count": row[3],
+                 "body": json.loads(row[4])} for row in rows]
+
+    def count_rejects(self, connection_id: str, since: float,
+                      reason: Optional[str] = None) -> int:
+        """How many entries `rejects` would give without a limit."""
+        query = "SELECT COUNT(*) FROM connection_rejects WHERE id = ? AND at >= ?"
+        params: List[Any] = [connection_id, float(since)]
+        if reason is not None:
+            query += " AND reason = ?"
+            params.append(reason)
+        with self._lock:
+            return self._db.execute(query, params).fetchone()[0]
+
+    def reject_summaries(self, connection_ids: Any, since: float,
+                         day: float) -> Dict[str, List[Any]]:
+        """For each of the connections that has entries not older than `since`:
+        `[(reason, records since `day`, time of the newest entry), ...]`.
+
+        One query for all of them (one per `_SUMMARY_IDS` connections), answered from
+        the index alone, so a list of connections can show it for every row.
+        """
+        wanted = [str(ident) for ident in connection_ids]
+        found: Dict[str, List[Any]] = {}
+        with self._lock:
+            for start in range(0, len(wanted), _SUMMARY_IDS):
+                part = wanted[start:start + _SUMMARY_IDS]
+                rows = self._db.execute(
+                    "SELECT id, reason, SUM(CASE WHEN at >= ? THEN count ELSE 0 END), "
+                    "MAX(at) FROM connection_rejects WHERE id IN (%s) AND at >= ? "
+                    "GROUP BY id, reason" % (",".join("?" * len(part)),),
+                    [float(day)] + part + [float(since)]).fetchall()
+                for ident, reason, count, newest in rows:
+                    found.setdefault(ident, []).append((reason, int(count or 0), newest))
+        return found
+
+    def clear_rejects(self, connection_id: str) -> int:
+        """Drop every entry of a connection. Returns how many there were."""
+        with self._lock:
+            return self._db.execute("DELETE FROM connection_rejects WHERE id = ?",
+                                    (connection_id,)).rowcount
+
+    def rewrite_rejects(self, connection_id: str,
+                        change: Callable[[Dict[str, Any]], Any]) -> int:
+        """Call `change(body)` for every entry of a connection and save the bodies it
+        changed: it returns True for those. Returns how many were saved."""
+        saved = 0
+        with self._lock:
+            rows = self._db.execute("SELECT seq, body FROM connection_rejects WHERE id = ?",
+                                    (connection_id,)).fetchall()
+            for seq, text in rows:
+                body = json.loads(text)
+                if change(body):
+                    self._db.execute("UPDATE connection_rejects SET body = ? WHERE seq = ?",
+                                     (json.dumps(body, separators=(",", ":")), seq))
+                    saved += 1
+        return saved
+
+    # -- collect buffers waiting to be indexed -----------------------------------------
+
+    def add_pending(self, connection_id: str, keys: Any) -> None:
+        """Remember buffer objects that were written and still have to be indexed."""
+        with self._lock:
+            self._db.executemany(
+                "INSERT OR IGNORE INTO pending_objects (id, key) VALUES (?, ?)",
+                [(connection_id, str(key)) for key in keys if key])
+
+    def pending(self, connection_id: str, limit: int = 500) -> List[str]:
+        """The oldest buffer objects still to index, in the order they were written."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key FROM pending_objects WHERE id = ? ORDER BY seq LIMIT ?",
+                (connection_id, int(limit))).fetchall()
+        return [row[0] for row in rows]
+
+    def pending_count(self, connection_id: str) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM pending_objects WHERE id = ?",
+                                    (connection_id,)).fetchone()[0]
+
+    def remove_pending(self, connection_id: str, keys: Any) -> None:
+        with self._lock:
+            self._db.executemany("DELETE FROM pending_objects WHERE id = ? AND key = ?",
+                                 [(connection_id, str(key)) for key in keys])
+
+    def all_pending(self) -> List[str]:
+        """Every buffer object that is still to index, of every connection."""
+        with self._lock:
+            rows = self._db.execute("SELECT key FROM pending_objects").fetchall()
+        return [row[0] for row in rows]
+
+    # -- landed objects that retention deleted -----------------------------------------
+
+    def add_landed_removed(self, prefix: str, objects: int, size: int, newest: float,
+                           at: float, retention_days: int) -> None:
+        """Add to what retention deleted under one collect prefix.
+
+        newest: the end of the newest hour an object was deleted from, epoch seconds.
+        at: when this was done. Both keep the largest value seen.
+        """
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO landed_removed (prefix, objects, bytes, newest, at, "
+                "retention_days) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (prefix) DO UPDATE "
+                "SET objects = objects + excluded.objects, bytes = bytes + excluded.bytes, "
+                "newest = MAX(COALESCE(newest, 0), excluded.newest), "
+                "at = MAX(COALESCE(at, 0), excluded.at), "
+                "retention_days = excluded.retention_days",
+                (str(prefix), int(objects), int(size), float(newest), float(at),
+                 int(retention_days)))
+
+    def landed_removed(self, prefix: str) -> Optional[Dict[str, Any]]:
+        """What retention deleted under a collect prefix so far, or None for nothing:
+        `{"prefix", "objects", "bytes", "newest", "at", "retention_days"}`."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT objects, bytes, newest, at, retention_days FROM landed_removed "
+                "WHERE prefix = ?", (str(prefix),)).fetchone()
+        if row is None or not row[0]:
+            return None
+        return {"prefix": str(prefix), "objects": row[0], "bytes": row[1], "newest": row[2],
+                "at": row[3], "retention_days": row[4]}
+
+    # -- hourly history ----------------------------------------------------------------
+
+    def add_hour(self, connection_id: str, when: float, lags: Any = (),
+                 **counters: int) -> None:
+        """Add to the counters of the hour that holds `when`.
+
+        counters: any of events, bytes, arrivals, bad_records, api_errors, throttled,
+        files, checked, time_fallbacks, empty_ecs, wrapped_json, failed_objects. lags:
+        seconds between event time and arrival, for a sample of events; kept for
+        callers that still send them and read by nothing (the delay of a connection is
+        `add_delay`).
+        """
+        for name in counters:
+            if name not in _COUNTERS and name not in _QUALITY_COUNTERS:
+                raise ValueError("unknown hourly counter %r" % (name,))
+        hour = hour_of(when)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT lags FROM connection_hours WHERE id = ? AND hour = ?",
+                (connection_id, hour)).fetchone()
+            kept: List[float] = json.loads(row[0]) if row else []
+            if lags:
+                kept.extend(round(float(value), 3) for value in lags)
+                if len(kept) > 2 * LAG_SAMPLES:
+                    kept = sorted(kept)[::2]
+            if row is None:
+                self._db.execute("INSERT INTO connection_hours (id, hour) VALUES (?, ?)",
+                                 (connection_id, hour))
+            sets = ", ".join("%s = %s + ?" % (name, name) for name in counters)
+            values = [int(counters[name]) for name in counters]
+            self._db.execute(
+                "UPDATE connection_hours SET %s lags = ? WHERE id = ? AND hour = ?"
+                % ((sets + ",") if sets else "",),
+                values + [json.dumps(kept), connection_id, hour])
+
+    def hours(self, connection_id: str, since: float,
+              until: Optional[float] = None) -> List[Dict[str, Any]]:
+        """The hourly rows from the hour of `since` on, oldest first. Empty hours have
+        no row."""
+        query = ("SELECT hour, events, bytes, arrivals, bad_records, api_errors, throttled, "
+                 "files, lags, %s FROM connection_hours WHERE id = ? AND hour >= ?"
+                 % (", ".join(_QUALITY_COUNTERS),))
+        params: List[Any] = [connection_id, hour_of(since)]
+        if until is not None:
+            query += " AND hour <= ?"
+            params.append(hour_of(until))
+        with self._lock:
+            rows = self._db.execute(query + " ORDER BY hour", params).fetchall()
+        found = []
+        for row in rows:
+            item = {"hour": row[0], "events": row[1], "bytes": row[2], "arrivals": row[3],
+                    "bad_records": row[4], "api_errors": row[5], "throttled": row[6],
+                    "files": row[7], "lags": json.loads(row[8])}
+            item.update(zip(_QUALITY_COUNTERS, row[9:]))
+            found.append(item)
+        return found
+
+    def prune(self, now: float, keep_hours: int = KEEP_HOURS) -> None:
+        """Drop hourly rows older than `keep_hours`, old delay windows, and rejected
+        records older than `KEEP_REJECT_SECONDS`."""
+        with self._lock:
+            self._db.execute("DELETE FROM connection_hours WHERE hour < ?",
+                             (hour_of(now) - keep_hours,))
+            self._db.execute("DELETE FROM connection_delays WHERE win < ?",
+                             (window_of(now) - KEEP_DELAY_WINDOWS,))
+            self._db.execute("DELETE FROM connection_rejects WHERE at < ?",
+                             (float(now) - KEEP_REJECT_SECONDS,))
+
+    # -- delay of live-tailed data -----------------------------------------------------
+
+    def add_delay(self, connection_id: str, when: float, samples: Any, events: int,
+                  basis: str) -> None:
+        """Add measurements to the delay window that holds `when`.
+
+        samples: seconds between the moment data became available and the moment it
+        was indexed. events: how many events those samples stand for. basis: what
+        "available" was measured from (`object_modified`, `notification`,
+        `vendor_publish`, `event_time`, `received`).
+        """
+        values = [round(max(0.0, float(value)), 3) for value in samples]
+        if not values:
+            return
+        window = window_of(when)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT events, samples FROM connection_delays WHERE id = ? AND win = ?",
+                (connection_id, window)).fetchone()
+            kept: List[float] = json.loads(row[1]) if row else []
+            kept.extend(values)
+            if len(kept) > 2 * DELAY_SAMPLES:
+                kept = sorted(kept)[::2]
+            self._db.execute(
+                "INSERT OR REPLACE INTO connection_delays (id, win, events, basis, samples) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (connection_id, window, (row[0] if row else 0) + max(0, int(events)),
+                 str(basis), json.dumps(kept)))
+
+    def delay_windows(self, connection_id: str, since: float) -> List[Dict[str, Any]]:
+        """The delay windows from the one that holds `since` on, oldest first. A window
+        in which nothing was measured has no row."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT win, events, basis, samples FROM connection_delays "
+                "WHERE id = ? AND win >= ? ORDER BY win",
+                (connection_id, window_of(since))).fetchall()
+        return [{"window": row[0], "events": row[1], "basis": row[2],
+                 "samples": json.loads(row[3])} for row in rows]
+
+    # -- backfills ---------------------------------------------------------------------
+
+    def backfill(self, backfill_id: str) -> Dict[str, Any]:
+        with self._lock:
+            return self._read("backfill_progress", backfill_id)
+
+    def update_backfill(self, backfill_id: str, **changes: Any) -> Dict[str, Any]:
+        with self._lock:
+            body = self._read("backfill_progress", backfill_id)
+            body.update(changes)
+            self._write("backfill_progress", backfill_id, body)
+            return body
+
+    def delete_backfill(self, backfill_id: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM backfill_progress WHERE id = ?", (backfill_id,))
+
+
+def percentile(values: List[float], fraction: float) -> Optional[float]:
+    """The nearest-rank percentile of `values` (`fraction` 0.5 is the median), or None."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, int(-(-fraction * len(ordered) // 1)))  # ceil without importing math
+    return ordered[min(rank, len(ordered)) - 1]
+
+
+__all__ = ["DELAY_SAMPLES", "DELAY_WINDOW", "HOUR", "KEEP_HOURS", "KEEP_REJECT_SECONDS",
+           "LAG_SAMPLES", "REJECTS_KEPT", "RuntimeState", "hour_of", "percentile",
+           "window_of"]

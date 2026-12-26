@@ -1,0 +1,51 @@
+id: github.copilot-content-exclusion-changed
+name: GitHub Copilot content exclusions changed
+description: >
+  The list of paths and repositories excluded from Copilot was changed. Exclusions keep secrets
+  files and regulated code out of prompts; removing them sends that content to the model
+  provider.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(copilot.content_exclusion_changed)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567, ai-admin-change]
+alert:
+  title: "{{ actor }} changed Copilot content exclusions"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Adding exclusions produces the same event."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: exclusions changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: copilot.content_exclusion_changed, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: org policy changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: copilot.cfb_org_settings_changed, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 0}

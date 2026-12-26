@@ -1,0 +1,91 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "DNS activity",
+    "description": "DNS queries from Zeek, Route 53 Resolver and Cloudflare: response codes, the names asked for, who asks, and names that stand out.",
+    "tags": [
+      "network",
+      "dns"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "client",
+        "label": "Client address",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Queries per hour by response code",
+        "chart": "area",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | timechart span=1h count() by ecs.dns.response_code",
+        "w": 8,
+        "h": 4,
+        "description": "Queries that got no answer have no response code and are not drawn."
+      },
+      {
+        "title": "NXDOMAIN share",
+        "chart": "stat",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | stats count() as queries by ecs.dns.response_code | eval missing=if(ecs.dns.response_code == \"NXDOMAIN\", queries, 0) | stats sum(missing) as nxdomain, sum(queries) as answered | eval percent=round(100 * nxdomain / answered, 1) | fields percent",
+        "w": 4,
+        "h": 4,
+        "description": "NXDOMAIN answers as a percentage of the queries that have a response code.",
+        "options": {
+          "value": "percent",
+          "unit": "%"
+        }
+      },
+      {
+        "title": "Top clients",
+        "chart": "bar",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Clients with the most NXDOMAIN answers",
+        "chart": "bar",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client ecs.dns.response_code=NXDOMAIN | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5,
+        "description": "A client that keeps asking for names that do not exist may be running generated names, or may be misconfigured."
+      },
+      {
+        "title": "Most queried names",
+        "chart": "table",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | top 15 ecs.dns.question.name",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Query types",
+        "chart": "pie",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | stats count() by ecs.dns.question.type",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Rare top-level domains",
+        "chart": "table",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | stats count() as queries by ecs.dns.question.name | eval tld=lower(extract(ecs.dns.question.name, /\\.([a-z][a-z0-9-]*)\\.?\\Z/i)) | where not isnull(tld) | stats sum(queries) as queries, dc(ecs.dns.question.name) as names by tld | sort queries, tld | head 15",
+        "w": 6,
+        "h": 5,
+        "description": "The last label of each queried name, least queried first. Names without a dot, and names whose last label does not start with a letter (an address asked for as a name), are left out. With more than 10,000 different names in the range, only the 10,000 most queried may be counted; the panel then says that its result is partial."
+      },
+      {
+        "title": "Longest names",
+        "chart": "table",
+        "query": "_type=(\"zeek:dns\" \"aws:route53resolver\" \"cloudflare:dns\") ecs.source.ip=$client | stats count() as queries by ecs.dns.question.name | eval length=len(ecs.dns.question.name) | sort -length, -queries | head 15 | fields ecs.dns.question.name, length, queries",
+        "w": 6,
+        "h": 5,
+        "description": "Long names can carry data out through DNS. With more than 10,000 different names in the range, only the 10,000 most queried may be counted; the panel then says that its result is partial."
+      }
+    ]
+  }
+}

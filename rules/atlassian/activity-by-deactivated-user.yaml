@@ -1,0 +1,71 @@
+id: atlassian.activity-by-deactivated-user
+name: Activity by an Atlassian account after it was deactivated
+description: >
+  An account that was deactivated or suspended in the last day still performed actions
+  afterwards. An API token or session issued before the deactivation is still accepted.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit
+  | eval change = if(match(attributes.action, "deactivat|suspend"), 1, 0)
+  | eval account = if(change = 1, attributes.context.attributes.email, attributes.actor.email)
+  | stats min(if(change = 1, to_epoch(_time), null)) as deactivated_at,
+          max(if(change = 0, to_epoch(_time), null)) as last_active,
+          values(attributes.location.ip) as source_ips by account
+  | where last_active > deactivated_at
+window: 1d
+every: 15m
+group_by: [account]
+dedup: 1d
+tags: [attack.persistence, attack.defense-evasion, attack.t1078.004, offboarding-gap]
+alert:
+  title: "Deactivated Atlassian account {{ account }} is still active"
+  fields:
+    - {label: Account, value: "{{ account }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "An account deactivated and reactivated within the day."
+investigation:
+  - "What the account did after deactivation: _type=atlassian:audit
+    attributes.actor.email=\"<account>\" | table _time, attributes.action, attributes.location.ip"
+  - "Who deactivated the account: _type=atlassian:audit
+    attributes.context.attributes.email=\"<account>\" | table _time, attributes.action,
+    attributes.actor.email"
+  - "API tokens of the account: _type=atlassian:audit attributes.action:\"api token\"
+    attributes.actor.email=\"<account>\" | table _time, attributes.action, attributes.location.ip"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "deactivated at 09:00, active at 13:00"
+    now: "2026-12-20T13:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:00:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T09:00:00Z", action: user_deactivated,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: users,
+         attributes: {name: Frank Example, email: frank@example.com}}],
+         container: [{type: organizations, attributes: {name: Example Corp}}],
+         location: {ip: "198.51.100.77", countryName: Ireland}}}
+      - {_time: "2026-12-20T13:00:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T13:00:00Z", action: user_login, actor: {name: Frank Example,
+         email: frank@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [frank@example.com]}
+  - name: last activity was before deactivation
+    now: "2026-12-20T13:30:00Z"
+    events:
+      - {_time: "2026-12-20T08:30:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T08:30:00Z", action: user_login, actor: {name: Frank Example,
+         email: frank@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.24", countryName: Ireland}}}
+      - {_time: "2026-12-20T09:00:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T09:00:00Z", action: user_deactivated,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: users,
+         attributes: {name: Frank Example, email: frank@example.com}}],
+         container: [{type: organizations, attributes: {name: Example Corp}}],
+         location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

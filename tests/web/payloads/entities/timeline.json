@@ -1,0 +1,218 @@
+{
+ "items": [
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-05",
+   "index": "main",
+   "line": "2026-12-21T08:30:00.000Z okta:system user.session.start success ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T08:30:00.000Z"
+  },
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-04",
+   "index": "main",
+   "line": "2026-12-21T07:30:00.000Z okta:system user.session.start success ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T07:30:00.000Z"
+  },
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-03",
+   "index": "main",
+   "line": "2026-12-21T06:30:00.000Z okta:system user.session.start success ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T06:30:00.000Z"
+  },
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-02",
+   "index": "main",
+   "line": "2026-12-21T05:30:00.000Z okta:system user.session.start failure ip=198.51.100.7",
+   "outcome": "failure",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T05:30:00.000Z"
+  },
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-01",
+   "index": "main",
+   "line": "2026-12-21T04:30:00.000Z okta:system user.session.start success ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T04:30:00.000Z"
+  },
+  {
+   "action": "user.session.start",
+   "entities": [
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ok-00",
+   "index": "main",
+   "line": "2026-12-21T03:30:00.000Z okta:system user.session.start success ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "okta:system",
+   "summary": "user.session.start by alice",
+   "time": "2026-12-21T03:30:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-17",
+   "index": "main",
+   "line": "2026-12-20T19:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T19:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    },
+    {
+     "kind": "host",
+     "role": "host",
+     "value": "build-01"
+    }
+   ],
+   "event_id": "ct-16",
+   "index": "main",
+   "line": "2026-12-20T18:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=203.0.113.9 host=build-01",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T18:10:00.000Z"
+  },
+  {
+   "action": "CreateAccessKey",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "198.51.100.7"
+    }
+   ],
+   "event_id": "ct-15",
+   "index": "main",
+   "line": "2026-12-20T17:10:00.000Z aws:cloudtrail CreateAccessKey success user=alice@example.com ip=198.51.100.7",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "CreateAccessKey by alice",
+   "time": "2026-12-20T17:10:00.000Z"
+  },
+  {
+   "action": "GetObject",
+   "entities": [
+    {
+     "kind": "user",
+     "role": "actor",
+     "value": "alice@example.com"
+    },
+    {
+     "kind": "ip",
+     "role": "source",
+     "value": "203.0.113.9"
+    }
+   ],
+   "event_id": "ct-14",
+   "index": "main",
+   "line": "2026-12-20T16:10:00.000Z aws:cloudtrail GetObject success user=alice@example.com ip=203.0.113.9",
+   "outcome": "success",
+   "role": "actor",
+   "source_type": "aws:cloudtrail",
+   "summary": "GetObject by alice",
+   "time": "2026-12-20T16:10:00.000Z"
+  }
+ ],
+ "kind": "user",
+ "next": "eyJ0IjoiMjAyNi0xMi0yMFQxNjoxMDowMC4wMDBaIiwiayI6WyJjdC0xNCJdLCJuIjoyNH0",
+ "partial": false,
+ "total": 24,
+ "value": "alice",
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-11-21T12:00:01Z"
+ }
+}

@@ -1,0 +1,851 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Trailgrep main stack. Creates the S3 bucket for the search index, a least-privilege
+  service role, an SQS queue with a dead-letter queue for S3 object-created
+  notifications, and optionally an ECS Fargate service that runs Quickwit and the Trailgrep
+  server as two containers of one task. Validated structurally on 24 December 2026; not
+  yet deployed to an AWS account.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: General
+        Parameters: [Name]
+      - Label:
+          default: Log sources
+        Parameters: [LogBucketNames, LogBucketKmsKeyArns, LogSourceRoleArns]
+      - Label:
+          default: Index bucket
+        Parameters: [IndexBucketName, IndexBucketKmsKeyArn, IncompleteUploadDays]
+      - Label:
+          default: Queue
+        Parameters: [QueueVisibilityTimeoutSeconds, DlqMaxReceiveCount]
+      - Label:
+          default: Compute
+        Parameters:
+          - Compute
+          - VpcId
+          - SubnetId
+          - AllowedCidr
+          - AssignPublicIp
+          - TrailgrepImage
+          - QuickwitImage
+          - EcrRepositoryArns
+          - SecretKeySecretArn
+          - AdminApiKeySecretArn
+          - MetastoreUriSecretArn
+          - TaskCpu
+          - TaskMemory
+          - CpuArchitecture
+          - EphemeralStorageGiB
+          - LogRetentionDays
+
+Parameters:
+  Name:
+    Type: String
+    Description: Prefix for the names of the resources this stack creates.
+    Default: trailgrep
+    AllowedPattern: "^[a-z][a-z0-9-]{1,22}[a-z0-9]$"
+    ConstraintDescription: must be 3 to 24 lowercase letters, digits and hyphens, starting with a letter.
+
+  LogBucketNames:
+    Type: String
+    Description: >-
+      Comma-separated names of the S3 buckets in this account that hold logs. The service
+      role gets read-only access to them. For buckets in other accounts, deploy
+      trailgrep-log-access.yaml there and list its role in LogSourceRoleArns.
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](,[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])*$"
+    ConstraintDescription: must be empty or a comma-separated list of bucket names, without spaces.
+
+  LogBucketKmsKeyArns:
+    Type: String
+    Description: >-
+      Comma-separated ARNs of the KMS keys that encrypt objects in the log buckets. The
+      service role gets kms:Decrypt on them, through S3 only. Leave empty for SSE-S3 buckets.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+(,arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+)*$"
+    ConstraintDescription: must be empty or a comma-separated list of KMS key ARNs (not aliases), without spaces.
+
+  LogSourceRoleArns:
+    Type: String
+    Description: >-
+      Comma-separated ARNs of the roles created by trailgrep-log-access.yaml in other
+      accounts. The service role may assume exactly these roles.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[^,]+(,arn:aws[a-z-]*:iam::[0-9]{12}:role/[^,]+)*$"
+    ConstraintDescription: must be empty or a comma-separated list of IAM role ARNs, without spaces.
+
+  IndexBucketName:
+    Type: String
+    Description: >-
+      Name of the S3 bucket for the search index and collect buffers. Leave empty to use
+      <Name>-index-<account id>-<region>.
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    ConstraintDescription: must be empty or a valid S3 bucket name.
+
+  IndexBucketKmsKeyArn:
+    Type: String
+    Description: >-
+      ARN of a customer managed KMS key that encrypts the index bucket. Leave empty to use
+      S3 managed keys (SSE-S3).
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$"
+    ConstraintDescription: must be empty or a KMS key ARN.
+
+  IncompleteUploadDays:
+    Type: Number
+    Description: Days after which an unfinished multipart upload in the index bucket is aborted.
+    Default: 7
+    MinValue: 1
+    MaxValue: 30
+
+  QueueVisibilityTimeoutSeconds:
+    Type: Number
+    Description: >-
+      How long a received message stays hidden from other readers. Must be longer than the
+      time it takes to ingest one log file.
+    Default: 300
+    MinValue: 30
+    MaxValue: 43200
+
+  DlqMaxReceiveCount:
+    Type: Number
+    Description: Number of failed attempts after which a message moves to the dead-letter queue.
+    Default: 5
+    MinValue: 1
+    MaxValue: 1000
+
+  Compute:
+    Type: String
+    Description: >-
+      Where the service runs. "ecs" creates one Fargate task with two containers. "none"
+      creates storage, queue and role only, plus an instance profile so that an EC2
+      instance you manage yourself can run as the service role.
+    Default: none
+    AllowedValues: [none, ecs]
+
+  VpcId:
+    Type: String
+    Description: VPC for the Fargate task. Required when Compute is ecs.
+    Default: ""
+    AllowedPattern: "^$|^vpc-[0-9a-f]+$"
+    ConstraintDescription: must be empty or look like vpc-0123456789abcdef0.
+
+  SubnetId:
+    Type: String
+    Description: >-
+      Subnet for the Fargate task, with a route to S3, SQS, Secrets Manager and the image
+      registry (NAT gateway or VPC endpoints). Required when Compute is ecs.
+    Default: ""
+    AllowedPattern: "^$|^subnet-[0-9a-f]+$"
+    ConstraintDescription: must be empty or look like subnet-0123456789abcdef0.
+
+  AllowedCidr:
+    Type: String
+    Description: >-
+      IPv4 range that may reach the API and web app on port 8280, for example 10.0.0.0/16.
+      Leave empty for no inbound access. The port is plain HTTP, so open it only to a load
+      balancer or a private network.
+    Default: ""
+    AllowedPattern: "^$|^(?!0\\.0\\.0\\.0/0$)([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$"
+    ConstraintDescription: must be empty or an IPv4 CIDR range other than 0.0.0.0/0.
+
+  AssignPublicIp:
+    Type: String
+    Description: Give the task a public IP address. Needed only in a public subnet without a NAT gateway.
+    Default: DISABLED
+    AllowedValues: [DISABLED, ENABLED]
+
+  TrailgrepImage:
+    Type: String
+    Description: >-
+      Container image of the Trailgrep server with a tag or digest, for example
+      111122223333.dkr.ecr.us-east-1.amazonaws.com/trailgrep:0.1.0. Required when Compute is ecs.
+    Default: ""
+    AllowedPattern: "^$|^[^\\s@]+(:[A-Za-z0-9_][A-Za-z0-9_.-]*|@sha256:[0-9a-f]{64})$"
+    ConstraintDescription: must be empty or an image reference with a tag or a digest.
+
+  QuickwitImage:
+    Type: String
+    Description: Container image of the Quickwit engine. Trailgrep is tested with 0.9.3.
+    Default: quickwit/quickwit:0.9.3
+    AllowedPattern: "^[^\\s@]+(:[A-Za-z0-9_][A-Za-z0-9_.-]*|@sha256:[0-9a-f]{64})$"
+    ConstraintDescription: must be an image reference with a tag or a digest.
+
+  EcrRepositoryArns:
+    Type: String
+    Description: >-
+      Comma-separated ARNs of the private ECR repositories that hold the images. Leave
+      empty for public images.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[^,]+(,arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[^,]+)*$"
+    ConstraintDescription: must be empty or a comma-separated list of ECR repository ARNs, without spaces.
+
+  SecretKeySecretArn:
+    Type: String
+    Description: >-
+      ARN of the Secrets Manager secret whose plain-text value becomes TRAILGREP_SECRET_KEY
+      (encrypts sink secrets). Required when Compute is ecs.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    ConstraintDescription: must be empty or a Secrets Manager secret ARN.
+
+  AdminApiKeySecretArn:
+    Type: String
+    Description: >-
+      ARN of the Secrets Manager secret whose plain-text value becomes TRAILGREP_ADMIN_API_KEY
+      (bootstraps the first API key). Required when Compute is ecs.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    ConstraintDescription: must be empty or a Secrets Manager secret ARN.
+
+  MetastoreUriSecretArn:
+    Type: String
+    Description: >-
+      ARN of a Secrets Manager secret that holds a postgres:// URI for the Quickwit
+      metastore. Leave empty to keep a file-backed metastore in the index bucket, which
+      supports exactly one Quickwit node.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    ConstraintDescription: must be empty or a Secrets Manager secret ARN.
+
+  TaskCpu:
+    Type: String
+    Description: CPU units for the Fargate task (1024 is one vCPU), shared by both containers.
+    Default: "4096"
+    AllowedValues: ["2048", "4096", "8192", "16384"]
+
+  TaskMemory:
+    Type: String
+    Description: >-
+      Memory in MiB for the Fargate task, shared by both containers. Must be a size
+      Fargate offers for the chosen CPU.
+    Default: "16384"
+    AllowedValues: ["8192", "16384", "30720", "32768", "61440", "65536", "122880"]
+
+  CpuArchitecture:
+    Type: String
+    Description: CPU architecture of the Fargate task. Both images must be built for it.
+    Default: ARM64
+    AllowedValues: [ARM64, X86_64]
+
+  EphemeralStorageGiB:
+    Type: Number
+    Description: >-
+      Scratch disk of the Fargate task in GiB. Quickwit keeps its write-ahead log and
+      split cache here; the contents are lost when the task is replaced.
+    Default: 100
+    MinValue: 21
+    MaxValue: 200
+
+  LogRetentionDays:
+    Type: Number
+    Description: Days to keep the service's own output in CloudWatch Logs.
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731]
+
+Rules:
+  EcsNeedsNetworkImageAndSecrets:
+    RuleCondition: !Equals [!Ref Compute, ecs]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref VpcId, ""]]
+        AssertDescription: VpcId is required when Compute is ecs.
+      - Assert: !Not [!Equals [!Ref SubnetId, ""]]
+        AssertDescription: SubnetId is required when Compute is ecs.
+      - Assert: !Not [!Equals [!Ref TrailgrepImage, ""]]
+        AssertDescription: TrailgrepImage is required when Compute is ecs.
+      - Assert: !Not [!Equals [!Ref SecretKeySecretArn, ""]]
+        AssertDescription: SecretKeySecretArn is required when Compute is ecs.
+      - Assert: !Not [!Equals [!Ref AdminApiKeySecretArn, ""]]
+        AssertDescription: AdminApiKeySecretArn is required when Compute is ecs.
+
+Conditions:
+  HasLogBuckets: !Not [!Equals [!Ref LogBucketNames, ""]]
+  HasLogKeys: !Not [!Equals [!Ref LogBucketKmsKeyArns, ""]]
+  HasLogSourceRoles: !Not [!Equals [!Ref LogSourceRoleArns, ""]]
+  HasIndexBucketName: !Not [!Equals [!Ref IndexBucketName, ""]]
+  HasIndexKey: !Not [!Equals [!Ref IndexBucketKmsKeyArn, ""]]
+  HasMetastoreSecret: !Not [!Equals [!Ref MetastoreUriSecretArn, ""]]
+  HasEcrRepositories: !Not [!Equals [!Ref EcrRepositoryArns, ""]]
+  HasAllowedCidr: !Not [!Equals [!Ref AllowedCidr, ""]]
+  UseEcs: !Equals [!Ref Compute, ecs]
+  NoCompute: !Equals [!Ref Compute, none]
+
+Resources:
+  # ------------------------------------------------------------- index bucket
+  # Quickwit writes its metastore and index splits under indexes/ and Trailgrep writes
+  # collect buffers under collect/. The bucket is kept when the stack is deleted.
+  #
+  # Versioning is left off on purpose (a new bucket is unversioned). Quickwit merges
+  # small splits into larger ones and deletes the originals; with versioning on, every
+  # deleted split would be kept as a noncurrent version.
+  IndexBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !If
+        - HasIndexBucketName
+        - !Ref IndexBucketName
+        - !Sub "${Name}-index-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: !If [HasIndexKey, true, false]
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: !If [HasIndexKey, "aws:kms", AES256]
+              KMSMasterKeyID: !If [HasIndexKey, !Ref IndexBucketKmsKeyArn, !Ref AWS::NoValue]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: !Ref IncompleteUploadDays
+
+  IndexBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref IndexBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Action: "s3:*"
+            Resource:
+              - !GetAtt IndexBucket.Arn
+              - !Sub "${IndexBucket.Arn}/*"
+            Principal: "*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # -------------------------------------------------------------------- queue
+  # Each log bucket sends an S3 event notification for every created object to
+  # EventsQueue. Messages that fail repeatedly move to DeadLetterQueue.
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${Name}-log-events-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  EventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${Name}-log-events"
+      VisibilityTimeout: !Ref QueueVisibilityTimeoutSeconds
+      MessageRetentionPeriod: 345600
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: !Ref DlqMaxReceiveCount
+
+  EventsQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref EventsQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # S3 may send to the queue, but only on behalf of the named log buckets in this
+          # account. The bucket ARNs are built from the comma-separated parameter; this
+          # construction needs a fixed partition, so it is written for the "aws" partition.
+          - !If
+            - HasLogBuckets
+            - Sid: AllowLogBucketNotifications
+              Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt EventsQueue.Arn
+              Principal:
+                Service: s3.amazonaws.com
+              Condition:
+                ArnLike:
+                  aws:SourceArn: !Split
+                    - ","
+                    - !Join
+                      - ""
+                      - - "arn:aws:s3:::"
+                        - !Join [",arn:aws:s3:::", !Split [",", !Ref LogBucketNames]]
+                StringEquals:
+                  aws:SourceAccount: !Ref AWS::AccountId
+            - !Ref AWS::NoValue
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Action: "sqs:*"
+            Resource: !GetAtt EventsQueue.Arn
+            Principal: "*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ------------------------------------------------------------- service role
+  # The one identity both containers run as: read-only on the log buckets, read and
+  # write on the index bucket, receive and delete on its queue, and nothing else.
+  ServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Name}-service"
+      Description: "Trailgrep service role: reads log buckets, writes the index bucket, reads its queue."
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - UseEcs
+            - Sid: EcsTasks
+              Effect: Allow
+              Action: sts:AssumeRole
+              Principal:
+                Service: ecs-tasks.amazonaws.com
+              Condition:
+                StringEquals:
+                  aws:SourceAccount: !Ref AWS::AccountId
+                ArnLike:
+                  aws:SourceArn: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*"
+            - Sid: Ec2Instance
+              Effect: Allow
+              Action: sts:AssumeRole
+              Principal:
+                Service: ec2.amazonaws.com
+      Policies:
+        - PolicyName: service
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - !If
+                - HasLogBuckets
+                - Sid: ListLogBuckets
+                  Effect: Allow
+                  Action: s3:ListBucket
+                  Resource: !Split
+                    - ","
+                    - !Join
+                      - ""
+                      - - "arn:aws:s3:::"
+                        - !Join [",arn:aws:s3:::", !Split [",", !Ref LogBucketNames]]
+                - !Ref AWS::NoValue
+              - !If
+                - HasLogBuckets
+                - Sid: ReadLogObjects
+                  Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Split
+                    - ","
+                    - !Join
+                      - ""
+                      - - "arn:aws:s3:::"
+                        - !Join ["/*,arn:aws:s3:::", !Split [",", !Ref LogBucketNames]]
+                        - "/*"
+                - !Ref AWS::NoValue
+              - !If
+                - HasLogKeys
+                - Sid: DecryptLogObjects
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Split [",", !Ref LogBucketKmsKeyArns]
+                  Condition:
+                    StringLike:
+                      kms:ViaService: "s3.*.amazonaws.com"
+                - !Ref AWS::NoValue
+              - Sid: ListIndexBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt IndexBucket.Arn
+              - Sid: ReadWriteIndexObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub "${IndexBucket.Arn}/*"
+              - !If
+                - HasIndexKey
+                - Sid: UseIndexBucketKey
+                  Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                  Resource: !Ref IndexBucketKmsKeyArn
+                  Condition:
+                    StringLike:
+                      kms:ViaService: "s3.*.amazonaws.com"
+                - !Ref AWS::NoValue
+              - Sid: ConsumeLogEventsQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt EventsQueue.Arn
+              - !If
+                - HasLogSourceRoles
+                - Sid: AssumeLogSourceRoles
+                  Effect: Allow
+                  Action: sts:AssumeRole
+                  Resource: !Split [",", !Ref LogSourceRoleArns]
+                - !Ref AWS::NoValue
+
+  # For Compute = none: lets an EC2 instance you manage yourself run as the service role.
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: NoCompute
+    Properties:
+      InstanceProfileName: !Sub "${Name}-service"
+      Roles:
+        - !Ref ServiceRole
+
+  # ------------------------------------------------------ compute: ECS Fargate
+  # What ECS needs to start the task (pull images, read start-up secrets, write logs).
+  # The containers cannot use this role.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: UseEcs
+    Properties:
+      RoleName: !Sub "${Name}-ecs-execution"
+      Description: "Lets ECS start the Trailgrep task: pull images, read start-up secrets, write logs."
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EcsTasks
+            Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: startup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadStartupSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref SecretKeySecretArn
+                  - !Ref AdminApiKeySecretArn
+                  - !If [HasMetastoreSecret, !Ref MetastoreUriSecretArn, !Ref AWS::NoValue]
+              - Sid: WriteServiceLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+              - !If
+                - HasEcrRepositories
+                - Sid: PullImages
+                  Effect: Allow
+                  Action:
+                    - ecr:BatchCheckLayerAvailability
+                    - ecr:BatchGetImage
+                    - ecr:GetDownloadUrlForLayer
+                  Resource: !Split [",", !Ref EcrRepositoryArns]
+                - !Ref AWS::NoValue
+              # ecr:GetAuthorizationToken does not support resource-level permissions,
+              # so AWS requires "*". It returns a registry login token and reads no data.
+              - !If
+                - HasEcrRepositories
+                - Sid: RegistryLogin
+                  Effect: Allow
+                  Action: ecr:GetAuthorizationToken
+                  Resource: "*"
+                - !Ref AWS::NoValue
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseEcs
+    Properties:
+      LogGroupName: !Sub "/trailgrep/${Name}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Condition: UseEcs
+    Properties:
+      ClusterName: !Ref Name
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  ServiceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseEcs
+    Properties:
+      GroupName: !Sub "${Name}-service"
+      GroupDescription: "Trailgrep service: inbound API on port 8280 from the allowed range only"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress: !If
+        - HasAllowedCidr
+        - - Description: Trailgrep API and web app
+            IpProtocol: tcp
+            FromPort: 8280
+            ToPort: 8280
+            CidrIp: !Ref AllowedCidr
+        - !Ref AWS::NoValue
+
+  # Durable disk for trailgrep.db. The task's own disk is lost when the task is replaced.
+  DataFileSystem:
+    Type: AWS::EFS::FileSystem
+    Condition: UseEcs
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      FileSystemTags:
+        - Key: Name
+          Value: !Sub "${Name}-data"
+
+  DataSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseEcs
+    Properties:
+      GroupName: !Sub "${Name}-efs"
+      GroupDescription: "Trailgrep data file system: NFS from the service only"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: NFS from the Trailgrep task
+          IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          SourceSecurityGroupId: !GetAtt ServiceSecurityGroup.GroupId
+
+  DataMountTarget:
+    Type: AWS::EFS::MountTarget
+    Condition: UseEcs
+    Properties:
+      FileSystemId: !Ref DataFileSystem
+      SubnetId: !Ref SubnetId
+      SecurityGroups:
+        - !GetAtt DataSecurityGroup.GroupId
+
+  DataAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Condition: UseEcs
+    Properties:
+      FileSystemId: !Ref DataFileSystem
+      PosixUser:
+        Uid: "10001"
+        Gid: "10001"
+      RootDirectory:
+        Path: /trailgrep
+        CreationInfo:
+          OwnerUid: "10001"
+          OwnerGid: "10001"
+          Permissions: "0700"
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseEcs
+    Properties:
+      Family: !Ref Name
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      TaskRoleArn: !GetAtt ServiceRole.Arn
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: !Ref CpuArchitecture
+      EphemeralStorage:
+        SizeInGiB: !Ref EphemeralStorageGiB
+      Volumes:
+        - Name: trailgrep-data
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref DataFileSystem
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref DataAccessPoint
+        # Task scratch space: Quickwit's write-ahead log and caches.
+        - Name: quickwit-data
+      ContainerDefinitions:
+        - Name: quickwit
+          Image: !Ref QuickwitImage
+          Essential: true
+          Command: [run]
+          Environment:
+            # Containers of one task share a network namespace, so the loopback address
+            # keeps the engine, which has no authentication, private to the task.
+            - Name: QW_LISTEN_ADDRESS
+              Value: 127.0.0.1
+            - Name: QW_DEFAULT_INDEX_ROOT_URI
+              Value: !Sub "s3://${IndexBucket}/indexes"
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - !If
+              - HasMetastoreSecret
+              - !Ref AWS::NoValue
+              - Name: QW_METASTORE_URI
+                Value: !Sub "s3://${IndexBucket}/indexes"
+          Secrets: !If
+            - HasMetastoreSecret
+            - - Name: QW_METASTORE_URI
+                ValueFrom: !Ref MetastoreUriSecretArn
+            - !Ref AWS::NoValue
+          MountPoints:
+            - SourceVolume: quickwit-data
+              ContainerPath: /quickwit/qwdata
+              ReadOnly: false
+          # The Quickwit image has no curl, so the check speaks HTTP through bash.
+          HealthCheck:
+            Command:
+              - CMD
+              - bash
+              - -c
+              - "exec 3<>/dev/tcp/127.0.0.1/7280 && printf 'GET /health/livez HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"
+            Interval: 10
+            Timeout: 5
+            Retries: 10
+            StartPeriod: 30
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: quickwit
+        - Name: trailgrep
+          Image: !Ref TrailgrepImage
+          Essential: true
+          Command: [serve]
+          DependsOn:
+            - ContainerName: quickwit
+              Condition: HEALTHY
+          PortMappings:
+            - ContainerPort: 8280
+              Protocol: tcp
+          Environment:
+            - Name: TRAILGREP_DATA_DIR
+              Value: /var/lib/trailgrep
+            - Name: TRAILGREP_ENGINE
+              Value: quickwit
+            - Name: TRAILGREP_ENGINE_URL
+              Value: http://127.0.0.1:7280
+            - Name: TRAILGREP_LISTEN
+              Value: 0.0.0.0:8280
+            - Name: TRAILGREP_OBJSTORE_URL
+              Value: !Sub "s3://${IndexBucket}/collect"
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+          Secrets:
+            - Name: TRAILGREP_SECRET_KEY
+              ValueFrom: !Ref SecretKeySecretArn
+            - Name: TRAILGREP_ADMIN_API_KEY
+              ValueFrom: !Ref AdminApiKeySecretArn
+          MountPoints:
+            - SourceVolume: trailgrep-data
+              ContainerPath: /var/lib/trailgrep
+              ReadOnly: false
+          HealthCheck:
+            Command: [CMD, python, /opt/trailgrep/healthcheck.py]
+            Interval: 15
+            Timeout: 5
+            Retries: 5
+            StartPeriod: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: trailgrep
+
+  # One task, never two: Trailgrep keeps its metadata in a SQLite file and the default
+  # Quickwit metastore is a file in S3. A deployment stops the old task first.
+  # The server's worker lease does not make a second task safe: two tasks are two
+  # hosts on one network file system, where SQLite's locks and WAL mode do not hold.
+  Service:
+    Type: AWS::ECS::Service
+    Condition: UseEcs
+    DependsOn:
+      - DataMountTarget
+      - EventsQueuePolicy
+    Properties:
+      ServiceName: !Ref Name
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref TaskDefinition
+      LaunchType: FARGATE
+      PlatformVersion: "1.4.0"
+      DesiredCount: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          Subnets:
+            - !Ref SubnetId
+          SecurityGroups:
+            - !GetAtt ServiceSecurityGroup.GroupId
+          AssignPublicIp: !Ref AssignPublicIp
+
+Outputs:
+  IndexBucketName:
+    Description: Name of the S3 bucket that holds the search index and collect buffers.
+    Value: !Ref IndexBucket
+
+  IndexRootUri:
+    Description: "S3 URI for Quickwit: use it for QW_METASTORE_URI and QW_DEFAULT_INDEX_ROOT_URI."
+    Value: !Sub "s3://${IndexBucket}/indexes"
+
+  ObjectStoreUrl:
+    Description: "S3 URL for Trailgrep's own objects: use it for TRAILGREP_OBJSTORE_URL."
+    Value: !Sub "s3://${IndexBucket}/collect"
+
+  ServiceRoleArn:
+    Description: >-
+      ARN of the service role. Give it to trailgrep-log-access.yaml (parameter TrailgrepRoleArn)
+      in other accounts.
+    Value: !GetAtt ServiceRole.Arn
+
+  QueueUrl:
+    Description: URL of the queue that receives S3 object-created notifications from the log buckets.
+    Value: !Ref EventsQueue
+
+  QueueArn:
+    Description: >-
+      ARN of the queue. Use it as the destination when you add the event notification to
+      each log bucket; CloudFormation cannot change the notifications of an existing bucket.
+    Value: !GetAtt EventsQueue.Arn
+
+  DeadLetterQueueUrl:
+    Description: URL of the dead-letter queue. Messages here are notifications that failed repeatedly.
+    Value: !Ref DeadLetterQueue
+
+  InstanceProfileName:
+    Condition: NoCompute
+    Description: Instance profile that lets an EC2 instance you manage run as the service role.
+    Value: !Ref InstanceProfile
+
+  ClusterName:
+    Condition: UseEcs
+    Description: Name of the ECS cluster.
+    Value: !Ref Cluster
+
+  ServiceName:
+    Condition: UseEcs
+    Description: Name of the ECS service.
+    Value: !GetAtt Service.Name
+
+  LogGroupName:
+    Condition: UseEcs
+    Description: CloudWatch Logs group with the output of both containers.
+    Value: !Ref LogGroup
+
+  SecurityGroupId:
+    Condition: UseEcs
+    Description: Security group of the task. Allow your load balancer to reach port 8280 in it.
+    Value: !GetAtt ServiceSecurityGroup.GroupId

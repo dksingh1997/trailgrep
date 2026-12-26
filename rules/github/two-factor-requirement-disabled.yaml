@@ -1,0 +1,53 @@
+id: github.two-factor-requirement-disabled
+name: Two-factor authentication requirement disabled
+description: >
+  The organisation or enterprise stopped requiring two-factor authentication. Members and
+  outside collaborators can then remove their second factor, and accounts with reused passwords
+  become reachable again.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(org.disable_two_factor_requirement business.disable_two_factor_requirement)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.persistence, attack.t1556.006, idp-tampering]
+alert:
+  title: "{{ actor }} disabled the two-factor requirement ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "None expected; this requirement is not normally relaxed."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-two-factor-authentication-for-your-organization/requiring-two-factor-authentication-in-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: requirement disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: org.disable_two_factor_requirement, actor: alice-example, actor_ip: "203.0.113.80",
+         actor_location: {country_code: NL}, org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: requirement enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: org.enable_two_factor_requirement, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 0}

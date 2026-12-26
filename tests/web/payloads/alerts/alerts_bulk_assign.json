@@ -1,0 +1,48 @@
+{
+ "failed": [],
+ "items": [
+  {
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "assignee": "analyst-user",
+   "case_id": null,
+   "closed_at": null,
+   "closed_by": null,
+   "count": 1,
+   "created_at": "2026-12-20T10:12:00.000Z",
+   "detection_id": "d_iznnotd3arwujgq5omzdo7pm2a",
+   "entities": [
+    {
+     "field": "userIdentity.arn",
+     "kind": "user",
+     "value": "arn:aws:iam::111122223333:user/dave"
+    }
+   ],
+   "first_event_at": "2026-12-20T10:10:53.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/dave"
+   },
+   "group_field": "userIdentity.arn",
+   "group_value": "arn:aws:iam::111122223333:user/dave",
+   "id": "alr_01mak37eh6efavqnfnrnyc0p8w",
+   "last_event_at": "2026-12-20T10:10:53.000Z",
+   "notes_count": 0,
+   "resolution": null,
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "severity": "high",
+   "source_type": "aws:cloudtrail",
+   "status": "open",
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/dave",
+   "updated_at": "2026-12-20T11:20:00.000Z",
+   "verdict": null,
+   "window_end": "2026-12-20T10:12:00.000Z",
+   "window_start": "2026-12-20T10:07:00.000Z"
+  }
+ ],
+ "updated": 1
+}

@@ -1,0 +1,78 @@
+id: k8s.storage.hostpath-persistent-volume
+name: PersistentVolume created over a host path
+description: >
+  A PersistentVolume backed by hostPath was created. Pod security admission checks the pod spec, not
+  the volume behind a claim, so a hostPath PersistentVolume is a way to mount node directories into
+  a pod that would be refused a direct hostPath volume. Needs an audit policy that records request
+  bodies (level Request or RequestResponse) for workload resources.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=persistentvolumes requestObject.spec.hostPath.path:* responseStatus.code<400
+  not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1611, attack.defense-evasion]
+alert:
+  title: "{{ user.username }} created a hostPath PersistentVolume for {{ requestObject.spec.hostPath.path
+    }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Host path", value: "{{ requestObject.spec.hostPath.path }}"}
+    - {label: "Volume", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+false_positives:
+  - "Single-node and test clusters that use hostPath volumes for storage."
+  - "Local storage provisioners that are not excluded by name."
+investigation:
+  - "Claims and pods that bound the volume: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=(persistentvolumeclaims pods) verb=create | table _time, user.username,
+    objectRef.namespace, objectRef.resource, requestObject.metadata.name"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/storage/persistent-volumes/"
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://attack.mitre.org/techniques/T1611/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a hostPath volume over /etc"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/persistentvolumes", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "persistentvolumes", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "PersistentVolume", "metadata": {"name": "host-etc"},
+         "spec": {"capacity": {"storage": "1Gi"}, "hostPath": {"path": "/etc"}}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for a CSI-backed volume"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/persistentvolumes", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "persistentvolumes", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "PersistentVolume", "metadata": {"name": "data-01"},
+         "spec": {"capacity": {"storage": "10Gi"}, "csi": {"driver": "ebs.csi.aws.com",
+         "volumeHandle": "vol-0a1b2c3d"}}}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

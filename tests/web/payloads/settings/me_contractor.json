@@ -1,0 +1,71 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh80xhan55z8ev7sbwpt",
+  "via": "password"
+ },
+ "csrf_token": "6c5efc08606bfd43f25ba754aaeb98aa00a185f5eec990375d58773e534dc93c",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "aws-*",
+     "_detections"
+    ],
+    "masked_fields": [
+     "userIdentity.accessKeyId",
+     "*.email"
+    ],
+    "restriction_filter": "cloud.account.id=111122223333",
+    "role": "contractor"
+   }
+  ],
+  "indexes": [
+   "aws-*",
+   "_detections"
+  ],
+  "masked_fields": [
+   "*.email",
+   "userIdentity.accessKeyId"
+  ],
+  "restriction_filter": "cloud.account.id=111122223333",
+  "restriction_filters": [
+   "cloud.account.id=111122223333"
+  ],
+  "uniform": true
+ },
+ "permissions": [
+  "alerts:read",
+  "cases:read",
+  "dashboards:read",
+  "entities:read",
+  "query:run"
+ ],
+ "roles": [
+  {
+   "id": "contractor",
+   "name": "contractor"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh80xhan55z8ev7sbwpt"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Con Tractor",
+  "email": null,
+  "id": "usr_01makqwh808a39dqsga95ads1c",
+  "name": "Con Tractor",
+  "source": "local",
+  "type": "human",
+  "username": "con@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

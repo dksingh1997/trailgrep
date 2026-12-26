@@ -1,0 +1,91 @@
+id: aws.iam.oidc-provider-created-or-updated
+name: OIDC identity provider created or changed
+description: >
+  An OpenID Connect provider was added, or its client ids or thumbprints were changed. Roles
+  that trust the provider can then be assumed with tokens from that issuer; a provider pointing
+  at an issuer the attacker runs is a durable back door.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com not errorCode:*
+    eventName:(CreateOpenIDConnectProvider AddClientIDToOpenIDConnectProvider
+    UpdateOpenIDConnectProviderThumbprint)
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 1h
+tags: [attack.persistence, attack.t1484.002]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "OIDC provider changed by {{ userIdentity.arn }} ({{ eventName }})"
+  fields:
+    - {label: "Issuer URL", value: "{{ requestParameters.url }}"}
+    - {label: "Provider ARN", value: "{{ requestParameters.openIDConnectProviderArn }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Connecting a CI system such as GitHub Actions or GitLab, or creating an EKS cluster with IAM
+    roles for service accounts.
+investigation:
+  - |-
+    Which roles were created or changed to trust a web identity provider?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(CreateRole UpdateAssumeRolePolicy) "sts:AssumeRoleWithWebIdentity" | table _time, userIdentity.arn, requestParameters.roleName
+  - |-
+    Who has used web identity federation since?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRoleWithWebIdentity | stats count() as sessions by requestParameters.roleArn, userIdentity.identityProvider, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateOpenIDConnectProvider.html
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a provider for an unknown issuer
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: CreateOpenIDConnectProvider, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {url: "https://idp.example.net", clientIDList: [sts.amazonaws.com],
+         thumbprintList: ["9e99a48a9960b14926bb7f3b02e22da2b0ab7280"]}, responseElements: null,
+         eventID: e659f9bf-53d6-4f4e-ab9c-9f7969b889c3, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreateOpenIDConnectProvider, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when the call fails
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: CreateOpenIDConnectProvider, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         errorCode: AccessDenied,
+         errorMessage: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: iam:CreateOpenIDConnectProvider",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {url: "https://idp.example.net"}, responseElements: null,
+         eventID: "8916853e-d6f4-43f2-a060-e1cb59f35e0f", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreateOpenIDConnectProvider, outcome: failure,
+         provider: iam.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: AccessDenied,
+         message: "User: arn:aws:iam::111122223333:user/bob is not authorized to perform: iam:CreateOpenIDConnectProvider"}}}
+    expect: {alerts: 0}

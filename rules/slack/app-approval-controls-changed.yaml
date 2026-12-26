@@ -1,0 +1,55 @@
+id: slack.app-approval-controls-changed
+name: Slack app approval controls changed
+description: >
+  The setting that limits installs to approved or Marketplace apps was changed. With approval
+  off any member can connect an app, and with it everything the app's scopes allow.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=("pref.app_whitelist_enabled" "pref.app_dir_only")
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.persistence, policy-weakened]
+alert:
+  title: "Slack app approval controls changed by {{ actor.user.email }} ({{ action }})"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "Planned policy change."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "App installs and scope changes: _type=slack:audit action=(app_installed app_scopes_expanded
+    app_approved) | table _time, action, actor.user.email, entity.app.name, entity.app.scopes"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app approval switched off
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.app_whitelist_enabled,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: true, new_value: false}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: emoji setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.emoji_only_admins,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: false, new_value: true}}
+    expect: {alerts: 0}

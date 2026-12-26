@@ -1,0 +1,35 @@
+{
+ "builtin": false,
+ "can_rollback": false,
+ "checksum": "ee480585568838fa96b171f92fba3ac22736150ef5b595c754155331d9b0943b",
+ "columns": [
+  "indicator",
+  "type",
+  "source",
+  "confidence",
+  "first_listed_at"
+ ],
+ "content_version": "ee480585568838fa",
+ "created_at": "2026-12-24T04:52:19.948041Z",
+ "description": "Addresses an example feed lists as scanners.",
+ "format": "csv",
+ "id": "lkp_01mak695vbbxqreyhzsf7edyzb",
+ "key_column": "indicator",
+ "key_type": "cidr",
+ "name": "intel_example",
+ "previous_version": null,
+ "refresh": {
+  "every": "6h",
+  "format": "csv",
+  "last_error": null,
+  "last_run_at": "2026-12-24T10:05:00.000Z",
+  "last_status": "unchanged",
+  "next_run_at": "2026-12-24T16:05:00.000Z",
+  "url": "https://feeds.example.com/indicators.csv"
+ },
+ "rows": 2,
+ "size_bytes": 136,
+ "updated_at": "2026-12-24T10:05:00.000Z",
+ "updated_by": "usr_01mak695tk5b2vk1hcw80s04ge",
+ "version": 1
+}

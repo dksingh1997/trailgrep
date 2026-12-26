@@ -1,0 +1,102 @@
+id: k8s.pod.host-pid-or-ipc
+name: Workload shares the host process or IPC namespace
+description: >
+  A pod or pod template sets hostPID or hostIPC. With the host's process namespace a container sees
+  every process on the node, can read their environment and memory through /proc and, combined with
+  nsenter, step straight into the host. Needs an audit policy that records request bodies (level
+  Request or RequestResponse) for workload resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) responseStatus.code<400
+  (requestObject.**.hostPID=true or requestObject.**.hostIPC=true)
+  not user.username=(system:serviceaccount:kube-system:* system:node:* system:kube-*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1611, attack.execution, attack.t1610]
+alert:
+  title: "{{ user.username }} created a {{ objectRef.resource }} sharing host namespaces in {{
+    objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Name", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Image", value: "{{ requestObject.spec.containers.image }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+false_positives:
+  - "Node monitoring and profiling agents that need to see host processes."
+investigation:
+  - "Other workloads submitted with the same setting: _type=(k8s:audit aws:eksaudit) verb=(create
+    update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs
+    cronjobs replicationcontrollers) requestObject.**.hostPID=true | stats count() as objects by
+    user.username, objectRef.namespace, objectRef.resource"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://attack.mitre.org/techniques/T1611/"
+  - "https://attack.mitre.org/techniques/T1610/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on hostPID"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"privileged": true}}], "hostPID": true}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires on hostIPC in a daemonset template"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/monitoring/daemonsets", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "monitoring", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "DaemonSet", "apiVersion": "apps/v1",
+         "metadata": {"name": "agent", "namespace": "default"},
+         "spec": {"template": {"spec": {"containers": [{"name": "debug",
+         "image": "registry.example.com/tools/debug:1.4"}], "hostIPC": true}}}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for a pod with its own namespaces"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug",
+         "image": "registry.example.com/tools/debug:1.4"}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

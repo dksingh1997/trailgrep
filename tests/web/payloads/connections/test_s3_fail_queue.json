@@ -1,0 +1,43 @@
+{
+ "checks": [
+  {
+   "detail": "Trailgrep assumed arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Assume the role",
+   "name": "Assume the role",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "Found 3 objects under s3://logs-example/AWSLogs/.",
+   "fix": null,
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "Read the start of AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz.",
+   "fix": null,
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "The role may not read the queue.",
+   "fix": "Allow sqs:ReceiveMessage, sqs:DeleteMessage and sqs:ChangeMessageVisibility on the queue for the role. Creating the stack with CreateQueue=true does this.",
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": false,
+   "status": "fail"
+  }
+ ],
+ "method": "s3",
+ "ok": false,
+ "source_type": "aws:cloudtrail"
+}

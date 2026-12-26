@@ -1,0 +1,81 @@
+id: endpoint.sentinelone.threat-not-mitigated
+name: SentinelOne malicious threat left unmitigated
+description: >
+  A threat the agent rates as malicious has a mitigation status other than mitigated: the file or
+  process was detected but not killed or quarantined, usually because the policy is detect-only or
+  the mitigation failed. The malware may still be running.
+severity: high
+status: active
+data_sources: ["sentinelone:threats"]
+query: |
+  _type=sentinelone:threats threatInfo.confidenceLevel=malicious threatInfo.mitigationStatus=(not_mitigated active partially_mitigated)
+  not threatInfo.analystVerdict=false_positive
+window: 5m
+every: 1m
+group_by: [agentRealtimeInfo.agentComputerName]
+dedup: 1h
+tags: [attack.execution, attack.t1204.002]
+alert:
+  title: "Unmitigated threat {{ threatInfo.threatName }} on {{ agentRealtimeInfo.agentComputerName }}"
+  fields:
+    - {label: "Host", value: "{{ agentRealtimeInfo.agentComputerName }}"}
+    - {label: "Threat", value: "{{ threatInfo.threatName }}"}
+    - {label: "Classification", value: "{{ threatInfo.classification }}"}
+    - {label: "Mitigation status", value: "{{ threatInfo.mitigationStatus }}"}
+    - {label: "File path", value: "{{ threatInfo.filePath }}"}
+    - {label: "Host address", value: "{{ agentDetectionInfo.agentIpV4 }}"}
+false_positives:
+  - "Sites kept in detect-only mode on purpose, such as fragile production servers."
+investigation:
+  - "All threats on the host this week: _type=sentinelone:threats
+    agentRealtimeInfo.agentComputerName=\"{{ agentRealtimeInfo.agentComputerName }}\" | table _time,
+    threatInfo.threatName, threatInfo.classification, threatInfo.mitigationStatus,
+    threatInfo.filePath"
+  - "Other hosts with the same file: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }}
+    | stats count() as threats, values(threatInfo.mitigationStatus) as statuses by
+    agentRealtimeInfo.agentComputerName"
+  - "Console actions taken on the agent: _type=sentinelone:activities data.computerName=\"{{
+    agentRealtimeInfo.agentComputerName }}\" | table _time, activityType, primaryDescription,
+    data.username"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1204/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an unmitigated malicious threat"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000180", "threatName": "invoice_2026_12.pdf.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "not_mitigated",
+         "detectionType": "static", "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\invoice_2026_12.pdf.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 1, groups: ["LAPTOP-EXAMPLE01"]}
+  - name: "quiet when mitigated"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000180", "threatName": "invoice_2026_12.pdf.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\invoice_2026_12.pdf.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 0}

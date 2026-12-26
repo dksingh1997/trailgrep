@@ -1,0 +1,107 @@
+{
+ "activity": [
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "severity": "high",
+    "status": "open",
+    "title": "Access keys created for deploy-bot"
+   },
+   "id": "act_01ma9f5450nqhmcg5thgx2dfqv",
+   "kind": "created",
+   "time": "2026-12-20T10:15:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+   },
+   "id": "act_01ma9f5450gt3kafeb7dyxpwv2",
+   "kind": "alert_linked",
+   "time": "2026-12-20T10:15:00.000000Z"
+  }
+ ],
+ "alert_count": 1,
+ "alert_ids": [
+  "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+ ],
+ "alerts": [
+  {
+   "case_id": "case_01mak30gc3hfjkk2e10kzw8na5",
+   "created_at": "2026-12-24T03:55:10.080308Z",
+   "id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "severity": "high",
+   "status": "open",
+   "time": "2026-12-20T10:12:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+  }
+ ],
+ "created_at": "2026-12-24T03:55:10.083169Z",
+ "created_by": "usr_01mak30gc2h3krfcg64t0wvhg3",
+ "description": "Several people created keys for the deploy user within a minute.",
+ "id": "case_01mak30gc3hfjkk2e10kzw8na5",
+ "merged_from": [],
+ "merged_into": null,
+ "note_count": 0,
+ "notes": [],
+ "opened_at": "2026-12-20T10:15:00.000000Z",
+ "opened_by": "analyst-user",
+ "owner": "analyst-user",
+ "pin_count": 0,
+ "pins": [],
+ "resolution": null,
+ "resolved_at": null,
+ "saved_queries": [],
+ "severity": "high",
+ "status": "open",
+ "tags": [
+  "aws",
+  "iam"
+ ],
+ "task_count": 0,
+ "tasks": [],
+ "tasks_done": 0,
+ "timeline": [
+  {
+   "actor": null,
+   "at": "2026-12-20T10:12:00.000Z",
+   "change": "alert",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "severity": "high"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert fired: Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice (high)"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "case_opened",
+   "detail": {
+    "severity": "high",
+    "status": "open",
+    "title": "Access keys created for deploy-bot"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Case opened"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert linked"
+  }
+ ],
+ "title": "Access keys created for deploy-bot",
+ "updated_at": "2026-12-24T03:55:10.083891Z",
+ "version": 2
+}

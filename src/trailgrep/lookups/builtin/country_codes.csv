@@ -1,0 +1,250 @@
+code,name,alpha3,region
+AD,Andorra,AND,Europe
+AE,United Arab Emirates,ARE,Asia
+AF,Afghanistan,AFG,Asia
+AG,Antigua and Barbuda,ATG,Americas
+AI,Anguilla,AIA,Americas
+AL,Albania,ALB,Europe
+AM,Armenia,ARM,Asia
+AO,Angola,AGO,Africa
+AQ,Antarctica,ATA,Antarctica
+AR,Argentina,ARG,Americas
+AS,American Samoa,ASM,Oceania
+AT,Austria,AUT,Europe
+AU,Australia,AUS,Oceania
+AW,Aruba,ABW,Americas
+AX,Aland Islands,ALA,Europe
+AZ,Azerbaijan,AZE,Asia
+BA,Bosnia and Herzegovina,BIH,Europe
+BB,Barbados,BRB,Americas
+BD,Bangladesh,BGD,Asia
+BE,Belgium,BEL,Europe
+BF,Burkina Faso,BFA,Africa
+BG,Bulgaria,BGR,Europe
+BH,Bahrain,BHR,Asia
+BI,Burundi,BDI,Africa
+BJ,Benin,BEN,Africa
+BL,Saint Barthelemy,BLM,Americas
+BM,Bermuda,BMU,Americas
+BN,Brunei,BRN,Asia
+BO,Bolivia,BOL,Americas
+BQ,Caribbean Netherlands,BES,Americas
+BR,Brazil,BRA,Americas
+BS,Bahamas,BHS,Americas
+BT,Bhutan,BTN,Asia
+BV,Bouvet Island,BVT,Americas
+BW,Botswana,BWA,Africa
+BY,Belarus,BLR,Europe
+BZ,Belize,BLZ,Americas
+CA,Canada,CAN,Americas
+CC,Cocos (Keeling) Islands,CCK,Oceania
+CD,Democratic Republic of the Congo,COD,Africa
+CF,Central African Republic,CAF,Africa
+CG,Republic of the Congo,COG,Africa
+CH,Switzerland,CHE,Europe
+CI,Ivory Coast,CIV,Africa
+CK,Cook Islands,COK,Oceania
+CL,Chile,CHL,Americas
+CM,Cameroon,CMR,Africa
+CN,China,CHN,Asia
+CO,Colombia,COL,Americas
+CR,Costa Rica,CRI,Americas
+CU,Cuba,CUB,Americas
+CV,Cape Verde,CPV,Africa
+CW,Curacao,CUW,Americas
+CX,Christmas Island,CXR,Oceania
+CY,Cyprus,CYP,Asia
+CZ,Czechia,CZE,Europe
+DE,Germany,DEU,Europe
+DJ,Djibouti,DJI,Africa
+DK,Denmark,DNK,Europe
+DM,Dominica,DMA,Americas
+DO,Dominican Republic,DOM,Americas
+DZ,Algeria,DZA,Africa
+EC,Ecuador,ECU,Americas
+EE,Estonia,EST,Europe
+EG,Egypt,EGY,Africa
+EH,Western Sahara,ESH,Africa
+ER,Eritrea,ERI,Africa
+ES,Spain,ESP,Europe
+ET,Ethiopia,ETH,Africa
+FI,Finland,FIN,Europe
+FJ,Fiji,FJI,Oceania
+FK,Falkland Islands,FLK,Americas
+FM,Micronesia,FSM,Oceania
+FO,Faroe Islands,FRO,Europe
+FR,France,FRA,Europe
+GA,Gabon,GAB,Africa
+GB,United Kingdom,GBR,Europe
+GD,Grenada,GRD,Americas
+GE,Georgia,GEO,Asia
+GF,French Guiana,GUF,Americas
+GG,Guernsey,GGY,Europe
+GH,Ghana,GHA,Africa
+GI,Gibraltar,GIB,Europe
+GL,Greenland,GRL,Americas
+GM,Gambia,GMB,Africa
+GN,Guinea,GIN,Africa
+GP,Guadeloupe,GLP,Americas
+GQ,Equatorial Guinea,GNQ,Africa
+GR,Greece,GRC,Europe
+GS,South Georgia and the South Sandwich Islands,SGS,Americas
+GT,Guatemala,GTM,Americas
+GU,Guam,GUM,Oceania
+GW,Guinea-Bissau,GNB,Africa
+GY,Guyana,GUY,Americas
+HK,Hong Kong,HKG,Asia
+HM,Heard Island and McDonald Islands,HMD,Oceania
+HN,Honduras,HND,Americas
+HR,Croatia,HRV,Europe
+HT,Haiti,HTI,Americas
+HU,Hungary,HUN,Europe
+ID,Indonesia,IDN,Asia
+IE,Ireland,IRL,Europe
+IL,Israel,ISR,Asia
+IM,Isle of Man,IMN,Europe
+IN,India,IND,Asia
+IO,British Indian Ocean Territory,IOT,Africa
+IQ,Iraq,IRQ,Asia
+IR,Iran,IRN,Asia
+IS,Iceland,ISL,Europe
+IT,Italy,ITA,Europe
+JE,Jersey,JEY,Europe
+JM,Jamaica,JAM,Americas
+JO,Jordan,JOR,Asia
+JP,Japan,JPN,Asia
+KE,Kenya,KEN,Africa
+KG,Kyrgyzstan,KGZ,Asia
+KH,Cambodia,KHM,Asia
+KI,Kiribati,KIR,Oceania
+KM,Comoros,COM,Africa
+KN,Saint Kitts and Nevis,KNA,Americas
+KP,North Korea,PRK,Asia
+KR,South Korea,KOR,Asia
+KW,Kuwait,KWT,Asia
+KY,Cayman Islands,CYM,Americas
+KZ,Kazakhstan,KAZ,Asia
+LA,Laos,LAO,Asia
+LB,Lebanon,LBN,Asia
+LC,Saint Lucia,LCA,Americas
+LI,Liechtenstein,LIE,Europe
+LK,Sri Lanka,LKA,Asia
+LR,Liberia,LBR,Africa
+LS,Lesotho,LSO,Africa
+LT,Lithuania,LTU,Europe
+LU,Luxembourg,LUX,Europe
+LV,Latvia,LVA,Europe
+LY,Libya,LBY,Africa
+MA,Morocco,MAR,Africa
+MC,Monaco,MCO,Europe
+MD,Moldova,MDA,Europe
+ME,Montenegro,MNE,Europe
+MF,Saint Martin (French part),MAF,Americas
+MG,Madagascar,MDG,Africa
+MH,Marshall Islands,MHL,Oceania
+MK,North Macedonia,MKD,Europe
+ML,Mali,MLI,Africa
+MM,Myanmar,MMR,Asia
+MN,Mongolia,MNG,Asia
+MO,Macao,MAC,Asia
+MP,Northern Mariana Islands,MNP,Oceania
+MQ,Martinique,MTQ,Americas
+MR,Mauritania,MRT,Africa
+MS,Montserrat,MSR,Americas
+MT,Malta,MLT,Europe
+MU,Mauritius,MUS,Africa
+MV,Maldives,MDV,Asia
+MW,Malawi,MWI,Africa
+MX,Mexico,MEX,Americas
+MY,Malaysia,MYS,Asia
+MZ,Mozambique,MOZ,Africa
+NA,Namibia,NAM,Africa
+NC,New Caledonia,NCL,Oceania
+NE,Niger,NER,Africa
+NF,Norfolk Island,NFK,Oceania
+NG,Nigeria,NGA,Africa
+NI,Nicaragua,NIC,Americas
+NL,Netherlands,NLD,Europe
+NO,Norway,NOR,Europe
+NP,Nepal,NPL,Asia
+NR,Nauru,NRU,Oceania
+NU,Niue,NIU,Oceania
+NZ,New Zealand,NZL,Oceania
+OM,Oman,OMN,Asia
+PA,Panama,PAN,Americas
+PE,Peru,PER,Americas
+PF,French Polynesia,PYF,Oceania
+PG,Papua New Guinea,PNG,Oceania
+PH,Philippines,PHL,Asia
+PK,Pakistan,PAK,Asia
+PL,Poland,POL,Europe
+PM,Saint Pierre and Miquelon,SPM,Americas
+PN,Pitcairn Islands,PCN,Oceania
+PR,Puerto Rico,PRI,Americas
+PS,Palestine,PSE,Asia
+PT,Portugal,PRT,Europe
+PW,Palau,PLW,Oceania
+PY,Paraguay,PRY,Americas
+QA,Qatar,QAT,Asia
+RE,Reunion,REU,Africa
+RO,Romania,ROU,Europe
+RS,Serbia,SRB,Europe
+RU,Russia,RUS,Europe
+RW,Rwanda,RWA,Africa
+SA,Saudi Arabia,SAU,Asia
+SB,Solomon Islands,SLB,Oceania
+SC,Seychelles,SYC,Africa
+SD,Sudan,SDN,Africa
+SE,Sweden,SWE,Europe
+SG,Singapore,SGP,Asia
+SH,Saint Helena,SHN,Africa
+SI,Slovenia,SVN,Europe
+SJ,Svalbard and Jan Mayen,SJM,Europe
+SK,Slovakia,SVK,Europe
+SL,Sierra Leone,SLE,Africa
+SM,San Marino,SMR,Europe
+SN,Senegal,SEN,Africa
+SO,Somalia,SOM,Africa
+SR,Suriname,SUR,Americas
+SS,South Sudan,SSD,Africa
+ST,Sao Tome and Principe,STP,Africa
+SV,El Salvador,SLV,Americas
+SX,Sint Maarten (Dutch part),SXM,Americas
+SY,Syria,SYR,Asia
+SZ,Eswatini,SWZ,Africa
+TC,Turks and Caicos Islands,TCA,Americas
+TD,Chad,TCD,Africa
+TF,French Southern Territories,ATF,Africa
+TG,Togo,TGO,Africa
+TH,Thailand,THA,Asia
+TJ,Tajikistan,TJK,Asia
+TK,Tokelau,TKL,Oceania
+TL,Timor-Leste,TLS,Asia
+TM,Turkmenistan,TKM,Asia
+TN,Tunisia,TUN,Africa
+TO,Tonga,TON,Oceania
+TR,Turkey,TUR,Asia
+TT,Trinidad and Tobago,TTO,Americas
+TV,Tuvalu,TUV,Oceania
+TW,Taiwan,TWN,Asia
+TZ,Tanzania,TZA,Africa
+UA,Ukraine,UKR,Europe
+UG,Uganda,UGA,Africa
+UM,United States Minor Outlying Islands,UMI,Oceania
+US,United States,USA,Americas
+UY,Uruguay,URY,Americas
+UZ,Uzbekistan,UZB,Asia
+VA,Vatican City,VAT,Europe
+VC,Saint Vincent and the Grenadines,VCT,Americas
+VE,Venezuela,VEN,Americas
+VG,British Virgin Islands,VGB,Americas
+VI,United States Virgin Islands,VIR,Americas
+VN,Vietnam,VNM,Asia
+VU,Vanuatu,VUT,Oceania
+WF,Wallis and Futuna,WLF,Oceania
+WS,Samoa,WSM,Oceania
+YE,Yemen,YEM,Asia
+YT,Mayotte,MYT,Africa
+ZA,South Africa,ZAF,Africa
+ZM,Zambia,ZMB,Africa
+ZW,Zimbabwe,ZWE,Africa

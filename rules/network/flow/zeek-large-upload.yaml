@@ -1,0 +1,59 @@
+id: network.zeek.large-upload-to-public-address
+name: Internal host uploaded far more than it downloaded to a public address
+description: >
+  Within an hour an internal host sent more than a gigabyte to one public address and received less
+  than a tenth of that back. Browsing and API traffic is download-heavy; the reverse ratio at that
+  volume is data leaving.
+severity: medium
+status: active
+data_sources: ["zeek:conn"]
+query: |
+  _type=zeek:conn conn_state=(SF S1 RSTO RSTR)
+  | where is_private_ip(id.orig_h) and not is_private_ip(id.resp_h)
+  | stats sum(orig_bytes) as sent, sum(resp_bytes) as received, count() as connections by id.orig_h, id.resp_h
+  | where sent >= 1000000000 and received * 10 < sent
+window: 1h
+every: 10m
+group_by: [id.orig_h, id.resp_h]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1048, attack.t1041]
+alert:
+  title: "{{ id.orig_h }} uploaded {{ sent }} bytes to {{ id.resp_h }}"
+  fields:
+    - {label: "Originator", value: "{{ id.orig_h }}"}
+    - {label: "Responder", value: "{{ id.resp_h }}"}
+    - {label: "Bytes sent", value: "{{ sent }}"}
+    - {label: "Bytes received", value: "{{ received }}"}
+    - {label: "Connections", value: "{{ connections }}"}
+false_positives:
+  - "Backups and media uploads to a storage provider."
+investigation:
+  - "Connections from the originator: _type=zeek:conn id.orig_h={{ id.orig_h }} | stats count() as
+    connections, sum(orig_bytes) as sent by id.resp_h, id.resp_p, conn_state | sort -connections"
+  - "Names the originator looked up: _type=zeek:dns id.orig_h={{ id.orig_h }} | stats count() as
+    lookups by query | sort -lookups"
+  - "TLS server names for the responder: _type=zeek:ssl id.resp_h={{ id.resp_h }} | stats count() as
+    handshakes by server_name, subject, issuer"
+references:
+  - "https://docs.zeek.org/en/master/logs/conn.html"
+  - "https://attack.mitre.org/techniques/T1048/"
+  - "https://attack.mitre.org/techniques/T1041/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a 1.5 GB upload"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "zeek:conn", "ts": 1797759600.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 443, "proto": "tcp", "service": "ssl",
+         "duration": 1800.0, "orig_bytes": 1500000000, "resp_bytes": 420000, "conn_state": "SF"}
+    expect: {alerts: 1}
+  - name: "quiet for a large download"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "zeek:conn", "ts": 1797759600.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 443, "proto": "tcp", "service": "ssl",
+         "duration": 1800.0, "orig_bytes": 420000, "resp_bytes": 1500000000, "conn_state": "SF"}
+    expect: {alerts: 0}

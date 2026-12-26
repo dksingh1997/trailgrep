@@ -1,0 +1,181 @@
+id: google-workspace.drive-external-sharing-burst
+name: Many Drive files shared with outside accounts
+description: >
+  One user gave outside accounts access to twenty or more files in an hour. Sharing in bulk with
+  an external address, often a personal mailbox, is how documents are taken before someone
+  leaves or after an account is taken over.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=drive events.name=change_user_access
+    events.parameters.value=external events.parameters.value=shared_externally
+  | stats count() as files, values(ipAddress) as source_ips by actor.email
+  | where files >= 20
+window: 1h
+every: 5m
+group_by: [actor.email]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567.002, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ actor.email }} shared {{ files }} Drive files with outside accounts"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Files, value: "{{ files }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Handover of a project folder to a client."
+investigation:
+  - "Who received the files: _type=google:workspace id.applicationName=drive
+    events.name=change_user_access actor.email=\"<user>\" | stats count() by
+    events.parameters.value"
+  - "Drive activity by the account: _type=google:workspace id.applicationName=drive
+    actor.email=\"<user>\" | stats count() by events.name, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive
+  - https://knowledge.workspace.google.com/admin/drive/manage-external-sharing-for-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: twenty files to an outside address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 00},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:06:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 01},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:07:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 02},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:08:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 03},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:09:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 04},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:10:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 05},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:11:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 06},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:12:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 07},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:13:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 08},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:14:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 09},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:15:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 10},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:16:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 11},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:17:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 12},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:18:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 13},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:19:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 14},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 15},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 16},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 17},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 18},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 19},
+         {name: target_user, value: dave.personal@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: two files
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 00},
+         {name: target_user, value: partner@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:06:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: acl_change,
+         name: change_user_access, parameters: [{name: doc_title, value: Contract 01},
+         {name: target_user, value: partner@example.net}, {name: visibility_change,
+         value: external}, {name: visibility, value: shared_externally}, {name: old_visibility,
+         value: private}, {name: new_value, multiValue: [can_view]}]}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

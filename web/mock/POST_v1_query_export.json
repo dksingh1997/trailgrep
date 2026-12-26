@@ -1,0 +1,5 @@
+{
+ "content_type": "text/csv",
+ "filename": "trailgrep-export.csv",
+ "body": "_time,_type,ecs.user.name,ecs.event.action\r\n2026-12-14T02:23:37Z,aws:cloudtrail,svc-backup,ListBuckets\r\n2026-12-14T02:19:37Z,aws:cloudtrail,maya.patel@example.com,StopLogging\r\n2026-12-14T02:16:47Z,aws:cloudtrail,maya.patel@example.com,CreateAccessKey\r\n2026-12-14T02:15:12Z,aws:cloudtrail,maya.patel@example.com,ListBuckets\r\n2026-12-14T02:14:18Z,aws:cloudtrail,maya.patel@example.com,ListAccessKeys\r\n2026-12-14T02:13:42Z,aws:cloudtrail,maya.patel@example.com,ListUsers\r\n2026-12-14T02:12:51Z,aws:cloudtrail,maya.patel@example.com,GetCallerIdentity\r\n2026-12-14T02:11:56Z,aws:cloudtrail,maya.patel@example.com,ConsoleLogin\r\n"
+}

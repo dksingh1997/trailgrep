@@ -1,0 +1,83 @@
+id: aws.bedrock.invocation-logging-removed
+name: Bedrock model invocation logging removed or emptied
+description: >
+  The model invocation logging configuration of a region was deleted, or replaced by one that
+  delivers no text. Invocation logs are the only record of the prompts sent and the answers
+  returned; attackers who resell model access remove them first so that the abuse cannot be
+  reviewed.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=bedrock.amazonaws.com not errorCode:*
+    (eventName=DeleteModelInvocationLoggingConfiguration
+    or (eventName=PutModelInvocationLoggingConfiguration
+    requestParameters.loggingConfig.textDataDeliveryEnabled=false))
+window: 5m
+every: 1m
+group_by: [recipientAccountId, awsRegion]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.008]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Bedrock invocation logging removed in {{ awsRegion }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Moving the logging destination, which is sometimes done as delete then create.
+investigation:
+  - |-
+    Which models did the principal invoke, from where, and with what result?
+    _type=aws:cloudtrail eventSource=bedrock.amazonaws.com eventName:(InvokeModel InvokeModelWithResponseStream Converse ConverseStream) userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls by awsRegion, requestParameters.modelId, errorCode, sourceIPAddress
+  - |-
+    Was invocation logging read or changed first?
+    _type=aws:cloudtrail eventSource=bedrock.amazonaws.com eventName=*ModelInvocationLoggingConfiguration | table _time, userIdentity.arn, eventName, awsRegion, sourceIPAddress
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+references:
+  - https://docs.aws.amazon.com/bedrock/latest/APIReference/API_DeleteModelInvocationLoggingConfiguration.html
+  - https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when the configuration is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: bedrock.amazonaws.com,
+         eventName: DeleteModelInvocationLoggingConfiguration, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: ae9b8b53-cdb6-42b1-a03e-5abd5f7f5923, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteModelInvocationLoggingConfiguration,
+         outcome: success, provider: bedrock.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ["111122223333|us-east-1"]}
+  - name: quiet when the configuration is only read
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: bedrock.amazonaws.com,
+         eventName: GetModelInvocationLoggingConfiguration, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "29f5861a-a9ea-424f-a812-0d347a5790b6", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: GetModelInvocationLoggingConfiguration,
+         outcome: success, provider: bedrock.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "forbidden",
+   "message": "The MCP endpoint takes an API key, not a browser session. Create a key with the role `agent` and send it as `Authorization: Bearer <key>`."
+  }
+ },
+ "status": 403
+}

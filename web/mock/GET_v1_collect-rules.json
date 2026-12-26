@@ -1,0 +1,50 @@
+{
+ "items": [
+  {
+   "id": "cr_02",
+   "name": "Okta system log",
+   "kind": "pull",
+   "source_type": "okta:system",
+   "config": {
+    "domain": "example.okta.com",
+    "interval_seconds": 60,
+    "token": "set"
+   },
+   "status": "healthy",
+   "last_run_at": "2026-12-24T11:59:00Z",
+   "last_error": null,
+   "created_at": "2026-11-18T12:00:00Z"
+  },
+  {
+   "id": "cr_03",
+   "name": "GitHub audit log",
+   "kind": "pull",
+   "source_type": "github:audit",
+   "config": {
+    "org": "example-org",
+    "interval_seconds": 120,
+    "token": "set"
+   },
+   "status": "quiet",
+   "last_run_at": "2026-12-24T11:59:00Z",
+   "last_error": null,
+   "created_at": "2026-11-18T12:00:00Z"
+  },
+  {
+   "id": "cr_04",
+   "name": "Payments app",
+   "kind": "push",
+   "source_type": "custom:json",
+   "config": {
+    "receiver_id": "rcv_04",
+    "receiver_url": "/v1/collect/http/rcv_04",
+    "token": "set"
+   },
+   "status": "healthy",
+   "last_run_at": "2026-12-24T11:59:00Z",
+   "last_error": null,
+   "created_at": "2026-11-18T12:00:00Z"
+  }
+ ],
+ "total": 3
+}

@@ -1,0 +1,66 @@
+id: entra.conditional-access-policy-disabled
+name: Conditional Access policy switched off or to report-only
+description: >
+  An enforced Conditional Access policy was set to disabled or report-only. It still exists and
+  looks intact in a list of policies, but it no longer blocks anything.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"Update conditional access policy" result=success
+    targetResources.modifiedProperties.oldValue:"state enabled"
+    (targetResources.modifiedProperties.newValue:"state disabled"
+     or targetResources.modifiedProperties.newValue:"state enabledForReportingButNotEnforced")
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1556.009, attack.t1562.001, policy-weakened]
+alert:
+  title: "Conditional Access policy {{ targetResources.displayName }} no longer enforced (changed by {{ initiatedBy.user.userPrincipalName }})"
+  fields:
+    - {label: Policy, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Temporary disablement while troubleshooting a lockout."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins that no policy applied to afterwards: _type=entra:signin status.errorCode=0
+    conditionalAccessStatus=notApplied | stats count() by userPrincipalName, appDisplayName,
+    ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/overview
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: policy set to report-only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy,
+         oldValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}",
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabledForReportingButNotEnforced\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 1, groups: [Require MFA for admins]}
+  - name: "policy renamed, still enforced"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy,
+         oldValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}",
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for all admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 0}

@@ -1,0 +1,68 @@
+id: entra.tenant-wide-consent-granted
+name: Admin consent granted to an application for all users
+description: >
+  An administrator consented to an application on behalf of the whole organisation. The
+  application can then act for every user with the consented scopes, so a single approval of the
+  wrong app exposes everyone.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Consent to application" result=success
+    targetResources.modifiedProperties.newValue:"ConsentType: AllPrincipals"
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.persistence, attack.t1098.003, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "Tenant-wide consent granted to {{ targetResources.displayName }} by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Application, value: "{{ targetResources.displayName }}"}
+    - {label: Granted by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Permissions, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Roll-out of a reviewed application."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/defender-office-365/detect-and-remediate-illicit-consent-grants
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-applications
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: consent for all principals
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Consent to application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: Team Calendar Sync,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: ConsentContext.IsAdminConsent, oldValue: null,
+         newValue: "\"True\""}, {displayName: ConsentAction.Permissions, oldValue: null,
+         newValue: "\"[] => [[Id: Zx1, ClientId: 5d0c7e1a, PrincipalId: , ResourceId: 1f0e, ConsentType: AllPrincipals, Scope: Calendars.ReadWrite offline_access]]\""}]}]}
+    expect: {alerts: 1, groups: [Team Calendar Sync]}
+  - name: consent for one user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Consent to application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: Team Calendar Sync,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: ConsentContext.IsAdminConsent, oldValue: null,
+         newValue: "\"False\""}, {displayName: ConsentAction.Permissions, oldValue: null,
+         newValue: "\"[] => [[Id: Zx2, ClientId: 5d0c7e1a, PrincipalId: 77ab, ResourceId: 1f0e, ConsentType: Principal, Scope: User.Read]]\""}]}]}
+    expect: {alerts: 0}

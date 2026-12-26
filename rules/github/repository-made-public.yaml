@@ -1,0 +1,54 @@
+id: github.repository-made-public
+name: Private repository made public
+description: >
+  The visibility of a repository was changed to public. Everything in its history, including
+  secrets committed years ago, is readable by anyone from that moment and is usually mirrored
+  within minutes.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=repo.access visibility=public
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1d
+tags: [attack.exfiltration, attack.t1567.001, attack.collection, attack.t1213.003, data-exposure]
+alert:
+  title: "{{ actor }} made {{ repo }} public"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Previous visibility, value: "{{ previous_visibility }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Planned open-sourcing of a project after review."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: private to public
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.access,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, visibility: public,
+         previous_visibility: private}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: public to private
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.access,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, visibility: private,
+         previous_visibility: public}
+    expect: {alerts: 0}

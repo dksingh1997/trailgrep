@@ -1,0 +1,61 @@
+id: google-workspace.drive-file-published-to-web
+name: Drive file made public on the web
+description: >
+  A file's visibility changed from internal to public on the web. Anyone can open it without
+  signing in and search engines can index it.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=drive events.name=(change_document_visibility change_document_access_scope)
+    events.parameters.value=external events.parameters.value=public_on_the_web
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.exfiltration, attack.t1567.002, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ actor.email }} published a Drive file to the web"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: File details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Marketing material and public forms published on purpose."
+investigation:
+  - "Drive activity by the account: _type=google:workspace id.applicationName=drive
+    actor.email=\"<user>\" | stats count() by events.name, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive
+  - https://knowledge.workspace.google.com/admin/drive/manage-external-sharing-for-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: private to public
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: alice@example.com}, events: [{type: acl_change,
+         name: change_document_visibility, parameters: [{name: doc_title,
+         value: Customer export Q4.xlsx}, {name: doc_type, value: spreadsheet}, {name: owner,
+         value: alice@example.com}, {name: visibility_change, value: external}, {name: visibility,
+         value: public_on_the_web}, {name: old_visibility, value: private}, {name: new_value,
+         multiValue: [public_on_the_web]}, {name: old_value, multiValue: [private]}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: public link removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: alice@example.com}, events: [{type: acl_change,
+         name: change_document_visibility, parameters: [{name: doc_title,
+         value: Customer export Q4.xlsx}, {name: doc_type, value: spreadsheet}, {name: owner,
+         value: alice@example.com}, {name: visibility_change, value: internal}, {name: visibility,
+         value: private}, {name: old_visibility, value: public_on_the_web}, {name: new_value,
+         multiValue: [private]}, {name: old_value, multiValue: [public_on_the_web]}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

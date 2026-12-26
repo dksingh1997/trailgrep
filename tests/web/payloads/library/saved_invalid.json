@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_request",
+  "field": "name",
+  "message": "`name` must be non-empty text."
+ }
+}

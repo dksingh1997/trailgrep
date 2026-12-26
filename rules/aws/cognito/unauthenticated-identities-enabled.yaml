@@ -1,0 +1,88 @@
+id: aws.cognito.unauthenticated-identities-enabled
+name: Cognito identity pool allows unauthenticated identities
+description: >
+  An identity pool was created or updated to hand out AWS credentials to guests. Anyone who
+  knows the pool id can obtain credentials of the pool's unauthenticated role, so every
+  permission on that role is public.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=cognito-identity.amazonaws.com eventName:(CreateIdentityPool
+    UpdateIdentityPool) not errorCode:* requestParameters.allowUnauthenticatedIdentities=true
+window: 5m
+every: 1m
+group_by: [requestParameters.identityPoolName]
+dedup: 1h
+tags: [attack.initial-access, attack.persistence, attack.t1078.004, attack.t1098]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Identity pool {{ requestParameters.identityPoolName }} now serves guests"
+  fields:
+    - {label: "Identity pool", value: "{{ requestParameters.identityPoolName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Mobile and web applications that give guests narrowly scoped access by design.
+investigation:
+  - |-
+    What else did the principal change in this service?
+    _type=aws:cloudtrail eventSource=cognito-identity.amazonaws.com userIdentity.arn="{{ userIdentity.arn }}" readOnly=false | table _time, eventName, awsRegion, sourceIPAddress, errorCode
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/cognitoidentity/latest/APIReference/API_UpdateIdentityPool.html
+  - https://docs.aws.amazon.com/cognito/latest/developerguide/identity-pools.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when guest access is enabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: cognito-identity.amazonaws.com,
+         eventName: UpdateIdentityPool, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {identityPoolId: "us-east-1:12345678-1234-1234-1234-123456789012",
+         identityPoolName: app, allowUnauthenticatedIdentities: true}, responseElements: null,
+         eventID: "0e08edfc-4c59-4321-ace4-4d18d4f811b2", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: UpdateIdentityPool, outcome: success,
+         provider: cognito-identity.amazonaws.com}, user: {name: bob,
+         id: "arn:aws:iam::111122223333:user/bob"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when guest access stays off
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: cognito-identity.amazonaws.com,
+         eventName: UpdateIdentityPool, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {identityPoolId: "us-east-1:12345678-1234-1234-1234-123456789012",
+         identityPoolName: app, allowUnauthenticatedIdentities: false}, responseElements: null,
+         eventID: df22ae4d-db06-45f2-a93e-002570a3f3d0, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: UpdateIdentityPool, outcome: success,
+         provider: cognito-identity.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

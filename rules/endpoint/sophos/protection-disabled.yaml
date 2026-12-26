@@ -1,0 +1,63 @@
+id: endpoint.sophos.protection-disabled
+name: Sophos protection disabled on an endpoint
+description: >
+  An endpoint reported that real-time protection or tamper protection is off, or that it is not
+  protected. Attackers switch protection off before running tools the product would block; a failed
+  update can cause the same state.
+severity: medium
+status: active
+data_sources: ["sophos:alerts", "sophos:events"]
+query: |
+  _type=(sophos:alerts sophos:events) (type=(*NotProtected *TamperProtection*Disabled *RealTimeProtection*Disabled *ServiceNotRunning)
+   or description:("protection disabled" "tamper protection disabled") or name:("protection disabled" "tamper protection disabled"))
+window: 5m
+every: 1m
+group_by: [location]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "Sophos protection disabled on {{ location }}"
+  fields:
+    - {label: "Endpoint", value: "{{ location }}"}
+    - {label: "Type", value: "{{ type }}"}
+    - {label: "Severity", value: "{{ severity }}"}
+    - {label: "User", value: "{{ source }}"}
+false_positives:
+  - "Administrators disabling protection briefly for troubleshooting."
+investigation:
+  - "Alerts and events for the endpoint: _type=(sophos:alerts sophos:events) location=\"{{ location
+    }}\" | table _time, _type, type, severity, description, name"
+  - "The same detection type on other endpoints: _type=(sophos:alerts sophos:events) type=\"{{ type
+    }}\" | stats count() as events by location, source"
+  - "Detections on the endpoint before protection went off: _type=(sophos:alerts sophos:events)
+    location=\"{{ location }}\" type=*Threat* | table _time, type, threat, name"
+references:
+  - "https://developer.sophos.com/docs/siem-v1/1/overview"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when real-time protection is disabled"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:alerts",
+         "id": "9b1f0c2d-1111-4a5b-8c6d-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000",
+         "type": "Event::Endpoint::NotProtected", "severity": "medium", "source": "n/a",
+         "location": "db-server-02", "description": "Real time protection disabled",
+         "data": {"endpoint_id": "4f725e46-a174-45a7-a352-000000000001", "endpoint_type": "server",
+         "endpoint_platform": "posix", "source_info": {"ip": "10.1.39.32"}},
+         "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 1, groups: ["db-server-02"]}
+  - name: "quiet for an update failure"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "LOW",
+         "group": "UPDATING", "type": "Event::Endpoint::UpdateFailure",
+         "name": "Failed to install sophos-endpoint: download of the update failed",
+         "location": "FINANCE-LAPTOP-07", "source": "FINANCE-LAPTOP-07\\alice",
+         "source_info": {"ip": "10.1.39.32"}, "endpoint_type": "computer",
+         "endpoint_id": "4f725e46-a174-45a7-a352-000000000001", "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 0}

@@ -1,0 +1,22 @@
+{
+ "id": "admin",
+ "name": "admin",
+ "builtin": true,
+ "description": "Everything, including users, roles, keys and settings.",
+ "permissions": [
+  "*"
+ ],
+ "data_scope": {
+  "indexes": [
+   "*"
+  ],
+  "restriction_filter": null,
+  "masked_fields": []
+ },
+ "user_count": 2,
+ "indexes": [
+  "*"
+ ],
+ "restriction_filter": null,
+ "masked_fields": []
+}

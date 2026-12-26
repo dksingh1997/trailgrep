@@ -1,0 +1,116 @@
+{
+ "items": [
+  {
+   "error": null,
+   "finished_at": "2026-12-17T12:00:25.000Z",
+   "id": "bt_b734ba89b3f06170",
+   "request": {
+    "end": "2026-12-17T12:00:25.000Z",
+    "index": null,
+    "notify": false,
+    "open_alerts": false,
+    "rules": 2,
+    "selection": "threat_intel",
+    "start": "2026-11-17T12:00:25.000Z",
+    "threat_tables": [
+     "cisa_kev",
+     "feodo_tracker",
+     "tor_exit_nodes"
+    ]
+   },
+   "rules_done": 2,
+   "rules_fired": 0,
+   "rules_total": 2,
+   "started_at": "2026-12-17T12:00:25.000Z",
+   "started_by": "admin@example.com",
+   "state": "done",
+   "summary": {
+    "by_severity": {},
+    "cancelled": false,
+    "end": "2026-12-17T12:00:25.000Z",
+    "engine_queries": 0,
+    "events_read": 0,
+    "first_at": null,
+    "index": null,
+    "last_at": null,
+    "notify": false,
+    "open_alerts": false,
+    "partial": false,
+    "rules_failed": 0,
+    "rules_fired": 0,
+    "rules_over_limit": 0,
+    "rules_partial": 0,
+    "rules_run": 2,
+    "rules_screened": 0,
+    "rules_selected": 2,
+    "rules_waiting": 2,
+    "rules_without_events": 0,
+    "selection": "threat_intel",
+    "start": "2026-11-17T12:00:25.000Z",
+    "threat_tables": [
+     "cisa_kev",
+     "feodo_tracker",
+     "tor_exit_nodes"
+    ],
+    "took_ms": 2,
+    "unknown_rule_ids": [],
+    "would_raise": 0
+   },
+   "would_raise": 0
+  },
+  {
+   "error": null,
+   "finished_at": "2026-12-17T12:00:24.000Z",
+   "id": "bt_76efd508cd53837c",
+   "request": {
+    "end": "2026-12-17T12:00:24.000Z",
+    "index": null,
+    "notify": false,
+    "open_alerts": false,
+    "rules": 210,
+    "start": "2026-12-10T12:00:24.000Z"
+   },
+   "rules_done": 210,
+   "rules_fired": 3,
+   "rules_total": 210,
+   "started_at": "2026-12-17T12:00:24.000Z",
+   "started_by": "admin@example.com",
+   "state": "done",
+   "summary": {
+    "by_severity": {
+     "info": 15,
+     "low": 4,
+     "medium": 2
+    },
+    "cancelled": false,
+    "end": "2026-12-17T12:00:24.000Z",
+    "engine_queries": 882,
+    "events_read": 289,
+    "first_at": "2026-12-10T14:20:44.000Z",
+    "index": null,
+    "last_at": "2026-12-16T18:48:46.000Z",
+    "notify": false,
+    "open_alerts": false,
+    "partial": false,
+    "rules_failed": 0,
+    "rules_fired": 3,
+    "rules_over_limit": 0,
+    "rules_partial": 0,
+    "rules_run": 210,
+    "rules_screened": 0,
+    "rules_selected": 210,
+    "rules_waiting": 1,
+    "rules_without_events": 189,
+    "start": "2026-12-10T12:00:24.000Z",
+    "took_ms": 22131,
+    "unknown_rule_ids": [],
+    "would_raise": 21
+   },
+   "would_raise": 21
+  }
+ ],
+ "kept": 50,
+ "kept_days": 7,
+ "next": null,
+ "total": 2
+}

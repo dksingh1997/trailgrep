@@ -1,0 +1,100 @@
+id: network.dns.newly-seen-domain
+name: Lookup of a domain that is not in the known-domains table
+description: >
+  A client resolved a registered domain that is absent from the lookup table `known_domains` (column
+  `domain`), which holds every domain seen before. Installing the pack creates the table empty; its
+  description says how to fill it and keep it up to date. While the table is empty the rule is not
+  evaluated (rule health says that it waits), because every domain would look new. First contact
+  with a domain is weak evidence on its own and strong context for any other alert on the same
+  host.
+severity: info
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  let known = lookuptable("known_domains");
+  ecs.event.action=dns.query ecs.dns.response_code=NOERROR ecs.dns.question.name:*
+  not ecs.dns.question.name=(*.amazonaws.com *.cloudfront.net *.akamaiedge.net *.akadns.net *.windows.net *.googleapis.com *.in-addr.arpa *.ip6.arpa *.local *.internal)
+  | eval domain = lower(extract(ecs.dns.question.name, /([^.]+\.[^.]+)$/))
+  | stats count() as queries, dc(ecs.source.ip) as clients, values(ecs.source.ip) as sources by domain
+  | join type=anti $known on domain
+window: 1h
+every: 15m
+group_by: [domain]
+dedup: 7d
+tags: [attack.command-and-control, attack.t1071.004, attack.t1583.001]
+alert:
+  title: "First lookup of domain {{ domain }}"
+  fields:
+    - {label: "Domain", value: "{{ domain }}"}
+    - {label: "Queries", value: "{{ queries }}"}
+    - {label: "Clients", value: "{{ clients }}"}
+    - {label: "Client addresses", value: "{{ sources }}"}
+false_positives:
+  - "New software, new vendors and ordinary browsing; use this rule as context or as a member of a
+    correlation rule, not as a page."
+investigation:
+  - "Who looked the domain up and what came back: ecs.event.action=dns.query
+    ecs.dns.question.name=*.{{ domain }} | stats count() as lookups by ecs.source.ip,
+    ecs.dns.question.name, ecs.dns.response_code"
+  - "Connections that followed: _type=(zeek:ssl zeek:http) ecs.url.domain=*.{{ domain }} | table
+    _time, ecs.source.ip, ecs.destination.ip, ecs.url.domain"
+  - "Threat intelligence matches for the domain: threat.indicator.value=*{{ domain }} | table _time,
+    _type, threat.indicator.source, threat.indicator.tags"
+references:
+  - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-format.html"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1583/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires for a domain missing from the table"
+    now: "2026-12-20T10:10:00Z"
+    lookups:
+      known_domains:
+        - {"domain": "example.com", "first_seen": "2026-06-01"}
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:50:00Z", "query_name": "www.example.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR",
+         "answers": [{"Rdata": "198.51.100.7", "Type": "A"}], "srcaddr": "10.0.1.25",
+         "srcport": "52345", "transport": "UDP", "srcids": {"instance": "i-0a1b2c3d4e5f60718"},
+         "ecs": {"event": {"action": "dns.query", "outcome": "success",
+         "provider": "route53resolver.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 52345},
+         "network": {"transport": "udp"}, "dns": {"question": {"name": "www.example.com",
+         "type": "A"}, "response_code": "NOERROR"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:00:00Z", "query_name": "cdn.fresh-domain.example.net.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR",
+         "answers": [{"Rdata": "203.0.113.80", "Type": "A"}], "srcaddr": "10.0.1.25",
+         "srcport": "52345", "transport": "UDP", "srcids": {"instance": "i-0a1b2c3d4e5f60718"},
+         "ecs": {"event": {"action": "dns.query", "outcome": "success",
+         "provider": "route53resolver.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 52345},
+         "network": {"transport": "udp"},
+         "dns": {"question": {"name": "cdn.fresh-domain.example.net", "type": "A"},
+         "response_code": "NOERROR"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "cdn.fresh-domain.example.net", "type": "domain"}}}
+    expect: {alerts: 1, groups: ["example.net"]}
+  - name: "quiet when every domain is known"
+    now: "2026-12-20T10:10:00Z"
+    lookups:
+      known_domains:
+        - {"domain": "example.com", "first_seen": "2026-06-01"}
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T09:50:00Z", "query_name": "www.example.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR",
+         "answers": [{"Rdata": "198.51.100.7", "Type": "A"}], "srcaddr": "10.0.1.25",
+         "srcport": "52345", "transport": "UDP", "srcids": {"instance": "i-0a1b2c3d4e5f60718"},
+         "ecs": {"event": {"action": "dns.query", "outcome": "success",
+         "provider": "route53resolver.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 52345},
+         "network": {"transport": "udp"}, "dns": {"question": {"name": "www.example.com",
+         "type": "A"}, "response_code": "NOERROR"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,332 @@
+/*
+ * Design tokens. This is the only file that names raw colours.
+ *
+ * Brand: the mark's dark tile (#0f211d), its mint "hit" (#45d6b0) and its muted line
+ * (#6f8a83) come from site/sitegen/brand.py, and the accent, its hover, its soft tint
+ * and the focus colour are the values of site/assets/css/10-tokens.css in each theme, so
+ * the site and the app are one brand.
+ * To re-skin, change values here and nothing else.
+ *
+ * Themes: light is the default. Dark applies when the system asks for it and the user
+ * has not chosen light, or when the user has chosen dark (data-theme on <html>).
+ * The dark block is written twice on purpose (media query and attribute); keep both in
+ * step.
+ *
+ * Contrast (WCAG 2): every text token is >= 4.5:1 on every surface it is used on;
+ * control borders (--border-strong) and focus rings are >= 3:1. Chart colours were
+ * checked with the dataviz validator against --surface in each theme.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg: #f5f8f7;
+  --surface: #ffffff;
+  --surface-2: #eef3f1;
+  --surface-3: #e3eae7;
+  --overlay: rgba(15, 33, 29, 0.45);
+
+  /* Lines */
+  --border: #d5dedb;
+  --border-strong: #7d8e88;
+
+  /* Text */
+  --text: #12201c;
+  --text-2: #46564f;
+  --text-3: #586862;
+  --text-on-accent: #ffffff;
+  --text-on-danger: #ffffff;
+
+  /* The mark (site/sitegen/brand.py); the same in both themes */
+  --logo-tile: #0f211d;
+  --logo-line: #6f8a83;
+  --logo-hit: #45d6b0;
+
+  /* Accent (interactive) */
+  --accent: #0a6657;
+  --accent-hover: #084f44;
+  --accent-soft: #dcefe9;
+  --focus: #0a6657;
+
+  /* Navigation rail: the brand tile colour in both themes */
+  --nav-bg: #0f211d;
+  --nav-text: #c3d3ce;
+  --nav-text-dim: #8fa59e;
+  --nav-hover: #183029;
+  --nav-active: #1d3c34;
+  --nav-active-text: #ffffff;
+  --nav-mark: #45d6b0;
+  --nav-border: #1f3a33;
+
+  /* Status: text and mark colours. Always shown with a shape and a word. */
+  --ok: #0aac23;
+  --ok-text: #006c10;
+  --ok-soft: #e0f4e3;
+  --warn: #bd8100;
+  --warn-text: #8a5a00;
+  --warn-soft: #fdf3d1;
+  --danger: #dc3c3d;
+  --danger-text: #b3261e;
+  --danger-soft: #fde8e8;
+  --danger-solid: #b3261e;
+  --info: #257de0;
+  --info-text: #184f95;
+  --info-soft: #e1edfb;
+  --neutral-soft: #eceff0;
+  --neutral-text: #44524e;
+
+  /* Severity pills (text on tinted background) */
+  --sev-critical-bg: #fde8e8;
+  --sev-critical-text: #9b1c1c;
+  --sev-high-bg: #fdeadf;
+  --sev-high-text: #8a3b12;
+  --sev-medium-bg: #fdf3d1;
+  --sev-medium-text: #6b4e00;
+  --sev-low-bg: #e1edfb;
+  --sev-low-text: #184f95;
+  --sev-info-bg: #eceff0;
+  --sev-info-text: #44524e;
+
+  /* Charts: categorical slots in fixed order (never cycled; a 9th series is "Other") */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-other: #9aa8a3;
+
+  /* Charts: severity is ordered, so it takes one hue stepped dark to light */
+  --ramp-1: #721216;
+  --ramp-2: #a51e24;
+  --ramp-3: #cb4644;
+  --ramp-4: #e07972;
+  --ramp-5: #eca19a;
+
+  /* Charts: sequential magnitude (heat grid), light to dark */
+  --seq-0: #eef3f1;
+  --seq-1: #cce3fd;
+  --seq-2: #9dc8f7;
+  --seq-3: #6aabf1;
+  --seq-4: #338ced;
+  --seq-5: #1b64be;
+  --seq-6: #0e3d7e;
+
+  /* Charts: furniture */
+  --chart-grid: #e4eae8;
+  --chart-axis: #b9c5c1;
+  --chart-brush: rgba(10, 102, 87, 0.16);
+
+  /* Query syntax */
+  --syn-field: #184f95;
+  --syn-op: #586862;
+  --syn-string: #8a3b12;
+  --syn-number: #6b3fa0;
+  --syn-keyword: #0a6657;
+  --syn-stage: #9b1c5a;
+  --syn-func: #6b4e00;
+  --syn-error: #b3261e;
+
+  /* Type */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-lg: 1rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.625rem;
+  --fs-hero: 3rem;
+  --lh: 1.45;
+
+  /* Space, radius, elevation, motion */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-1: 0 1px 2px rgba(15, 33, 29, 0.08);
+  --shadow-2: 0 6px 24px rgba(15, 33, 29, 0.16);
+  --ease: 120ms ease-out;
+
+  /* Layout */
+  --nav-w: 13.5rem;
+  --nav-w-narrow: 3.5rem;
+  --topbar-h: 3.25rem;
+  --control-h: 2rem;
+  --row-h: 2rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b1210;
+    --surface: #121a18;
+    --surface-2: #18221f;
+    --surface-3: #1f2b28;
+    --overlay: rgba(0, 0, 0, 0.6);
+    --border: #27332f;
+    --border-strong: #5d6e68;
+    --text: #e8efec;
+    --text-2: #a9b8b3;
+    --text-3: #8a9a95;
+    --text-on-accent: #05231d;
+    --accent: #49d8b3;
+    --accent-hover: #74e4c6;
+    --accent-soft: #10302a;
+    --focus: #74e4c6;
+    --nav-bg: #0a1513;
+    --nav-hover: #12241f;
+    --nav-active: #173029;
+    --nav-border: #1a2e29;
+    --ok: #0aac23;
+    --ok-text: #53c556;
+    --ok-soft: #10301a;
+    --warn: #fbb315;
+    --warn-text: #f5c451;
+    --warn-soft: #3d2f05;
+    --danger: #eb6263;
+    --danger-text: #ff8a80;
+    --danger-soft: #4a1513;
+    --danger-solid: #b3261e;
+    --info: #338ced;
+    --info-text: #a8c8f5;
+    --info-soft: #12305a;
+    --neutral-soft: #26302d;
+    --neutral-text: #c3cfcb;
+    --sev-critical-bg: #4a1513;
+    --sev-critical-text: #ffb4ab;
+    --sev-high-bg: #47230f;
+    --sev-high-text: #ffc4a3;
+    --sev-medium-bg: #3d2f05;
+    --sev-medium-text: #f7d77a;
+    --sev-low-bg: #12305a;
+    --sev-low-text: #a8c8f5;
+    --sev-info-bg: #26302d;
+    --sev-info-text: #c3cfcb;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
+    --series-other: #6f7f7a;
+    --ramp-1: #ffcfca;
+    --ramp-2: #f8a49d;
+    --ramp-3: #ed756e;
+    --ramp-4: #d24c49;
+    --ramp-5: #9d3533;
+    --seq-0: #18221f;
+    --seq-1: #0e3d7e;
+    --seq-2: #1757ac;
+    --seq-3: #2370cd;
+    --seq-4: #338ced;
+    --seq-5: #6aabf1;
+    --seq-6: #b6d5f8;
+    --chart-grid: #25312e;
+    --chart-axis: #43524d;
+    --chart-brush: rgba(73, 216, 179, 0.2);
+    --syn-field: #a8c8f5;
+    --syn-op: #8a9a95;
+    --syn-string: #ffc4a3;
+    --syn-number: #c9b5f5;
+    --syn-keyword: #49d8b3;
+    --syn-stage: #f5a3cf;
+    --syn-func: #f7d77a;
+    --syn-error: #ff8a80;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.55);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1210;
+  --surface: #121a18;
+  --surface-2: #18221f;
+  --surface-3: #1f2b28;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --border: #27332f;
+  --border-strong: #5d6e68;
+  --text: #e8efec;
+  --text-2: #a9b8b3;
+  --text-3: #8a9a95;
+  --text-on-accent: #05231d;
+  --accent: #49d8b3;
+  --accent-hover: #74e4c6;
+  --accent-soft: #10302a;
+  --focus: #74e4c6;
+  --nav-bg: #0a1513;
+  --nav-hover: #12241f;
+  --nav-active: #173029;
+  --nav-border: #1a2e29;
+  --ok: #0aac23;
+  --ok-text: #53c556;
+  --ok-soft: #10301a;
+  --warn: #fbb315;
+  --warn-text: #f5c451;
+  --warn-soft: #3d2f05;
+  --danger: #eb6263;
+  --danger-text: #ff8a80;
+  --danger-soft: #4a1513;
+  --danger-solid: #b3261e;
+  --info: #338ced;
+  --info-text: #a8c8f5;
+  --info-soft: #12305a;
+  --neutral-soft: #26302d;
+  --neutral-text: #c3cfcb;
+  --sev-critical-bg: #4a1513;
+  --sev-critical-text: #ffb4ab;
+  --sev-high-bg: #47230f;
+  --sev-high-text: #ffc4a3;
+  --sev-medium-bg: #3d2f05;
+  --sev-medium-text: #f7d77a;
+  --sev-low-bg: #12305a;
+  --sev-low-text: #a8c8f5;
+  --sev-info-bg: #26302d;
+  --sev-info-text: #c3cfcb;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-other: #6f7f7a;
+  --ramp-1: #ffcfca;
+  --ramp-2: #f8a49d;
+  --ramp-3: #ed756e;
+  --ramp-4: #d24c49;
+  --ramp-5: #9d3533;
+  --seq-0: #18221f;
+  --seq-1: #0e3d7e;
+  --seq-2: #1757ac;
+  --seq-3: #2370cd;
+  --seq-4: #338ced;
+  --seq-5: #6aabf1;
+  --seq-6: #b6d5f8;
+  --chart-grid: #25312e;
+  --chart-axis: #43524d;
+  --chart-brush: rgba(73, 216, 179, 0.2);
+  --syn-field: #a8c8f5;
+  --syn-op: #8a9a95;
+  --syn-string: #ffc4a3;
+  --syn-number: #c9b5f5;
+  --syn-keyword: #49d8b3;
+  --syn-stage: #f5a3cf;
+  --syn-func: #f7d77a;
+  --syn-error: #ff8a80;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.55);
+}

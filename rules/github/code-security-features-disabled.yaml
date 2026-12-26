@@ -1,0 +1,54 @@
+id: github.code-security-features-disabled
+name: "Code scanning, Dependabot or Advanced Security disabled"
+description: >
+  A code security feature was switched off: CodeQL, Dependabot alerts or updates, vulnerability
+  alerts, or Advanced Security as a whole. Removing them hides known-vulnerable dependencies and
+  injected code from the people who review alerts.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(repo.codeql_disabled org.codeql_disabled repo.advanced_security_disabled org.advanced_security_disabled_on_all_repos
+                             repository_code_security.disable dependabot_alerts.disable dependabot_security_updates.disable
+                             repository_vulnerability_alerts.disable)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, security-setting]
+alert:
+  title: "{{ actor }} disabled a code security feature ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Repositories being archived or moved to a different scanner."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/code-security/getting-started/github-security-features
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: CodeQL disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.codeql_disabled,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: CodeQL enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.codeql_enabled,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 0}

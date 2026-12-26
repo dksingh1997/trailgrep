@@ -1,0 +1,99 @@
+id: endpoint.crowdstrike.console-login-failures
+name: Repeated failed sign-ins to the Falcon console
+description: >
+  One account or one address failed to sign in to the Falcon console five or more times in ten
+  minutes. The console can disable prevention, open remote shells and uninstall sensors, which makes
+  its accounts a target for password guessing.
+severity: medium
+status: active
+data_sources: ["crowdstrike:events"]
+query: |
+  _type=crowdstrike:events metadata.eventType=AuthActivityAuditEvent event.Success=false
+  event.OperationName=(userAuthenticate twoFactorAuthenticate)
+  | stats count() as failures, dc(event.UserId) as accounts by event.UserIp
+  | where failures >= 5
+window: 10m
+every: 1m
+group_by: [event.UserIp]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110]
+alert:
+  title: "{{ failures }} failed Falcon console sign-ins from {{ event.UserIp }}"
+  fields:
+    - {label: "Source IP", value: "{{ event.UserIp }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Accounts tried", value: "{{ accounts }}"}
+false_positives:
+  - "A user who forgot a password or whose authenticator is out of sync."
+investigation:
+  - "Accounts tried from this address: _type=crowdstrike:events
+    metadata.eventType=AuthActivityAuditEvent event.UserIp={{ event.UserIp }} | stats count() as
+    attempts by event.UserId, event.OperationName, event.Success"
+  - "Successful sign-ins from the same address: _type=crowdstrike:events
+    metadata.eventType=AuthActivityAuditEvent event.UserIp={{ event.UserIp }} event.Success=true |
+    table _time, event.UserId, event.OperationName"
+  - "Console changes made from the address afterwards: _type=crowdstrike:events event.UserIp={{
+    event.UserIp }} not metadata.eventType=AuthActivityAuditEvent | table _time, metadata.eventType,
+    event.UserId, event.OperationName"
+references:
+  - "https://www.falconpy.io/Service-Collections/Event-Streams.html"
+  - "https://attack.mitre.org/techniques/T1110/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six failures from one address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947008,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797760920000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797760920}}
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947007,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797760980000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797760980}}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947006,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761040000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797761040}}
+      - {"_time": "2026-12-20T10:05:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947005,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761100000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797761100}}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947004,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761160000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797761160}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797761220}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for one failure followed by a success"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947004,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761160000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "198.51.100.24",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": false, "UTCTimestamp": 1797761160}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "bob@example.com", "UserIp": "198.51.100.24",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": true, "UTCTimestamp": 1797761220}}
+    expect: {alerts: 0}

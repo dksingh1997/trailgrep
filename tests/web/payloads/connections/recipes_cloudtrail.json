@@ -1,0 +1,53 @@
+{
+ "source_type": "aws:cloudtrail",
+ "items": [
+  {
+   "id": "vendor_bucket",
+   "tool": "vendor",
+   "tool_name": "The vendor's own delivery",
+   "title": "Amazon Web Services writes the logs to Amazon S3; Trailgrep reads them there",
+   "licence": "Not software you run: a feature of the vendor's service",
+   "home": "docs/site/ingestion/open-source-collectors.md",
+   "kind": "vendor",
+   "route": "Bucket connection (S3, Cloud Storage, Azure Blob Storage or a folder)",
+   "route_id": "bucket",
+   "lands_on": "s3",
+   "source_type": "aws:cloudtrail",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": true,
+   "language": "json",
+   "text": "{\n  \"source_type\": \"aws:cloudtrail\",\n  \"method\": \"s3\",\n  \"name\": \"AWS CloudTrail\",\n  \"storage_account\": {\n    \"bucket\": \"<bucket name>\",\n    \"region\": \"<bucket region>\",\n    \"role_arn\": \"<RoleArn output of the stack>\",\n    \"external_id\": \"<external_id from POST /v1/storage-accounts/link>\",\n    \"queue_url\": \"<QueueUrl output of the stack, or leave out>\"\n  },\n  \"prefix\": \"<key prefix, or empty for the whole bucket>\"\n}",
+   "steps": [
+    "In the AWS console open **CloudTrail > Trails** and create a trail that covers all regions. Use an organization trail if the account belongs to AWS Organizations, so every member account lands in one bucket.",
+    "Choose an S3 bucket for delivery. Management events are enough to start; add S3 or Lambda data events later if you need them.",
+    "CloudTrail writes a file about every five minutes. Run a search for a recent `eventName` to confirm that events arrive.",
+    "Let Trailgrep read the bucket: POST /v1/storage-accounts/link with the bucket name returns an external ID and a launch link that creates a read-only role (and, if you want new files within seconds, a notification queue). Create the stack in the AWS account that owns the bucket, then copy its RoleArn and QueueUrl outputs.",
+    "Check the body with POST https://trailgrep.example.com/v1/connections/test, then create the connection with POST https://trailgrep.example.com/v1/connections and the same body.",
+    "Confirm that events arrive: search for _type=\"aws:cloudtrail\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": null,
+   "docs_url": "docs/site/ingestion/storage/index.md",
+   "token_included": false
+  }
+ ],
+ "next": null,
+ "total": 1,
+ "recommended": "vendor_bucket",
+ "tools": {
+  "vendor": {
+   "name": "The vendor's own delivery",
+   "licence": "Not software you run: a feature of the vendor's service",
+   "home": "docs/site/ingestion/open-source-collectors.md",
+   "good_at": "Services that write their logs to a bucket or post them to an endpoint themselves: CloudTrail, VPC Flow Logs, Logpush, log sinks, diagnostic settings, audit log streaming, webhooks.",
+   "checked": "The steps are the ones of Trailgrep's own source guides.",
+   "open_source": false
+  }
+ },
+ "placeholders": {
+  "host": "<host>",
+  "receiver_id": "<receiver_id>",
+  "token": "<token>"
+ },
+ "docs": "docs/site/ingestion/open-source-collectors.md"
+}

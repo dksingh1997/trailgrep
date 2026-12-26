@@ -1,0 +1,85 @@
+id: aws.ecr.image-pushed-by-person
+name: Container image pushed to ECR by a person
+description: >
+  An IAM user or Identity Center session pushed an image to a repository. Images are normally
+  built and pushed by a pipeline. A hand-pushed image that reuses a tag which workloads pull is
+  a way to run changed code everywhere that image is deployed.
+severity: low
+query: |
+  _type=aws:cloudtrail eventSource=ecr.amazonaws.com eventName=PutImage not errorCode:*
+    (userIdentity.type=IAMUser or userIdentity.sessionContext.sessionIssuer.userName=AWSReservedSSO_*)
+window: 5m
+every: 1m
+group_by: [requestParameters.repositoryName]
+dedup: 6h
+tags: [attack.persistence, attack.t1525]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} pushed {{ requestParameters.repositoryName }}:{{ requestParameters.imageTag }}"
+  fields:
+    - {label: Repository, value: "{{ requestParameters.repositoryName }}"}
+    - {label: Tag, value: "{{ requestParameters.imageTag }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Developers pushing to development repositories. Scope the rule to production registries.
+investigation:
+  - |-
+    Did the tag already exist, and who pushed it before?
+    _type=aws:cloudtrail eventSource=ecr.amazonaws.com eventName=PutImage requestParameters.repositoryName="{{ requestParameters.repositoryName }}" | table _time, userIdentity.arn, requestParameters.imageTag, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+references:
+  - https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_PutImage.html
+  - https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an IAM user pushes an image
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ecr.amazonaws.com, eventName: PutImage,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Docker-Client/27.3.1 (linux)", userIdentity: {type: IAMUser,
+         principalId: AIDAT6OVDPDQ54EXAMPLE, arn: "arn:aws:iam::111122223333:user/bob",
+         accountId: "111122223333", accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {repositoryName: orders, imageTag: latest, registryId: "111122223333"},
+         responseElements: null, eventID: a2568bc4-5a6c-4d92-ab90-1ba46e4c9c96, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: PutImage, outcome: success,
+         provider: ecr.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"}, user_agent: {original: "Docker-Client/27.3.1 (linux)"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when the pipeline pushes
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ecr.amazonaws.com, eventName: PutImage,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {repositoryName: orders,
+         imageTag: "1.4.2", registryId: "111122223333"}, responseElements: null,
+         eventID: "3664fe0d-7fbd-4b6a-ab1b-ea145feb3213", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutImage, outcome: success, provider: ecr.amazonaws.com},
+         user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

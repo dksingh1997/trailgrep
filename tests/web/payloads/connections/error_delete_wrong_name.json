@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "name",
+   "message": "The name does not match this connection, so nothing was deleted. Send the name exactly as GET /v1/connections/con_01mak5nqp0bbvb48dgvsf8z3fx shows it."
+  }
+ },
+ "status": 400
+}

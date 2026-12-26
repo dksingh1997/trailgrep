@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_exception",
+  "field": "filter",
+  "message": "The exception is not valid: `filter` an exception is a filter; it cannot have pipeline stages or let."
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "items": [
+  {
+   "version": 1,
+   "at": "2026-12-24T12:00:01.000000Z",
+   "by": "demo",
+   "change": "create",
+   "current": true,
+   "name": "1Password account recovery started or completed",
+   "status": "active",
+   "severity": "medium",
+   "changed": []
+  }
+ ],
+ "total": 1,
+ "next": null,
+ "kept": 50
+}

@@ -1,0 +1,5 @@
+{
+ "effective_severity": "low",
+ "overrides": null,
+ "rule_id": "github.activity-from-new-country"
+}

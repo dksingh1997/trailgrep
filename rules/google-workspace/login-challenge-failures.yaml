@@ -1,0 +1,98 @@
+id: google-workspace.login-challenge-failures
+name: Repeated failed sign-in challenges for one user
+description: >
+  A user failed five or more sign-in challenges (second factor or identity check) in ten
+  minutes. Reaching the challenge means the password was right; failing it repeatedly means the
+  person at the keyboard does not hold the second factor.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=login_challenge events.parameters.value:"challenge failed"
+  | stats count() as failed_challenges, values(ipAddress) as source_ips by actor.email
+  | where failed_challenges >= 5
+window: 10m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, attack.t1110, account-takeover]
+alert:
+  title: "{{ actor.email }} failed {{ failed_challenges }} sign-in challenges"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Failed challenges, value: "{{ failed_challenges }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user with a new phone who has not moved their authenticator."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+  - https://knowledge.workspace.google.com/admin/security/protect-your-business-with-2-step-verification
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five failed challenges
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Failed}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Failed}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Failed}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Failed}]}],
+         ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Failed}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: challenges passed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Passed}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:21:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Passed}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:22:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Passed}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:23:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Passed}]}],
+         ipAddress: "198.51.100.24"}
+      - {_time: "2026-12-20T10:24:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: login,
+         name: login_challenge, parameters: [{name: login_challenge_method,
+         multiValue: [google_prompt]}, {name: login_challenge_status, value: Challenge Passed}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

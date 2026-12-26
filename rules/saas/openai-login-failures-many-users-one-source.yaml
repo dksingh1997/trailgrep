@@ -1,0 +1,118 @@
+id: saas.openai-login-failures-many-users-one-source
+name: One address failed OpenAI sign-in for several users
+description: >
+  One address had failed sign-ins to the OpenAI organisation for five or more users in fifteen
+  minutes. Someone is trying passwords across the member list; an account that gives way exposes
+  stored conversations, files and the API keys it can create.
+severity: medium
+status: active
+data_sources: ["openai:audit"]
+query: |
+  _type=openai:audit type="login.failed"
+  | stats dc(ecs.user.name) as users, count() as failures by ecs.source.ip
+  | where users >= 5
+window: 15m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.003, account-takeover]
+alert:
+  title: "OpenAI sign-in failures for {{ users }} users from {{ ecs.source.ip }}"
+  fields:
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Failures, value: "{{ failures }}"}
+false_positives:
+  - "An office address during an identity provider outage."
+investigation:
+  - "Successes from the address: _type=openai:audit type=\"login.succeeded\" ecs.source.ip=\"<ip>\"
+    | stats count() by ecs.user.name"
+  - "Everything from the address: _type=openai:audit ecs.source.ip=\"<ip>\" | stats count() by type,
+    ecs.user.name"
+  - "Keys and service accounts created in the same period: _type=openai:audit
+    type=(\"api_key.created\" \"service_account.created\" \"user.added\" \"invite.sent\") | table
+    _time, type, ecs.user.name, project.name"
+references:
+  - https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs
+  - https://developers.openai.com/api/docs/guides/admin-apis
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five users from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-user00,
+         email: user00@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, login.failed: {error_code: invalid_credentials,
+         error_message: The sign-in attempt was rejected.}, ecs: {event: {action: login.failed,
+         outcome: failure, provider: openai}, user: {name: user00@example.com, id: user-user00,
+         email: user00@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials, message: The sign-in attempt was rejected.}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-user01,
+         email: user01@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, login.failed: {error_code: invalid_credentials,
+         error_message: The sign-in attempt was rejected.}, ecs: {event: {action: login.failed,
+         outcome: failure, provider: openai}, user: {name: user01@example.com, id: user-user01,
+         email: user01@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials, message: The sign-in attempt was rejected.}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-user02,
+         email: user02@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, login.failed: {error_code: invalid_credentials,
+         error_message: The sign-in attempt was rejected.}, ecs: {event: {action: login.failed,
+         outcome: failure, provider: openai}, user: {name: user02@example.com, id: user-user02,
+         email: user02@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials, message: The sign-in attempt was rejected.}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-user03,
+         email: user03@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, login.failed: {error_code: invalid_credentials,
+         error_message: The sign-in attempt was rejected.}, ecs: {event: {action: login.failed,
+         outcome: failure, provider: openai}, user: {name: user03@example.com, id: user-user03,
+         email: user03@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials, message: The sign-in attempt was rejected.}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-user04,
+         email: user04@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, login.failed: {error_code: invalid_credentials,
+         error_message: The sign-in attempt was rejected.}, ecs: {event: {action: login.failed,
+         outcome: failure, provider: openai}, user: {name: user04@example.com, id: user-user04,
+         email: user04@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials, message: The sign-in attempt was rejected.}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "one user, two typos"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-bob,
+         email: bob@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, login.failed: {error_code: invalid_credentials},
+         ecs: {event: {action: login.failed, outcome: failure, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "openai:audit", id: audit_log-loginfailed__20261220,
+         type: login.failed, actor: {type: session, session: {user: {id: user-bob,
+         email: bob@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, login.failed: {error_code: invalid_credentials},
+         ecs: {event: {action: login.failed, outcome: failure, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         error: {code: invalid_credentials}}}
+    expect: {alerts: 0}

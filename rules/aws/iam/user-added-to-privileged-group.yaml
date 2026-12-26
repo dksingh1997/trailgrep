@@ -1,0 +1,84 @@
+id: aws.iam.user-added-to-privileged-group
+name: IAM user added to a privileged group
+description: >
+  A user was added to a group whose name marks it as privileged (admin, power user, root,
+  security or billing). Group membership is the cheapest escalation there is: one call, no
+  policy change.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=AddUserToGroup not errorCode:*
+    requestParameters.groupName:(*admin* *poweruser* *superuser* *root* *security* *billing*)
+window: 5m
+every: 1m
+group_by: [requestParameters.userName]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ requestParameters.userName }} added to group {{ requestParameters.groupName }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: User, value: "{{ requestParameters.userName }}"}
+    - {label: Group, value: "{{ requestParameters.groupName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Planned onboarding of a new administrator.
+  - Groups whose name contains one of these words but that grant little; add an exception.
+investigation:
+  - |-
+    What has the user done since joining the group?
+    _type=aws:cloudtrail userIdentity.userName="{{ requestParameters.userName }}" readOnly=false | stats count() as calls by eventSource, eventName, sourceIPAddress | sort -calls
+  - |-
+    Who else was added to or removed from the group?
+    _type=aws:cloudtrail requestParameters.groupName="{{ requestParameters.groupName }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName, userIdentity.arn | sort first_seen
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_AddUserToGroup.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a user adds themselves to Platform-Admins
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: AddUserToGroup, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {groupName: Platform-Admins, userName: bob}, responseElements: null,
+         eventID: "1b3a12a2-3597-415f-af51-2ce12a6d5a98", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AddUserToGroup, outcome: success, provider: iam.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob", target: {name: bob}},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: bob, type: "AWS::IAM::User"}}}
+    expect: {alerts: 1}
+  - name: quiet for an ordinary group
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: AddUserToGroup, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: {groupName: developers, userName: bob}, responseElements: null,
+         eventID: "363af16c-8c6b-4791-a3b6-c67c8d9a0ca9", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AddUserToGroup, outcome: success, provider: iam.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice", target: {name: bob}},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: bob, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}

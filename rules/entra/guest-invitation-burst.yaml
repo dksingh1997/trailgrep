@@ -1,0 +1,109 @@
+id: entra.guest-invitation-burst
+name: Many external users invited by one account
+description: >
+  One account invited ten or more external users in an hour. Guests can read directory data and
+  anything shared with them; a burst of invitations from a compromised account builds a set of
+  outside identities with inside access.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Invite external user" result=success
+  | stats dc(targetResources.userPrincipalName) as guests, values(initiatedBy.user.ipAddress) as source_ips by initiatedBy.user.userPrincipalName
+  | where guests >= 10
+window: 1h
+every: 5m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.persistence, attack.t1136.003, data-exposure]
+alert:
+  title: "{{ initiatedBy.user.userPrincipalName }} invited {{ guests }} external users in an hour"
+  fields:
+    - {label: Inviter, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Guests, value: "{{ guests }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Project kick-offs with a partner; bulk invitations by the collaboration team."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "What the new guests did: _type=entra:signin userPrincipalName:\"EXT\" status.errorCode=0 |
+    stats count() by userPrincipalName, appDisplayName, ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten invitations
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 0,
+         userPrincipalName: "guest0_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:03:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 1,
+         userPrincipalName: "guest1_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:04:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 2,
+         userPrincipalName: "guest2_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:05:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 3,
+         userPrincipalName: "guest3_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:06:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 4,
+         userPrincipalName: "guest4_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:07:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 5,
+         userPrincipalName: "guest5_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:08:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 6,
+         userPrincipalName: "guest6_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:09:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 7,
+         userPrincipalName: "guest7_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:10:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 8,
+         userPrincipalName: "guest8_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:11:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: User, displayName: Guest 9,
+         userPrincipalName: "guest9_example.net#EXT#@example.com"}]}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: two invitations
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: User, displayName: Guest 0,
+         userPrincipalName: "guest0_example.net#EXT#@example.com"}]}
+      - {_time: "2026-12-20T10:03:00Z", _type: "entra:audit",
+         activityDisplayName: Invite external user, category: UserManagement, result: success,
+         loggedByService: Invited Users, initiatedBy: {user: {userPrincipalName: bob@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: User, displayName: Guest 1,
+         userPrincipalName: "guest1_example.net#EXT#@example.com"}]}
+    expect: {alerts: 0}

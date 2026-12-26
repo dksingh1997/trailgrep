@@ -1,0 +1,103 @@
+id: google-workspace.drive-anyone-with-link-burst
+name: Many Drive files opened to anyone with the link
+description: >
+  One user switched ten or more files from internal to anyone-with-the-link in an hour. Link
+  sharing needs no named recipient, so a batch of files can be handed over by sending a list of
+  URLs.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=drive events.name=(change_document_visibility change_document_access_scope)
+    events.parameters.value=external events.parameters.value=people_with_link
+  | stats count() as files, values(ipAddress) as source_ips by actor.email
+  | where files >= 10
+window: 1h
+every: 5m
+group_by: [actor.email]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567.002, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ actor.email }} opened {{ files }} Drive files to anyone with the link"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Files, value: "{{ files }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Preparing material for an external workshop."
+investigation:
+  - "Drive activity by the account: _type=google:workspace id.applicationName=drive
+    actor.email=\"<user>\" | stats count() by events.name, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/drive
+  - https://knowledge.workspace.google.com/admin/drive/manage-external-sharing-for-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten files
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 00},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:06:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 01},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:07:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 02},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:08:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 03},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:09:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 04},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:10:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 05},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:11:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 06},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:12:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 07},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:13:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 08},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+      - {_time: "2026-12-20T10:14:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 09},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: one file
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "google:workspace", id: {applicationName: drive,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: acl_change,
+         name: change_document_access_scope, parameters: [{name: doc_title, value: Design 01},
+         {name: visibility_change, value: external}, {name: visibility, value: people_with_link},
+         {name: old_visibility, value: private}]}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

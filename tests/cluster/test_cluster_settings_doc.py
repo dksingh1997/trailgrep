@@ -1,0 +1,411 @@
+"""`docs/architecture/cluster-settings.json` says what the code does: every default in
+it is the constant of the code, and every option it names is an option of the command.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from typing import Any, Dict, List
+
+import pytest
+
+from trailgrep.cli import parser as cli_parser
+from trailgrep.cli.commands import node
+from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
+from trailgrep.engine import registry
+from trailgrep.engine.chunk import commit, fanout, maintain, remote, store, tokenindex
+from trailgrep.objstore import lease
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SRC = os.path.join(ROOT, "src")
+PATH = os.path.join(ROOT, "docs", "architecture", "cluster-settings.json")
+
+with open(PATH, encoding="utf-8") as handle:
+    DOC = json.load(handle)
+
+
+def options_of(*path):
+    """The options of one command, by their long names."""
+    for found, command, _ in cli_parser.walk(cli_parser.build_parser()):
+        if tuple(found) == path:
+            return dict((flag, action) for action in command._actions
+                        for flag in action.option_strings if flag.startswith("--"))
+    raise AssertionError("no command %s" % " ".join(path))
+
+
+def started(code: str, variables: Dict[str, str]) -> List[int]:
+    """The whole numbers a new process prints for `code`, with `variables` in its
+    environment and no other setting of the chunk engine."""
+    env = dict((name, value) for name, value in os.environ.items()
+               if not name.startswith("TRAILGREP_CHUNK_"))
+    env["PYTHONPATH"] = SRC
+    env.update(variables)
+    out = subprocess.run([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE,
+                         check=True)
+    return [int(word) for word in out.stdout.decode().split()]
+
+
+def node_workers(entry: Dict[str, Any], option: Any, variable: str, least: int) -> None:
+    """`--workers` of a node as the document gives it: no fixed number, the variable of
+    the node first, else one process for each processor, up to the most a node takes."""
+    assert option.default is None
+    assert entry["default"].startswith(variable + " in the environment of the node, else ")
+    assert "one for each processor" in entry["default"]
+    assert entry["default"].endswith("at most %d" % node.MAX_WORKERS)
+    assert entry["range"] == [least, node.MAX_WORKERS]
+    assert node.default_workers() == max(1, min(os.cpu_count() or 1, node.MAX_WORKERS))
+
+
+def test_the_built_in_engine_is_the_default_and_is_named_first():
+    assert DOC["engine_default"] == registry.DEFAULT_PROVIDER
+    assert DOC["engine_order"] == list(registry.BUILT_IN) == registry.provider_names()[:3]
+    assert DOC["engine"].startswith(registry.DEFAULT_PROVIDER + " ")
+    named = DOC["shared_by_every_machine"][registry.PROVIDER_VARIABLE]
+    assert named["value"] == named["default"] == registry.DEFAULT_PROVIDER
+    quickwit = DOC["quickwit_setup"]
+    assert quickwit[registry.PROVIDER_VARIABLE] == registry.BUILT_IN[1]
+    # The address of a service with no engine named is refused, as the document says.
+    assert registry.is_service(quickwit[registry.URL_VARIABLE])
+    assert "refused" in quickwit["name_the_engine"]
+    with pytest.raises(registry.ProviderError):
+        registry.open_engine(url=quickwit[registry.URL_VARIABLE], environ={})
+
+
+def test_the_server_settings_have_the_defaults_of_the_code():
+    server = DOC["server"]
+    settings = server["settings"]
+    assert settings["TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"]["default_seconds"] == \
+        remotefan.DEFAULT_TIMEOUT
+    assert remotefan.TIMEOUT_VARIABLE == "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"
+    assert settings["TRAILGREP_CHUNK_SCAN_MIN_ROWS"]["default"] == fanout.MIN_ROWS
+    assert "at most %d" % fanout.MAX_WORKERS in settings["TRAILGREP_CHUNK_SCAN_WORKERS"]["default"]
+    assert settings["TRAILGREP_CHUNK_CACHE_BYTES"]["default"] == \
+        "%dGiB" % (remote.DEFAULT_CACHE_BYTES >> 30)
+    assert settings["TRAILGREP_CHUNK_GRACE_SECONDS"]["default_seconds"] == \
+        remote.DEFAULT_GRACE_SECONDS
+    fixed = server["fixed_in_code"]
+    assert fixed["node_health_check_every_seconds"] == remotefan.REFRESH_SECONDS
+    assert fixed["node_health_timeout_seconds"] == remotefan._HEALTH_TIMEOUT
+    assert fixed["fewest_chunks_before_a_search_is_spread"] == fanout.MIN_CHUNKS
+    assert fixed["threads_that_talk_to_nodes"] == remotefan._MAX_THREADS
+
+
+def test_the_reader_settings_are_those_of_the_command():
+    readers = DOC["readers"]
+    options = options_of("node", "search")
+    for name in readers["settings"]:
+        if name.startswith("--"):
+            assert name in options, name
+    assert readers["settings"]["--listen"]["default"] == \
+        "127.0.0.1:%d" % searchnode.DEFAULT_PORT == options["--listen"].default
+    fixed = readers["fixed_in_code"]
+    assert fixed["largest_request_bytes"] == searchnode.MAX_REQUEST_BYTES
+    assert fixed["signature_valid_for_seconds"] == signing.WINDOW_SECONDS
+    assert fixed["requests_served_at_once"] == 1
+    node_workers(readers["settings"]["--workers"], options["--workers"],
+                 node.SEARCH_WORKERS_VARIABLE, 0)
+    assert node.SEARCH_WORKERS_VARIABLE == fanout.WORKERS_VARIABLE
+    assert DOC["shared_by_every_machine"]["TRAILGREP_CLUSTER_KEY"]["min_length"] == \
+        signing.MIN_KEY_LENGTH
+    for word in readers["command"].split():
+        if word.startswith("--"):
+            assert word in options, word
+
+
+def test_the_writer_settings_are_those_of_the_command():
+    writers = DOC["writers"]
+    options = options_of("node", "ingest")
+    settings = writers["settings"]
+    for name in settings:
+        assert name in options, name
+    node_workers(settings["--workers"], options["--workers"], node.INGEST_WORKERS_VARIABLE, 1)
+    assert settings["--partitions"]["default"] == options["--partitions"].default == \
+        ingestnode.DEFAULT_PARTITIONS
+    assert settings["--batch-events"]["default"] == options["--batch-events"].default == \
+        ingestnode.DEFAULT_BATCH_EVENTS
+    assert settings["--lease-seconds"]["default"] == options["--lease-seconds"].default == \
+        lease.LEASE_SECONDS
+    assert settings["--interval"]["default_seconds"] == options["--interval"].default
+    assert settings["--profile"]["default"] == options["--profile"].default
+    # No fixed value: the variable of the node says it when the option is not given.
+    assert options["--all-files"].default is None
+    assert settings["--all-files"]["default"].startswith(
+        node.INGEST_ALL_FILES_VARIABLE + " in the environment of the node")
+    assert settings["--all-files"]["default"].endswith("else false")
+    fixed = writers["fixed_in_code"]
+    assert fixed["clock_difference_allowed_seconds"] == lease.MARGIN_SECONDS
+    assert fixed["engine_request_retried_after_seconds"] == ingestnode.RETRY_SECONDS
+    assert fixed["engine_failures_in_a_row_before_a_worker_gives_up"] == ingestnode.MAX_FAILURES
+    assert fixed["attempts_to_read_a_damaged_file"] == ingestnode.MAX_ATTEMPTS
+    assert fixed["largest_request_bytes"] == ingestnode.DEFAULT_BATCH_BYTES
+    assert fixed["source_listed_again_every_seconds"] == ingestnode.DEFAULT_LIST_SECONDS
+    assert fixed["index_merge_lease_seconds"] == remote.LEASE_SECONDS
+    assert "8,000" not in json.dumps(DOC) or maintain.DEFAULT_CHUNK_ROWS == 8000
+    sizes = writers["sizes_of_what_is_written"]
+    assert sizes[maintain.ROWS_VARIABLE]["default"] == maintain.DEFAULT_CHUNK_ROWS
+    assert sizes[maintain.SEGMENT_CHUNKS_VARIABLE]["default"] == \
+        maintain.DEFAULT_MAX_SEGMENT_CHUNKS == 256
+    assert sizes[maintain.MERGE_AT_VARIABLE]["default"] == maintain.DEFAULT_COMPACT_AT
+    slices = sizes[tokenindex.SLICE_VARIABLE]
+    assert slices["default"] == tokenindex.DEFAULT_SLICE_PAIRS
+    assert slices["range"] == [64, 1 << 22]
+    # What was fixed in the code and is a setting now is listed as a setting only.
+    assert list(sizes["fixed_in_code"]) == ["largest_chunk_text_bytes"]
+    for word in writers["command"].split():
+        if word.startswith("--"):
+            assert word in options, word
+
+
+def test_the_sizes_of_what_is_written_have_the_ranges_of_the_code():
+    sizes = DOC["writers"]["sizes_of_what_is_written"]
+    names = [maintain.ROWS_VARIABLE, maintain.SEGMENT_CHUNKS_VARIABLE,
+             maintain.MERGE_AT_VARIABLE]
+    code = ("from trailgrep.engine.chunk import maintain as m; "
+            "print(m.CHUNK_ROWS, m.MAX_SEGMENT_CHUNKS, m.COMPACT_AT)")
+    assert started(code, {}) == [sizes[name]["default"] for name in names]
+    # A value outside the range is moved to the nearest end of it.
+    assert started(code, dict.fromkeys(names, "1")) == [
+        sizes[name]["range"][0] for name in names]
+    assert started(code, dict.fromkeys(names, "99999999")) == [
+        sizes[name]["range"][1] for name in names]
+
+
+def test_the_command_that_writes_segments_again_is_a_command():
+    rewrite = DOC["writers"]["rewrite_what_is_there"]
+    words = rewrite["command"].split()
+    assert words[0] == "trailgrep"
+    options = options_of(*words[1:])
+    for name in rewrite["options"]:
+        assert name in options, name
+    for name in (maintain.SEGMENT_CHUNKS_VARIABLE, "slices", "footers object"):
+        assert name in rewrite["does"], name
+
+
+def test_how_a_bucket_is_read_has_the_defaults_and_ranges_of_the_code():
+    reading = DOC["how_a_bucket_is_read"]["settings"]
+    footers = DOC["footers_object"]["settings"]
+    assert sorted(footers) == sorted([remote.FOOTERS_SEGMENTS_VARIABLE,
+                                      remote.FOOTERS_SECONDS_VARIABLE])
+    assert sorted(list(reading) + list(footers)) == sorted(remote.SETTINGS)
+    for name, (default, low, high) in remote.SETTINGS.items():
+        entry = footers[name] if name in footers else reading[name]
+        assert entry["range"] == [low, high], name
+        if name.endswith("_BYTES"):
+            assert entry["default_bytes"] == default, name
+            assert remote._size(entry["default"], name, -1) == default, name
+        elif name.endswith("_SECONDS"):
+            assert entry["default_seconds"] == default, name
+        else:
+            assert entry["default"] == default, name
+
+
+def test_the_commit_record_is_the_one_the_code_writes():
+    record = DOC["commit_record"]
+    assert record["object"].startswith(
+        "<index>/%s<number, 12 digits>-<identity of the index>" % commit.PREFIX)
+    assert commit.name_of(1) == commit.PREFIX + "000000000001"
+    assert commit.name_of(1, "5f3a9c0d2b7e4a18") == commit.PREFIX + "000000000001-5f3a9c0d2b7e4a18"
+    assert list(record["settings"]) == [store.SEAL_VARIABLE]
+    seal = record["settings"][store.SEAL_VARIABLE]
+    assert seal["default_seconds"] == {"in_a_bucket": store.DEFAULT_SEAL_SECONDS,
+                                       "in_a_folder": store.FOLDER_SEAL_SECONDS}
+    assert (store.IndexFolder.seal_wait, remote.IndexBucket.seal_wait) == (
+        store.FOLDER_SEAL_SECONDS, store.DEFAULT_SEAL_SECONDS)
+    assert seal["range"] == [0, 86400]
+    assert record["a_deletion"].startswith("one record")
+    assert "once" in DOC["failures"]["search_beside_a_deletion"]
+    assert record["fixed_in_code"][
+        "a_rewritten_segment_no_record_names_is_removed_after_seconds"] == store.STALE_SECONDS
+    assert store.SEAL_VARIABLE in record["new_events"]
+    for name in ("a_segment_the_record_names_is_gone", "the_record_is_gone"):
+        assert "trailgrep engine repair --index NAME" in record[name]
+    assert "--without-record" in record["the_record_is_gone"]
+    assert "--without-record" in options_of("engine", "repair")
+    assert "when the index is created" in record["written_by"]
+    failures = DOC["failures"]
+    assert "409" in failures["writer_paused_while_it_merged_or_deleted"]
+    for name in ("segment_lost_from_the_bucket_or_the_disk",
+                 "commit_record_lost_or_not_copied"):
+        assert "trailgrep engine repair --index NAME" in failures[name]
+    assert "--without-record" in failures["commit_record_lost_or_not_copied"]
+    assert "commit record" in DOC["server"]["settings"][remote.LIST_VARIABLE]["meaning"]
+
+
+def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
+    from trailgrep.engine.chunk import engine as chunk_engine
+    from trailgrep.engine.chunk import receipt
+
+    doc = DOC["receipts"]
+    assert doc["object"].startswith(
+        "<index>/%s<segment>.<size in bytes>.<identity of the index>" % receipt.PREFIX)
+    assert receipt.name_of("abc", 12, "5f3a9c0d2b7e4a18") == "added.abc.12.5f3a9c0d2b7e4a18"
+    from trailgrep.ingest import runner
+
+    assert sorted(doc["settings"]) == sorted([
+        store.RECEIPTS_VARIABLE, chunk_engine.CHECK_VARIABLE, store.UNACKED_VARIABLE,
+        runner.RESOLVE_VARIABLE])
+    assert doc["settings"][store.RECEIPTS_VARIABLE]["default"] == "on"
+    code = "from trailgrep.engine.chunk import store as s; print(s.COMMITS())"
+    assert started(code, {}) == [2]
+    assert started(code, {store.RECEIPTS_VARIABLE: "0"}) == [1]
+    assert '"commits\\": 1' in json.dumps(doc["an_index_without_receipts"])
+    check = doc["settings"][chunk_engine.CHECK_VARIABLE]
+    assert check["default_seconds"] == chunk_engine.DEFAULT_CHECK_SECONDS
+    monkeypatch.delenv(chunk_engine.CHECK_VARIABLE, raising=False)
+    for value, expected in (("0", check["range"][0]), ("86400", check["range"][1])):
+        monkeypatch.setenv(chunk_engine.CHECK_VARIABLE, value)
+        assert chunk_engine.ChunkEngine("unused-folder").check_seconds == expected
+    fixed = doc["fixed_in_code"]
+    assert fixed["a_segment_whose_upload_was_given_up_is_removed_after_seconds"] == \
+        store.STALE_SECONDS
+    assert fixed["a_void_receipt_is_removed_after_seconds"] == store.STALE_SECONDS
+    assert fixed["a_segment_without_a_receipt_is_counted_by_repair_after_seconds"] == \
+        store.UNACKED_AFTER
+    assert fixed["pauses_between_two_looks_at_the_index_seconds"] == [
+        chunk_engine._CHECK_PAUSE, chunk_engine._CHECK_LONGEST]
+    assert fixed["pauses_between_two_questions_of_the_ingest_runner_seconds"] == [
+        runner._RESOLVE_PAUSE, runner._RESOLVE_LONGEST]
+    silent = DOC["failures"]["store_silent_when_ingest_checks_its_index_or_writes_a_receipt"]
+    assert "unknown" in silent and runner.RESOLVE_VARIABLE in silent
+    for name in ("upload_of_new_events_arrives_late", "settings_request_arrives_late",
+                 "index_deleted_and_created_again_under_a_kept_listing",
+                 "delete_request_of_an_index_arrives_late",
+                 "receipt_taken_by_another_machine_before_its_answer_came"):
+        assert DOC["failures"][name]
+    assert store.UNACKED_VARIABLE in DOC["failures"][
+        "receipt_lost_before_a_record_names_its_segment"]
+    # How long a segment with no receipt of any kind is kept, and how long the runner
+    # asks: the defaults and the ends of the ranges are the ones a process starts with.
+    kept = doc["settings"][store.UNACKED_VARIABLE]
+    assert kept["default_seconds"] == store.DEFAULT_UNACKED_SECONDS
+    assert kept["range"][0] == store.STALE_SECONDS
+    code = "from trailgrep.engine.chunk import store as s; print(int(s.UNACKED_SECONDS))"
+    assert started(code, {}) == [kept["default_seconds"]]
+    assert started(code, {store.UNACKED_VARIABLE: "1"}) == [kept["range"][0]]
+    assert started(code, {store.UNACKED_VARIABLE: "1e12"}) == [kept["range"][1]]
+    asks = doc["settings"][runner.RESOLVE_VARIABLE]
+    assert asks["default_seconds"] == runner.DEFAULT_RESOLVE_SECONDS
+    code = "from trailgrep.ingest import runner as r; print(int(r.RESOLVE_SECONDS))"
+    assert started(code, {}) == [asks["default_seconds"]]
+    assert started(code, {runner.RESOLVE_VARIABLE: "-5"}) == [asks["range"][0]]
+    assert started(code, {runner.RESOLVE_VARIABLE: "1e9"}) == [asks["range"][1]]
+    for word in ("--unacknowledged adopt", "--unacknowledged drop", store.UNACKED_VARIABLE):
+        assert word in doc["a_segment_with_neither_a_receipt_nor_a_void_one"], word
+    assert runner.RESOLVE_VARIABLE in doc["an_ingest_call_that_does_not_know"]
+
+
+def test_the_settings_of_an_index_are_written_as_the_document_says():
+    import trailgrep.objstore as objstore
+
+    doc = DOC["index_settings"]
+    assert doc["object"].startswith("<index>/%s" % store.META_FILE)
+    mark = remote.gone_mark()
+    assert remote.is_gone(mark) and len(mark) == remote.GONE_SIZE
+    assert "%d bytes" % remote.GONE_SIZE in doc["a_deleted_index"]
+    assert remote.GONE.decode().strip() in doc["a_deleted_index"]
+    assert "409" in doc["settings_changed_since_they_were_read"]
+    for kind in (objstore.LocalStore, objstore.S3Store, objstore.GcsStore,
+                 objstore.AzureBlobStore):
+        assert callable(getattr(kind, "put_if_match")) and callable(getattr(kind, "read_tagged"))
+    for word in ("If-Match", "generation"):
+        assert word in doc["written"]
+
+
+def test_the_footers_object_is_the_one_the_code_writes():
+    footers = DOC["footers_object"]
+    assert footers["object"].startswith("<index>/%s<count>-<crc32" % remote.FOOTERS_PREFIX)
+    assert ">%s, " % remote.FOOTERS_SUFFIX in footers["object"]
+    name = remote.footers_name(["b", "a"])
+    assert name.startswith(remote.FOOTERS_PREFIX + "2-") and name.endswith(remote.FOOTERS_SUFFIX)
+    assert len(name) == len(remote.FOOTERS_PREFIX) + len("2-") + 8 + len(remote.FOOTERS_SUFFIX)
+    assert footers["fixed_in_code"]["fewest_segments_it_is_written_for"] == remote.FOOTERS_MIN
+    assert "fewer than %d segments" % remote.FOOTERS_MIN in footers["not_there_for"][1]
+    for name in (remote.TAIL_VARIABLE, remote.FOOTERS_SEGMENTS_VARIABLE):
+        assert name in footers["holds"], name
+    assert remote.REQUEST_BYTES_VARIABLE in footers["read_by"]
+    assert remote.FOOTERS_SECONDS_VARIABLE in footers["written_by"]
+    assert remote.CACHE_BYTES_VARIABLE in footers["not_read_or_written_by"]
+
+
+def test_the_summaries_say_what_the_code_does():
+    threads = DOC["processes_and_threads"]
+    assert threads["bucket_fetch_threads_per_process"] == remote.DEFAULT_FETCH_THREADS
+    assert remote.FETCH_THREADS_VARIABLE in threads["bucket_reads"]
+    assert "64" in threads["server"] and remotefan._MAX_THREADS == 64
+    assert threads["node_workers_at_most"] == node.MAX_WORKERS
+    assert threads["server_workers_at_most_when_not_set"] == fanout.MAX_WORKERS
+    assert "at most %d" % fanout.MAX_WORKERS in threads["server"]
+    for role, variable in (("writer_node", node.INGEST_WORKERS_VARIABLE),
+                           ("reader_node", node.SEARCH_WORKERS_VARIABLE)):
+        assert variable in threads[role] and "to %d" % node.MAX_WORKERS in threads[role]
+    can_set = DOC["failure_handling_you_can_set"]
+    writers = options_of("node", "ingest")
+    assert "--lease-seconds (writers, %d)" % writers["--lease-seconds"].default in can_set
+    assert "--batch-events (writers, %d)" % writers["--batch-events"].default in can_set
+    assert "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, %d s)" % remotefan.DEFAULT_TIMEOUT \
+        in can_set
+    fixed = " ".join(can_set["not_settable"])
+    assert "every %d s" % ingestnode.RETRY_SECONDS in fixed
+    assert "after %d failures" % ingestnode.MAX_FAILURES in fixed
+    assert "%d attempts" % ingestnode.MAX_ATTEMPTS in fixed
+    assert "merge lease %d s" % remote.LEASE_SECONDS in fixed
+    assert "within %d s" % lease.MARGIN_SECONDS in fixed
+
+
+def test_the_sizes_it_recommends_are_the_defaults_of_the_code():
+    sizing = DOC["sizing"]
+    assert sizing["events_in_a_chunk"]["set_to"] == maintain.DEFAULT_CHUNK_ROWS
+    assert sizing["chunks_in_a_segment"]["set_to"].startswith(
+        "%d (default" % maintain.DEFAULT_MAX_SEGMENT_CHUNKS)
+    assert "%s %d " % (tokenindex.SLICE_VARIABLE, tokenindex.DEFAULT_SLICE_PAIRS) in \
+        sizing["word_index_in_slices"]["set_to"]
+    footers = sizing["footers_object"]["set_to"]
+    assert "%s %d " % (remote.FOOTERS_SEGMENTS_VARIABLE, remote.DEFAULT_FOOTERS_SEGMENTS) \
+        in footers
+    assert "%s %d " % (remote.FOOTERS_SECONDS_VARIABLE, remote.DEFAULT_FOOTERS_SECONDS) \
+        in footers
+    workers = sizing["worker_processes_per_node"]["set_to"]
+    assert "at most %d" % node.MAX_WORKERS in workers
+    for variable in (node.SEARCH_WORKERS_VARIABLE, node.INGEST_WORKERS_VARIABLE):
+        assert variable in workers, variable
+    asked = sizing["bucket_requests_of_one_search_on_an_empty_cache"]
+    assert "%d KiB" % (remote.DEFAULT_TAIL_BYTES >> 10) in asked["footers"]
+    assert "%d MiB" % (remote.DEFAULT_RUN_BYTES >> 20) in asked["chunks"]
+
+
+def test_what_the_owner_decided_is_built_and_the_run_in_containers_was_made():
+    sizing = DOC["sizing"]
+    decided = sizing["decided_by_the_owner_on_2026_12_26"]
+    assert len(decided) == 6 and sizing["waits_for_the_owner"] == []
+    assert not [item for item in decided if item["state"].startswith("not run")]
+    assert sizing["decided_and_not_done"] == []
+    run = [item for item in decided if "containers" in item["choice"]]
+    assert len(run) == 1 and run[0]["state"].startswith("run on 26 December 2026")
+    assert "bench/results/chunk-engine-containers.json" in run[0]["state"]
+    assert os.path.isfile(os.path.join(ROOT, "bench", "results",
+                                       "chunk-engine-containers.json"))
+    # What the run left open is said, not hidden.
+    assert "not found" in run[0]["state"] and "twice" in run[0]["state"]
+    assert any("containers" in item for item in sizing["not_done_and_not_decided"])
+    states = " ".join(item["state"] for item in decided)
+    for name in (node.SEARCH_WORKERS_VARIABLE, node.INGEST_WORKERS_VARIABLE,
+                 maintain.ROWS_VARIABLE, maintain.MERGE_AT_VARIABLE,
+                 DOC["writers"]["rewrite_what_is_there"]["command"]):
+        assert name in states, name
+
+
+def test_the_variables_it_names_are_read_by_the_code():
+    text = json.dumps(DOC)
+    src = os.path.join(ROOT, "src", "trailgrep")
+    code = []
+    for folder, _, names in os.walk(src):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                    code.append(handle.read())
+    code = "\n".join(code)
+    import re
+    for name in sorted(set(re.findall(r"TRAILGREP_[A-Z0-9_]+", text))):
+        short = name[len("TRAILGREP_S3_"):] if name.startswith("TRAILGREP_S3_") else None
+        assert name in code or (short and '"%s"' % short in code), name

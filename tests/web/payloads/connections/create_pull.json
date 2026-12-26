@@ -1,0 +1,82 @@
+{
+ "backfill": null,
+ "checks": [
+  {
+   "detail": "Every required field is filled in.",
+   "fix": null,
+   "id": "config",
+   "label": "Check the fields",
+   "name": "Check the fields",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "The vendor accepted the credentials and returned 2 events from the last 24 hours.",
+   "fix": null,
+   "id": "read",
+   "label": "Read from the vendor",
+   "name": "Read from the vendor",
+   "ok": true,
+   "status": "pass"
+  }
+ ],
+ "collect_rule_id": "cr_01mak5nqk99rk3nzwpny5fadvn",
+ "config": {
+  "domain": "example.okta.com",
+  "secret_fields": [
+   "api_token"
+  ]
+ },
+ "created_at": "2026-12-24T04:41:42.817944Z",
+ "created_by": "system",
+ "credential": {
+  "expires_at": null,
+  "kind": "api_credentials",
+  "last_rotated_at": null
+ },
+ "credential_expires_at": null,
+ "events_24h": 0,
+ "expected_cadence": null,
+ "expected_cadence_seconds": null,
+ "gb_24h": 0.0,
+ "health": {
+  "api_errors_24h": 0,
+  "bad_records_24h": 0,
+  "bytes_24h": 0,
+  "events_1h": 0,
+  "events_24h": 0,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "last_arrival_at": null,
+  "last_event_at": null,
+  "reason": "Waiting for the first event from the vendor's API.",
+  "status": "waiting",
+  "throttled_24h": 0,
+  "warnings": []
+ },
+ "id": "con_01mak5nqn1gdh3xhkmqas13npx",
+ "index": "okta-system",
+ "index_rule_id": "ir_01mak5nqn12jqrwtyf6tn97jap",
+ "interval": "1m",
+ "kind": "pull",
+ "last_event_at": null,
+ "method": "pull",
+ "name": "Okta",
+ "notes": [],
+ "reason": "Waiting for the first event from the vendor's API.",
+ "retention_days": null,
+ "rules": {
+  "active": null,
+  "available": 60
+ },
+ "source_name": "Okta System Log",
+ "source_type": "okta:system",
+ "state": "active",
+ "status": "waiting",
+ "storage_account_id": null,
+ "transforms": [],
+ "updated_at": "2026-12-24T04:41:42.817944Z",
+ "vendor": "Okta",
+ "version": 1,
+ "waiting_for_first_event": true
+}

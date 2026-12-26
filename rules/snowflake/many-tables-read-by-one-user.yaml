@@ -1,0 +1,311 @@
+id: snowflake.many-tables-read-by-one-user
+name: One Snowflake user read from an unusual number of tables
+description: >
+  One user's queries read fifty or more distinct tables or views in an hour. Reading across the
+  whole catalogue is what looking for valuable data, or taking all of it, looks like.
+severity: medium
+status: active
+data_sources: ["snowflake:access"]
+query: |
+  _type=snowflake:access DIRECT_OBJECTS_ACCESSED.objectName:*
+  | stats dc(DIRECT_OBJECTS_ACCESSED.objectName) as objects, count() as statements by USER_NAME
+  | where objects >= 50
+window: 1h
+every: 10m
+group_by: [USER_NAME]
+dedup: 6h
+tags: [attack.discovery, attack.t1213, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ USER_NAME }} read {{ objects }} Snowflake tables in an hour"
+  fields:
+    - {label: User, value: "{{ USER_NAME }}"}
+    - {label: Objects, value: "{{ objects }}"}
+    - {label: Statements, value: "{{ statements }}"}
+false_positives:
+  - "Catalogue and data quality tools that scan every table."
+investigation:
+  - "Objects the user read or wrote: _type=snowflake:access USER_NAME=\"<user>\" | stats count() by
+    DIRECT_OBJECTS_ACCESSED.objectName, OBJECTS_MODIFIED.objectName"
+  - "What the user ran: _type=snowflake:query USER_NAME=\"<user>\" | table _time, QUERY_TYPE,
+    ROLE_NAME, DATABASE_NAME, ROWS_PRODUCED, EXECUTION_STATUS, QUERY_TEXT"
+  - "Logins of the user: _type=snowflake:login USER_NAME=\"<user>\" | table _time, CLIENT_IP,
+    REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR, SECOND_AUTHENTICATION_FACTOR, IS_SUCCESS,
+    ERROR_MESSAGE"
+references:
+  - https://docs.snowflake.com/en/sql-reference/account-usage/access_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fifty tables
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:00:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000702c827f, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T000,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T000}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:01:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000f0cb8d6f, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T001,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T001}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:02:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000aa939a1e, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T002,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T002}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:03:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00002a74950e, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T003,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T003}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:04:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00001e23b4fc, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T004,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T004}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:05:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00009ec4bbec, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T005,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T005}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:06:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000c49cac9d, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T006,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T006}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:07:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000447ba38d, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T007,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T007}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:08:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000ac32ef79, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T008,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T008}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:09:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00002cd5e069, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T009,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T009}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:10:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00006d1b7514, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T010,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T010}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:11:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000edfc7a04, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T011,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T011}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:12:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000b7a46d75, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T012,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T012}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:13:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000037436265, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T013,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T013}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:14:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000003144397, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T014,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T014}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:15:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000083f34c87, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T015,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T015}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:16:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000d9ab5bf6, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T016,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T016}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:17:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000594c54e6, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T017,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T017}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:18:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000b1051812, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T018,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T018}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:19:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000031e21702, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T019,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T019}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:20:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00004a436ca9, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T020,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T020}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:21:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000caa463b9, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T021,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T021}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:22:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000090fc74c8, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T022,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T022}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:23:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000101b7bd8, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T023,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T023}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:24:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000244c5a2a, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T024,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T024}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:25:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000a4ab553a, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T025,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T025}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:26:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000fef3424b, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T026,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T026}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:27:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00007e144d5b, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T027,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T027}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:28:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000965d01af, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T028,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T028}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:29:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000016ba0ebf, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T029,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T029}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:00:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000062992d91, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T030,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T030}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:01:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000e27e2281, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T031,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T031}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:02:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000b82635f0, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T032,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T032}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:03:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000038c13ae0, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T033,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T033}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:04:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00000c961b12, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T034,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T034}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:05:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00008c711402, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T035,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T035}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:06:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000d6290373, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T036,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T036}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:07:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000056ce0c63, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T037,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T037}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:08:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000be874097, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T038,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T038}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:09:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00003e604f87, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T039,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T039}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:10:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00005ac58526, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T040,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T040}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:11:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000da228a36, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T041,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T041}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:12:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000807a9d47, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T042,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T042}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:13:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000009d9257, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T043,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T043}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:14:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000034cab3a5, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T044,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T044}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:15:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000b42dbcb5, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T045,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T045}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:16:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000ee75abc4, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T046,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T046}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:17:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-00006e92a4d4, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T047,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T047}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:18:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-000086dbe820, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T048,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T048}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:19:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000063ce730, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T049,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T049}], OBJECTS_MODIFIED: []}
+    expect: {alerts: 1, groups: [JSMITH]}
+  - name: three tables
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:00:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000702c827f, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T000,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T000}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:01:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000f0cb8d6f, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T001,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T001}], OBJECTS_MODIFIED: []}
+      - {_time: "2026-12-20T10:02:00Z", _type: "snowflake:access",
+         QUERY_ID: a0fda135-d678-4184-942b-0000aa939a1e, USER_NAME: JSMITH,
+         DIRECT_OBJECTS_ACCESSED: [{objectDomain: Table, objectName: SALES.PUBLIC.T002,
+         columns: [{columnName: ID}]}], BASE_OBJECTS_ACCESSED: [{objectDomain: Table,
+         objectName: SALES.PUBLIC.T002}], OBJECTS_MODIFIED: []}
+    expect: {alerts: 0}

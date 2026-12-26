@@ -1,0 +1,184 @@
+{
+ "items": [
+  {
+   "id": "admin",
+   "name": "admin",
+   "builtin": true,
+   "description": "Everything, including users, roles, keys and settings.",
+   "permissions": [
+    "*"
+   ],
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 2,
+   "indexes": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "masked_fields": []
+  },
+  {
+   "id": "detection_engineer",
+   "name": "detection_engineer",
+   "builtin": true,
+   "description": "Writes and ships detection rules, lookup tables and dashboards. Reads everything else.",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "audit:read",
+    "cases:read",
+    "connections:read",
+    "dashboards:read",
+    "dashboards:write",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "keys:read",
+    "lookups:read",
+    "lookups:write",
+    "query:run",
+    "rules:promote",
+    "rules:read",
+    "rules:write",
+    "settings:read",
+    "sinks:read",
+    "usage:read",
+    "users:read"
+   ],
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 1,
+   "indexes": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "masked_fields": []
+  },
+  {
+   "id": "analyst",
+   "name": "analyst",
+   "builtin": true,
+   "description": "Searches, works alerts and cases, opens entity pages and builds dashboards. Cannot change rules or connections.",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "alerts:write",
+    "cases:read",
+    "cases:write",
+    "connections:read",
+    "dashboards:read",
+    "dashboards:write",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "lookups:read",
+    "query:run",
+    "rules:read",
+    "sinks:read"
+   ],
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 1,
+   "indexes": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "masked_fields": []
+  },
+  {
+   "id": "reader",
+   "name": "reader",
+   "builtin": true,
+   "description": "Read only: searches and reads alerts, cases, entities, rules, connections, sinks, lookup tables and dashboards.",
+   "permissions": [
+    "alerts:read",
+    "cases:read",
+    "connections:read",
+    "dashboards:read",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "lookups:read",
+    "query:run",
+    "rules:read",
+    "sinks:read"
+   ],
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 1,
+   "indexes": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "masked_fields": []
+  },
+  {
+   "id": "ingest",
+   "name": "ingest",
+   "builtin": true,
+   "description": "Push endpoints only. Reads no data.",
+   "permissions": [
+    "health:read",
+    "ingest:write"
+   ],
+   "data_scope": {
+    "indexes": [],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 2,
+   "indexes": [],
+   "restriction_filter": null,
+   "masked_fields": []
+  },
+  {
+   "id": "agent",
+   "name": "agent",
+   "builtin": true,
+   "description": "What an AI agent gets by default: searches, reads alerts and rules, and proposes rules into staging. Nothing else.",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "indexes:read",
+    "query:run",
+    "rules:read",
+    "rules:write"
+   ],
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   },
+   "user_count": 1,
+   "indexes": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "masked_fields": []
+  }
+ ],
+ "next": null,
+ "total": 6
+}

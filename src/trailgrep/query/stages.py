@@ -1,0 +1,978 @@
+"""Pipeline stages in memory. See docs/spec/query-language.md, sections 3, 7.3, 7.4, 7.5.
+
+`run_stages(events, stages, lookups=None, now=None)` is the reference for what each stage
+means: the scan path of the executor and the detection engine both call it.
+
+Records start as events (newest first). `where`, `head`, `tail`, `sort`, `dedup` keep them
+as events; `eval`, `rex`, `lookup`, `join`, `rename` and `fields - x` give modified shallow
+copies, still events. `fields` / `table` and the transforming stages (`stats`, `timechart`,
+`top`) produce a table, and from then on every stage works on rows.
+"""
+
+import itertools
+import math
+from fractions import Fraction
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+from ..core.flatten import leaf_to_str
+from . import ast
+from .errors import QueryError
+from .expr import (
+    _compile_col, all_leaves, compile_expr, compile_regex, format_micros, round_half_up,
+    time_micros, to_text, truthy,
+)
+from .predicate import (
+    NetworkSet, field_leaves, instant_key, parse_network, parse_number, path_leaves,
+)
+from .result import Result
+
+__all__ = ["run_stages"]
+
+Record = Dict[str, Any]
+MAX_VALUES = 100  # values(f) keeps this many distinct values
+
+# --------------------------------------------------------------------------- ordering
+
+
+def sort_key(value: Any) -> Optional[Tuple[int, Any]]:
+    """Total order used by `sort`, by group ordering and by `values`: numbers (and numeric
+    strings) first, by value; then strings, by code point. A timestamp sorts as its
+    instant, so `...05Z` comes before `...05.51Z`. None for a missing value."""
+    kind = value.__class__
+    if kind is str:
+        number = parse_number(value)
+        if number is not None:
+            return (0, number)
+        if len(value) >= 20:
+            moment = instant_key(value)
+            if moment is not None:
+                return (1, moment)
+        return (1, value)
+    if kind is int:
+        return (0, value)
+    if kind is float:
+        return None if value != value else (0, value)
+    if value is None:
+        return None
+    if kind is bool:
+        return (1, "true" if value else "false")
+    if kind in (list, tuple):
+        for item in all_leaves(value):
+            return sort_key(item)
+        return None
+    if kind is dict:
+        return None
+    return (1, str(value))
+
+
+def _order(value: Any) -> Tuple[int, Any]:
+    return sort_key(value) or (2, "")
+
+
+def group_key(leaf: Any) -> Any:
+    """What makes two leaves the same group: equal numbers are one group (200 and 200.0),
+    a boolean groups with its string form, everything else by value."""
+    kind = leaf.__class__
+    if kind is str:
+        return leaf
+    if kind is bool:
+        return "true" if leaf else "false"
+    if kind is float and leaf != leaf:
+        return "nan"
+    return leaf
+
+
+def _number(leaf: Any) -> Any:
+    """A leaf as a number for sum/avg/min/max/percentile, or None. Numeric strings count."""
+    kind = leaf.__class__
+    if kind is int:
+        return leaf
+    if kind is float:
+        return leaf if leaf == leaf and leaf not in (math.inf, -math.inf) else None
+    if kind is str:
+        return parse_number(leaf)
+    return None
+
+
+# --------------------------------------------------------------------------- accumulators
+# One object per aggregate per group. add(leaves, micros) sees the aggregate's input leaves
+# for one record and that record's `_time` in microseconds (None when it is not needed).
+
+
+class _Count:
+    __slots__ = ("n",)
+
+    def __init__(self) -> None:
+        self.n = 0
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        self.n += 1
+
+    def result(self) -> Any:
+        return self.n
+
+
+class _CountIf(_Count):
+    """count(f): records where f has a leaf. count(expr): records where it is true."""
+    __slots__ = ()
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        if leaves:
+            self.n += 1
+
+
+class _Distinct:
+    __slots__ = ("seen",)
+
+    def __init__(self) -> None:
+        self.seen = set()
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            self.seen.add(leaf if leaf.__class__ is str else group_key(leaf))
+
+    def result(self) -> Any:
+        return len(self.seen)
+
+
+class _Sum:
+    __slots__ = ("total", "n")
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.n = 0
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            number = leaf if leaf.__class__ is int else _number(leaf)
+            if number is not None:
+                self.total += number
+                self.n += 1
+
+    def result(self) -> Any:
+        return self.total if self.n else None
+
+
+class _Avg(_Sum):
+    __slots__ = ()
+
+    def result(self) -> Any:
+        return self.total / float(self.n) if self.n else None
+
+
+class _Extreme:
+    """min / max: numeric when every value is a number, by instant when every value is a
+    timestamp (`min(_time)`: the answer is spelled as the engine spells a date, see
+    `instant_key`), else by string form."""
+    __slots__ = ("pick", "number", "moment", "text", "n", "numeric", "timed")
+
+    def __init__(self, pick: Callable[[Any, Any], Any]) -> None:
+        self.pick = pick
+        self.number = None
+        self.moment = None
+        self.text = None
+        self.n = 0
+        self.numeric = True
+        self.timed = True
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            self.n += 1
+            text = leaf if leaf.__class__ is str else leaf_to_str(leaf)
+            self.text = text if self.text is None else self.pick(self.text, text)
+            if self.numeric:
+                number = _number(leaf)
+                if number is None:
+                    self.numeric = False
+                else:
+                    self.number = number if self.number is None else self.pick(self.number, number)
+            if self.timed:
+                moment = instant_key(leaf)
+                if moment is None:
+                    self.timed = False
+                else:
+                    self.moment = moment if self.moment is None else self.pick(self.moment, moment)
+
+    def result(self) -> Any:
+        if not self.n:
+            return None
+        if self.numeric:
+            return self.number
+        return self.moment + "Z" if self.timed else self.text
+
+
+class _Numbers:
+    """Base for aggregates that need every numeric value."""
+    __slots__ = ("values",)
+
+    def __init__(self) -> None:
+        self.values: List[Any] = []
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            number = _number(leaf)
+            if number is not None:
+                self.values.append(number)
+
+
+class _Percentile(_Numbers):
+    """Linear interpolation between the closest ranks: rank = p/100 * (n - 1)."""
+    __slots__ = ("p",)
+
+    def __init__(self, p: Any) -> None:
+        _Numbers.__init__(self)
+        self.p = min(max(Fraction(str(p)), Fraction(0)), Fraction(100))
+
+    def result(self) -> Any:
+        values = sorted(self.values)
+        if not values:
+            return None
+        rank = self.p / 100 * (len(values) - 1)
+        low = rank.numerator // rank.denominator
+        part = rank - low
+        if part == 0:
+            return values[low]
+        below, above = values[low], values[low + 1]
+        if below.__class__ is int and above.__class__ is int:
+            exact = below + (above - below) * part
+            return int(exact) if exact.denominator == 1 else float(exact)
+        return below + (above - below) * float(part)
+
+
+class _Variance(_Numbers):
+    """Sample variance; with root=True the sample standard deviation. Null under two values."""
+    __slots__ = ("root",)
+
+    def __init__(self, root: bool) -> None:
+        _Numbers.__init__(self)
+        self.root = root
+
+    def result(self) -> Any:
+        count = len(self.values)
+        if count < 2:
+            return None
+        mean = math.fsum(self.values) / count
+        variance = math.fsum((value - mean) ** 2 for value in self.values) / (count - 1)
+        return math.sqrt(variance) if self.root else variance
+
+
+class _Mode:
+    """Most frequent value; ties go to the smallest value in sort order."""
+    __slots__ = ("counts", "shown")
+
+    def __init__(self) -> None:
+        self.counts: Dict[Any, int] = {}
+        self.shown: Dict[Any, Any] = {}
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            key = group_key(leaf)
+            if key in self.counts:
+                self.counts[key] += 1
+            else:
+                self.counts[key] = 1
+                self.shown[key] = leaf
+
+    def result(self) -> Any:
+        if not self.counts:
+            return None
+        best = min(self.counts, key=lambda key: (-self.counts[key], _order(self.shown[key])))
+        return self.shown[best]
+
+
+class _Values:
+    """Sorted distinct values, at most MAX_VALUES of them (the smallest)."""
+    __slots__ = ("shown",)
+
+    def __init__(self) -> None:
+        self.shown: Dict[Any, Any] = {}
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        for leaf in leaves:
+            self.shown.setdefault(group_key(leaf), leaf)
+
+    def result(self) -> Any:
+        if not self.shown:
+            return None
+        return sorted(self.shown.values(), key=_order)[:MAX_VALUES]
+
+
+class _Edge:
+    """first(f) / last(f): the value of f in the record with the smallest / largest `_time`.
+    Records without a usable `_time` (table rows) fall back to input order. Input is newest
+    first, so among equal times `first` takes the later record and `last` the earlier one."""
+    __slots__ = ("latest", "micros", "value", "plain", "has_plain")
+
+    def __init__(self, latest: bool) -> None:
+        self.latest = latest
+        self.micros = None
+        self.value = None
+        self.plain = None
+        self.has_plain = False
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        if not leaves:
+            return
+        if micros is None:
+            if self.latest or not self.has_plain:
+                self.plain = leaves[0]
+                self.has_plain = True
+        elif self.micros is None or (micros > self.micros if self.latest else micros <= self.micros):
+            self.micros = micros
+            self.value = leaves[0]
+
+    def result(self) -> Any:
+        return self.value if self.micros is not None else self.plain
+
+
+class _TimeEdge:
+    """earliest() / latest(): the smallest / largest `_time` by instant, printed as
+    `format_micros` prints a time."""
+    __slots__ = ("latest", "micros")
+
+    def __init__(self, latest: bool) -> None:
+        self.latest = latest
+        self.micros = None
+
+    def add(self, leaves: Any, micros: Any) -> None:
+        if micros is None:
+            return
+        if self.micros is None or (micros > self.micros if self.latest else micros < self.micros):
+            self.micros = micros
+
+    def result(self) -> Any:
+        return None if self.micros is None else format_micros(self.micros)
+
+
+_PERCENTILE_NAMES = {"median": 50.0, "p50": 50.0, "p90": 90.0, "p95": 95.0, "p99": 99.0}
+_FUNC_ALIASES = {"countdistinct": "dc", "distinct_count": "dc", "mean": "avg", "stddev": "stdev",
+                 "variance": "var"}
+
+
+def _record_micros(record: Record) -> Optional[int]:
+    return time_micros(record.get("_time"))
+
+
+def _no_input(record: Record) -> Any:
+    return None
+
+
+class _Plan:
+    """How to feed one record to the aggregates of a stats / timechart stage. Each distinct
+    input (a field, an expression, a field combination) is read once per record."""
+
+    def __init__(self, aggs: Iterable[ast.Agg], now: Any = None) -> None:
+        self.now = now
+        self.aliases: List[str] = []
+        self.factories: List[Callable[[], Any]] = []
+        self.slots: List[int] = []
+        self.readers: List[Callable[[Record], Any]] = []
+        self.needs_time = False
+        self._reader_index: Dict[Any, int] = {}
+        for agg in aggs:
+            if not isinstance(agg, ast.Agg):
+                raise QueryError("not an aggregate: %r" % (agg,))
+            self._add(agg)
+        self.pairs = list(zip(range(len(self.slots)), self.slots))
+
+    def _reader(self, key: Any, make: Callable[[], Callable[[Record], Any]]) -> int:
+        index = self._reader_index.get(key)
+        if index is None:
+            index = self._reader_index[key] = len(self.readers)
+            self.readers.append(make())
+        return index
+
+    def _add(self, agg: ast.Agg) -> None:
+        func = str(agg.func).lower()
+        func = _FUNC_ALIASES.get(func, func)
+        arg = agg.arg
+        if func in _PERCENTILE_NAMES:
+            func, arg = "percentile", _PERCENTILE_NAMES[func]
+        expr, field, extra = agg.expr, agg.field, tuple(agg.extra_fields or ())
+        counting_all = func == "count" and field is None and expr is None
+        timed_only = func in ("earliest", "latest") and field is None and expr is None
+        if counting_all or timed_only:
+            slot = self._reader(("none",), lambda: _no_input)
+        elif expr is not None:
+            compiled = compile_expr(expr)
+            if func == "count":
+                slot = self._reader(("true", id(expr)), lambda: (
+                    lambda record: truthy(compiled(record, self.now))))
+            else:
+                slot = self._reader(("expr", id(expr)), lambda: (
+                    lambda record: all_leaves(compiled(record, self.now))))
+        elif field is None:
+            raise QueryError("%s() needs a field or an expression" % func)
+        elif extra:
+            if func != "dc":
+                raise QueryError("%s() takes one field; only dc() counts combinations" % func)
+            slot = self._reader(("combo", field) + extra, lambda: _combinations((field,) + extra))
+        else:
+            slot = self._reader(("field", field), lambda: field_leaves(field))
+        if func == "count":
+            factory: Callable[[], Any] = _Count if counting_all else _CountIf
+        elif func == "dc":
+            factory = _Distinct
+        elif func == "sum":
+            factory = _Sum
+        elif func == "avg":
+            factory = _Avg
+        elif func in ("min", "max"):
+            pick = min if func == "min" else max
+            factory = lambda: _Extreme(pick)
+        elif func == "percentile":
+            try:
+                Fraction(str(arg))
+            except (ValueError, ZeroDivisionError):
+                raise QueryError("percentile() needs a percentile between 0 and 100, not %r" % (arg,))
+            factory = lambda: _Percentile(arg)
+        elif func in ("stdev", "var"):
+            factory = lambda: _Variance(func == "stdev")
+        elif func == "mode":
+            factory = _Mode
+        elif func == "values":
+            factory = _Values
+        elif func in ("first", "last", "earliest", "latest"):
+            self.needs_time = True
+            newest = func in ("last", "latest")
+            factory = (lambda: _TimeEdge(newest)) if timed_only else (lambda: _Edge(newest))
+        else:
+            raise QueryError("unknown aggregate %s()" % agg.func)
+        self.aliases.append(agg.alias)
+        self.factories.append(factory)
+        self.slots.append(slot)
+
+    def new(self) -> List[Any]:
+        return [factory() for factory in self.factories]
+
+    def inputs(self, record: Record) -> Tuple[List[Any], Any]:
+        values = [reader(record) for reader in self.readers]
+        return values, (_record_micros(record) if self.needs_time else None)
+
+    def feed(self, accumulators: List[Any], values: List[Any], micros: Any) -> None:
+        for position, slot in self.pairs:
+            accumulators[position].add(values[slot], micros)
+
+
+def _combinations(fields: Tuple[str, ...]) -> Callable[[Record], List[Any]]:
+    """Distinct combinations of the leaves of several fields in one record (for dc(a, b)).
+    A record that lacks one of the fields contributes nothing."""
+    getters = [field_leaves(field) for field in fields]
+
+    def read(record: Record) -> List[Any]:
+        lists = [[group_key(leaf) for leaf in getter(record)] for getter in getters]
+        if not all(lists):
+            return []
+        return list(itertools.product(*lists))
+
+    return read
+
+
+# --------------------------------------------------------------------------- grouping
+
+
+def _aggregate(records: List[Record], producers: List[Callable[[Record], List[Any]]],
+               plan: _Plan) -> Tuple[Dict[Any, List[Any]], Dict[Any, Tuple[Any, ...]]]:
+    """One pass: group records and feed the aggregates. Each producer gives the leaves of
+    one grouping column. A record counts once in every distinct combination of them and is
+    left out when a column has no leaf. Returns accumulators and display values by key."""
+    groups: Dict[Any, List[Any]] = {}
+    shown: Dict[Any, Tuple[Any, ...]] = {}
+    new, inputs, feed = plan.new, plan.inputs, plan.feed
+    for record in records:
+        lists = [produce(record) for produce in producers]
+        key = []
+        for leaves in lists:
+            if len(leaves) != 1:
+                break
+            leaf = leaves[0]
+            key.append(leaf if leaf.__class__ is str else group_key(leaf))
+        else:
+            # The usual case: one leaf per grouping column.
+            key = tuple(key)
+            accumulators = groups.get(key)
+            if accumulators is None:
+                accumulators = groups[key] = new()
+                shown[key] = tuple(leaves[0] for leaves in lists)
+            values, micros = inputs(record)
+            feed(accumulators, values, micros)
+            continue
+        if not all(lists):
+            continue
+        distinct = []
+        for leaves in lists:
+            seen: Dict[Any, Any] = {}
+            for leaf in leaves:
+                seen.setdefault(group_key(leaf), leaf)
+            distinct.append(list(seen.items()))
+        values, micros = inputs(record)
+        for combination in itertools.product(*distinct):
+            key = tuple(item[0] for item in combination)
+            accumulators = groups.get(key)
+            if accumulators is None:
+                accumulators = groups[key] = new()
+                shown[key] = tuple(item[1] for item in combination)
+            feed(accumulators, values, micros)
+    return groups, shown
+
+
+def _ordered(shown: Dict[Any, Tuple[Any, ...]]) -> List[Any]:
+    return sorted(shown, key=lambda key: tuple(_order(value) for value in shown[key]))
+
+
+class _Context:
+    def __init__(self, lookups: Optional[Dict[str, Any]], now: Any) -> None:
+        self.lookups = lookups or {}
+        self.now = now
+
+
+def _stats(stage: ast.Stats, records: List[Record], columns: Optional[List[str]],
+           context: _Context) -> Tuple[List[Record], List[str]]:
+    plan = _Plan(stage.aggs, context.now)
+    by = list(stage.by or ())
+    names = by + plan.aliases
+    if not by:
+        # Exactly one row, even for no input: count 0, everything else null.
+        accumulators = plan.new()
+        for record in records:
+            values, micros = plan.inputs(record)
+            plan.feed(accumulators, values, micros)
+        return [dict(zip(names, [acc.result() for acc in accumulators]))], names
+    groups, shown = _aggregate(records, [field_leaves(field) for field in by], plan)
+    rows = []
+    for key in _ordered(shown):
+        rows.append(dict(zip(names, list(shown[key]) + [acc.result() for acc in groups[key]])))
+    return rows, names
+
+
+def _timechart(stage: ast.Timechart, records: List[Record], columns: Optional[List[str]],
+               context: _Context) -> Tuple[List[Record], List[str]]:
+    span = stage.span_seconds
+    if isinstance(span, bool) or not isinstance(span, (int, float)) or span <= 0:
+        raise QueryError("timechart needs a span longer than zero, not %r" % (span,))
+    width = int(round(span * 1000000))
+    plan = _Plan(stage.aggs, context.now)
+
+    def bucket(record: Record) -> List[Any]:
+        micros = _record_micros(record)
+        return [] if micros is None else [micros - micros % width]
+
+    producers = [bucket]
+    names = ["_time"]
+    if stage.by is not None:
+        producers.append(field_leaves(stage.by))
+        names.append(stage.by)
+    names = names + plan.aliases
+    groups, shown = _aggregate(records, producers, plan)
+    rows = []
+    for key in _ordered(shown):
+        display = list(shown[key])
+        display[0] = format_micros(display[0])
+        rows.append(dict(zip(names, display + [acc.result() for acc in groups[key]])))
+    return rows, names
+
+
+def _top(stage: ast.Top, records: List[Record], columns: Optional[List[str]],
+         context: _Context) -> Tuple[List[Record], List[str]]:
+    fields = list(stage.fields or ())
+    if not fields:
+        raise QueryError("%s needs at least one field" % ("rare" if stage.rare else "top"))
+    plan = _Plan((ast.Agg("count", None, None, "count"),))
+    groups, shown = _aggregate(records, [field_leaves(field) for field in fields], plan)
+    counts = {key: accumulators[0].result() for key, accumulators in groups.items()}
+    total = sum(counts.values())
+    sign = 1 if stage.rare else -1
+    keys = sorted(shown, key=lambda key: (sign * counts[key], tuple(_order(v) for v in shown[key])))
+    names = fields + ["count", "percent"]
+    rows = []
+    for key in keys[:max(int(stage.n), 0)]:
+        percent = round_half_up(100.0 * counts[key] / total, 2)
+        rows.append(dict(zip(names, list(shown[key]) + [counts[key], percent])))
+    return rows, names
+
+
+# --------------------------------------------------------------------------- record edits
+
+
+def _set_path(record: Record, name: str, value: Any) -> None:
+    """Set a column on a shallow copy of an event. A dotted name sets a nested path; the
+    objects on the way are copied, never changed in place. When something that is not an
+    object is in the way, the rest of the name becomes one dotted key (which reads back as
+    the same path)."""
+    if "." not in name or name in record:
+        record[name] = value
+        return
+    segments = name.split(".")
+    node = record
+    for position, segment in enumerate(segments[:-1]):
+        child = node.get(segment)
+        if child is None:
+            child = {}
+        elif isinstance(child, dict):
+            child = dict(child)
+        else:
+            node[".".join(segments[position:])] = value
+            return
+        node[segment] = child
+        node = child
+    node[segments[-1]] = value
+
+
+def _pop_path(record: Record, name: str) -> Tuple[bool, Any]:
+    """Remove a column from a shallow copy of an event: the key as written, else the nested
+    path through objects (copied on the way). Returns (found, value)."""
+    if name in record:
+        return True, record.pop(name)
+    segments = name.split(".")
+    node: Any = record
+    for segment in segments[:-1]:
+        node = node.get(segment)
+        if not isinstance(node, dict):
+            return False, None
+    if segments[-1] not in node:
+        return False, None
+    node = record
+    for segment in segments[:-1]:
+        child = dict(node[segment])
+        node[segment] = child
+        node = child
+    return True, node.pop(segments[-1])
+
+
+def _cell(leaves: List[Any]) -> Any:
+    """Leaves as one table cell: null, the leaf, or the list of leaves."""
+    if not leaves:
+        return None
+    return leaves[0] if len(leaves) == 1 else leaves
+
+
+def _first_leaf(name: str) -> Callable[[Record], Any]:
+    column = _compile_col(name)
+    return lambda record: column(record, None)
+
+
+# --------------------------------------------------------------------------- row stages
+
+
+def _where(stage: ast.Where, records: List[Record], columns: Optional[List[str]],
+           context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    test, now = compile_expr(stage.expr), context.now
+    return [record for record in records if truthy(test(record, now))], columns
+
+
+def _eval(stage: ast.Eval, records: List[Record], columns: Optional[List[str]],
+          context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    compute, name, now = compile_expr(stage.expr), stage.name, context.now
+    if columns is None:
+        out = []
+        for record in records:
+            copy = dict(record)
+            _set_path(copy, name, compute(record, now))
+            out.append(copy)
+        return out, None
+    for record in records:
+        record[name] = compute(record, now)
+    return records, (columns if name in columns else columns + [name])
+
+
+def _head(stage: ast.Head, records: List[Record], columns: Optional[List[str]],
+          context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    return records[:max(int(stage.n), 0)], columns
+
+
+def _tail(stage: ast.Tail, records: List[Record], columns: Optional[List[str]],
+          context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    count = max(int(stage.n), 0)
+    return (records[-count:] if count else []), columns
+
+
+def _sort(stage: ast.Sort, records: List[Record], columns: Optional[List[str]],
+          context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    """Stable. Ascending puts numbers before strings; descending is the exact reverse.
+    A missing value is last either way."""
+    out = list(records)
+    for key in reversed(tuple(stage.keys)):
+        value_of = _first_leaf(key.column)
+        if key.descending:
+            def decorated(record: Record) -> Tuple[Any, ...]:
+                found = sort_key(value_of(record))
+                return (0,) if found is None else (1,) + found
+
+            out.sort(key=decorated, reverse=True)
+        else:
+            def decorated(record: Record) -> Tuple[Any, ...]:
+                found = sort_key(value_of(record))
+                return (1,) if found is None else (0,) + found
+
+            out.sort(key=decorated)
+    return out, columns
+
+
+def _dedup(stage: ast.Dedup, records: List[Record], columns: Optional[List[str]],
+           context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    """First record for each distinct key. A missing value is a key value like any other."""
+    getters = [_first_leaf(field) for field in stage.fields]
+    seen = set()
+    out = []
+    for record in records:
+        key = tuple(group_key(getter(record)) for getter in getters)
+        if key not in seen:
+            seen.add(key)
+            out.append(record)
+    return out, columns
+
+
+def _unique(names: Iterable[str]) -> List[str]:
+    return list(dict.fromkeys(names))
+
+
+def _fields(stage: ast.Fields, records: List[Record], columns: Optional[List[str]],
+            context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    names = _unique(stage.names)
+    if stage.drop:
+        if columns is None:
+            # Dropping from events keeps them events: there is no fixed column list to keep.
+            out = []
+            for record in records:
+                copy = dict(record)
+                found = [_pop_path(copy, name)[0] for name in names]
+                out.append(copy if any(found) else record)
+            return out, None
+        for record in records:
+            for name in names:
+                record.pop(name, None)
+        return records, [column for column in columns if column not in names]
+    if columns is None:
+        getters = [(name, field_leaves(name)) for name in names]
+        return [{name: _cell(getter(record)) for name, getter in getters} for record in records], names
+    return [{name: record.get(name) for name in names} for record in records], names
+
+
+def _rename(stage: ast.Rename, records: List[Record], columns: Optional[List[str]],
+            context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    pairs = [(old, new) for old, new in stage.pairs if old != new]
+    if columns is None:
+        readers = {old: path_leaves(old) for old, _ in pairs}
+        out = []
+        for record in records:
+            copy = dict(record)
+            changed = False
+            for old, new in pairs:
+                found, value = _pop_path(copy, old)
+                if not found:
+                    # A path through an array cannot be cut out; copy its leaves instead.
+                    leaves = readers[old](copy)
+                    if not leaves:
+                        continue
+                    value = _cell(leaves)
+                _set_path(copy, new, value)
+                changed = True
+            out.append(copy if changed else record)
+        return out, None
+    names = list(columns)
+    for old, new in pairs:
+        if old not in names:
+            continue
+        if new in names:
+            names.remove(new)
+        names[names.index(old)] = new
+        for record in records:
+            record[new] = record.pop(old, None)
+    return records, names
+
+
+def _rex(stage: ast.Rex, records: List[Record], columns: Optional[List[str]],
+         context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    regex = compile_regex(stage.pattern)
+    names = sorted(regex.groupindex, key=regex.groupindex.get)
+    if not names:
+        raise QueryError("rex needs a named capture group such as (?P<name>...) in %r" % stage.pattern)
+    leaves_of = field_leaves(stage.field)
+    out = []
+    for record in records:
+        found = None
+        for leaf in leaves_of(record):
+            found = regex.search(leaf if type(leaf) is str else leaf_to_str(leaf))
+            if found is not None:
+                break
+        if found is None:
+            out.append(record)
+            continue
+        captured = [(name, found.group(name)) for name in names if found.group(name) is not None]
+        if columns is None:
+            record = dict(record)
+            for name, value in captured:
+                _set_path(record, name, value)
+        else:
+            for name, value in captured:
+                record[name] = value
+        out.append(record)
+    if columns is not None:
+        columns = columns + [name for name in names if name not in columns]
+    return out, columns
+
+
+# --------------------------------------------------------------------------- lookup and join
+
+_KEY_ATTRIBUTES = ("key", "key_column", "key_field")
+
+
+def _table(context: _Context, name: str) -> Any:
+    if name not in context.lookups:
+        raise QueryError("unknown lookup table %r" % (name,))
+    return context.lookups[name]
+
+
+def _finder(table: Any, key: str, name: str) -> Tuple[Callable[[str], Any], Optional[List[str]]]:
+    """How to find the table row for a key value, and the table's columns when they are
+    known up front.
+
+    A table is a list of row dicts, or an object with `lookup(key) -> Optional[dict]` and
+    `rows() -> Iterable[dict]` (for tables too big to hold as a list). The object's own
+    `lookup` is used when the join is on its key column: the column it names in a `key`,
+    `key_column` or `key_field` attribute, or any column when it names none. Otherwise an
+    index is built here, once: exact keys in a dict, keys in CIDR form in a longest-prefix
+    table.
+    """
+    lookup = getattr(table, "lookup", None)
+    if callable(lookup):
+        declared = [getattr(table, attribute, None) for attribute in _KEY_ATTRIBUTES]
+        declared = [value for value in declared if isinstance(value, str)]
+        if not declared or key in declared:
+            return lookup, None
+    rows_method = getattr(table, "rows", None)
+    rows = rows_method() if callable(rows_method) else table
+    if rows is None or isinstance(rows, (str, bytes, dict)):
+        raise QueryError("lookup table %r is not a list of rows" % (name,))
+    exact: Dict[str, Record] = {}
+    networks = NetworkSet()
+    names: Dict[str, None] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise QueryError("lookup table %r has a row that is not an object" % (name,))
+        for column in row:
+            if column not in names:
+                names[column] = None
+        text = to_text(row.get(key))
+        if text is None:
+            continue
+        exact.setdefault(text, row)
+        network = parse_network(text)
+        if network is not None:
+            networks.add(network, row)
+    if not networks:
+        return exact.get, list(names)
+
+    def find(text: str) -> Any:
+        row = exact.get(text)
+        return networks.find(text) if row is None else row
+
+    return find, list(names)
+
+
+def _joined(records: List[Record], columns: Optional[List[str]], find: Callable[[str], Any],
+            table_columns: Optional[List[str]], left: str, right: str, kind: str,
+            prefix: Optional[str], output: Tuple[str, ...]) -> Tuple[List[Record], Optional[List[str]]]:
+    value_of = _first_leaf(left)
+    lead = prefix + "." if prefix else ""
+    added: Dict[str, None] = {}
+    if output:
+        added.update((lead + column, None) for column in output)
+    elif table_columns is not None:
+        added.update((lead + column, None) for column in table_columns if column != right)
+    out = []
+    for record in records:
+        value = value_of(record)
+        match = None
+        if value is not None:
+            match = find(value if type(value) is str else leaf_to_str(value))
+        if kind == "anti":
+            if match is None:
+                out.append(record)
+            continue
+        if match is None:
+            if kind == "left":
+                out.append(record)
+            continue
+        if output:
+            pairs = [(lead + column, match.get(column)) for column in output]
+        else:
+            pairs = [(lead + column, value) for column, value in match.items() if column != right]
+        if columns is None:
+            record = dict(record)
+            for name, value in pairs:
+                _set_path(record, name, value)
+        else:
+            for name, value in pairs:
+                record[name] = value
+                if name not in added:
+                    added[name] = None
+        out.append(record)
+    if columns is not None and kind != "anti":
+        columns = columns + [name for name in added if name not in columns]
+    return out, columns
+
+
+def _lookup(stage: ast.Lookup, records: List[Record], columns: Optional[List[str]],
+            context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    find, table_columns = _finder(_table(context, stage.table), stage.key, stage.table)
+    return _joined(records, columns, find, table_columns, stage.column or stage.key, stage.key,
+                   "left", None, tuple(stage.output or ()))
+
+
+def _join(stage: ast.Join, records: List[Record], columns: Optional[List[str]],
+          context: _Context) -> Tuple[List[Record], Optional[List[str]]]:
+    if stage.kind not in ("left", "inner", "anti"):
+        raise QueryError("unknown join type %r (use left, inner or anti)" % (stage.kind,))
+    reference = stage.table
+    if isinstance(reference, ast.TableVar):
+        name = "$" + reference.name
+    elif isinstance(reference, ast.LookupTable):
+        name = reference.name
+    elif isinstance(reference, ast.Subquery):
+        raise QueryError("a subquery in join was not resolved to a table before the stages ran")
+    else:
+        raise QueryError("join needs a table, not %r" % (reference,))
+    right = stage.right or stage.left
+    find, table_columns = _finder(_table(context, name), right, name)
+    return _joined(records, columns, find, table_columns, stage.left, right, stage.kind,
+                   stage.prefix or None, ())
+
+
+# --------------------------------------------------------------------------- entry point
+
+_HANDLERS = {
+    ast.Stats: _stats, ast.Timechart: _timechart, ast.Top: _top, ast.Sort: _sort,
+    ast.Head: _head, ast.Tail: _tail, ast.Fields: _fields, ast.Rename: _rename,
+    ast.Where: _where, ast.Eval: _eval, ast.Dedup: _dedup, ast.Lookup: _lookup,
+    ast.Join: _join, ast.Rex: _rex,
+}
+
+
+def run_stages(events: Iterable[Record], stages: Iterable[Any],
+               lookups: Optional[Dict[str, Any]] = None, now: Any = None) -> Result:
+    """Apply pipeline stages to events (newest first) in memory.
+
+    Returns a Result with `events` when every stage kept events as events, or `columns` and
+    `rows` once a stage produced a table. `lookups` maps a table name to its rows (or to a
+    table object, see `_finder`); `$name` entries are `let` tables. `now` is epoch seconds
+    for `now()`. `meta["matched"]` is the number of input events.
+    """
+    records = events if isinstance(events, list) else list(events)
+    matched = len(records)
+    source = records
+    columns: Optional[List[str]] = None
+    context = _Context(lookups, now)
+    for stage in stages or ():
+        handler = _HANDLERS.get(type(stage))
+        if handler is None:
+            raise QueryError("unknown pipeline stage %r" % (stage,))
+        records, columns = handler(stage, records, columns, context)
+    result = Result()
+    if columns is None:
+        result.events = list(records) if records is source else records
+    else:
+        result.columns = list(columns)
+        result.rows = [[record.get(column) for column in columns] for record in records]
+    result.meta["matched"] = matched
+    return result

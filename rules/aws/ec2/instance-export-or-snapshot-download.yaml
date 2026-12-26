@@ -1,0 +1,89 @@
+id: aws.ec2.instance-export-or-snapshot-download
+name: Instance exported or snapshot blocks downloaded
+description: >
+  An instance was exported to S3 as a VM image, or the blocks of an EBS snapshot were read
+  through the EBS direct APIs. Both produce a full copy of a disk outside EC2, ready to be
+  downloaded. Neither API is used by ordinary workloads.
+severity: high
+query: |
+  _type=aws:cloudtrail not errorCode:* not userIdentity.invokedBy:* ((eventSource=ec2.amazonaws.com
+    eventName:(CreateInstanceExportTask ExportImage)) or (eventSource=ebs.amazonaws.com
+    eventName:(ListSnapshotBlocks GetSnapshotBlock)))
+  | stats count() as calls, values(eventName) as actions, values(sourceIPAddress) as source_ips
+      by userIdentity.arn
+window: 15m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.exfiltration, attack.collection, attack.t1537, attack.t1530]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} exported disk data ({{ actions }})"
+  fields:
+    - {label: Principal, value: "{{ userIdentity.arn }}"}
+    - {label: Operations, value: "{{ actions }}"}
+    - {label: Calls, value: "{{ calls }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Backup products that read snapshots through the EBS direct APIs; exclude their roles.
+  - Planned migrations of virtual machines out of AWS.
+investigation:
+  - |-
+    Which instances or snapshots were exported, and to which bucket?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" eventName:(CreateInstanceExportTask ExportImage ListSnapshotBlocks) | table _time, eventName, requestParameters.instanceId, requestParameters.snapshotId, requestParameters.exportToS3.s3Bucket
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateInstanceExportTask.html
+  - https://docs.aws.amazon.com/ebs/latest/APIReference/API_GetSnapshotBlock.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on an instance export
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: CreateInstanceExportTask, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {instanceId: i-0a1b2c3d4e5f60718, targetEnvironment: vmware,
+         exportToS3: {diskImageFormat: VMDK, s3Bucket: tmp-export-7f3a}}, responseElements: null,
+         eventID: c1777ce1-07af-4a9d-a819-79fc0603d7fa, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreateInstanceExportTask, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: "AWS::EC2::Instance"}}}
+    expect: {alerts: 1}
+  - name: quiet when export tasks are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: DescribeExportTasks, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "8cb241d4-bedf-45a7-a5f2-15db1ece9059", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DescribeExportTasks, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

@@ -1,0 +1,17 @@
+{
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "created_by": "ann@example.com",
+ "expires_at": null,
+ "id": "key_01makqwh807zhm3kzj5jxnej1m",
+ "key": "tgk_ce070c44c7409d9d3f60c474befc7a15",
+ "last_used_at": null,
+ "last_used_ip": null,
+ "name": "Ann's notebook",
+ "owner": "ann@example.com",
+ "prefix": "tgk_ce07",
+ "roles": [
+  "analyst",
+  "reader"
+ ],
+ "user_id": "usr_01makqwh80w27esxf8195j0gzk"
+}

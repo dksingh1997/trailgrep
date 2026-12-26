@@ -1,0 +1,166 @@
+id: azure.resources.resource-groups-deleted-in-bulk
+name: Several resource groups deleted by one caller
+description: >
+  One caller deleted three or more resource groups in 15 minutes. Deleting a resource group
+  deletes everything in it, so a few calls can remove whole applications with their data and
+  backups.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Resources/subscriptions/resourceGroups/delete"
+    ecs.event.outcome=success
+  | stats dc(ecs.resource.name) as groups, values(ecs.source.ip) as source_ips by ecs.user.name
+  | where groups >= 3
+window: 15m
+every: 5m
+group_by: [ecs.user.name]
+dedup: 2h
+tags: [attack.impact, attack.t1485]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} deleted {{ groups }} resource groups in {{ window }}"
+  fields:
+    - {label: Caller, value: "{{ ecs.user.name }}"}
+    - {label: "Resource groups", value: "{{ groups }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Removing review or sandbox environments; exclude the pipeline's service principal.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/delete-resource-group
+  - https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log-schema
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on three deleted resource groups
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:50:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP",
+         operationName: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: f57c6cdb-1b15-43a0-a3ff-b42043b07e91,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app",
+         action: "Microsoft.Resources/subscriptions/resourceGroups/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app",
+         message: "Microsoft.Resources/subscriptions/resourceGroups/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         outcome: success, provider: MICROSOFT.RESOURCES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP"}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:52:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-DATA",
+         operationName: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: "281cb742-1174-4803-ad4e-fa99446ee324",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data",
+         action: "Microsoft.Resources/subscriptions/resourceGroups/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-data",
+         message: "Microsoft.Resources/subscriptions/resourceGroups/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         outcome: success, provider: MICROSOFT.RESOURCES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-DATA"}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:54:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-BACKUP",
+         operationName: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: "41c55e97-5925-4266-ad2e-c2f1ed04f976",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-backup",
+         action: "Microsoft.Resources/subscriptions/resourceGroups/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-backup",
+         message: "Microsoft.Resources/subscriptions/resourceGroups/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         outcome: success, provider: MICROSOFT.RESOURCES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-BACKUP"}}}
+    expect: {alerts: 1}
+  - name: quiet on one deleted resource group
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-REVIEW-1234",
+         operationName: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "198.51.100.24",
+         correlationId: "3fb9b457-3990-4df4-ab0c-ef38331ad216",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-review-1234",
+         action: "Microsoft.Resources/subscriptions/resourceGroups/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-review-1234",
+         message: "Microsoft.Resources/subscriptions/resourceGroups/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.RESOURCES/SUBSCRIPTIONS/RESOURCEGROUPS/DELETE",
+         outcome: success, provider: MICROSOFT.RESOURCES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-REVIEW-1234"}}}
+    expect: {alerts: 0}

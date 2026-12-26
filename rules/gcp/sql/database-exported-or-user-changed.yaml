@@ -1,0 +1,94 @@
+id: gcp.sql.database-exported-or-user-changed
+name: Cloud SQL data exported or database user created or changed
+description: >
+  A Cloud SQL export to Cloud Storage was started, or a database user was created or had its
+  password changed through the Admin API. The export writes the database to a bucket where no
+  database login is needed. The user change gives an IAM principal a database login it did not
+  have.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=cloudsql.googleapis.com ecs.event.outcome=success
+    protoPayload.methodName=(cloudsql.instances.export cloudsql.users.create cloudsql.users.update)
+window: 5m
+every: 1m
+group_by: [resource.labels.database_id, protoPayload.methodName]
+dedup: 1h
+tags: [attack.exfiltration, attack.persistence, attack.t1537, attack.t1098]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.methodName }} on {{ resource.labels.database_id }} by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Instance, value: "{{ resource.labels.database_id }}"}
+    - {label: "Export target", value: "{{ protoPayload.request.body.exportContext.uri }}"}
+    - {label: "Database user", value: "{{ protoPayload.request.body.name }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Scheduled exports and user management by database administrators or their pipeline.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/sql/docs/mysql/import-export
+  - https://docs.cloud.google.com/sql/docs/mysql/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an export is started
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudsql.googleapis.com, methodName: cloudsql.instances.export,
+         authorizationInfo: [{resource: "projects/example-project/instances/orders",
+         permission: cloudsql.export, granted: true}],
+         resourceName: "projects/example-project/instances/orders", request: {instance: orders,
+         project: example-project, body: {exportContext: {fileType: SQL,
+         uri: "gs://tmp-export-7f3a/orders.sql"}}}}, insertId: df9e164c918af8ff,
+         resource: {type: cloudsql_database, labels: {project_id: example-project,
+         database_id: "example-project:orders", region: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: cloudsql.instances.export, outcome: success,
+         provider: cloudsql.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/instances/orders", type: cloudsql_database}}}
+    expect: {alerts: 1}
+  - name: quiet when users are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudsql.googleapis.com, methodName: cloudsql.users.list,
+         authorizationInfo: [{resource: "projects/example-project/instances/orders",
+         permission: cloudsql.list, granted: true}],
+         resourceName: "projects/example-project/instances/orders"}, insertId: "85d9899691432382",
+         resource: {type: cloudsql_database, labels: {project_id: example-project,
+         database_id: "example-project:orders", region: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z", ecs: {event: {action: cloudsql.users.list,
+         outcome: success, provider: cloudsql.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/instances/orders", type: cloudsql_database}}}
+    expect: {alerts: 0}

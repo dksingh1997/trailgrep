@@ -1,0 +1,147 @@
+#!/bin/bash
+#
+# Trailgrep single-node bootstrap for Amazon Linux 2023. Rendered by Terraform's
+# templatefile(): names in dollar-braces are filled in by Terraform, plain $NAME is bash.
+# Runs once as root on first boot (cloud-init). The output is kept in
+# /var/log/trailgrep-bootstrap.log.
+#
+# Status on 24 December 2026: syntax-checked after rendering (tests/deploy), never run on
+# an instance.
+
+set -euo pipefail
+exec > >(tee -a /var/log/trailgrep-bootstrap.log) 2>&1
+
+REGION="${region}"
+DATA_DIR="/var/lib/trailgrep"
+# On Nitro instances an EBS volume appears under this stable name: its id without the hyphen.
+DATA_DEVICE="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(data_volume_id, "-", "")}"
+
+echo "== Trailgrep bootstrap started"
+
+# ----------------------------------------------------------------- data volume
+
+for attempt in $(seq 1 60); do
+  if [ -e "$DATA_DEVICE" ]; then
+    break
+  fi
+  echo "waiting for the data volume ($attempt/60)"
+  sleep 5
+done
+if [ ! -e "$DATA_DEVICE" ]; then
+  echo "the data volume $DATA_DEVICE did not appear; giving up" >&2
+  exit 1
+fi
+
+# Format only a blank volume. A volume that already has a file system is mounted as it is.
+if ! blkid "$DATA_DEVICE" >/dev/null 2>&1; then
+  mkfs -t xfs "$DATA_DEVICE"
+fi
+VOLUME_UUID="$(blkid -s UUID -o value "$DATA_DEVICE")"
+mkdir -p "$DATA_DIR"
+if ! grep -q "$VOLUME_UUID" /etc/fstab; then
+  echo "UUID=$VOLUME_UUID $DATA_DIR xfs defaults,nofail 0 2" >> /etc/fstab
+fi
+if ! mountpoint -q "$DATA_DIR"; then
+  mount "$DATA_DIR"
+fi
+mkdir -p "$DATA_DIR/trailgrep" "$DATA_DIR/quickwit"
+chown ${container_uid}:${container_uid} "$DATA_DIR/trailgrep"
+chmod 700 "$DATA_DIR/trailgrep"
+
+# ---------------------------------------------------------------------- Docker
+
+dnf install -y docker
+systemctl enable --now docker
+%{ for registry in ecr_registries ~}
+aws ecr get-login-password --region "$REGION" |
+  docker login --username AWS --password-stdin "${registry}"
+%{ endfor ~}
+docker pull "${quickwit_image}"
+docker pull "${trailgrep_image}"
+
+# -------------------------------------------------------------------- settings
+
+fetch_secret() {
+  aws secretsmanager get-secret-value --region "$REGION" --secret-id "$1" \
+    --query SecretString --output text
+}
+
+umask 077
+mkdir -p /etc/trailgrep
+
+{
+  echo "QW_LISTEN_ADDRESS=127.0.0.1"
+  echo "QW_DEFAULT_INDEX_ROOT_URI=${index_root_uri}"
+  echo "AWS_REGION=$REGION"
+%{ if metastore_uri_secret_arn != "" ~}
+  echo "QW_METASTORE_URI=$(fetch_secret "${metastore_uri_secret_arn}")"
+%{ else ~}
+  echo "QW_METASTORE_URI=${index_root_uri}"
+%{ endif ~}
+} > /etc/trailgrep/quickwit.env
+
+{
+  echo "TRAILGREP_DATA_DIR=/var/lib/trailgrep"
+  echo "TRAILGREP_ENGINE=quickwit"
+  echo "TRAILGREP_ENGINE_URL=http://127.0.0.1:${engine_port}"
+  echo "TRAILGREP_LISTEN=0.0.0.0:${api_port}"
+  echo "TRAILGREP_OBJSTORE_URL=${objstore_url}"
+  echo "AWS_REGION=$REGION"
+  echo "TRAILGREP_SECRET_KEY=$(fetch_secret "${secret_key_secret_arn}")"
+  echo "TRAILGREP_ADMIN_API_KEY=$(fetch_secret "${admin_api_key_secret_arn}")"
+} > /etc/trailgrep/trailgrep.env
+
+chmod 600 /etc/trailgrep/quickwit.env /etc/trailgrep/trailgrep.env
+umask 022
+
+# --------------------------------------------------------------- systemd units
+
+# Host networking: Quickwit binds to 127.0.0.1 (see quickwit.env), so the engine, which
+# has no authentication, is reachable from this instance only.
+cat > /etc/systemd/system/trailgrep-quickwit.service <<'UNIT'
+[Unit]
+Description=Quickwit search engine for Trailgrep
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+ExecStartPre=-/usr/bin/docker rm -f trailgrep-quickwit
+ExecStart=/usr/bin/docker run --rm --name trailgrep-quickwit --network host \
+  --env-file /etc/trailgrep/quickwit.env \
+  -v /var/lib/trailgrep/quickwit:/quickwit/qwdata \
+  ${quickwit_image} run
+ExecStop=/usr/bin/docker stop --time 30 trailgrep-quickwit
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/trailgrep.service <<'UNIT'
+[Unit]
+Description=Trailgrep server (API, web app, ingest workers, detections)
+After=trailgrep-quickwit.service
+Requires=trailgrep-quickwit.service
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+ExecStartPre=-/usr/bin/docker rm -f trailgrep
+ExecStart=/usr/bin/docker run --rm --name trailgrep --network host \
+  --env-file /etc/trailgrep/trailgrep.env \
+  -v /var/lib/trailgrep/trailgrep:/var/lib/trailgrep \
+  ${trailgrep_image} serve
+ExecStop=/usr/bin/docker stop --time 30 trailgrep
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now trailgrep-quickwit.service trailgrep.service
+
+echo "== Trailgrep bootstrap finished"

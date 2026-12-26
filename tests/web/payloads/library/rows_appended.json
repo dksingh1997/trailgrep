@@ -1,0 +1,26 @@
+{
+ "appended": 1,
+ "builtin": false,
+ "can_rollback": true,
+ "checksum": "482d7f3ea25fafd8f47f3e1c153a8591d925ec4a4cfa11aedb052dd542447aa5",
+ "columns": [
+  "ip",
+  "owner",
+  "team"
+ ],
+ "content_version": "482d7f3ea25fafd8",
+ "created_at": "2026-12-24T04:52:19.931638Z",
+ "description": "Who owns each address range",
+ "format": "csv",
+ "id": "lkp_01mak695tvg8sndzpree0s2peg",
+ "key_column": "ip",
+ "key_type": "cidr",
+ "name": "assets",
+ "previous_version": 2,
+ "refresh": null,
+ "rows": 3,
+ "size_bytes": 82,
+ "updated_at": "2026-12-24T10:05:00.000Z",
+ "updated_by": "usr_01mak695tk5b2vk1hcw80s04ge",
+ "version": 3
+}

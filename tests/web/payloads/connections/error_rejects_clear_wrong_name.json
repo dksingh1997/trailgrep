@@ -1,0 +1,14 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "expected": {
+    "name": "App logs"
+   },
+   "field": "name",
+   "message": "Nothing was cleared: the name \"Another one\" is not this connection's name. Send DELETE /v1/connections/con_01mam13shmwdw9tjqr7t90tgyd/rejects with the JSON body {\"name\": \"App logs\"} (the name is case-sensitive).",
+   "reason": "confirmation_mismatch"
+  }
+ },
+ "status": 400
+}

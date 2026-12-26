@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "account",
+   "message": "`account` must be the storage account's name only: 3 to 24 lowercase letters and digits, for example exampleorglogs. Leave out https:// and .blob.core.windows.net."
+  }
+ },
+ "status": 400
+}

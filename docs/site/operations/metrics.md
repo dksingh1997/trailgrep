@@ -1,0 +1,180 @@
+---
+title: Metrics
+description: Scrape the counters and timings of a Trailgrep server in the Prometheus text format, with a credential, and know what each metric measures.
+order: 12
+---
+
+# Metrics
+
+`GET /metrics` answers with the server's counters, timings and current readings in
+the Prometheus text format. Point the monitoring system you already run at it to graph
+request rates and latency, ingest volume, queries, alerts, deliveries to alert
+destinations, scheduler lag and whether the search engine answers. The
+[health checks](health.md) say in words what is wrong; the metrics give the numbers
+over time.
+
+## The shortest example
+
+Give the server a token, then scrape with it:
+
+```bash
+export TRAILGREP_METRICS_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+```
+
+```bash
+curl -s http://127.0.0.1:8280/metrics -H "Authorization: Bearer $TRAILGREP_METRICS_TOKEN"
+```
+
+Part of a real answer from the server code, after a few requests in a test:
+
+```text
+# HELP trailgrep_http_requests_total API and web app requests answered, by method, route pattern and status.
+# TYPE trailgrep_http_requests_total counter
+trailgrep_http_requests_total{method="GET",route="/v1/status",status="200"} 1
+trailgrep_http_requests_total{method="GET",route="unmatched",status="404"} 3
+trailgrep_http_requests_total{method="GET",route="unmatched",status="429"} 1
+trailgrep_http_requests_total{method="POST",route="/v1/api-keys",status="201"} 2
+trailgrep_http_requests_total{method="POST",route="/v1/api-keys",status="409"} 1
+# HELP trailgrep_http_requests_rate_limited_total Requests answered 429 because a rate limit was reached, by bucket.
+# TYPE trailgrep_http_requests_rate_limited_total counter
+trailgrep_http_requests_rate_limited_total{bucket="anonymous"} 1
+```
+
+The whole answer in that test had 190 lines. The `curl` command was not run against a
+listening server for this page; the tests call the same handler without a socket.
+
+## Who may read it
+
+The page is never open. A request needs one of two things:
+
+| Credential | How | Good for |
+|---|---|---|
+| The metrics token | `Authorization: Bearer` and the value of `TRAILGREP_METRICS_TOKEN` | A scraper. The token opens this one page and nothing else |
+| An API key or a session with `settings:read` | The usual `Authorization: Bearer tgk_...` header or the session cookie | A person, or a scraper when you prefer keys that expire and are audited by name |
+
+Without either, the answer is the usual refusal:
+
+```json
+{
+  "error": {
+    "code": "unauthenticated",
+    "message": "Sign in or send an API key."
+  }
+}
+```
+
+About the token:
+
+- It comes from the environment only. The server refuses it in the configuration file,
+  and `trailgrep config show` prints `(set)` in place of its value.
+- It must have at least 16 characters. A shorter one stops the start.
+- It is compared in constant time, and only as a bearer token on `GET /metrics`. Sent
+  to any other path it is an unknown API key.
+- Requests with the token count against the rate limit for callers without a
+  credential, by address. The default of 120 requests a minute is far above what a
+  scraper needs.
+- To change it, set a new value and restart the server.
+
+A scrape job for Prometheus, to show the shape. It was written for this page and not
+run:
+
+```yaml
+scrape_configs:
+  - job_name: trailgrep
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/trailgrep-metrics-token
+    static_configs:
+      - targets: ["trailgrep.example.com"]
+```
+
+## What is measured
+
+Requests and limits:
+
+| Metric | Type | Labels | Measures |
+|---|---|---|---|
+| `trailgrep_http_requests_total` | counter | `method`, `route`, `status` | Requests answered. `route` is the route pattern, such as `/v1/rules/{id}`, never the path with its ids. A request that matched no route is `unmatched` |
+| `trailgrep_http_request_duration_seconds` | histogram | `method`, `route` | Seconds from reading a request to having its response |
+| `trailgrep_http_requests_rate_limited_total` | counter | `bucket` | Requests answered 429; see [Request limits](request-limits.md) |
+| `trailgrep_http_idempotent_replays_total` | counter | | POST requests answered from a stored response because their `Idempotency-Key` was seen before |
+| `trailgrep_rate_limit_callers` | gauge | | Callers the rate limiter remembers |
+| `trailgrep_idempotency_keys` | gauge | | Idempotency keys held in memory |
+
+Ingest and queries:
+
+| Metric | Type | Labels | Measures |
+|---|---|---|---|
+| `trailgrep_ingest_bytes_total`, `trailgrep_ingest_events_total` | counter | | Bytes and events parsed and written to an index |
+| `trailgrep_collected_bytes_total`, `trailgrep_collected_events_total` | counter | | Bytes and events received by collectors and push receivers |
+| `trailgrep_queries_total` | counter | `source`, `outcome` | Queries run. `outcome` is `success`, `error` or `denied` |
+| `trailgrep_query_duration_seconds` | histogram | `source` | Seconds a query took |
+| `trailgrep_query_events_scanned_total` | counter | | Events read by queries |
+| `trailgrep_query_bytes_scanned_total` | counter | | Bytes read by queries, where known; see [Usage and cost](usage-and-cost.md) |
+
+Detections:
+
+| Metric | Type | Labels | Measures |
+|---|---|---|---|
+| `trailgrep_alerts_raised_total` | counter | | Alerts in the store, whatever their status |
+| `trailgrep_alerts` | gauge | `status` | Alerts in the store, by status |
+| `trailgrep_sink_deliveries_total` | counter | `status` | Deliveries of alerts to destinations recorded in the store |
+| `trailgrep_sink_delivery_failures_total` | counter | | Deliveries that failed for good |
+
+The server itself:
+
+| Metric | Type | Labels | Measures |
+|---|---|---|---|
+| `trailgrep_engine_up` | gauge | | 1 when the search engine answered its last check, 0 when it did not |
+| `trailgrep_scheduler_running` | gauge | | 1 when the scheduler thread is alive |
+| `trailgrep_scheduler_lag_seconds` | gauge | | The longest any job has been due without starting, or has run past its interval |
+| `trailgrep_scheduler_job_lag_seconds` | gauge | `job` | The same, for each job |
+| `trailgrep_scheduler_job_runs_total`, `trailgrep_scheduler_job_failures_total`, `trailgrep_scheduler_job_skipped_total` | counter | `job` | Runs of each job, runs that raised, and times a job came due while its last run was still going |
+| `trailgrep_audit_events_total` | counter | `outcome` | Audit events recorded |
+| `trailgrep_audit_write_failures_total` | counter | | Audit events that could not be saved |
+| `trailgrep_audit_writer_consecutive_failures` | gauge | | Audit events lost in a row; 0 when the last one was saved |
+| `trailgrep_audit_backlog_events` | gauge | | Audit events that wait to reach the `_audit` index |
+| `trailgrep_usage_backlog_events` | gauge | | Usage events that wait in memory to be indexed |
+| `trailgrep_usage_events_lost_total` | counter | | Usage events that could not be recorded |
+| `trailgrep_data_dir_free_bytes`, `trailgrep_data_dir_total_bytes` | gauge | | The disk that holds the data directory |
+| `trailgrep_services` | gauge | | Services that are loaded |
+| `trailgrep_uptime_seconds` | gauge | | Seconds since the server started |
+| `trailgrep_build_info` | gauge | `version` | Always 1; the version is the label |
+| `trailgrep_metrics_collector_errors_total` | counter | `collector` | Readings left off the page because reading them failed |
+
+Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 s,
+2.5 s, 5 s, 10 s and 30 s.
+
+## What to alert on
+
+| Condition | Meaning |
+|---|---|
+| `trailgrep_engine_up == 0` | Searches, rules and ingest are failing |
+| `trailgrep_scheduler_running == 0`, or `trailgrep_scheduler_lag_seconds` above a few minutes | Rules are not evaluated and sources are not collected |
+| `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
+| `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
+| `trailgrep_data_dir_free_bytes` below your threshold | The disk fills up |
+| `trailgrep_sink_delivery_failures_total` rising | Alerts are not reaching a destination |
+| A rising share of status `500` in `trailgrep_http_requests_total` | The server is failing requests |
+| The scrape itself fails | The server is down or unreachable |
+
+The first five also raise an alert inside Trailgrep, with thresholds of its own; see
+[Health and self-monitoring](health.md). An outside monitor is still needed for the
+last one.
+
+## Limits
+
+- Counters start at zero when the server starts. The counts of alerts and deliveries
+  are read from the database, so they survive a restart; the others do not.
+- The readings from the database and the engine check are cached for 15 seconds, so a
+  scrape never costs more than one check in that time.
+- At most 5,000 series are kept for one metric. Further label values are counted
+  together in one series labelled `overflow="true"`. A normal deployment does not reach
+  that, because routes are counted by pattern.
+- One server process, one page. There is no aggregation across processes.
+- No OpenTelemetry export, no push gateway, and no per-rule or per-source metrics on
+  this page. Use the [health API](health.md) for those.
+- The metrics token cannot be limited to an address. Restrict who can reach the page
+  at the network or the proxy if the token is not enough.

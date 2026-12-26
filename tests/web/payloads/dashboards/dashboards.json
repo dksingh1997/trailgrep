@@ -1,0 +1,46 @@
+{
+ "items": [
+  {
+   "builtin": "aws-activity",
+   "created_at": "2026-12-24T03:56:30.062710Z",
+   "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+   "id": "dash_01mak32yfedsqzmw49cka8v81h",
+   "name": "AWS activity",
+   "owner": "admin-user",
+   "panel_count": 10,
+   "tags": [
+    "aws",
+    "cloudtrail"
+   ],
+   "updated_at": "2026-12-24T03:56:30.062710Z"
+  },
+  {
+   "builtin": null,
+   "created_at": "2026-12-24T03:56:30.061215Z",
+   "description": "API calls in the production account.",
+   "id": "dash_01mak32yfddmvzkd8vtk0b5aen",
+   "name": "AWS activity (copy)",
+   "owner": "admin-user",
+   "panel_count": 6,
+   "tags": [
+    "aws"
+   ],
+   "updated_at": "2026-12-24T03:56:30.061215Z"
+  },
+  {
+   "builtin": null,
+   "created_at": "2026-12-24T03:56:30.026205Z",
+   "description": "API calls in the production account.",
+   "id": "dash_01mak32yeact1meghkzv008fsp",
+   "name": "AWS activity",
+   "owner": "admin-user",
+   "panel_count": 6,
+   "tags": [
+    "aws"
+   ],
+   "updated_at": "2026-12-24T03:56:30.060226Z"
+  }
+ ],
+ "next": null,
+ "total": 3
+}

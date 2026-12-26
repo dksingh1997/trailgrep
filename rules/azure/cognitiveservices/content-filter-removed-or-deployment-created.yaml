@@ -1,0 +1,111 @@
+id: azure.cognitiveservices.content-filter-removed-or-deployment-created
+name: Azure OpenAI content filter changed or model deployment created
+description: >
+  A content filter policy of an Azure AI account was written or deleted, or a model deployment
+  was created. Loosening the filter removes the guard on what deployed models will produce; a
+  new deployment is new billable capacity. Both are what hijackers of AI accounts do after they
+  get in.
+severity: medium
+query: |
+  _type=azure:activity ecs.event.action:("Microsoft.CognitiveServices/accounts/raiPolicies/write"
+    "Microsoft.CognitiveServices/accounts/raiPolicies/delete"
+    "Microsoft.CognitiveServices/accounts/deployments/write") ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.impact, attack.t1562.001, attack.t1496.004]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} changed AI deployments or filters: {{ ecs.resource.name }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Application teams releasing a new model version; exclude their pipeline identities.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/foundry-classic/openai/how-to/content-filters
+  - https://learn.microsoft.com/en-us/azure/foundry-classic/openai/how-to/create-resource
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a content filter policy is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-AI/PROVIDERS/MICROSOFT.COGNITIVESERVICES/ACCOUNTS/AOAI-PROD/RAIPOLICIES/STRICT",
+         operationName: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS/RAIPOLICIES/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: "6e439e0b-37e6-4071-a522-bfa89f354d19",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/raiPolicies/strict",
+         action: "Microsoft.CognitiveServices/accounts/raiPolicies/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/raiPolicies/strict",
+         message: "Microsoft.CognitiveServices/accounts/raiPolicies/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS/RAIPOLICIES/DELETE",
+         outcome: success, provider: MICROSOFT.COGNITIVESERVICES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-AI/PROVIDERS/MICROSOFT.COGNITIVESERVICES/ACCOUNTS/AOAI-PROD/RAIPOLICIES/STRICT",
+         type: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS"}}}
+    expect: {alerts: 1}
+  - name: quiet when deployments are read
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-AI/PROVIDERS/MICROSOFT.COGNITIVESERVICES/ACCOUNTS/AOAI-PROD/DEPLOYMENTS/GPT-4O",
+         operationName: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS/DEPLOYMENTS/READ",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "198.51.100.24",
+         correlationId: "29b70923-6579-445d-aeb7-669a6cfc22d1",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt-4o",
+         action: "Microsoft.CognitiveServices/accounts/deployments/read",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt-4o",
+         message: "Microsoft.CognitiveServices/accounts/deployments/read", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS/DEPLOYMENTS/READ",
+         outcome: success, provider: MICROSOFT.COGNITIVESERVICES}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-AI/PROVIDERS/MICROSOFT.COGNITIVESERVICES/ACCOUNTS/AOAI-PROD/DEPLOYMENTS/GPT-4O",
+         type: "MICROSOFT.COGNITIVESERVICES/ACCOUNTS"}}}
+    expect: {alerts: 0}

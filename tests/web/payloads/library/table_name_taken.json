@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "duplicate",
+  "message": "A lookup table named assets already exists. Use PUT /v1/lookup-tables/assets to replace it."
+ }
+}

@@ -1,0 +1,92 @@
+id: okta.mass-mfa-reset-by-one-actor
+name: One actor reset MFA for many users
+description: >
+  A single administrator or API token reset all factors for five or more users in an hour. Bulk
+  resets strip MFA from many accounts at once and are a quick way to prepare several takeovers.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.mfa.factor.reset_all outcome.result=SUCCESS
+  | eval user = target.alternateId
+  | stats dc(user) as users, values(user) as accounts, values(client.ipAddress) as source_ips by actor.alternateId
+  | where users >= 5
+window: 1h
+every: 5m
+group_by: [actor.alternateId]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1556.006, attack.persistence, attack.t1098, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} reset MFA for {{ users }} users"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Accounts, value: "{{ accounts }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A planned migration from one authenticator to another."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Everything the actor did around the alert: _type=okta:system actor.alternateId=\"<actor>\" |
+    stats count() by eventType, client.ipAddress, outcome.result"
+  - "Sign-ins by the affected users afterwards: _type=okta:system eventType=user.session.start
+    outcome.result=SUCCESS debugContext.debugData.behaviors:\"New Device=POSITIVE\" | table _time,
+    actor.alternateId, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/mfa/about-mfa.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five resets
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user00@example.com,
+         displayName: User00 Example}]}
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user01@example.com,
+         displayName: User01 Example}]}
+      - {_time: "2026-12-20T10:12:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user02@example.com,
+         displayName: User02 Example}]}
+      - {_time: "2026-12-20T10:13:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user03@example.com,
+         displayName: User03 Example}]}
+      - {_time: "2026-12-20T10:14:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user04@example.com,
+         displayName: User04 Example}]}
+    expect: {alerts: 1, groups: [helpdesk@example.com]}
+  - name: two resets
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user00@example.com,
+         displayName: User00 Example}]}
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user01@example.com,
+         displayName: User01 Example}]}
+    expect: {alerts: 0}

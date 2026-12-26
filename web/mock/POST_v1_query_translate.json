@@ -1,0 +1,13 @@
+{
+ "source": "spl",
+ "detected": false,
+ "query": "_type=aws:cloudtrail errorCode:\"AccessDenied\"\n| where lower(errorCode) == \"accessdenied\"\n| stats count() by user",
+ "rule": null,
+ "notes": [
+  "`field=value` ignores case in SPL, so the filter keeps the words of the value and a `where` stage compares the whole value in lower case. Translate with `case_sensitive` for plain `=` filters, which run faster and match only the spelling written.",
+  "Comparisons in the `where` stage read the first value when a field holds several values."
+ ],
+ "warnings": [],
+ "unsupported": [],
+ "complete": true
+}

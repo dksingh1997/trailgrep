@@ -1,0 +1,99 @@
+{
+ "errors": [],
+ "plan": {
+  "exact": true,
+  "mode": "stream",
+  "pushdown": false,
+  "reason": "stream shape: filter, per-event where",
+  "source_types": [
+   "aws:cloudtrail"
+  ],
+  "streaming": true
+ },
+ "rule": {
+  "alert": {
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "{{ sourceIPAddress }}"
+    }
+   ],
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "title": "Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+  },
+  "author": "Trailgrep",
+  "dedup": "1h",
+  "description": "A principal created an access key for a different IAM user, a common persistence step.\n",
+  "every": "1m",
+  "group_by": [
+   "userIdentity.arn"
+  ],
+  "id": "aws.iam.access-key-created-for-another-user",
+  "license": "Apache-2.0",
+  "name": "IAM access key created for another user",
+  "query": "_type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*\n| where `userIdentity.userName` != `requestParameters.userName`\n",
+  "references": [],
+  "severity": "high",
+  "sinks": [
+   "secops-slack"
+  ],
+  "status": "active",
+  "tags": [
+   "attack.persistence",
+   "attack.t1098.001"
+  ],
+  "tests": [
+   {
+    "events": [
+     {
+      "_time": "2026-12-20T10:01:00Z",
+      "_type": "aws:cloudtrail",
+      "eventName": "CreateAccessKey",
+      "requestParameters": {
+       "userName": "deploy-bot"
+      },
+      "sourceIPAddress": "198.51.100.4",
+      "userIdentity": {
+       "arn": "arn:aws:iam::111122223333:user/alice",
+       "userName": "alice"
+      }
+     }
+    ],
+    "expect": {
+     "alerts": 1
+    },
+    "name": "fires when the target differs",
+    "now": "2026-12-20T10:05:00Z"
+   },
+   {
+    "events": [
+     {
+      "_time": "2026-12-20T10:01:00Z",
+      "_type": "aws:cloudtrail",
+      "eventName": "CreateAccessKey",
+      "requestParameters": {
+       "userName": "alice"
+      },
+      "userIdentity": {
+       "arn": "arn:aws:iam::111122223333:user/alice",
+       "userName": "alice"
+      }
+     }
+    ],
+    "expect": {
+     "alerts": 0
+    },
+    "name": "quiet when a user rotates their own key",
+    "now": "2026-12-20T10:05:00Z"
+   }
+  ],
+  "window": "5m"
+ },
+ "valid": true,
+ "warnings": [
+  {
+   "field": "sinks",
+   "message": "There is no sink named secops-slack; alerts of this rule would fail to deliver there."
+  }
+ ]
+}

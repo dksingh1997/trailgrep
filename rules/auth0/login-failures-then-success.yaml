@@ -1,0 +1,135 @@
+id: auth0.login-failures-then-success
+name: "Repeated wrong passwords for one Auth0 user, then a success"
+description: >
+  An account had eight or more wrong-password failures in fifteen minutes and then logged in.
+  The addresses involved show whether the owner or a guesser got it right.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=(fp s)
+  | stats count(ecs.event.action = "fp") as failures,
+          max(if(ecs.event.action = "fp", to_epoch(_time), null)) as last_failure,
+          max(if(ecs.event.action = "s", to_epoch(_time), null)) as success_at,
+          values(ecs.source.ip) as source_ips by ecs.user.name
+  | where failures >= 8 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 2h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ ecs.user.name }} logged in to Auth0 after {{ failures }} wrong passwords"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user trying old passwords."
+investigation:
+  - "Events for the user: _type=auth0:logs ecs.user.name=\"<user>\" | table _time, ecs.event.action,
+    ecs.source.ip, ecs.source.geo.country_iso_code, data.client_name, data.description"
+  - "Applications the user signed in to: _type=auth0:logs ecs.event.action=(s seacft ssa)
+    ecs.user.name=\"<user>\" | stats count() by data.client_name, ecs.source.ip"
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+references:
+  - https://auth0.com/docs/tenant-logs
+  - https://auth0.com/docs/secure/attack-protection
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "eight failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:16:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:17:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:18:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:19:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:20:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:21:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:22:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:23:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:26:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "203.0.113.80", user_name: bob@example.com,
+         location_info: {country_code: NL}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: bob@example.com, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         resource: {name: Example Customer Portal, type: application}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: "one failure, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:20:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "198.51.100.24", user_name: bob@example.com, location_info: {country_code: IE}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:21:00Z",
+         type: s, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "198.51.100.24", user_name: bob@example.com,
+         location_info: {country_code: IE}}, ecs: {event: {action: s, outcome: success,
+         provider: auth0}, user: {name: bob@example.com, email: bob@example.com},
+         source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application}}}
+    expect: {alerts: 0}

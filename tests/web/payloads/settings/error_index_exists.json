@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "index_exists",
+   "message": "An index named aws-cloudtrail already exists."
+  }
+ },
+ "status": 409
+}

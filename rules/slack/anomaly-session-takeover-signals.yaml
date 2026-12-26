@@ -1,0 +1,60 @@
+id: slack.anomaly-session-takeover-signals
+name: "Slack flagged a session that changed network, device fingerprint or client"
+description: >
+  Slack raised an anomaly for a session whose network, fingerprint or user agent changed, or
+  that came through Tor or an unexpected client. A stolen session cookie replayed from the
+  attacker's machine produces exactly these signals.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=anomaly details.reason=(asn ip_address session_fingerprint tor unexpected_client unexpected_user_agent user_agent)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 2h
+tags: [attack.credential-access, attack.t1539, attack.defense-evasion, attack.t1550.004, account-takeover]
+alert:
+  title: "Slack session anomaly for {{ actor.user.email }} ({{ details.reason }})"
+  fields:
+    - {label: User, value: "{{ actor.user.email }}"}
+    - {label: Reasons, value: "{{ details.reason }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous IP, value: "{{ details.previous_ip_address }}"}
+    - {label: User agent, value: "{{ context.ua }}"}
+false_positives:
+  - "Users switching between VPN and home networks; trusted ranges can be declared to Slack."
+investigation:
+  - "Anomaly events for the account: _type=slack:audit action=anomaly actor.user.email=\"<user>\" |
+    table _time, details.reason, context.ip_address, context.ua"
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/anomalous-events-reference
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: session moved to another network and fingerprint
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: anomaly, actor: {type: user,
+         user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}}, entity: {type: user,
+         user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}, details: {reason: [asn,
+         session_fingerprint], previous_ip_address: "198.51.100.24"}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: anomaly for search volume only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: anomaly, actor: {type: user,
+         user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}}, entity: {type: user,
+         user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24",
+         ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         details: {reason: [search_volume], previous_ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

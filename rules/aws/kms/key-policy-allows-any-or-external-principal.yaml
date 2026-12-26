@@ -1,0 +1,140 @@
+id: aws.kms.key-policy-allows-any-or-external-principal
+name: KMS key policy allows every principal or another AWS account
+description: >
+  A key policy was written that names `*` as a principal or an AWS account other than the key's
+  own. A key policy is the root of trust for a key: whoever it names can be given decrypt
+  rights, and with them the data the key protects, from outside the account.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=kms.amazonaws.com eventName=PutKeyPolicy not errorCode:*
+    not userIdentity.invokedBy:*
+  | eval foreign = replace(`requestParameters.policy`, recipientAccountId, "")
+  | where match(`requestParameters.policy`, /"Principal"\s*:\s*("\*"|\{\s*"AWS"\s*:\s*(\[\s*)?"\*")/)
+      or match(foreign, /"AWS"[^}]*\d{12}/)
+window: 5m
+every: 1m
+group_by: [requestParameters.keyId]
+dedup: 1h
+tags: [attack.persistence, attack.defense-evasion, attack.exfiltration, attack.t1098, attack.t1537]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Key policy of {{ requestParameters.keyId }} opened to outside principals by {{ userIdentity.arn }}"
+  fields:
+    - {label: Key, value: "{{ requestParameters.keyId }}"}
+    - {label: Policy, value: "{{ requestParameters.policy }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Keys shared with a central backup, logging or security account. Add those account ids as an
+    exception.
+  - A `*` principal that is narrowed by a condition such as `kms:ViaService` or
+    `aws:PrincipalOrgID`; read the policy before acting.
+investigation:
+  - |-
+    Who used this key recently, and for which resources?
+    _type=aws:cloudtrail eventSource=kms.amazonaws.com resources.ARN="{{ resources.ARN }}" | stats count() as calls, latest() as last_used by eventName, userIdentity.arn
+  - |-
+    Did a principal from another account use the key afterwards?
+    _type=aws:cloudtrail eventSource=kms.amazonaws.com resources.ARN="{{ resources.ARN }}" not userIdentity.accountId="{{ recipientAccountId }}" | stats count() as calls by userIdentity.accountId, userIdentity.principalId, eventName
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/kms/latest/APIReference/API_PutKeyPolicy.html
+  - https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-modifying-external-accounts.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when another account is named as principal
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: kms.amazonaws.com, eventName: PutKeyPolicy,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {keyId: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         policyName: default, bypassPolicyLockoutSafetyCheck: false,
+         policy: "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"Enable IAM policies\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"},{\"Sid\":\"Extra\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::444455556666:root\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"}]}"},
+         responseElements: null, resources: [{accountId: "111122223333", type: "AWS::KMS::Key",
+         ARN: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"}],
+         eventID: "7e1f3f0f-b306-4db1-afe8-3777f13ccda0", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutKeyPolicy, outcome: success, provider: kms.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         type: "AWS::KMS::Key"}}}
+    expect: {alerts: 1}
+  - name: fires when every principal is allowed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: kms.amazonaws.com, eventName: PutKeyPolicy,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {keyId: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         policyName: default, bypassPolicyLockoutSafetyCheck: false,
+         policy: "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"Enable IAM policies\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"},{\"Sid\":\"Extra\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"}]}"},
+         responseElements: null, resources: [{accountId: "111122223333", type: "AWS::KMS::Key",
+         ARN: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"}],
+         eventID: "48cfbd08-8618-460a-a604-d5809a5c0df3", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutKeyPolicy, outcome: success, provider: kms.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         type: "AWS::KMS::Key"}}}
+    expect: {alerts: 1}
+  - name: quiet when only the own account is named
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: kms.amazonaws.com, eventName: PutKeyPolicy,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {keyId: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         policyName: default, bypassPolicyLockoutSafetyCheck: false,
+         policy: "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"Enable IAM policies\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"},{\"Sid\":\"Extra\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:role/app\"},\"Action\":\"kms:Decrypt\",\"Resource\":\"*\"}]}"},
+         responseElements: null, resources: [{accountId: "111122223333", type: "AWS::KMS::Key",
+         ARN: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"}],
+         eventID: c9d49cf2-cd9e-4a66-a0ae-8b9ffdee6837, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutKeyPolicy, outcome: success, provider: kms.amazonaws.com},
+         user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+         type: "AWS::KMS::Key"}}}
+    expect: {alerts: 0}

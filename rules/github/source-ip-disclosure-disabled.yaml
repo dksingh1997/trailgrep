@@ -1,0 +1,52 @@
+id: github.source-ip-disclosure-disabled
+name: Source IP disclosure in the audit log disabled
+description: >
+  The enterprise stopped recording source IP addresses in the audit log. Later events carry no
+  address, which removes the main way to tell an attacker's session from the owner's.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(business.disable_source_ip_disclosure)
+window: 5m
+every: 1m
+group_by: [business]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "{{ actor }} disabled source IP disclosure for {{ business }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Enterprise, value: "{{ business }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "A privacy decision by the enterprise owners."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/displaying-ip-addresses-in-the-audit-log-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: disclosure disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: business.disable_source_ip_disclosure, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         business: example-enterprise}
+    expect: {alerts: 1, groups: [example-enterprise]}
+  - name: disclosure enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: business.enable_source_ip_disclosure, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         business: example-enterprise}
+    expect: {alerts: 0}

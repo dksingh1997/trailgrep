@@ -1,0 +1,66 @@
+id: onepassword.items-shared-externally-in-bulk
+name: Several 1Password items shared by external link
+description: >
+  One user created external sharing links for five or more items in an hour. A shared item link
+  can be opened outside the account, so each one is a secret leaving it.
+severity: medium
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events action=share object_type=item
+  | stats count() as shares, values(session.ip) as source_ips by actor_details.email
+  | where shares >= 5
+window: 1h
+every: 5m
+group_by: [actor_details.email]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567, attack.credential-access, attack.t1555.005, data-exposure]
+alert:
+  title: "{{ actor_details.email }} shared {{ shares }} 1Password items by link in an hour"
+  fields:
+    - {label: User, value: "{{ actor_details.email }}"}
+    - {label: Shares, value: "{{ shares }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Handing credentials to a contractor."
+investigation:
+  - "Other administrative actions by the actor: _type=1password:events object_type:*
+    actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name,
+    aux_details.email, session.ip"
+  - "Account changes in the same period: _type=1password:events object_type:* | stats count() by
+    action, object_type, actor_details.email"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five items shared
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: item-0}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: item-1}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: item-2}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: item-3}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: item-4}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one item shared
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: share, object_type: item,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: wifi-guest}, session: {ip: "198.51.100.77"},
+         location: {country: IE}}
+    expect: {alerts: 0}

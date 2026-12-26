@@ -1,0 +1,152 @@
+{
+ "alert": {
+  "fields": [
+   {
+    "label": "Actor",
+    "value": "{{ actor }}"
+   },
+   {
+    "label": "New country",
+    "value": "{{ new_value }}"
+   },
+   {
+    "label": "Countries seen before",
+    "value": "{{ known_before }}"
+   },
+   {
+    "label": "Events",
+    "value": "{{ events }}"
+   }
+  ],
+  "title": "{{ actor }} was active from {{ new_value }} for the first time"
+ },
+ "author": "Trailgrep",
+ "baseline": "30d",
+ "catch_up": {
+  "note": "A stream rule counts events as they arrive and keeps its buckets in memory, so the windows it missed are not evaluated again. Run a backtest over the gap to see what it would have raised.",
+  "pending": false,
+  "supported": false,
+  "windows_missed": 0
+ },
+ "created_at": "2026-12-17T12:00:01.000000Z",
+ "created_by": "demo",
+ "data_sources": [
+  "github:audit"
+ ],
+ "dedup": "1d",
+ "description": "An account acted in the organisation from a country it had not been active from in the last thirty days, after at least a week of activity from elsewhere. A stolen session or token is used from where the thief is; the audit log names the country of every event, so the first event from a new one stands out.\n",
+ "effective_severity": "low",
+ "errors_24h": 0,
+ "every": "5m",
+ "exceptions_count": 0,
+ "false_positives": [
+  "Travel, and developers who work through a VPN or a cloud development environment abroad.",
+  "Automation whose runners are hosted in several regions."
+ ],
+ "fields": [
+  "actor_location.country_code"
+ ],
+ "group_by": [
+  "actor",
+  "actor_location.country_code"
+ ],
+ "history_version": 1,
+ "hits_7d": 1,
+ "id": "github.activity-from-new-country",
+ "investigation": [
+  "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count() by action, repo, actor_ip",
+  "Where and how the actor has been active over the last month: _type=github:audit actor=\"<actor>\" | stats count() as events, earliest() as first_seen, latest() as last_seen by actor_location.country_code, programmatic_access_type, user_agent | sort first_seen",
+  "Credentials and access the actor changed: _type=github:audit actor=\"<actor>\" action=(personal_access_token.* oauth_authorization.* public_key.* org.add_member repo.add_member) | table _time, action, repo, user"
+ ],
+ "last_error": null,
+ "last_fired_at": "2026-12-11T07:05:00.000Z",
+ "last_run_at": "2026-12-17T12:00:00.000Z",
+ "learning": "7d",
+ "license": "Apache-2.0",
+ "maintenance_windows": [],
+ "managed_by": null,
+ "mode": "stream",
+ "mode_reason": "stream shape: filter, mergeable stats",
+ "muted": false,
+ "muted_until": null,
+ "name": "Account active from a country that is new for it",
+ "noise": {
+  "alerts_per_day": 0.14,
+  "false_positive_share": 1.0
+ },
+ "overrides": null,
+ "pack": "github",
+ "pack_id": "github",
+ "promoted_at": null,
+ "promoted_by": null,
+ "query": "_type=github:audit actor:* actor_location.country_code:*\n",
+ "references": [
+  "https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise"
+ ],
+ "runbook_url": null,
+ "schedule": "every 5m",
+ "scope": [
+  "actor"
+ ],
+ "seen": {
+  "cap": 50000,
+  "complete": true,
+  "covered_to": null,
+  "entries": 0,
+  "evicted": 0,
+  "full": false,
+  "notes": [],
+  "quiet_until": null,
+  "seeded": false,
+  "since": null
+ },
+ "severity": "low",
+ "sinks": [],
+ "source_types": [
+  "github:audit"
+ ],
+ "status": "active",
+ "tactics": [
+  "Initial Access"
+ ],
+ "tags": [
+  "attack.initial-access",
+  "attack.t1078.004",
+  "account-takeover"
+ ],
+ "techniques": [
+  "T1078.004"
+ ],
+ "tests": [
+  {
+   "events": 3,
+   "expect": "alert",
+   "expected_alerts": 1,
+   "expected_groups": [
+    "alice-example|BR"
+   ],
+   "name": "fires for a country the account was never active from"
+  },
+  {
+   "events": 2,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "quiet for the usual country"
+  },
+  {
+   "events": 2,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "quiet for an account with less than a week of history"
+  }
+ ],
+ "type": "new_value",
+ "updated_at": "2026-12-17T12:00:01.000000Z",
+ "updated_by": "demo",
+ "version": "1",
+ "waiting": null,
+ "window": "15m",
+ "yaml": "id: github.activity-from-new-country\nname: Account active from a country that is new for it\ndescription: 'An account acted in the organisation from a country it had not been active from in the last\n  thirty days, after at least a week of activity from elsewhere. A stolen session or token is used from\n  where the thief is; the audit log names the country of every event, so the first event from a new one\n  stands out.\n\n  '\nseverity: low\nstatus: active\ntype: new_value\nquery: '_type=github:audit actor:* actor_location.country_code:*\n\n  '\nfields:\n- actor_location.country_code\nscope:\n- actor\nbaseline: 30d\nlearning: 7d\nwindow: 15m\nevery: 5m\ndedup: 1d\ntags:\n- attack.initial-access\n- attack.t1078.004\n- account-takeover\nalert:\n  title: '{{ actor }} was active from {{ new_value }} for the first time'\n  fields:\n  - label: Actor\n    value: '{{ actor }}'\n  - label: New country\n    value: '{{ new_value }}'\n  - label: Countries seen before\n    value: '{{ known_before }}'\n  - label: Events\n    value: '{{ events }}'\nreferences:\n- https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise\nauthor: Trailgrep\nlicense: Apache-2.0\ntests:\n- name: fires for a country the account was never active from\n  now: '2026-12-20T12:00:00Z'\n  events:\n  - _time: '2026-12-08T11:50:00Z'\n    _type: github:audit\n    action: repo.access\n    actor: alice-example\n    actor_ip: 198.51.100.24\n    actor_location:\n      country_code: IE\n    org: example-org\n    repo: example-org/payments-api\n  - _time: '2026-12-16T11:50:00Z'\n    _type: github:audit\n    action: git.push\n    actor: alice-example\n    actor_ip: 198.51.100.24\n    actor_location:\n      country_code: IE\n    org: example-org\n    repo: example-org/payments-api\n  - _time: '2026-12-20T11:50:00Z'\n    _type: github:audit\n    action: repo.download_zip\n    actor: alice-example\n    actor_ip: 203.0.113.80\n    actor_location:\n      country_code: BR\n    org: example-org\n    repo: example-org/payments-api\n  expect:\n    alerts: 1\n    groups:\n    - alice-example|BR\n- name: quiet for the usual country\n  now: '2026-12-20T12:00:00Z'\n  events:\n  - _time: '2026-12-08T11:50:00Z'\n    _type: github:audit\n    action: repo.access\n    actor: alice-example\n    actor_ip: 198.51.100.24\n    actor_location:\n      country_code: IE\n    org: example-org\n    repo: example-org/payments-api\n  - _time: '2026-12-20T11:50:00Z'\n    _type: github:audit\n    action: git.push\n    actor: alice-example\n    actor_ip: 198.51.100.24\n    actor_location:\n      country_code: IE\n    org: example-org\n    repo: example-org/payments-api\n  expect:\n    alerts: 0\n- name: quiet for an account with less than a week of history\n  now: '2026-12-20T12:00:00Z'\n  events:\n  - _time: '2026-12-18T11:50:00Z'\n    _type: github:audit\n    action: repo.access\n    actor: bob-example\n    actor_ip: 198.51.100.24\n    actor_location:\n      country_code: IE\n    org: example-org\n    repo: example-org/payments-api\n  - _time: '2026-12-20T11:50:00Z'\n    _type: github:audit\n    action: git.push\n    actor: bob-example\n    actor_ip: 203.0.113.80\n    actor_location:\n      country_code: BR\n    org: example-org\n    repo: example-org/payments-api\n  expect:\n    alerts: 0\ndata_sources:\n- github:audit\nfalse_positives:\n- Travel, and developers who work through a VPN or a cloud development environment abroad.\n- Automation whose runners are hosted in several regions.\ninvestigation:\n- 'Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count() by action,\n  repo, actor_ip'\n- 'Where and how the actor has been active over the last month: _type=github:audit actor=\"<actor>\" | stats\n  count() as events, earliest() as first_seen, latest() as last_seen by actor_location.country_code, programmatic_access_type,\n  user_agent | sort first_seen'\n- 'Credentials and access the actor changed: _type=github:audit actor=\"<actor>\" action=(personal_access_token.*\n  oauth_authorization.* public_key.* org.add_member repo.add_member) | table _time, action, repo, user'\npack: github\nversion: '1'\n"
+}

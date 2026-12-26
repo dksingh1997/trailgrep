@@ -1,0 +1,11 @@
+{
+ "author": "admin@example.com",
+ "created_at": "2026-12-17T12:00:18.000Z",
+ "end": "2026-12-31T22:00:00.000Z",
+ "id": "mw_26af872f805e13d9",
+ "reason": "Planned change of the audit log stream.",
+ "scope": "rule",
+ "start": "2026-12-30T22:00:00.000Z",
+ "state": "scheduled",
+ "target": "github.activity-from-new-country"
+}

@@ -1,0 +1,88 @@
+id: gcp.iam.api-key-created
+name: API key created
+description: >
+  An API key was created in a project. API keys are bearer strings with no identity behind them.
+  An unrestricted key can call every enabled API that accepts keys, such as generative AI and
+  maps, on the project's bill.
+severity: low
+query: |
+  _type=gcp:audit protoPayload.serviceName=apikeys.googleapis.com
+    protoPayload.methodName=*.ApiKeys.CreateKey ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 6h
+tags: [attack.persistence, attack.t1098.001]
+data_sources: ["gcp:audit"]
+alert:
+  title: "API key created in {{ resource.labels.project_id }} by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Developers creating keys for browser or mobile clients. Check the key's restrictions.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/docs/authentication/api-keys
+  - https://docs.cloud.google.com/docs/authentication/api-keys-best-practices
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a key is created
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: apikeys.googleapis.com, methodName: google.api.apikeys.v2.ApiKeys.CreateKey,
+         authorizationInfo: [{resource: "projects/123456789012/locations/global",
+         permission: apikeys.createKey, granted: true}],
+         resourceName: "projects/123456789012/locations/global"}, insertId: "8f51ae9512901e8f",
+         resource: {type: audited_resource, labels: {project_id: example-project,
+         service: apikeys.googleapis.com, method: google.api.apikeys.v2.ApiKeys.CreateKey}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.api.apikeys.v2.ApiKeys.CreateKey, outcome: success,
+         provider: apikeys.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/locations/global", type: audited_resource}}}
+    expect: {alerts: 1}
+  - name: quiet when keys are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: apikeys.googleapis.com, methodName: google.api.apikeys.v2.ApiKeys.ListKeys,
+         authorizationInfo: [{resource: "projects/123456789012/locations/global",
+         permission: apikeys.listKeys, granted: true}],
+         resourceName: "projects/123456789012/locations/global"}, insertId: ce558ffc0a5ee02b,
+         resource: {type: project, labels: {project_id: example-project}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.api.apikeys.v2.ApiKeys.ListKeys, outcome: success,
+         provider: apikeys.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/locations/global", type: project}}}
+    expect: {alerts: 0}

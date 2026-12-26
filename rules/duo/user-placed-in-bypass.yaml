@@ -1,0 +1,58 @@
+id: duo.user-placed-in-bypass
+name: Duo user placed in bypass status
+description: >
+  A user's status was set to Bypass. Until it is changed back the account signs in with a
+  password alone, on every Duo-protected application.
+severity: high
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=user_update (target.details:"status bypass" or description:"status bypass")
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Duo user {{ ecs.resource.name }} placed in bypass by {{ ecs.user.name }}"
+  fields:
+    - {label: User, value: "{{ ecs.resource.name }}"}
+    - {label: Changed by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+false_positives:
+  - "A lost or broken phone handled by the service desk."
+investigation:
+  - "Other changes to the same object: _type=duo:admin ecs.resource.name=\"<name>\" | table _time,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "Sign-ins of the user while in bypass: _type=duo:auth user.name=\"<name>\" | table _time,
+    result, reason, application.name, access_device.ip, access_device.location.country"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-users
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user set to bypass
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: user_update,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: bob,
+         details: "{\"status\": \"Bypass\"}"}, ecs: {event: {action: user_update, outcome: success,
+         provider: duo}, user: {name: helpdesk@example.com, email: helpdesk@example.com,
+         target: {name: bob}}, source: {ip: "203.0.113.80"}, resource: {name: bob, type: user}}}
+    expect: {alerts: 1, groups: [bob]}
+  - name: user set back to active
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: user_update,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: {type: user, name: bob,
+         details: "{\"status\": \"Active\"}"}, ecs: {event: {action: user_update, outcome: success,
+         provider: duo}, user: {name: helpdesk@example.com, email: helpdesk@example.com,
+         target: {name: bob}}, source: {ip: "198.51.100.77"}, resource: {name: bob, type: user}}}
+    expect: {alerts: 0}

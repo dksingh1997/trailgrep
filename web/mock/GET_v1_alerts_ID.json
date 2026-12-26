@@ -1,0 +1,156 @@
+{
+ "id": "alr_0001",
+ "detection_id": "d_v6gywydc67crsjl63haxzhzivv",
+ "rule_id": "correlation.network.dns-command-and-control-indicators",
+ "rule_name": "Several DNS command-and-control indicators from one client",
+ "severity": "high",
+ "status": "acknowledged",
+ "resolution": null,
+ "verdict": null,
+ "title": "10.20.3.27 triggered 2 DNS command-and-control indicators",
+ "group": {
+  "ecs.source.ip": "10.20.3.27"
+ },
+ "group_field": "ecs.source.ip",
+ "group_value": "10.20.3.27",
+ "source_type": "trailgrep:detection",
+ "count": 2,
+ "first_event_at": "2026-12-22T04:04:00.000Z",
+ "last_event_at": "2026-12-22T04:06:00.000Z",
+ "window_start": "2026-12-22T02:07:00.000Z",
+ "window_end": "2026-12-22T04:07:00.000Z",
+ "created_at": "2026-12-22T04:07:00.000Z",
+ "updated_at": "2026-12-24T12:01:03.000Z",
+ "acknowledged_at": "2026-12-22T04:24:01.880Z",
+ "acknowledged_by": "demo-analyst",
+ "closed_at": null,
+ "closed_by": null,
+ "resolved_at": null,
+ "reopened_count": 0,
+ "assignee": "demo-analyst",
+ "tags": [
+  "attack.command-and-control",
+  "attack.t1071.004",
+  "attack.t1568.002",
+  "attack.exfiltration",
+  "attack.t1048.003"
+ ],
+ "case_id": null,
+ "entities": [
+  {
+   "kind": "ip",
+   "field": "ecs.source.ip",
+   "value": "10.20.3.27"
+  }
+ ],
+ "notes_count": 5,
+ "origin": "live",
+ "opened_at": null,
+ "opened_by": null,
+ "why": {
+  "rule_id": "correlation.network.dns-command-and-control-indicators",
+  "rule_name": "Several DNS command-and-control indicators from one client",
+  "query": null,
+  "window": "2h",
+  "threshold": null,
+  "count": 2,
+  "mode": "correlation",
+  "text": "2 matching detections in 2h for ecs.source.ip = 10.20.3.27."
+ },
+ "fields": [
+  {
+   "label": "Client address",
+   "value": "10.20.3.27"
+  },
+  {
+   "label": "Alerts joined",
+   "value": "2"
+  },
+  {
+   "label": "Latest alert",
+   "value": "10.20.3.27 sent 33 TXT or NULL queries for cdn-telemetry.example"
+  },
+  {
+   "label": "Period",
+   "value": "2h"
+  }
+ ],
+ "sample_events": [
+  {
+   "_time": "2026-12-22T04:06:00.000Z",
+   "_type": "trailgrep:detection",
+   "detection_id": "d_bw6zwzyhkek7gvdgqfvmyurz32",
+   "rule_id": "network.dns.txt-or-null-query-volume",
+   "rule_name": "Unusual volume of TXT or NULL queries from one client",
+   "severity": "medium",
+   "title": "10.20.3.27 sent 33 TXT or NULL queries for cdn-telemetry.example",
+   "group": {
+    "ecs.source.ip": "10.20.3.27",
+    "domain": "cdn-telemetry.example"
+   }
+  },
+  {
+   "_time": "2026-12-22T04:04:00.000Z",
+   "_type": "trailgrep:detection",
+   "detection_id": "d_tla4xh4yb3cpgqvh6ei4m5urtt",
+   "rule_id": "network.dns.long-label-queries",
+   "rule_name": "DNS tunnelling: many queries with very long labels",
+   "severity": "high",
+   "title": "10.20.3.27 sent 33 long-label queries under cdn-telemetry.example",
+   "group": {
+    "ecs.source.ip": "10.20.3.27",
+    "domain": "cdn-telemetry.example"
+   }
+  }
+ ],
+ "runbook_url": null,
+ "notes": [
+  {
+   "id": "n1",
+   "author": "demo-analyst",
+   "text": "Picked up by demo-analyst. Ticket: SEC-1042",
+   "time": "2026-12-24T12:00:57.000Z",
+   "at": "2026-12-24T12:00:57.000Z"
+  },
+  {
+   "id": "n2",
+   "author": "demo-analyst",
+   "text": "Handed over to the on-call engineer (run run_0001).",
+   "time": "2026-12-24T12:00:58.000Z",
+   "at": "2026-12-24T12:00:58.000Z"
+  },
+  {
+   "id": "n3",
+   "author": "demo-analyst",
+   "text": "Picked up by demo-analyst. Ticket: SEC-1043",
+   "time": "2026-12-24T12:00:59.000Z",
+   "at": "2026-12-24T12:00:59.000Z"
+  },
+  {
+   "id": "n4",
+   "author": "demo-analyst",
+   "text": "Picked up by demo-analyst. Ticket: SEC-1044",
+   "time": "2026-12-24T12:01:01.000Z",
+   "at": "2026-12-24T12:01:01.000Z"
+  },
+  {
+   "id": "n5",
+   "author": "demo-analyst",
+   "text": "Picked up by demo-analyst. Ticket: SEC-1045",
+   "time": "2026-12-24T12:01:03.000Z",
+   "at": "2026-12-24T12:01:03.000Z"
+  }
+ ],
+ "deliveries": [],
+ "earlier": [],
+ "sla": {
+  "breached": true,
+  "at_risk": false,
+  "acknowledge_due_at": "2026-12-22T05:07:00.000Z",
+  "acknowledge_breached": false,
+  "acknowledge_seconds": 1022,
+  "resolve_due_at": "2026-12-23T04:07:00.000Z",
+  "resolve_breached": true,
+  "resolve_seconds": null
+ }
+}

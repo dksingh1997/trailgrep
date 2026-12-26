@@ -1,0 +1,68 @@
+id: network.tailscale.node-key-expiry-changed
+name: Tailscale node key expiry disabled or extended
+description: >
+  The key expiry of a node was changed. Disabling or extending expiry means the device never has to
+  re-authenticate against the identity provider, so a stolen or rogue node keeps its place in the
+  tailnet after the owner's account is disabled.
+severity: low
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit action=(UPDATE DISABLE) target.type=NODE target.property=KEY_EXPIRY* not error:*
+window: 5m
+every: 1m
+group_by: [target.name]
+dedup: 24h
+tags: [attack.persistence, attack.t1098, attack.defense-evasion, attack.t1556]
+alert:
+  title: "Key expiry changed on node {{ target.name }} by {{ actor.loginName }}"
+  fields:
+    - {label: "Actor", value: "{{ actor.loginName }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+    - {label: "Target", value: "{{ target.name }}"}
+    - {label: "Origin", value: "{{ origin }}"}
+false_positives:
+  - "Servers and subnet routers, which are normally exempt from key expiry."
+investigation:
+  - "Other configuration changes by the actor: _type=tailscale:audit actor.loginName=\"{{
+    actor.loginName }}\" | table _time, ecs.event.action, target.name, origin, error"
+  - "Traffic of the node: _type=tailscale:network | stats count() as records by nodeId,
+    ecs.event.action, ecs.destination.ip, ecs.destination.port"
+  - "All tailnet configuration changes today: _type=tailscale:audit | stats count() as changes by
+    actor.loginName, ecs.event.action"
+references:
+  - "https://tailscale.com/kb/1203/audit-logging"
+  - "https://attack.mitre.org/techniques/T1098/"
+  - "https://attack.mitre.org/techniques/T1556/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a key expiry update"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Alice Architect", "id": "uZKk3KSfrH11DEVEL",
+         "loginName": "alice@example.com", "type": "USER"}, "deferredAt": "0001-01-01T00:00:00Z",
+         "eventGroupID": "0378d8f57300d172ef7ae3826e097ef0", "eventTime": "2026-12-20T10:07:00Z",
+         "new": "2027-06-18T10:13:30.134350003Z", "old": "0001-01-01T00:00:00Z",
+         "origin": "ADMIN_CONSOLE", "target": {"id": "nBLYviWLGB21DEVEL",
+         "name": "build-server.example.ts.net", "property": "KEY_EXPIRY_TIME", "type": "NODE"},
+         "type": "CONFIG", "ecs": {"event": {"action": "NODE.UPDATE.KEY_EXPIRY_TIME",
+         "outcome": "success", "provider": "tailscale"}, "user": {"name": "alice@example.com",
+         "id": "uZKk3KSfrH11DEVEL", "email": "alice@example.com"},
+         "resource": {"name": "build-server.example.ts.net", "type": "NODE"}}}
+    expect: {alerts: 1, groups: ["build-server.example.ts.net"]}
+  - name: "quiet for an API key creation"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "tailscale:audit", "action": "CREATE",
+         "actor": {"displayName": "Bob Builder", "id": "uc4p8fRHvJ11DEVEL",
+         "loginName": "bob@example.com", "type": "USER"}, "deferredAt": "0001-01-01T00:00:00Z",
+         "eventGroupID": "5f1d7e2a9c3b4d6e8f0a1b2c3d4e5f60", "eventTime": "2026-12-20T10:07:00Z",
+         "new": {"capabilities": ["CONTROL_API_SCOPE_ALL_READ", "CONTROL_API_SCOPE_ALL"],
+         "expires": "2027-03-20 10:40:58.653877012 +0000 UTC"}, "origin": "ADMIN_CONSOLE",
+         "target": {"id": "kQ7mT2vX9c11DEVEL", "name": "Control API key", "type": "API_KEY"},
+         "type": "CONFIG", "ecs": {"event": {"action": "API_KEY.CREATE", "outcome": "success",
+         "provider": "tailscale"}, "user": {"name": "bob@example.com", "id": "uc4p8fRHvJ11DEVEL",
+         "email": "bob@example.com"}, "resource": {"name": "Control API key", "type": "API_KEY"}}}
+    expect: {alerts: 0}

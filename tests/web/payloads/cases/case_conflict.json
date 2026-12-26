@@ -1,0 +1,8 @@
+{
+ "error": {
+  "actual": 11,
+  "code": "version_conflict",
+  "expected": 1,
+  "message": "case case_01mak30gc3hfjkk2e10kzw8na5 was changed by someone else: you sent version 1, the current version is 11; read it again and retry"
+ }
+}

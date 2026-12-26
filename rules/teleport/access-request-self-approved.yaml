@@ -1,0 +1,120 @@
+id: teleport.access-request-self-approved
+name: Teleport access request approved by the person who made it
+description: >
+  An access request was approved, by a review or by a direct change of its state, by the same user
+  who asked for the access. Access requests exist so that a second person agrees to temporary
+  privilege. Teleport refuses a review of one's own request, so this means the state was set
+  directly, with `tctl` or the API, by someone whose role allows it, or that the control is
+  configured away.
+severity: high
+status: active
+data_sources: ["teleport:audit"]
+query: |
+  let requests = {{ earliest=@start-7d _type=teleport:audit event=access_request.create
+                   | stats max(user) as requester, values(roles) as requested_roles by id }};
+  _type=teleport:audit event=(access_request.review access_request.update) (state=APPROVED or proposed_state=APPROVED)
+  | eval approver = coalesce(reviewer, updated_by)
+  | join type=inner $requests on id
+  | where approver == requester
+window: 15m
+every: 5m
+group_by: [id]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.t1548, attack.defense-evasion, attack.t1078, privilege-change]
+alert:
+  title: "{{ requester }} approved their own Teleport access request for {{ requested_roles }}"
+  fields:
+    - {label: "User", value: "{{ requester }}"}
+    - {label: "Roles requested", value: "{{ requested_roles }}"}
+    - {label: "Request", value: "{{ id }}"}
+    - {label: "How", value: "{{ event }}"}
+false_positives:
+  - "A break-glass procedure that lets an on-call engineer approve their own request. It should be
+    rare and each use should have a ticket."
+investigation:
+  - "The whole life of the request: _type=teleport:audit id={{ id }} | table _time, event, user,
+    reviewer, updated_by, state, proposed_state, roles, reason"
+  - "What the user did with the access: _type=teleport:audit user={{ requester }}
+    event=(session.start exec db.session.start kube.request app.session.start) | table _time,
+    event, server_hostname, db_service, kubernetes_cluster, login"
+  - "Who can set the state of requests: _type=teleport:audit event=(role.created role.updated
+    user.update) | table _time, event, name, roles, user"
+references:
+  - "https://goteleport.com/docs/identity-governance/access-requests/"
+  - "https://attack.mitre.org/techniques/T1548/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the requester sets the request to approved"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:20:00Z", "_type": "teleport:audit",
+         "event": "access_request.create", "code": "T5000I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001", "time": "2026-12-20T11:20:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "user": "bob@example.com", "roles": ["dba"], "state": "PENDING",
+         "reason": "need to check a slow query",
+         "ecs": {"event": {"action": "access_request.create", "outcome": "success",
+         "provider": "teleport"}, "user": {"name": "bob@example.com", "email": "bob@example.com"}}}
+      - {"_time": "2026-12-20T11:56:00Z", "_type": "teleport:audit",
+         "event": "access_request.update", "code": "T5001I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002", "time": "2026-12-20T11:56:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "state": "APPROVED", "updated_by": "bob@example.com",
+         "ecs": {"event": {"action": "access_request.update", "outcome": "success",
+         "provider": "teleport"}}}
+    expect: {alerts: 1, groups: ["0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d"]}
+  - name: "fires when the request was made two days earlier"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-18T12:00:00Z", "_type": "teleport:audit",
+         "event": "access_request.create", "code": "T5000I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001", "time": "2026-12-18T12:00:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "user": "bob@example.com", "roles": ["dba"], "state": "PENDING",
+         "reason": "need to check a slow query",
+         "ecs": {"event": {"action": "access_request.create", "outcome": "success",
+         "provider": "teleport"}, "user": {"name": "bob@example.com", "email": "bob@example.com"}}}
+      - {"_time": "2026-12-20T11:56:00Z", "_type": "teleport:audit",
+         "event": "access_request.review", "code": "T5002I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002", "time": "2026-12-20T11:56:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "reviewer": "bob@example.com", "proposed_state": "APPROVED", "state": "APPROVED",
+         "reason": "ok", "ecs": {"event": {"action": "access_request.review", "outcome": "success",
+         "provider": "teleport"}}}
+    expect: {alerts: 1, groups: ["0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d"]}
+  - name: "quiet when somebody else approves, and when the requester denies their own request"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:20:00Z", "_type": "teleport:audit",
+         "event": "access_request.create", "code": "T5000I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001", "time": "2026-12-20T11:20:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "user": "bob@example.com", "roles": ["dba"], "state": "PENDING",
+         "reason": "need to check a slow query",
+         "ecs": {"event": {"action": "access_request.create", "outcome": "success",
+         "provider": "teleport"}, "user": {"name": "bob@example.com", "email": "bob@example.com"}}}
+      - {"_time": "2026-12-20T11:56:00Z", "_type": "teleport:audit",
+         "event": "access_request.review", "code": "T5002I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002", "time": "2026-12-20T11:56:00Z",
+         "cluster_name": "teleport.example.com", "id": "0f3c9a52-6d1e-4b7a-9c2d-5e8f1a2b3c4d",
+         "reviewer": "carol@example.com", "proposed_state": "APPROVED", "state": "APPROVED",
+         "reason": "ok", "ecs": {"event": {"action": "access_request.review", "outcome": "success",
+         "provider": "teleport"}}}
+      - {"_time": "2026-12-20T11:30:00Z", "_type": "teleport:audit",
+         "event": "access_request.create", "code": "T5000I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003", "time": "2026-12-20T11:30:00Z",
+         "cluster_name": "teleport.example.com", "id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "user": "dave@example.com", "roles": ["dba"], "state": "PENDING",
+         "reason": "need to check a slow query",
+         "ecs": {"event": {"action": "access_request.create", "outcome": "success",
+         "provider": "teleport"}, "user": {"name": "dave@example.com",
+         "email": "dave@example.com"}}}
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit",
+         "event": "access_request.update", "code": "T5001I",
+         "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000004", "time": "2026-12-20T11:57:00Z",
+         "cluster_name": "teleport.example.com", "id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+         "state": "DENIED", "updated_by": "dave@example.com",
+         "ecs": {"event": {"action": "access_request.update", "outcome": "success",
+         "provider": "teleport"}}}
+    expect: {alerts: 0}

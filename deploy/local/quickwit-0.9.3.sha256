@@ -1,0 +1,14 @@
+# SHA-256 digests of the Quickwit v0.9.3 release archives, in `sha256sum` format.
+#
+# Source: the digest GitHub publishes for each asset of the release
+#   https://github.com/quickwit-oss/quickwit/releases/tag/v0.9.3
+# read from https://api.github.com/repos/quickwit-oss/quickwit/releases/tags/v0.9.3
+# on 24 December 2026. The release has no separate checksum file, so the digests are
+# pinned here. install.sh refuses to unpack or run an archive that does not match.
+#
+# The macOS arm64 archive was checked against its digest here on 24 December 2026. The
+# other three archives were not downloaded.
+1f902a765b9802e71bcca0d114ea4da1dee90a24c144f339492f71bf2d5c587c  quickwit-v0.9.3-aarch64-apple-darwin.tar.gz
+8f1ed37aa65d6fea46a18283910bf386d728a393d03e2e13d2c6d96f55699236  quickwit-v0.9.3-aarch64-unknown-linux-gnu.tar.gz
+e7aa13f7062830d0053c55fd5c9835a5b6eb3475b99734e52c16cf025282b532  quickwit-v0.9.3-x86_64-apple-darwin.tar.gz
+8ffce7d904fb270aed3d0b2dc0003ec34329d5ba51d048a9d73e1d10109a8aaa  quickwit-v0.9.3-x86_64-unknown-linux-gnu.tar.gz

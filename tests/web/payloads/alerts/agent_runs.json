@@ -1,0 +1,28 @@
+{
+ "items": [
+  {
+   "backend": "messages",
+   "confidence": "medium",
+   "finished_at": "2026-12-24T10:00:00Z",
+   "id": "arun_01mak37ekg5smv96kpgfpm6tkr",
+   "kind": "triage",
+   "model": "claude-opus-5-6",
+   "requested_by": "triage-bot",
+   "started_at": "2026-12-24T10:00:00Z",
+   "status": "completed",
+   "stopped_reason": "completed",
+   "target": "alr_01mak37eja1569ht3v7v80wq77",
+   "tool_calls": 2,
+   "usage": {
+    "input_tokens": 3000,
+    "model_calls": 3,
+    "output_tokens": 300,
+    "redactions": 6,
+    "seconds": 0,
+    "total_tokens": 3300
+   },
+   "verdict": "likely_true_positive"
+  }
+ ],
+ "next_cursor": null
+}

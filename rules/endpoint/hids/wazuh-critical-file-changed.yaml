@@ -1,0 +1,68 @@
+id: endpoint.wazuh.critical-file-integrity-change
+name: File integrity change to an authentication or boot-time file
+description: >
+  Wazuh file integrity monitoring saw a change to passwd, shadow, sudoers, the SSH daemon
+  configuration, a root authorized_keys file, PAM configuration, ld.so.preload or a system cron
+  file. These files decide who can log in and what runs as root.
+severity: high
+status: active
+data_sources: ["wazuh:alerts"]
+query: |
+  _type=wazuh:alerts rule.groups=syscheck syscheck.path=(/etc/passwd /etc/shadow /etc/sudoers /etc/sudoers.d/* /etc/ssh/sshd_config /root/.ssh/* /home/*/.ssh/authorized_keys /etc/pam.d/* /etc/ld.so.preload /etc/crontab /etc/cron.d/* /etc/systemd/system/*)
+window: 5m
+every: 1m
+group_by: [agent.name, syscheck.path]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.004, attack.t1556.003, attack.t1574.006, attack.t1053.003]
+alert:
+  title: "{{ syscheck.path }} changed on {{ agent.name }}"
+  fields:
+    - {label: "Agent", value: "{{ agent.name }}"}
+    - {label: "Rule", value: "{{ rule.id }}"}
+    - {label: "Description", value: "{{ rule.description }}"}
+    - {label: "Level", value: "{{ rule.level }}"}
+    - {label: "Path", value: "{{ syscheck.path }}"}
+    - {label: "Change", value: "{{ syscheck.event }}"}
+false_positives:
+  - "Configuration management and package upgrades."
+investigation:
+  - "Alerts for the agent today: _type=wazuh:alerts agent.name=\"{{ agent.name }}\" | stats count()
+    as alerts by rule.id, rule.description, rule.level | sort -rule.level"
+  - "Authentication alerts for the agent: _type=wazuh:alerts agent.name=\"{{ agent.name }}\"
+    rule.groups=(authentication_failed authentication_success sshd sudo) | table _time,
+    rule.description, data.srcip, data.dstuser"
+  - "The same file on other agents: _type=wazuh:alerts syscheck.path=\"{{ syscheck.path }}\" | stats
+    count() as changes by agent.name, syscheck.event"
+references:
+  - "https://documentation.wazuh.com/current/user-manual/ruleset/index.html"
+  - "https://attack.mitre.org/techniques/T1098/004/"
+  - "https://attack.mitre.org/techniques/T1556/003/"
+  - "https://attack.mitre.org/techniques/T1574/006/"
+  - "https://attack.mitre.org/techniques/T1053/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a change to sshd_config"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 7,
+         "description": "Integrity checksum changed.", "id": "550", "firedtimes": 1,
+         "groups": ["ossec", "syscheck", "syscheck_entry_modified", "syscheck_file"]},
+         "agent": {"id": "001", "name": "web-01", "ip": "10.0.1.25"},
+         "manager": {"name": "wazuh-manager"}, "id": "1797761220.123456",
+         "syscheck": {"path": "/etc/ssh/sshd_config", "mode": "realtime", "event": "modified",
+         "uname_after": "root"}, "location": "/var/log/auth.log"}
+    expect: {alerts: 1, groups: ["web-01|/etc/ssh/sshd_config"]}
+  - name: "quiet for an application file"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 7,
+         "description": "Integrity checksum changed.", "id": "550", "firedtimes": 1,
+         "groups": ["ossec", "syscheck", "syscheck_entry_modified", "syscheck_file"]},
+         "agent": {"id": "001", "name": "web-01", "ip": "10.0.1.25"},
+         "manager": {"name": "wazuh-manager"}, "id": "1797761220.123456",
+         "syscheck": {"path": "/var/www/html/index.html", "mode": "realtime", "event": "modified"},
+         "location": "/var/log/auth.log"}
+    expect: {alerts: 0}

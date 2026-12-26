@@ -1,0 +1,68 @@
+id: saas.tailscale-refused-configuration-changes
+name: Repeated refused Tailscale configuration changes by one actor
+description: >
+  One actor had three or more configuration changes refused in an hour. A member or key without
+  the rights is probing for a setting it is allowed to change.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit error:*
+  | stats count() as refused, values(target.type) as targets, values(target.property) as properties, values(error) as errors by actor.loginName
+  | where refused >= 3
+window: 1h
+every: 5m
+group_by: [actor.loginName]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.discovery, attack.t1069, privilege-change]
+alert:
+  title: "{{ refused }} Tailscale configuration changes by {{ actor.loginName }} were refused"
+  fields:
+    - {label: Actor, value: "{{ actor.loginName }}"}
+    - {label: Refused, value: "{{ refused }}"}
+    - {label: Targets, value: "{{ targets }}"}
+    - {label: Properties, value: "{{ properties }}"}
+    - {label: Errors, value: "{{ errors }}"}
+false_positives:
+  - "A pipeline whose key lost a scope."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three refused edits
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Carol Example, id: ucarol11DEVEL, loginName: carol@example.com,
+         type: USER}, origin: CONFIG_API, target: {id: tTAILNEDEVEL, name: example.com,
+         type: TAILNET, property: ACL}, type: CONFIG,
+         error: user does not have permission to edit the tailnet policy file}
+      - {_time: "2026-12-20T10:06:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Carol Example, id: ucarol11DEVEL, loginName: carol@example.com,
+         type: USER}, origin: CONFIG_API, target: {id: tTAILNEDEVEL, name: example.com,
+         type: TAILNET, property: ACL}, type: CONFIG,
+         error: user does not have permission to edit the tailnet policy file}
+      - {_time: "2026-12-20T10:07:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Carol Example, id: ucarol11DEVEL, loginName: carol@example.com,
+         type: USER}, origin: CONFIG_API, target: {id: tTAILNEDEVEL, name: example.com,
+         type: TAILNET, property: ACL}, type: CONFIG,
+         error: user does not have permission to edit the tailnet policy file}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: one refused edit
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Carol Example, id: ucarol11DEVEL, loginName: carol@example.com,
+         type: USER}, origin: CONFIG_API, target: {id: tTAILNEDEVEL, name: example.com,
+         type: TAILNET, property: ACL}, type: CONFIG,
+         error: user does not have permission to edit the tailnet policy file}
+    expect: {alerts: 0}

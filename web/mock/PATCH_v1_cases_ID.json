@@ -1,0 +1,140 @@
+{
+ "id": "cas_001",
+ "title": "svc-backup key used from an unfamiliar address",
+ "severity": "critical",
+ "status": "in_progress",
+ "owner": "tomas@example.com",
+ "alert_count": 6,
+ "created_at": "2026-12-24T09:20:00Z",
+ "updated_at": "2026-12-24T11:38:00Z",
+ "description": "An access key for the backup service created an administrator and read finance exports from 203.0.113.66.",
+ "alerts": [
+  {
+   "id": "alr_1000",
+   "title": "CloudTrail logging stopped or deleted: svc-backup",
+   "severity": "critical",
+   "status": "open",
+   "created_at": "2026-12-24T09:01:00Z"
+  },
+  {
+   "id": "alr_0999",
+   "title": "IAM user created with administrator policy: admin-temp",
+   "severity": "high",
+   "status": "open",
+   "created_at": "2026-12-24T08:57:00Z"
+  },
+  {
+   "id": "alr_0998",
+   "title": "S3 bucket policy allows public read: example-finance-exports",
+   "severity": "high",
+   "status": "open",
+   "created_at": "2026-12-24T09:03:00Z"
+  },
+  {
+   "id": "alr_0997",
+   "title": "Console sign-in without MFA: admin-temp",
+   "severity": "high",
+   "status": "acknowledged",
+   "created_at": "2026-12-24T09:16:00Z"
+  },
+  {
+   "id": "alr_0996",
+   "title": "Many objects read from a sensitive bucket: svc-backup",
+   "severity": "medium",
+   "status": "open",
+   "created_at": "2026-12-24T09:09:00Z"
+  },
+  {
+   "id": "alr_0995",
+   "title": "Okta password spray from one address: 203.0.113.66",
+   "severity": "high",
+   "status": "acknowledged",
+   "created_at": "2026-12-24T08:01:00Z"
+  }
+ ],
+ "pins": [
+  {
+   "id": "pin_01",
+   "kind": "event",
+   "event_id": "a69077dc038df25c",
+   "index": "main",
+   "note": "First call from the new address",
+   "at": "2026-12-24T09:40:00Z"
+  }
+ ],
+ "saved_queries": [
+  {
+   "id": "sq_003",
+   "name": "Everything from 203.0.113.66"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "tsk_01",
+   "text": "Disable access key AKIAEXAMPLEBACKUP0001",
+   "done": true,
+   "done_by": "tomas@example.com",
+   "done_at": "2026-12-24T10:00:00Z"
+  },
+  {
+   "id": "tsk_02",
+   "text": "Delete user admin-temp and its access key",
+   "done": false,
+   "done_by": null,
+   "done_at": null
+  },
+  {
+   "id": "tsk_03",
+   "text": "Revert the bucket policy on example-finance-exports",
+   "done": false,
+   "done_by": null,
+   "done_at": null
+  }
+ ],
+ "notes": [
+  {
+   "id": "note_11",
+   "at": "2026-12-24T09:30:00Z",
+   "author": "tomas@example.com",
+   "text": "Opened from the CloudTrail logging alert. Scoping now."
+  },
+  {
+   "id": "note_12",
+   "at": "2026-12-24T10:02:00Z",
+   "author": "tomas@example.com",
+   "text": "Key disabled. The same address sprayed Okta 55 minutes earlier."
+  }
+ ],
+ "timeline": [
+  {
+   "at": "2026-12-24T08:00:00Z",
+   "kind": "alert",
+   "text": "Okta password spray from one address",
+   "ref": "alr_0995"
+  },
+  {
+   "at": "2026-12-24T08:56:00Z",
+   "kind": "alert",
+   "text": "IAM user created with administrator policy",
+   "ref": "alr_0999"
+  },
+  {
+   "at": "2026-12-24T09:20:00Z",
+   "kind": "status",
+   "text": "Case opened by tomas@example.com",
+   "ref": null
+  },
+  {
+   "at": "2026-12-24T09:30:00Z",
+   "kind": "note",
+   "text": "Opened from the CloudTrail logging alert. Scoping now.",
+   "ref": "note_11"
+  },
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "kind": "task",
+   "text": "Done: Disable access key AKIAEXAMPLEBACKUP0001",
+   "ref": "tsk_01"
+  }
+ ]
+}

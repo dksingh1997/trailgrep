@@ -1,0 +1,11 @@
+id: gitlab
+name: "GitLab"
+description: >
+  Detections over GitLab audit events. Covers projects and groups made public, protected branch
+  and merge approval weakening, deploy keys and access tokens, administrator grants and
+  impersonation, two-factor and SAML changes, audit event streaming, secret push protection, CI/CD
+  variables, runners and job token access, bulk export and deletion, and GitLab Duo settings.
+version: 1
+source_types:
+  - "gitlab:audit"
+maintainer: Trailgrep

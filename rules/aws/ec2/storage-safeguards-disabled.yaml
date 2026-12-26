@@ -1,0 +1,93 @@
+id: aws.ec2.storage-safeguards-disabled
+name: EBS encryption by default or snapshot public-access block disabled
+description: >
+  A regional safeguard for EC2 storage was switched off: encryption of new EBS volumes by
+  default, or the block on public sharing of snapshots and images. With the block off, the next
+  snapshot can be made public.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com not errorCode:*
+    eventName:(DisableEbsEncryptionByDefault DisableSnapshotBlockPublicAccess
+    DisableImageBlockPublicAccess)
+window: 5m
+every: 1m
+group_by: [recipientAccountId, awsRegion]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1578.005]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} in {{ awsRegion }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Vendors' marketplace accounts that publish public images.
+investigation:
+  - |-
+    Was anything shared publicly after the safeguard came off?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName:(ModifySnapshotAttribute ModifyImageAttribute) | table _time, userIdentity.arn, eventName, requestParameters.snapshotId, requestParameters.imageId
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DisableSnapshotBlockPublicAccess.html
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DisableEbsEncryptionByDefault.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when the snapshot block is disabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: DisableSnapshotBlockPublicAccess, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {DisableSnapshotBlockPublicAccessRequest: {}}, responseElements: null,
+         eventID: ae3470ac-3095-413b-a0b7-e1fa18d48577, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DisableSnapshotBlockPublicAccess, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when the block is enabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: EnableSnapshotBlockPublicAccess, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {EnableSnapshotBlockPublicAccessRequest: {State: block-all-sharing}},
+         responseElements: null, eventID: "82dc9743-47c8-4079-a2de-a037c5f7f265", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: EnableSnapshotBlockPublicAccess,
+         outcome: success, provider: ec2.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

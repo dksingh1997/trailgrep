@@ -1,0 +1,116 @@
+id: aws.securityhub.critical-finding
+name: New critical Security Hub finding
+description: >
+  Security Hub received an active finding with the CRITICAL label that nobody has triaged yet.
+  Findings that GuardDuty sends to Security Hub are left out because the GuardDuty rules in this
+  pack handle them with more context.
+severity: high
+query: |
+  _type=aws:securityhub detail.findings.Severity.Label=CRITICAL detail.findings.Workflow.Status=NEW
+    detail.findings.RecordState=ACTIVE not detail.findings.ProductName=GuardDuty
+window: 15m
+every: 5m
+group_by: [detail.findings.Id]
+dedup: 24h
+tags: [attack.initial-access, attack.t1190, attack.t1078.004]
+data_sources: ["aws:securityhub"]
+alert:
+  title: "Critical finding: {{ detail.findings.Title }}"
+  fields:
+    - {label: Title, value: "{{ detail.findings.Title }}"}
+    - {label: Resource, value: "{{ detail.findings.Resources.Id }}"}
+    - {label: Account, value: "{{ detail.findings.AwsAccountId }}"}
+    - {label: Region, value: "{{ detail.findings.Region }}"}
+    - {label: Product, value: "{{ detail.findings.ProductName }}"}
+false_positives:
+  - Controls that are accepted risks. Suppress them in Security Hub so the workflow status is no
+    longer NEW.
+investigation:
+  - |-
+    What is the history of this finding?
+    _type=aws:securityhub detail.findings.Id="{{ detail.findings.Id }}" | table _time, detail.findings.Workflow.Status, detail.findings.Compliance.Status, detail.findings.UpdatedAt
+  - |-
+    Who changed the affected resource recently?
+    _type=aws:cloudtrail readOnly=false "{{ detail.findings.Resources.Id }}" | table _time, userIdentity.arn, eventSource, eventName, sourceIPAddress
+  - |-
+    Which other open findings does the resource have?
+    _type=aws:securityhub detail.findings.Resources.Id="{{ detail.findings.Resources.Id }}" detail.findings.RecordState=ACTIVE | stats latest() as last_seen by detail.findings.Title, detail.findings.Severity.Label
+references:
+  - https://docs.aws.amazon.com/securityhub/latest/userguide/securityhub-findings-format.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a new critical control failure
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:securityhub", version: "0",
+         id: "49448c2f-b07f-4d3a-a6f5-0fcf0bc54062",
+         detail-type: "Security Hub Findings - Imported", source: aws.securityhub,
+         account: "111122223333", time: "2026-12-20T11:58:00Z", region: us-west-2,
+         resources: ["arn:aws:securityhub:us-west-2:111122223333:finding/2774fd8b-fd3b-4abc-a3ce-ce7ed360c968"],
+         detail: {findings: [{SchemaVersion: "2018-10-08",
+         Id: "arn:aws:securityhub:us-west-2:111122223333:finding/2774fd8b-fd3b-4abc-a3ce-ce7ed360c968",
+         ProductArn: "arn:aws:securityhub:us-west-2::product/aws/securityhub",
+         ProductName: "Security Hub", CompanyName: AWS, Region: us-west-2,
+         GeneratorId: "security-control/IAM.4", AwsAccountId: "111122223333",
+         Types: ["Software and Configuration Checks/Industry and Regulatory Standards"],
+         CreatedAt: "2026-12-20T11:28:00.000Z", UpdatedAt: "2026-12-20T11:58:00.000Z",
+         Severity: {Label: CRITICAL, Normalized: 90},
+         Title: "IAM.4 IAM root user access key should not exist", Resources: [{Type: AwsAccount,
+         Id: "AWS::::Account:111122223333", Partition: aws, Region: us-west-2}],
+         Compliance: {Status: FAILED}, Workflow: {Status: NEW}, RecordState: ACTIVE}]},
+         ecs: {event: {action: "IAM.4 IAM root user access key should not exist", outcome: failure,
+         provider: "Security Hub"}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-west-2}, resource: {name: "AWS::::Account:111122223333", type: AwsAccount},
+         error: {code: FAILED}}}
+    expect: {alerts: 1}
+  - name: quiet for a high finding
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:securityhub", version: "0",
+         id: ae53452f-c9fe-4a8f-a6ed-198704c6599c, detail-type: "Security Hub Findings - Imported",
+         source: aws.securityhub, account: "111122223333", time: "2026-12-20T11:58:00Z",
+         region: us-west-2,
+         resources: ["arn:aws:securityhub:us-west-2:111122223333:finding/96e01583-a988-41a7-a23f-9b2781ace735"],
+         detail: {findings: [{SchemaVersion: "2018-10-08",
+         Id: "arn:aws:securityhub:us-west-2:111122223333:finding/96e01583-a988-41a7-a23f-9b2781ace735",
+         ProductArn: "arn:aws:securityhub:us-west-2::product/aws/securityhub",
+         ProductName: "Security Hub", CompanyName: AWS, Region: us-west-2,
+         GeneratorId: "security-control/S3.8", AwsAccountId: "111122223333",
+         Types: ["Software and Configuration Checks/Industry and Regulatory Standards"],
+         CreatedAt: "2026-12-20T11:28:00.000Z", UpdatedAt: "2026-12-20T11:58:00.000Z",
+         Severity: {Label: HIGH, Normalized: 70},
+         Title: "S3.8 S3 general purpose buckets should block public access",
+         Resources: [{Type: AwsS3Bucket, Id: "arn:aws:s3:::example-public-assets", Partition: aws,
+         Region: us-west-2}], Compliance: {Status: FAILED}, Workflow: {Status: NEW},
+         RecordState: ACTIVE}]},
+         ecs: {event: {action: "S3.8 S3 general purpose buckets should block public access",
+         outcome: failure, provider: "Security Hub"}, cloud: {provider: aws,
+         account: {id: "111122223333"}, region: us-west-2},
+         resource: {name: "arn:aws:s3:::example-public-assets", type: AwsS3Bucket},
+         error: {code: FAILED}}}
+    expect: {alerts: 0}
+  - name: quiet once the finding is suppressed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:securityhub", version: "0",
+         id: "49448c2f-b07f-4d3a-a6f5-0fcf0bc54062",
+         detail-type: "Security Hub Findings - Imported", source: aws.securityhub,
+         account: "111122223333", time: "2026-12-20T11:58:00Z", region: us-west-2,
+         resources: ["arn:aws:securityhub:us-west-2:111122223333:finding/2774fd8b-fd3b-4abc-a3ce-ce7ed360c968"],
+         detail: {findings: [{SchemaVersion: "2018-10-08",
+         Id: "arn:aws:securityhub:us-west-2:111122223333:finding/2774fd8b-fd3b-4abc-a3ce-ce7ed360c968",
+         ProductArn: "arn:aws:securityhub:us-west-2::product/aws/securityhub",
+         ProductName: "Security Hub", CompanyName: AWS, Region: us-west-2,
+         GeneratorId: "security-control/IAM.4", AwsAccountId: "111122223333",
+         Types: ["Software and Configuration Checks/Industry and Regulatory Standards"],
+         CreatedAt: "2026-12-20T11:28:00.000Z", UpdatedAt: "2026-12-20T11:58:00.000Z",
+         Severity: {Label: CRITICAL, Normalized: 90},
+         Title: "IAM.4 IAM root user access key should not exist", Resources: [{Type: AwsS3Bucket,
+         Id: "arn:aws:s3:::example-public-assets", Partition: aws, Region: us-west-2}],
+         Compliance: {Status: FAILED}, Workflow: {Status: SUPPRESSED}, RecordState: ACTIVE}]},
+         ecs: {event: {action: "IAM.4 IAM root user access key should not exist", outcome: failure,
+         provider: "Security Hub"}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-west-2}, resource: {name: "arn:aws:s3:::example-public-assets",
+         type: AwsS3Bucket}, error: {code: FAILED}}}
+    expect: {alerts: 0}

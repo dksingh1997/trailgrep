@@ -1,0 +1,84 @@
+id: k8s.dns.coredns-config-modified
+name: Cluster DNS configuration modified
+description: >
+  The CoreDNS or kube-dns ConfigMap in kube-system was changed or deleted. A rewrite or forward rule
+  there redirects any service name in the cluster to an address the attacker controls, which
+  intercepts traffic and credentials without touching the workloads.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(update patch delete) objectRef.resource=configmaps objectRef.namespace=kube-system
+  objectRef.name=(coredns coredns-custom kube-dns node-local-dns) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.credential-access, attack.t1557, attack.collection]
+alert:
+  title: "{{ user.username }} modified cluster DNS ConfigMap {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Adding a stub domain or upstream resolver as a planned change."
+  - "Managed add-on updates applied by an installer outside kube-system."
+investigation:
+  - "History of changes to the DNS configuration: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=configmaps objectRef.namespace=kube-system objectRef.name=(coredns
+    coredns-custom kube-dns) verb=(update patch delete) | table _time, user.username, verb,
+    sourceIPs"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/"
+  - "https://attack.mitre.org/techniques/T1557/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a patch of the coredns ConfigMap"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/coredns", "verb": "patch",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "coredns",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for reads and for the add-on manager"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/coredns", "verb": "get",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "coredns",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/coredns", "verb": "update",
+         "user": {"username": "system:serviceaccount:kube-system:addon-manager",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:kube-system",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "coredns",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

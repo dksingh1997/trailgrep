@@ -1,0 +1,84 @@
+{
+ "dry_run": true,
+ "playbook_id": "pb_0002",
+ "playbook_name": "Suspend the Okta user",
+ "playbook_version": 3,
+ "alert_id": "alr_0001",
+ "input": {
+  "user": "maya.patel@example.com"
+ },
+ "ok": true,
+ "requires_approval": true,
+ "respond_enabled": true,
+ "playbook_enabled": false,
+ "steps": [
+  {
+   "step": "suspend",
+   "name": null,
+   "action": "okta.user.suspend",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "idempotency_key": null,
+   "status": "ready",
+   "attempts": 0,
+   "started_at": null,
+   "finished_at": null,
+   "summary": "Suspend the Okta user maya.patel@example.com in example.okta.com",
+   "requests": [
+    {
+     "method": "POST",
+     "url": "https://example.okta.com/api/v1/users/maya.patel%40example.com/lifecycle/suspend",
+     "headers": {
+      "Authorization": "[redacted]",
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "trailgrep-respond/1"
+     },
+     "body": "",
+     "body_bytes": 0,
+     "sent": false
+    }
+   ],
+   "detail": {
+    "user": "maya.patel@example.com",
+    "domain": "example.okta.com"
+   },
+   "error": null
+  },
+  {
+   "step": "sessions",
+   "name": null,
+   "action": "okta.user.clear_sessions",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "idempotency_key": null,
+   "status": "ready",
+   "attempts": 0,
+   "started_at": null,
+   "finished_at": null,
+   "summary": "End the Okta sessions of maya.patel@example.com in example.okta.com",
+   "requests": [
+    {
+     "method": "DELETE",
+     "url": "https://example.okta.com/api/v1/users/maya.patel%40example.com/sessions",
+     "headers": {
+      "Authorization": "[redacted]",
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "trailgrep-respond/1"
+     },
+     "body": "",
+     "body_bytes": 0,
+     "sent": false
+    }
+   ],
+   "detail": {
+    "user": "maya.patel@example.com",
+    "domain": "example.okta.com"
+   },
+   "error": null
+  }
+ ]
+}

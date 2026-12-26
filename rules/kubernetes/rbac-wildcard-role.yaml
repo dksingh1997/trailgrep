@@ -1,0 +1,77 @@
+id: k8s.rbac.wildcard-role
+name: Role created with wildcard verbs and resources
+description: >
+  A Role or ClusterRole was written with * for both verbs and resources. That is cluster-admin under
+  another name: it passes reviews that look only for the cluster-admin binding and automatically
+  covers resource types added later.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(clusterroles roles) responseStatus.code<400
+  requestObject.rules.verbs="*" requestObject.rules.resources="*" not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1098.006, attack.persistence]
+alert:
+  title: "{{ user.username }} wrote wildcard role {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Role", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+false_positives:
+  - "Operators and Helm charts that ship an over-broad role."
+  - "A role whose separate rules use * for verbs in one and * for resources in another."
+investigation:
+  - "RBAC objects this identity created or changed: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" objectRef.resource=(roles clusterroles rolebindings
+    clusterrolebindings) verb=(create update patch delete) | table _time, verb, objectRef.resource,
+    objectRef.name, objectRef.namespace, responseStatus.code"
+  - "Bindings that reference the role: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=(clusterrolebindings rolebindings) requestObject.roleRef.name=\"{{
+    objectRef.name }}\" | table _time, user.username, objectRef.name, requestObject.subjects.name"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+  - "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"
+  - "https://attack.mitre.org/techniques/T1098/006/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a full wildcard rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterroles/ops-tools",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterroles", "name": "ops-tools",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "ClusterRole",
+         "metadata": {"name": "ops-tools"}, "rules": [{"apiGroups": ["*"], "resources": ["*"],
+         "verbs": ["*"]}]}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for a read-only role"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterroles/ops-tools",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterroles", "name": "ops-tools",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "ClusterRole",
+         "metadata": {"name": "ops-tools"}, "rules": [{"apiGroups": [""], "resources": ["pods"],
+         "verbs": ["get", "list"]}]}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

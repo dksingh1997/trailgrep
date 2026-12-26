@@ -1,0 +1,213 @@
+{
+ "items": [
+  {
+   "allow_http": false,
+   "allow_private": false,
+   "expire_after_seconds": 604800,
+   "format": "tor_exits",
+   "has_bearer_token": false,
+   "has_password": false,
+   "headers": {},
+   "id": "tor_exit_nodes",
+   "indicators": {
+    "by_kind": {},
+    "total": 0
+   },
+   "last_change": null,
+   "last_error": null,
+   "last_refresh": {
+    "at": null,
+    "changed": null,
+    "wrote_table_at": null
+   },
+   "licence": "CC0 (Tor Metrics: data is freely available under a CC0 no copyright declaration)",
+   "managed_by": "configuration",
+   "max_age_seconds": null,
+   "name": "tor_exit_nodes",
+   "options": {
+    "latest_from_listing": true
+   },
+   "preset": true,
+   "schedule": {
+    "every": "1h",
+    "interval_seconds": 3600,
+    "next_refresh_at": "2026-12-20T12:00:00Z"
+   },
+   "source": "Tor Project exit list",
+   "status": "never_fetched",
+   "table": "tor_exit_nodes",
+   "terms_url": "https://metrics.torproject.org/about.html",
+   "title": "Tor Project: exit relay addresses",
+   "type": "plain",
+   "url": "https://collector.torproject.org/recent/exit-lists/",
+   "url_has_credentials": false,
+   "username": null
+  },
+  {
+   "id": "legacy",
+   "last_error": {
+    "at": null,
+    "message": "feed legacy: 'url' must be an https URL"
+   },
+   "managed_by": "configuration",
+   "name": "legacy",
+   "status": "invalid"
+  },
+  {
+   "allow_http": false,
+   "allow_private": false,
+   "expire_after_seconds": null,
+   "format": "cisa_kev",
+   "has_bearer_token": false,
+   "has_password": false,
+   "headers": {},
+   "id": "cisa_kev",
+   "indicators": {
+    "by_kind": {
+     "cve": 2
+    },
+    "total": 2
+   },
+   "last_change": {
+    "added": 2,
+    "at": "2026-12-20T12:00:00.000Z",
+    "listed": 2,
+    "removed": 0,
+    "updated": 0
+   },
+   "last_error": null,
+   "last_refresh": {
+    "at": "2026-12-20T12:00:00.000Z",
+    "changed": null,
+    "wrote_table_at": "2026-12-20T12:00:00.000Z"
+   },
+   "licence": "CC0 1.0 Universal",
+   "managed_by": "api",
+   "max_age_seconds": null,
+   "name": "cisa_kev",
+   "options": {},
+   "preset": true,
+   "schedule": {
+    "every": "12h",
+    "interval_seconds": 43200,
+    "next_refresh_at": "2026-12-21T00:00:00Z"
+   },
+   "source": "CISA KEV",
+   "status": "fresh",
+   "table": "cisa_kev",
+   "terms_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+   "title": "CISA Known Exploited Vulnerabilities catalog",
+   "type": "json",
+   "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+   "url_has_credentials": false,
+   "username": null
+  },
+  {
+   "allow_http": false,
+   "allow_private": false,
+   "expire_after_seconds": 2592000,
+   "format": "plain",
+   "has_bearer_token": true,
+   "has_password": false,
+   "headers": {
+    "Accept": "text/plain",
+    "X-Org": "***"
+   },
+   "id": "blocklist",
+   "indicators": {
+    "by_kind": {
+     "cidr": 1,
+     "domain": 1,
+     "ip": 1
+    },
+    "total": 3
+   },
+   "last_change": {
+    "added": 3,
+    "at": "2026-12-20T12:00:00.000Z",
+    "listed": 3,
+    "removed": 0,
+    "updated": 0
+   },
+   "last_error": {
+    "at": "2026-12-20T12:00:00Z",
+    "message": "feed blocklist: https://feeds.example.com/blocklist.txt answered HTTP 404"
+   },
+   "last_refresh": {
+    "at": "2026-12-20T12:00:00.000Z",
+    "changed": null,
+    "wrote_table_at": "2026-12-20T12:00:00.000Z"
+   },
+   "licence": null,
+   "managed_by": "api",
+   "max_age_seconds": null,
+   "name": "blocklist",
+   "options": {},
+   "preset": false,
+   "schedule": {
+    "every": "1h",
+    "interval_seconds": 3600,
+    "next_refresh_at": "2026-12-20T13:00:00Z"
+   },
+   "source": "blocklist",
+   "status": "failed",
+   "table": "blocklist",
+   "terms_url": null,
+   "title": "Partner blocklist, hourly",
+   "type": "plain",
+   "url": "https://feeds.example.com/blocklist.txt",
+   "url_has_credentials": true,
+   "username": null
+  }
+ ],
+ "next": null,
+ "presets": [
+  {
+   "enabled": true,
+   "format": "cisa_kev",
+   "id": "cisa_kev",
+   "interval_seconds": 86400,
+   "licence": "CC0 1.0 Universal",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+   "title": "CISA Known Exploited Vulnerabilities catalog",
+   "type": "json",
+   "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+  },
+  {
+   "enabled": false,
+   "format": "feodo",
+   "id": "feodo_tracker",
+   "interval_seconds": 3600,
+   "licence": "CC0 (abuse.ch Terms of Use, section 3.4: free for commercial and non-commercial purposes)",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://abuse.ch/terms-of-use/",
+   "title": "abuse.ch Feodo Tracker: botnet command-and-control servers",
+   "type": "csv",
+   "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.csv"
+  },
+  {
+   "enabled": true,
+   "format": "tor_exits",
+   "id": "tor_exit_nodes",
+   "interval_seconds": 3600,
+   "licence": "CC0 (Tor Metrics: data is freely available under a CC0 no copyright declaration)",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://metrics.torproject.org/about.html",
+   "title": "Tor Project: exit relay addresses",
+   "type": "plain",
+   "url": "https://collector.torproject.org/recent/exit-lists/"
+  }
+ ],
+ "total": 4,
+ "types": [
+  "plain",
+  "csv",
+  "misp",
+  "stix",
+  "taxii"
+ ]
+}

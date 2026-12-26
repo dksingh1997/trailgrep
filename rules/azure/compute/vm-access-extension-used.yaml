@@ -1,0 +1,109 @@
+id: azure.compute.vm-access-extension-used
+name: VM access extension used to reset credentials
+description: >
+  The VMAccess extension was written to a virtual machine. It resets the local administrator
+  password, adds a user or replaces an SSH key from outside the guest. Whoever can write the
+  extension can log in to the machine as an administrator.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Compute/virtualMachines/extensions/write"
+    ecs.event.outcome=success (ecs.resource.name:(vmaccessagent vmaccessforlinux enablevmaccess)
+    or properties.requestbody:(VMAccessAgent VMAccessForLinux))
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.persistence, attack.credential-access, attack.t1098, attack.t1098.004]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} reset credentials on {{ ecs.resource.name }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Recovering access to a machine whose password was lost.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/vmaccess-linux
+  - https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/features-linux
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on the VMAccess extension
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINES/VM-WEB-01/EXTENSIONS/ENABLEVMACCESS",
+         operationName: "MICROSOFT.COMPUTE/VIRTUALMACHINES/EXTENSIONS/WRITE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: ed6fd65c-fd1e-4861-a71f-2e975afb9910,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-01/extensions/enablevmaccess",
+         action: "Microsoft.Compute/virtualMachines/extensions/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-01/extensions/enablevmaccess",
+         message: "Microsoft.Compute/virtualMachines/extensions/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"publisher\":\"Microsoft.OSTCExtensions\",\"type\":\"VMAccessForLinux\",\"typeHandlerVersion\":\"1.5\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.COMPUTE/VIRTUALMACHINES/EXTENSIONS/WRITE",
+         outcome: success, provider: MICROSOFT.COMPUTE}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINES/VM-WEB-01/EXTENSIONS/ENABLEVMACCESS",
+         type: "MICROSOFT.COMPUTE/VIRTUALMACHINES"}}}
+    expect: {alerts: 1}
+  - name: quiet on the monitoring agent extension
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINES/VM-WEB-01/EXTENSIONS/AZUREMONITORLINUXAGENT",
+         operationName: "MICROSOFT.COMPUTE/VIRTUALMACHINES/EXTENSIONS/WRITE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "198.51.100.24",
+         correlationId: d77948d1-3a40-418e-a736-1b650d9a9b5b,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-01/extensions/AzureMonitorLinuxAgent",
+         action: "Microsoft.Compute/virtualMachines/extensions/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: "739def98811e4215a55f4a4dafc4f863", principalType: ServicePrincipal}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: "3f1c8cc5-5e8d-470c-a91f-9c5c71e5b970",
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": "739def98-811e-4215-a55f-4a4dafc4f863",
+         ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web-01/extensions/AzureMonitorLinuxAgent",
+         message: "Microsoft.Compute/virtualMachines/extensions/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"publisher\":\"Microsoft.Azure.Monitor\",\"type\":\"AzureMonitorLinuxAgent\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.COMPUTE/VIRTUALMACHINES/EXTENSIONS/WRITE",
+         outcome: success, provider: MICROSOFT.COMPUTE},
+         user: {name: "3f1c8cc5-5e8d-470c-a91f-9c5c71e5b970",
+         id: "739def98-811e-4215-a55f-4a4dafc4f863"}, source: {ip: "198.51.100.24"},
+         cloud: {provider: azure, account: {id: "00000000-1111-2222-3333-444444444444"},
+         region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINES/VM-WEB-01/EXTENSIONS/AZUREMONITORLINUXAGENT",
+         type: "MICROSOFT.COMPUTE/VIRTUALMACHINES"}}}
+    expect: {alerts: 0}

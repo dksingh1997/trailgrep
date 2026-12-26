@@ -1,0 +1,50 @@
+id: google-workspace.session-cookie-revoked-as-suspicious
+name: User signed out because of a suspicious session cookie
+description: >
+  Google ended a user's sessions because a session cookie looked stolen. Cookie theft by
+  infostealer malware gives access without the password or second factor, so the device the
+  cookie came from should be treated as infected.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=user_signed_out_due_to_suspicious_session_cookie
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.credential-access, attack.t1539, attack.defense-evasion, attack.t1550.004, account-takeover]
+alert:
+  title: "Sessions of {{ actor.email }} ended: suspicious session cookie"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "None expected."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Everything the account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: signed out
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: alice@example.com}, events: [{type: account_warning,
+         name: user_signed_out_due_to_suspicious_session_cookie}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: normal logout
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: alice@example.com}, events: [{type: login,
+         name: logout}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

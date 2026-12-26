@@ -1,0 +1,70 @@
+id: endpoint.sophos.threat-cleanup-failed
+name: Sophos could not clean up a threat
+description: >
+  Sophos reported that a threat needs manual cleanup. The malware was recognised but is still on
+  disk or in memory, so the endpoint should be treated as compromised until an analyst has removed
+  it.
+severity: high
+status: active
+data_sources: ["sophos:alerts"]
+query: |
+  _type=sophos:alerts (type=*CleanupFailed or data.threat_status=CLEANUP_FAILED or description:"manual cleanup required")
+window: 5m
+every: 1m
+group_by: [location]
+dedup: 1h
+tags: [attack.execution, attack.t1204.002]
+alert:
+  title: "Sophos cleanup failed for {{ threat }} on {{ location }}"
+  fields:
+    - {label: "Endpoint", value: "{{ location }}"}
+    - {label: "Type", value: "{{ type }}"}
+    - {label: "Severity", value: "{{ severity }}"}
+    - {label: "Description", value: "{{ description }}"}
+    - {label: "User", value: "{{ source }}"}
+    - {label: "Endpoint address", value: "{{ data.source_info.ip }}"}
+    - {label: "Threat", value: "{{ threat }}"}
+false_positives:
+  - "Detections inside archives or read-only media that cannot be changed."
+investigation:
+  - "Alerts and events for the endpoint: _type=(sophos:alerts sophos:events) location=\"{{ location
+    }}\" | table _time, _type, type, severity, description, name"
+  - "The same detection type on other endpoints: _type=(sophos:alerts sophos:events) type=\"{{ type
+    }}\" | stats count() as events by location, source"
+  - "Network activity from the endpoint address: ecs.source.ip={{ data.source_info.ip }} | stats
+    count() as events by _type, ecs.destination.ip, ecs.destination.port"
+references:
+  - "https://developer.sophos.com/docs/siem-v1/1/overview"
+  - "https://attack.mitre.org/techniques/T1204/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a failed cleanup"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:alerts",
+         "id": "9b1f0c2d-1111-4a5b-8c6d-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000",
+         "type": "Event::Endpoint::Threat::CleanupFailed", "severity": "high",
+         "source": "FINANCE-LAPTOP-07\\alice", "location": "FINANCE-LAPTOP-07",
+         "threat": "Troj/Agent-EXMPL",
+         "description": "Manual cleanup required: 'Troj/Agent-EXMPL' at 'C:\\Users\\alice\\AppData\\Roaming\\svc.exe'",
+         "data": {"endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "endpoint_type": "computer", "endpoint_platform": "windows",
+         "source_info": {"ip": "10.1.39.32"}, "threat_status": "CLEANUP_FAILED"},
+         "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 1, groups: ["FINANCE-LAPTOP-07"]}
+  - name: "quiet when the threat was cleaned"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:alerts",
+         "id": "9b1f0c2d-1111-4a5b-8c6d-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000",
+         "type": "Event::Endpoint::Threat::Detected", "severity": "low",
+         "source": "FINANCE-LAPTOP-07\\alice", "location": "FINANCE-LAPTOP-07",
+         "threat": "EICAR-AV-Test", "description": "Malware cleaned up: 'EICAR-AV-Test'",
+         "data": {"endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "endpoint_type": "computer", "endpoint_platform": "windows",
+         "source_info": {"ip": "10.1.39.32"}, "threat_status": "CLEANED_UP"},
+         "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 0}

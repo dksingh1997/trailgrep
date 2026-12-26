@@ -1,0 +1,53 @@
+id: onepassword.sso-disabled-or-policy-changed
+name: "1Password unlock with SSO disabled or its policy changed"
+description: >
+  Unlock with SSO was disabled, or the SSO authentication policy or grace period was changed.
+  Turning SSO off moves members back to account passwords that the identity provider's controls
+  do not cover.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events object_type=sso action=(disblsso chngpsso chngasso chngdsso delgsso)
+window: 5m
+every: 1m
+group_by: [actor_details.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.007, idp-tampering]
+alert:
+  title: "1Password SSO configuration changed by {{ actor_details.email }} ({{ action }})"
+  fields:
+    - {label: Changed by, value: "{{ actor_details.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Source IP, value: "{{ session.ip }}"}
+    - {label: Country, value: "{{ location.country }}"}
+false_positives:
+  - "Identity provider migration."
+investigation:
+  - "Other administrative actions by the actor: _type=1password:events object_type:*
+    actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name,
+    aux_details.email, session.ip"
+  - "Account changes in the same period: _type=1password:events object_type:* | stats count() by
+    action, object_type, actor_details.email"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: SSO disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: disblsso,
+         object_type: sso, actor_details: {uuid: EXAMPLEUSERADMIN, name: Erin Admin,
+         email: admin@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: SSO group added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: addgsso,
+         object_type: sso, actor_details: {uuid: EXAMPLEUSERADMIN, name: Erin Admin,
+         email: admin@example.com}, session: {ip: "198.51.100.77"}, location: {country: IE}}
+    expect: {alerts: 0}

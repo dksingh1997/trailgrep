@@ -1,0 +1,60 @@
+id: atlassian.user-added-to-admin-group
+name: User added to an Atlassian administrators group
+description: >
+  A user was added to a group whose name marks it as administrative, such as site-admins or
+  org-admins. Members can manage users, product access and site settings.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit attributes.action=user_added_to_group attributes.context.attributes.name:*admin*
+window: 5m
+every: 1m
+group_by: [attributes.context.attributes.email]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "{{ attributes.context.attributes.email }} added to an Atlassian administrators group by {{ attributes.actor.email }}"
+  fields:
+    - {label: User, value: "{{ attributes.context.attributes.email }}"}
+    - {label: Objects, value: "{{ attributes.context.attributes.name }}"}
+    - {label: Added by, value: "{{ attributes.actor.email }}"}
+    - {label: Source IP, value: "{{ attributes.location.ip }}"}
+false_positives:
+  - "New site administrators; a user whose own name contains the word admin also matches."
+investigation:
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Other administrative changes in the organisation: _type=atlassian:audit not
+    attributes.action=(user_login user_login_failed) | stats count() by attributes.action,
+    attributes.actor.email"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: added to site-admins
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: user_added_to_group,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: users,
+         attributes: {name: Bob Example, email: bob@example.com}}, {type: groups,
+         attributes: {name: site-admins}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: added to a project group
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: user_added_to_group,
+         actor: {name: Carol Example, email: carol@example.com}, context: [{type: users,
+         attributes: {name: Bob Example, email: bob@example.com}}, {type: groups,
+         attributes: {name: design-team}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

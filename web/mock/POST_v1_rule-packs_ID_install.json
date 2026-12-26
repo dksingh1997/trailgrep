@@ -1,0 +1,30 @@
+{
+ "id": "teleport",
+ "name": "Teleport",
+ "version": "1",
+ "previous_version": null,
+ "forced": false,
+ "created": [
+  "teleport.access-request-self-approved",
+  "teleport.certificate-with-long-ttl",
+  "teleport.failed-login-burst",
+  "teleport.privileged-role-granted",
+  "teleport.session-from-new-location"
+ ],
+ "updated": [],
+ "unchanged": [],
+ "changed": [],
+ "removed": [],
+ "kept_modified": [],
+ "needs_promote": [],
+ "demoted": [],
+ "errors": [],
+ "status": "installed",
+ "rule_count": 5,
+ "lookup_tables": {
+  "created": [],
+  "existing": [],
+  "waiting": [],
+  "errors": []
+ }
+}

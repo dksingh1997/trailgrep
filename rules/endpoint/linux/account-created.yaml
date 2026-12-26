@@ -1,0 +1,54 @@
+id: endpoint.linux.local-account-created
+name: Local Linux account created or changed
+description: >
+  auditd recorded ADD_USER or a successful user management operation. A new local account, or an
+  existing one moved into the sudo or wheel group, is durable access that bypasses the identity
+  provider.
+severity: medium
+status: active
+data_sources: ["linux:auditd"]
+query: |
+  _type=linux:auditd type=(ADD_USER USER_MGMT) res=success
+window: 5m
+every: 1m
+group_by: [acct]
+dedup: 1h
+tags: [attack.persistence, attack.t1136.001, attack.t1098]
+alert:
+  title: "Local account {{ acct }} created or changed by login user {{ auid }}"
+  fields:
+    - {label: "Account", value: "{{ acct }}"}
+    - {label: "Record type", value: "{{ type }}"}
+    - {label: "Program", value: "{{ exe }}"}
+    - {label: "Login user ID", value: "{{ auid }}"}
+false_positives:
+  - "Package installation creating a service account."
+  - "Configuration management."
+investigation:
+  - "Other records for the login user: _type=linux:auditd auid={{ auid }} | stats count() as records
+    by type, exe, key"
+  - "Logins by the new account: _type=linux:auditd type=(USER_LOGIN USER_START) acct={{ acct }} |
+    table _time, addr, res, exe"
+  - "Other runs of the program: _type=linux:auditd exe=\"{{ exe }}\" | stats count() as records by
+    type, auid, success"
+references:
+  - "https://man7.org/linux/man-pages/man8/auditd.8.html"
+  - "https://attack.mitre.org/techniques/T1136/001/"
+  - "https://attack.mitre.org/techniques/T1098/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on ADD_USER"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "ADD_USER",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "auid": 1000,
+         "exe": "/usr/sbin/useradd", "acct": "support1", "res": "success", "op": "adding user"}
+    expect: {alerts: 1, groups: ["support1"]}
+  - name: "quiet when the operation failed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "ADD_USER",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "auid": 1000,
+         "exe": "/usr/sbin/useradd", "acct": "support1", "res": "failed", "op": "adding user"}
+    expect: {alerts: 0}

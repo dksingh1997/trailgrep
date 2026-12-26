@@ -1,0 +1,63 @@
+id: github.workflow-run-then-log-deletion
+name: Workflow run followed by deletion of its run or logs
+description: >
+  An actor started a workflow run and then deleted a workflow run or its logs in the same
+  repository within thirty minutes. A workflow edited to print or post secrets is run once from
+  a branch and the evidence removed; legitimate runs are left in place.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(workflows.created_workflow_run workflows.delete_workflow_run checks.delete_logs)
+  | stats min(if(action = "workflows.created_workflow_run", to_epoch(_time), null)) as started_at,
+          max(if(action != "workflows.created_workflow_run", to_epoch(_time), null)) as deleted_at,
+          values(head_branch) as branches, values(actor_ip) as source_ips by repo, actor
+  | where deleted_at > started_at
+window: 30m
+every: 5m
+group_by: [repo, actor]
+dedup: 6h
+tags: [attack.credential-access, attack.t1552, attack.defense-evasion, attack.t1070, actions-abuse]
+alert:
+  title: "{{ actor }} ran a workflow in {{ repo }} and deleted the run"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Branches, value: "{{ branches }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Maintainers who clear failed runs while debugging a workflow."
+investigation:
+  - "Pushes by the actor that could have changed the workflow: _type=github:audit actor=\"<actor>\"
+    repository=\"<repo>\" action=git.push | table _time, actor_ip, user_agent"
+  - "Secrets and environments the repository exposes to workflows: _type=github:audit
+    repo=\"<repo>\" action=(repo.create_actions_secret repo.update_actions_secret environment.*) |
+    table _time, action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/actions/reference/security/secure-use
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "run from a throwaway branch, then deleted"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "github:audit",
+         action: workflows.created_workflow_run, actor: alice-example, actor_ip: "203.0.113.80",
+         actor_location: {country_code: NL}, org: example-org, repo: example-org/payments-api,
+         name: CI, event: push, head_branch: tmp-debug, workflow_run_id: 880011}
+      - {_time: "2026-12-20T10:12:00Z", _type: "github:audit",
+         action: workflows.delete_workflow_run, actor: alice-example, actor_ip: "203.0.113.80",
+         actor_location: {country_code: NL}, org: example-org, repo: example-org/payments-api,
+         workflow_run_id: 880011}
+    expect: {alerts: 1, groups: ["example-org/payments-api|alice-example"]}
+  - name: run only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "github:audit",
+         action: workflows.created_workflow_run, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, repo: example-org/payments-api,
+         name: CI, event: push, head_branch: main, workflow_run_id: 880012}
+    expect: {alerts: 0}

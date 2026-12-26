@@ -1,0 +1,90 @@
+id: k8s.defense.security-agent-removed
+name: Log collector or runtime security agent removed
+description: >
+  A DaemonSet or Deployment whose name matches a common log shipper or runtime security agent was
+  deleted or scaled away. Without the agent, container activity on the nodes is no longer collected,
+  which blinds the detections that depend on it.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) objectRef.resource=(daemonsets deployments) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  (verb=(delete deletecollection) or (verb=(update patch) objectRef.subresource=scale))
+  objectRef.name:(falco* fluent* fluentd* vector* promtail* filebeat* auditbeat* tetragon* tracee* sysdig* datadog* crowdstrike* falcon* sentinelone*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "{{ user.username }} removed agent {{ objectRef.namespace }}/{{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+false_positives:
+  - "Upgrades that delete and recreate the agent, and migrations to a different agent."
+investigation:
+  - "Objects created or changed in the same namespace around the alert: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" verb=(create update patch
+    delete) responseStatus.code<400 | stats count() as changes by user.username, verb,
+    objectRef.resource | sort -changes"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://microsoft.github.io/Threat-Matrix-for-Kubernetes/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the Falco DaemonSet is deleted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/falco/daemonsets/falco", "verb": "delete",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "falco", "name": "falco",
+         "apiGroup": "apps", "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires when a log shipper is scaled"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/logging/deployments/fluent-bit-aggregator/scale",
+         "verb": "patch", "user": {"username": "system:serviceaccount:ci:deployer",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:ci", "system:authenticated"]},
+         "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "deployments", "namespace": "logging",
+         "name": "fluent-bit-aggregator", "apiGroup": "apps", "apiVersion": "v1",
+         "subresource": "scale"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for an application deployment"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/payments/deployments/api", "verb": "delete",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "deployments", "namespace": "payments", "name": "api",
+         "apiGroup": "apps", "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

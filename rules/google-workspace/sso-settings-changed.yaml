@@ -1,0 +1,53 @@
+id: google-workspace.sso-settings-changed
+name: Third-party SSO settings changed
+description: >
+  Single sign-on with a third-party identity provider was switched on or off, or its settings
+  (sign-in URL, certificate) were changed. Pointing Workspace at another IdP lets its operator
+  sign in as any user; switching SSO off bypasses the IdP's MFA.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(CHANGE_SSO_SETTINGS TOGGLE_SSO_ENABLED)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.defense-evasion, attack.persistence, attack.t1484.002, attack.t1556.007, idp-tampering]
+alert:
+  title: "{{ actor.email }} changed SSO settings ({{ events.name }})"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Certificate rotation at the identity provider."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-domain-settings
+  - https://knowledge.workspace.google.com/admin/apps/setting-up-sso
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: SSO settings changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: CHANGE_SSO_SETTINGS, parameters: [{name: DOMAIN_NAME, value: example.com}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: unrelated domain setting
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: CHANGE_DOMAIN_DEFAULT_LOCALE, parameters: [{name: DOMAIN_NAME,
+         value: example.com}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

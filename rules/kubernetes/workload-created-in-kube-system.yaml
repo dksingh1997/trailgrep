@@ -1,0 +1,88 @@
+id: k8s.workload.created-in-system-namespace
+name: Workload created in kube-system by a user or outside service account
+description: >
+  A person or a service account from another namespace created a workload in kube-system. System
+  namespaces are usually exempt from pod security admission and policy engines, and a pod named like
+  a system component hides well there, so intruders deploy their tooling in kube-system on purpose.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) objectRef.namespace=kube-system responseStatus.code<400
+  not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.execution, attack.t1610, attack.defense-evasion, attack.t1036.005]
+alert:
+  title: "{{ user.username }} created a {{ objectRef.resource }} in kube-system"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Cluster administrators installing add-ons with Helm or kubectl."
+  - "GitOps controllers that run outside kube-system."
+  - "Managed-service operators that deploy agents into kube-system."
+investigation:
+  - "Objects created or changed in the same namespace around the alert: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" verb=(create update patch
+    delete) responseStatus.code<400 | stats count() as changes by user.username, verb,
+    objectRef.resource | sort -changes"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-admission/"
+  - "https://attack.mitre.org/techniques/T1610/"
+  - "https://attack.mitre.org/techniques/T1036/005/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a CI service account deploys into kube-system"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/kube-system/daemonsets", "verb": "create",
+         "user": {"username": "system:serviceaccount:ci:deployer",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:ci", "system:authenticated"]},
+         "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "kube-system", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["system:serviceaccount:ci:deployer"]}
+  - name: "quiet for kube-system controllers and other namespaces"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/pods", "verb": "create",
+         "user": {"username": "system:serviceaccount:kube-system:replicaset-controller",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:kube-system",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "kube-system", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/payments/deployments", "verb": "create",
+         "user": {"username": "system:serviceaccount:ci:deployer",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:ci", "system:authenticated"]},
+         "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "deployments", "namespace": "payments", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

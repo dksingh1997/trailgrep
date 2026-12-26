@@ -1,0 +1,84 @@
+id: k8s.pod.cryptominer-indicators
+name: Workload looks like a cryptocurrency miner
+description: >
+  The image name, command or arguments of a new workload name a known mining program or a Stratum
+  pool address. Mining on stolen compute is the most common outcome of an exposed API server or a
+  leaked deployment credential, and it usually arrives minutes after access is gained. Needs an
+  audit policy that records request bodies (level Request or RequestResponse) for workload
+  resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) responseStatus.code<400
+  (requestObject.**.image:(xmrig monero minerd cpuminer nanominer ethminer kdevtmpfsi)
+   or requestObject.**.command:(xmrig minerd cpuminer "stratum+tcp" "stratum+ssl")
+   or requestObject.**.args:(xmrig minerd "stratum+tcp" "stratum+ssl" "donate-level" "randomx"))
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.impact, attack.t1496, attack.execution, attack.t1610]
+alert:
+  title: "{{ user.username }} created a workload that looks like a miner in {{ objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Name", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Image", value: "{{ requestObject.spec.containers.image }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+false_positives:
+  - "Blockchain teams that run mining or validator software on purpose."
+investigation:
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Objects created or changed in the same namespace around the alert: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" verb=(create update patch
+    delete) responseStatus.code<400 | stats count() as changes by user.username, verb,
+    objectRef.resource | sort -changes"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://microsoft.github.io/Threat-Matrix-for-Kubernetes/"
+  - "https://attack.mitre.org/techniques/T1496/"
+  - "https://attack.mitre.org/techniques/T1610/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an xmrig image with a pool address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "worker", "image": "docker.io/example/xmrig:6.21",
+         "command": ["xmrig", "-o", "stratum+tcp://pool.example.net:3333", "--donate-level",
+         "1"]}]}}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for an ordinary image"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/web:2.1"}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

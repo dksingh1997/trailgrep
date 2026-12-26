@@ -1,0 +1,55 @@
+id: google-workspace.drive-sharing-setting-changed
+name: Drive sharing settings changed for the organisation
+description: >
+  An organisation-level Drive sharing setting was changed. These settings decide whether files
+  can be shared outside the domain or published to the web; widening them exposes every user's
+  documents, not one file.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=CHANGE_DOCS_SETTING events.parameters.value:sharing
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor.email }} changed a Drive sharing setting ({{ events.parameters.value }})"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: Setting and values, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Planned collaboration with a partner domain."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-docs-settings
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: external sharing allowed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOCS_SETTINGS,
+         name: CHANGE_DOCS_SETTING, parameters: [{name: SETTING_NAME,
+         value: SHARING_OUTSIDE_DOMAIN}, {name: OLD_VALUE, value: SHARING_NOT_ALLOWED},
+         {name: NEW_VALUE, value: SHARING_ALLOWED}, {name: ORG_UNIT_NAME, value: "/"}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: offline docs setting
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOCS_SETTINGS,
+         name: CHANGE_DOCS_SETTING, parameters: [{name: SETTING_NAME, value: ENABLE_OFFLINE_DOCS},
+         {name: OLD_VALUE, value: "false"}, {name: NEW_VALUE, value: "true"}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

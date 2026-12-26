@@ -1,0 +1,58 @@
+id: gitlab.deploy-key-or-deploy-token-created
+name: GitLab deploy key or deploy token created
+description: >
+  A deploy key was added to a project, or a project or group deploy token was created. Both give
+  repository or registry access that belongs to no user and survives offboarding.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(deploy_key_added deploy_token_created group_deploy_token_created)
+window: 5m
+every: 1m
+group_by: [details.entity_path]
+dedup: 6h
+tags: [attack.persistence, attack.t1098.001, attack.credential-access, privilege-change]
+alert:
+  title: "Deploy credential created on {{ details.entity_path }} by {{ details.author_name }}"
+  fields:
+    - {label: Project or group, value: "{{ details.entity_path }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: Name, value: "{{ details.target_details }}"}
+    - {label: Created by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "New deployment pipelines."
+investigation:
+  - "Other changes to the same project or group: _type=gitlab:audit details.entity_path=\"<path>\" |
+    table _time, event_name, details.author_name, details.custom_message"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/security/tokens/
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: deploy key added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: DeployKey,
+         event_name: deploy_key_added, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: DeployKey, target_details: ci-readwrite,
+         ip_address: "203.0.113.80", entity_path: example-org/billing,
+         custom_message: Added deploy key}}
+    expect: {alerts: 1, groups: [example-org/billing]}
+  - name: deploy key removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: DeployKey,
+         event_name: deploy_key_removed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: DeployKey, target_details: ci-readwrite,
+         ip_address: "198.51.100.24", entity_path: example-org/billing,
+         custom_message: Removed deploy key}}
+    expect: {alerts: 0}

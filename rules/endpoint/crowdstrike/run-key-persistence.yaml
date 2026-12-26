@@ -1,0 +1,84 @@
+id: endpoint.crowdstrike.run-key-persistence
+name: Autorun registry key set from the command line
+description: >
+  reg.exe or PowerShell wrote a value under a Run, RunOnce or Explorer policy Run key. Values there
+  start a program at every logon. Installers set them through their own code; a shell command
+  setting one is usually an operator or a script establishing persistence.
+severity: medium
+status: active
+data_sources: ["crowdstrike:fdr"]
+query: |
+  _type=crowdstrike:fdr event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) event_platform=Win
+  ((ImageFileName:"reg.exe" CommandLine:add)
+   or (ImageFileName:("powershell.exe" "pwsh.exe") CommandLine:("set-itemproperty" "new-itemproperty")))
+  CommandLine:("currentversion run" "currentversion runonce" "currentversion runservices" "policies explorer run")
+window: 5m
+every: 1m
+group_by: [aid, UserName]
+dedup: 1h
+tags: [attack.persistence, attack.t1547.001]
+alert:
+  title: "Autorun registry value set by {{ UserName }} on sensor {{ aid }}"
+  fields:
+    - {label: "Sensor ID", value: "{{ aid }}"}
+    - {label: "User", value: "{{ UserName }}"}
+    - {label: "Image", value: "{{ ImageFileName }}"}
+    - {label: "Command line", value: "{{ CommandLine }}"}
+    - {label: "Parent", value: "{{ ParentBaseFileName }}"}
+    - {label: "Sensor address", value: "{{ aip }}"}
+false_positives:
+  - "Logon scripts and software deployment tools that register an agent to start at logon."
+investigation:
+  - "The parent and the children of this process: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) aid={{ aid }} (TargetProcessId={{
+    ParentProcessId }} or ParentProcessId={{ TargetProcessId }}) | table _time, ImageFileName,
+    CommandLine, ParentBaseFileName, UserName"
+  - "Other commands run by this user on the host around the alert: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) aid={{ aid }} UserName=\"{{ UserName
+    }}\" | table _time, ImageFileName, CommandLine, ParentBaseFileName"
+  - "Autostart values the sensor saw change: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=AsepValueUpdate | table _time, RegObjectName, RegValueName, RegStringValue"
+references:
+  - "https://github.com/CrowdStrike/FDR"
+  - "https://attack.mitre.org/techniques/T1547/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on reg add under Run"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\reg.exe",
+         "CommandLine": "reg.exe add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v Updater /t REG_SZ /d C:\\Users\\Public\\u.exe /f",
+         "ParentBaseFileName": "cmd.exe", "UserName": "alice", "TargetProcessId": "880123456789",
+         "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1}
+  - name: "quiet for a query of the key and for another key"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\reg.exe",
+         "CommandLine": "reg.exe query HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+         "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761280000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\reg.exe",
+         "CommandLine": "reg.exe add HKCU\\Software\\Example /v Theme /d dark /f",
+         "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 0}

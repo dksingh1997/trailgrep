@@ -1,0 +1,57 @@
+id: okta.oauth-service-client-created
+name: OAuth client application created
+description: >
+  A new OAuth 2.0 client was registered in the org. A client is a set of credentials that can be
+  granted API scopes or admin roles later, so new ones should match a known integration.
+severity: low
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=app.oauth2.client.lifecycle.create outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001, oauth-abuse]
+alert:
+  title: "{{ actor.alternateId }} created OAuth client {{ target.displayName }}"
+  fields:
+    - {label: Created by, value: "{{ actor.alternateId }}"}
+    - {label: Client, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Developers registering applications as part of normal work."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/guides/implement-oauth-for-okta/main/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: client created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: app.oauth2.client.lifecycle.create, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: PublicClientApp, displayName: backup-sync}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: client updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: app.oauth2.client.lifecycle.update, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: PublicClientApp, displayName: backup-sync}]}
+    expect: {alerts: 0}

@@ -1,0 +1,51 @@
+id: github.repository-admin-granted
+name: Admin permission on a repository granted
+description: >
+  A user or team was given admin permission on a repository. Repository admins can remove branch
+  protection, add deploy keys and webhooks, change visibility and delete the repository.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(repo.add_member repo.update_member team.add_repository team.update_repository_permission) permission=admin
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098, privilege-change]
+alert:
+  title: "{{ actor }} granted admin on {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: User, value: "{{ user }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Team leads being made admins of their own repositories."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user made repository admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.update_member,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, user: bob-example, permission: admin}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: write access granted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.add_member,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, user: bob-example, permission: write}
+    expect: {alerts: 0}

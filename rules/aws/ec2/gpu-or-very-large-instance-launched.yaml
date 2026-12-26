@@ -1,0 +1,120 @@
+id: aws.ec2.gpu-or-very-large-instance-launched
+name: GPU or very large instance type launched
+description: >
+  An instance of an accelerated or very large type was launched: GPU families (p, g),
+  high-memory families, bare metal, or sizes of 24xlarge and above. These are the types
+  cryptocurrency miners and model-training thieves want, and they cost tens of dollars an hour
+  each.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances not errorCode:*
+    not userIdentity.invokedBy:* requestParameters.instanceType=(p2.* p3.* p3dn.* p4d.* p4de.* p5.*
+    p5e.* g4dn.* g4ad.* g5.* g5g.* g6.* g6e.* x1.* x1e.* x2*.* u-* *.metal *.24xlarge *.32xlarge
+    *.48xlarge)
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.impact, attack.t1496.001, attack.t1578.002]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ requestParameters.instanceType }} launched in {{ awsRegion }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: "Instance type", value: "{{ requestParameters.instanceType }}"}
+    - {label: Count, value: "{{ requestParameters.instancesSet.items.maxCount }}"}
+    - {label: Image, value: "{{ requestParameters.instancesSet.items.imageId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Machine-learning and analytics teams. Exclude their roles or accounts.
+investigation:
+  - |-
+    How many instances did the principal launch, and in which regions?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances userIdentity.arn="{{ userIdentity.arn }}" | stats count() as launches, sum(requestParameters.instancesSet.items.maxCount) as instances by awsRegion, requestParameters.instanceType, errorCode
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RunInstances.html
+  - https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-types.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a p3.16xlarge
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-west-2, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 4}]}, instanceType: p3.16xlarge, userData: "<sensitiveDataRemoved>"},
+         responseElements: {instancesSet: {items: [{instanceId: i-0a1b2c3d4e5f60718}]}},
+         eventID: dd3fb0e9-11fd-4c6c-ae18-4a2b14fbcc11, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-west-2}}}
+    expect: {alerts: 1, groups: ["arn:aws:iam::111122223333:user/deploy-bot"]}
+  - name: quiet for a t3.medium
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 1}]}, instanceType: t3.medium}, responseElements: null,
+         eventID: b9daa247-de31-4e87-a2fd-ee4988285c92, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet when Auto Scaling launches a large instance
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com, eventName: RunInstances,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROACXAQFP5JBIEXAMPLE:AutoScaling",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSServiceRoleForAutoScaling/AutoScaling",
+         accountId: "111122223333", accessKeyId: ASIA5P4CH3CZOEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROACXAQFP5JBIEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling",
+         accountId: "111122223333", userName: AWSServiceRoleForAutoScaling},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}},
+         invokedBy: autoscaling.amazonaws.com},
+         requestParameters: {instancesSet: {items: [{imageId: ami-0abcdef1234567890, minCount: 1,
+         maxCount: 1}]}, instanceType: m6i.24xlarge}, responseElements: null,
+         eventID: ee416c2f-cbc1-493c-aa66-b173da146bf5, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: RunInstances, outcome: success, provider: ec2.amazonaws.com},
+         user: {name: AutoScaling,
+         id: "arn:aws:sts::111122223333:assumed-role/AWSServiceRoleForAutoScaling/AutoScaling"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

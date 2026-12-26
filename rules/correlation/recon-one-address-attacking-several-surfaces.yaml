@@ -1,0 +1,77 @@
+id: correlation.recon.one-address-attacking-several-surfaces
+type: correlation
+name: "One address attacked sign-in, web and API surfaces"
+description: >
+  Two or more rules for different surfaces fired for one source address within six hours: password
+  spraying against identity providers, failed login bursts on a load balancer, an injection attempt
+  against a web application, offensive tooling against a SaaS or Kubernetes API, anonymous
+  Kubernetes requests that were allowed, or an SSH login after a run of failures. Internet noise
+  hits one service; an address that works across several is looking at you in particular.
+severity: high
+status: active
+entity: ecs.source.ip
+within: 6h
+any_of:
+  count: 2
+  rules:
+    - cross.auth.password-spray
+    - network.web.login-failure-burst-from-client
+    - network.web.jndi-or-shellshock-injection
+    - cross.recon.offensive-tool-user-agent
+    - k8s.discovery.attack-tool-user-agent
+    - k8s.auth.anonymous-request-allowed
+    - endpoint.linux.ssh-login-after-failure-burst
+dedup: 6h
+tags: [attack.reconnaissance, attack.t1595, attack.credential-access, attack.t1110.003, attack.initial-access, attack.t1190]
+alert:
+  title: "{{ ecs.source.ip }} triggered alerts on {{ count }} different attack surfaces"
+  fields:
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Authorised penetration tests run from one address."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(cross.auth.* cross.recon.*
+    endpoint.linux.* k8s.auth.* k8s.discovery.* network.web.*) \"{{ ecs.source.ip }}\" | table
+    _time, rule_id, severity, title"
+  - "Everything the address did in every source: ecs.source.ip={{ ecs.source.ip }} | stats count()
+    as events by _type, ecs.event.action, ecs.event.outcome | sort -events"
+  - "Requests and sign-ins from the address that succeeded: ecs.source.ip={{ ecs.source.ip }}
+    ecs.event.outcome=success | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://attack.mitre.org/techniques/T1595/"
+  - "https://attack.mitre.org/techniques/T1110/003/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 2 different alerts for one source address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.password-spray", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.jndi-or-shellshock-injection",
+         "group": {"ecs.source.ip": "203.0.113.80"}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.password-spray", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.password-spray", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.password-spray", "group": {"ecs.source.ip": "203.0.113.80"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.auth.password-spray", "group": {"ecs.source.ip": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.web.jndi-or-shellshock-injection",
+         "group": {"ecs.source.ip": "203.0.113.81"}}
+    expect: {alerts: 0}

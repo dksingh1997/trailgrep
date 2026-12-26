@@ -1,0 +1,59 @@
+{
+  "about": "Lookup tables shipped with Trailgrep. Each was written by hand for this project from the public source named in `source`. No file here was downloaded. A table you upload with the same name replaces the shipped one.",
+  "tables": [
+    {
+      "name": "private_ip_ranges",
+      "file": "private_ip_ranges.csv",
+      "key_column": "cidr",
+      "key_type": "cidr",
+      "description": "Private, reserved and special-purpose IPv4 and IPv6 ranges. The most specific range wins.",
+      "source": "IANA IPv4 and IPv6 Special-Purpose Address Registries and the RFCs named in the `reference` column (RFC 1918, RFC 6598, RFC 4193, RFC 5737, RFC 3849 and others). Multicast is from RFC 5771 and RFC 4291.",
+      "licence": "Facts from IETF RFCs and IANA registries. The names and categories are our own wording."
+    },
+    {
+      "name": "common_ports",
+      "file": "common_ports.csv",
+      "key_column": "port",
+      "key_type": "exact",
+      "description": "Common port numbers with a service name and a description. `registered` is `yes` when the IANA registry lists that service name for the port, `no` when the row is a widely used default that IANA lists under another name or not at all.",
+      "source": "IANA Service Name and Transport Protocol Port Number Registry for rows with registered=yes; the products' own public documentation of their default ports for rows with registered=no.",
+      "licence": "Facts from the IANA registry. The descriptions are our own wording."
+    },
+    {
+      "name": "aws_denied_error_codes",
+      "file": "aws_denied_error_codes.csv",
+      "key_column": "error_code",
+      "key_type": "exact",
+      "description": "AWS API error codes that mean a request was refused: `authorization` (signed in, not allowed), `authentication` (credentials not accepted) or `account`.",
+      "source": "The public AWS API references: the Common Errors pages of IAM, STS and EC2, the Amazon S3 error responses list, and the error lists of SNS, Lambda, Cognito and API Gateway.",
+      "licence": "Error code names are facts from public AWS documentation. The meanings are our own wording. The list is a selection, not every code AWS can return."
+    },
+    {
+      "name": "attack_tactics",
+      "file": "attack_tactics.csv",
+      "key_column": "tactic_id",
+      "key_type": "ci",
+      "description": "MITRE ATT&CK Enterprise tactic ids, names and short names, in matrix order.",
+      "source": "MITRE ATT&CK Enterprise tactics, https://attack.mitre.org/tactics/enterprise/, as of ATT&CK v17.",
+      "licence": "(c) The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. ATT&CK terms of use: https://attack.mitre.org/resources/legal-and-branding/terms-of-use/"
+    },
+    {
+      "name": "country_codes",
+      "file": "country_codes.csv",
+      "key_column": "code",
+      "key_type": "ci",
+      "description": "Two-letter country codes with a common English name, the three-letter code and the region.",
+      "source": "ISO 3166-1 alpha-2 and alpha-3 codes. Regions follow the UN M49 standard's five regions, with Antarctica on its own.",
+      "licence": "ISO permits free use of its country codes. The names are common English names in our own wording, not ISO's official short names."
+    },
+    {
+      "name": "cloud_ip_ranges",
+      "file": "cloud_ip_ranges.csv",
+      "key_column": "cidr",
+      "key_type": "cidr",
+      "description": "The table format for cloud provider IP ranges. Shipped empty: fill it from a provider's published range file with trailgrep.lookups.cloud_ranges, or with a refresh URL.",
+      "source": "No data. The column layout is ours; the loaders read the formats AWS, Google Cloud and Azure publish.",
+      "licence": "No third-party content."
+    }
+  ]
+}

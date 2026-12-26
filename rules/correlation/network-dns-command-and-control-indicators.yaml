@@ -1,0 +1,80 @@
+id: correlation.network.dns-command-and-control-indicators
+type: correlation
+name: Several DNS command-and-control indicators from one client
+description: >
+  Two or more different DNS rules fired for one client within two hours: long labels, many unique
+  subdomains, TXT or NULL query volume, NXDOMAIN bursts, random-looking names, or lookups of dynamic
+  DNS, tunnelling, DNS-over-HTTPS or mining-pool hosts. Each heuristic is noisy alone; two agreeing
+  on one machine is what a tunnel or a domain-generating implant looks like.
+severity: high
+status: active
+entity: ecs.source.ip
+within: 2h
+any_of:
+  count: 2
+  rules:
+    - network.dns.long-label-queries
+    - network.dns.unique-subdomain-volume
+    - network.dns.txt-or-null-query-volume
+    - network.dns.nxdomain-burst
+    - network.dns.high-entropy-domain-names
+    - network.dns.dynamic-dns-provider-lookup
+    - network.dns.tunnelling-service-lookup
+    - network.dns.public-doh-resolver-lookup
+    - network.dns.cryptocurrency-mining-pool-lookup
+dedup: 2h
+tags: [attack.command-and-control, attack.t1071.004, attack.t1568.002, attack.exfiltration, attack.t1048.003]
+alert:
+  title: "{{ ecs.source.ip }} triggered {{ count }} DNS command-and-control indicators"
+  fields:
+    - {label: "Client address", value: "{{ ecs.source.ip }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Security products that encode telemetry in DNS names; mail servers doing reputation lookups."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(network.dns.*) \"{{
+    ecs.source.ip }}\" | table _time, rule_id, severity, title"
+  - "Names the address resolved: ecs.event.action=dns.query ecs.source.ip={{ ecs.source.ip }} |
+    stats count() as lookups by ecs.dns.question.name | sort -lookups"
+  - "Where the address connected: ecs.source.ip={{ ecs.source.ip }} ecs.destination.ip=* | stats
+    count() as events by _type, ecs.destination.ip, ecs.destination.port | sort -events"
+references:
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1568/002/"
+  - "https://attack.mitre.org/techniques/T1048/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 2 different alerts for one client address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.long-label-queries", "group": {"ecs.source.ip": "10.0.4.17",
+         "domain": "example.net"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.nxdomain-burst", "group": {"ecs.source.ip": "10.0.4.17"}}
+    expect: {alerts: 1, groups: ["10.0.4.17"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.long-label-queries", "group": {"ecs.source.ip": "10.0.4.17",
+         "domain": "example.net"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.long-label-queries", "group": {"ecs.source.ip": "10.0.4.17",
+         "domain": "example.net"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.long-label-queries", "group": {"ecs.source.ip": "10.0.4.17",
+         "domain": "example.net"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.long-label-queries", "group": {"ecs.source.ip": "10.0.4.17",
+         "domain": "example.net"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.dns.nxdomain-burst", "group": {"ecs.source.ip": "10.0.4.18"}}
+    expect: {alerts: 0}

@@ -1,0 +1,510 @@
+"""Where detections, alerts and delivery records live.
+
+    store = DetectionStore()                    # in memory, for tests and backtests
+    store = StoreDetectionStore(app.store)      # the metadata store (SQLite), for the server
+
+A **detection** is what a rule evaluation produced (docs/spec/detections.md, section 3).
+An **alert** is the triage record opened for a detection that was not suppressed and did
+not come from a staging rule: status `open`, `acknowledged` or `closed`, an assignee,
+notes, a resolution (`true_positive`, `false_positive`, `benign`, `duplicate`; the API
+also calls it the verdict) and a linked case id. A **delivery** records what happened
+when one detection was sent to one sink, with every attempt.
+"""
+
+from __future__ import annotations
+
+import copy
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .alerting import epoch, iso
+
+__all__ = ["DetectionStore", "StoreDetectionStore", "AlertError", "apply_alert_changes",
+           "ALERT_STATUSES", "RESOLUTIONS"]
+
+ALERT_STATUSES = ("open", "acknowledged", "closed")
+RESOLUTIONS = ("true_positive", "false_positive", "benign", "duplicate")
+_ALERT_CHANGES = ("status", "assignee", "note", "resolution", "verdict", "case_id")
+_COPIED = ("rule_id", "rule_name", "severity", "title", "group", "dedup_key", "count", "tags",
+           "fields", "samples", "window_start", "window_end", "mode", "runbook", "event_time",
+           "provenance", "origin", "opened_at", "opened_by", "backtest_id")
+MAX_NOTE_CHARS = 10000
+
+
+class AlertError(ValueError):
+    """A change to an alert that cannot be made. `field` names what was wrong."""
+
+    def __init__(self, message: str, field: Optional[str] = None):
+        ValueError.__init__(self, message)
+        self.message = message
+        self.field = field
+
+
+def _actor_name(actor: Any) -> str:
+    if actor is None:
+        return "system"
+    if isinstance(actor, str):
+        return actor
+    for name in ("username", "id"):
+        value = getattr(actor, name, None)
+        if isinstance(value, str) and value:
+            return value
+    if isinstance(actor, dict):
+        return str(actor.get("name") or actor.get("id") or "unknown")
+    return "unknown"
+
+
+def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
+    """The alert opened for a detection. It carries a copy of what triage needs."""
+    alert: Dict[str, Any] = {"detection_id": detection.get("detection_id"), "status": "open",
+                             "assignee": None, "notes": [], "resolution": None, "case_id": None,
+                             "created_at": detection.get("_time"),
+                             "updated_at": detection.get("_time"),
+                             "time": detection.get("_time"),
+                             "acknowledged_at": None, "closed_at": None,
+                             "resolved_at": None, "reopened_count": 0}
+    for key in _COPIED:
+        if key in detection:
+            alert[key] = copy.deepcopy(detection[key])
+    return alert
+
+
+def apply_alert_changes(alert: Dict[str, Any], changes: Dict[str, Any], actor: Any = None,
+                        now: Optional[float] = None) -> Dict[str, Any]:
+    """Apply a triage change to an alert, in place, and return it.
+
+    changes: `status` (open, acknowledged, closed), `assignee` (text or null), `note`
+    (text, appended to the thread), `resolution` or `verdict` (or null), `case_id` (text
+    or null). Raises `AlertError` naming the field for anything else.
+    """
+    if not isinstance(changes, dict) or not changes:
+        raise AlertError("Send at least one of: %s." % ", ".join(_ALERT_CHANGES))
+    for key in changes:
+        if key not in _ALERT_CHANGES:
+            raise AlertError("`%s` cannot be changed on an alert. Use one of: %s."
+                             % (key, ", ".join(_ALERT_CHANGES)), key)
+    moment = iso(now) if now is not None else alert.get("updated_at")
+    who = _actor_name(actor)
+    if "verdict" in changes and "resolution" in changes \
+            and changes["verdict"] != changes["resolution"]:
+        raise AlertError("`verdict` and `resolution` are the same field; send one.", "verdict")
+    if "verdict" in changes or "resolution" in changes:
+        value = changes.get("verdict", changes.get("resolution"))
+        if value is not None and value not in RESOLUTIONS:
+            raise AlertError("`verdict` must be one of: %s." % ", ".join(RESOLUTIONS), "verdict")
+        alert["resolution"] = value
+    if "status" in changes:
+        status = changes["status"]
+        if status not in ALERT_STATUSES:
+            raise AlertError("`status` must be one of: %s." % ", ".join(ALERT_STATUSES),
+                             "status")
+        if status != alert.get("status"):
+            # `acknowledged_at` and `resolved_at` are the first time each happened and
+            # stay when the alert is reopened: they are what response times and targets
+            # are measured by (`trailgrep.detect.sla`). `closed_at` is the close in force.
+            if alert.get("status") == "closed":
+                alert["reopened_count"] = int(alert.get("reopened_count") or 0) + 1
+                alert["reopened_at"], alert["reopened_by"] = moment, who
+                if not alert.get("resolved_at"):          # closed before it was stamped
+                    alert["resolved_at"] = alert.get("closed_at")
+            alert["status"] = status
+            if status == "acknowledged":
+                if not alert.get("acknowledged_at"):
+                    alert["acknowledged_at"], alert["acknowledged_by"] = moment, who
+                alert["closed_at"] = None
+            elif status == "closed":
+                alert["closed_at"], alert["closed_by"] = moment, who
+                if not alert.get("resolved_at"):
+                    alert["resolved_at"], alert["resolved_by"] = moment, who
+                if not alert.get("acknowledged_at"):
+                    alert["acknowledged_at"], alert["acknowledged_by"] = moment, who
+            else:
+                alert["closed_at"] = None
+    if "assignee" in changes:
+        assignee = changes["assignee"]
+        if assignee is not None and (not isinstance(assignee, str) or not assignee.strip()):
+            raise AlertError("`assignee` must be a user name, or null to unassign.", "assignee")
+        alert["assignee"] = assignee.strip() if assignee else None
+    if "case_id" in changes:
+        case_id = changes["case_id"]
+        if case_id is not None and (not isinstance(case_id, str) or not case_id.strip()):
+            raise AlertError("`case_id` must be a case id, or null to unlink.", "case_id")
+        alert["case_id"] = case_id
+    if "note" in changes:
+        text = changes["note"]
+        if not isinstance(text, str) or not text.strip():
+            raise AlertError("`note` must be text.", "note")
+        if len(text) > MAX_NOTE_CHARS:
+            raise AlertError("`note` may hold at most %d characters." % MAX_NOTE_CHARS, "note")
+        notes = list(alert.get("notes") or [])
+        notes.append({"id": "n%d" % (len(notes) + 1), "author": who, "text": text.strip(),
+                      "time": moment})
+        alert["notes"] = notes
+    alert["updated_at"] = moment
+    return alert
+
+
+def _matches(alert: Dict[str, Any], status: Any, severity: Any, rule_id: Any, assignee: Any,
+             tag: Any, start: Optional[float], end: Optional[float]) -> bool:
+    def one_of(value: Any, wanted: Any) -> bool:
+        if wanted is None or wanted == "" or wanted == []:
+            return True
+        return value in wanted if isinstance(wanted, (list, tuple, set)) else value == wanted
+
+    if not (one_of(alert.get("status"), status) and one_of(alert.get("severity"), severity)
+            and one_of(alert.get("rule_id"), rule_id)):
+        return False
+    if assignee not in (None, ""):
+        if assignee == "none":
+            if alert.get("assignee"):
+                return False
+        elif alert.get("assignee") != assignee:
+            return False
+    if tag not in (None, "") and tag not in (alert.get("tags") or []):
+        return False
+    if start is not None or end is not None:
+        created = epoch(alert.get("created_at"))
+        if created is None or (start is not None and created < start) \
+                or (end is not None and created >= end):
+            return False
+    return True
+
+
+class DetectionStore(object):
+    """Detections, alerts and deliveries in memory. Safe to use from several threads."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._detections: Dict[str, Dict[str, Any]] = {}
+        self._alerts: Dict[str, Dict[str, Any]] = {}
+        self._deliveries: List[Dict[str, Any]] = []
+
+    # -- detections --------------------------------------------------------------
+
+    def add_detection(self, detection: Dict[str, Any]) -> bool:
+        """Record a detection. False when one with the same id is already there."""
+        with self._lock:
+            identity = detection["detection_id"]
+            if identity in self._detections:
+                return False
+            self._detections[identity] = copy.deepcopy(dict(detection))
+            return True
+
+    def has_detection(self, detection_id: str) -> bool:
+        with self._lock:
+            return detection_id in self._detections
+
+    def get_detection(self, detection_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            found = self._detections.get(detection_id)
+            return copy.deepcopy(found) if found is not None else None
+
+    def list_detections(self, rule_id: Optional[str] = None,
+                        rule_ids: Optional[Sequence[str]] = None,
+                        start: Optional[float] = None, end: Optional[float] = None,
+                        time_field: str = "event_time", suppressed: Optional[bool] = None,
+                        limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Detections in the order they were recorded. `start` and `end` (epoch seconds,
+        end exclusive) apply to `time_field`."""
+        wanted = set(rule_ids) if rule_ids is not None else None
+        if rule_id is not None:
+            wanted = {rule_id}
+        out = []
+        with self._lock:
+            for detection in self._detections.values():
+                if wanted is not None and detection.get("rule_id") not in wanted:
+                    continue
+                if suppressed is not None and bool(detection.get("suppressed")) != suppressed:
+                    continue
+                if start is not None or end is not None:
+                    moment = epoch(detection.get(time_field))
+                    if moment is None or (start is not None and moment < start) \
+                            or (end is not None and moment >= end):
+                        continue
+                out.append(copy.deepcopy(detection))
+        return out[-limit:] if limit else out
+
+    def fired_times(self, rule_id: str, dedup_key: str,
+                    status: Optional[str] = None) -> List[float]:
+        """Evaluation times (`window_end`) of the unsuppressed detections of one group.
+        `status` keeps only those raised while the rule had that status, so that what a
+        rule raised in staging does not silence it once it is active."""
+        out = []
+        with self._lock:
+            for detection in self._detections.values():
+                if detection.get("rule_id") == rule_id and not detection.get("suppressed") \
+                        and detection.get("dedup_key") == dedup_key \
+                        and (status is None or detection.get("status") == status):
+                    moment = epoch(detection.get("window_end"))
+                    if moment is not None:
+                        out.append(moment)
+        return sorted(out)
+
+    # -- alerts ------------------------------------------------------------------
+
+    def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
+        """Open the alert for a detection and return it."""
+        alert = alert_from_detection(detection)
+        with self._lock:
+            alert["id"] = "alr_" + str(detection.get("detection_id") or len(self._alerts))[2:]
+            self._alerts[alert["id"]] = alert
+            return copy.deepcopy(alert)
+
+    def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Record a detection and open its alert, both or neither. Returns the alert, or
+        None when a detection with the same id is already there (nothing is written
+        then). When the alert cannot be opened the detection is not kept either and the
+        error is raised: a detection that stayed without its alert would be taken for
+        a duplicate when its window is evaluated again, and the alert would never be
+        opened."""
+        with self._lock:
+            if not self.add_detection(detection):
+                return None
+            try:
+                return self.open_alert(detection)
+            except BaseException:
+                self._detections.pop(detection["detection_id"], None)
+                raise
+
+    def get_alert(self, alert_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            found = self._alerts.get(alert_id)
+            return copy.deepcopy(found) if found is not None else None
+
+    def all_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                   assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                   end: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Every matching alert, newest first."""
+        with self._lock:
+            found = [copy.deepcopy(alert) for alert in self._alerts.values()
+                     if _matches(alert, status, severity, rule_id, assignee, tag, start, end)]
+        found.reverse()
+        return found
+
+    def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                    assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                    end: Optional[float] = None, limit: int = 50,
+                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """One page of alerts, newest first: `(items, next cursor or None)`."""
+        found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
+        return _offset_page(found, limit, cursor)
+
+    def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                     end: Optional[float] = None) -> int:
+        return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
+
+    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                     now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """Apply a triage change. None when there is no such alert; `AlertError` for a
+        change that cannot be made."""
+        with self._lock:
+            found = self._alerts.get(alert_id)
+            if found is None:
+                return None
+            changed = apply_alert_changes(copy.deepcopy(found), changes, actor, now)
+            self._alerts[alert_id] = changed
+            return copy.deepcopy(changed)
+
+    # -- deliveries --------------------------------------------------------------
+
+    def record_delivery(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            record = copy.deepcopy(dict(record))
+            record.setdefault("id", "dlv_%06d" % (len(self._deliveries) + 1))
+            self._deliveries.append(record)
+            return copy.deepcopy(record)
+
+    def list_deliveries(self, alert_id: Optional[str] = None,
+                        detection_id: Optional[str] = None, sink_id: Optional[str] = None,
+                        limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        with self._lock:
+            out = [copy.deepcopy(record) for record in self._deliveries
+                   if (alert_id is None or record.get("alert_id") == alert_id)
+                   and (detection_id is None or record.get("detection_id") == detection_id)
+                   and (sink_id is None or record.get("sink_id") == sink_id)]
+        return out[-limit:] if limit else out
+
+
+def _offset_page(found: List[Dict[str, Any]], limit: int,
+                 cursor: Optional[str]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    offset = 0
+    if cursor:
+        if not cursor.startswith("o") or not cursor[1:].isdigit():
+            raise AlertError("The cursor is not valid; start again without it.", "cursor")
+        offset = int(cursor[1:])
+    limit = max(1, int(limit))
+    page = found[offset:offset + limit]
+    more = offset + limit < len(found)
+    return page, ("o%d" % (offset + limit) if more else None)
+
+
+class StoreDetectionStore(DetectionStore):
+    """The same contract on the metadata store (`trailgrep.store.Store`, SQLite): kinds
+    `detections`, `alerts` and `deliveries`. Writes are made as the system unless an
+    actor is given."""
+
+    def __init__(self, store: Any) -> None:
+        DetectionStore.__init__(self)
+        self.store = store
+
+    # -- detections --------------------------------------------------------------
+
+    def add_detection(self, detection: Dict[str, Any]) -> bool:
+        from trailgrep.store import DuplicateError
+        try:
+            self.store.create("detections", dict(detection), id=detection["detection_id"])
+        except DuplicateError:
+            return False
+        return True
+
+    def has_detection(self, detection_id: str) -> bool:
+        return self.store.exists("detections", detection_id)
+
+    def get_detection(self, detection_id: str) -> Optional[Dict[str, Any]]:
+        found = self.store.find("detections", detection_id)
+        return dict(found.body) if found is not None else None
+
+    def list_detections(self, rule_id: Optional[str] = None,
+                        rule_ids: Optional[Sequence[str]] = None,
+                        start: Optional[float] = None, end: Optional[float] = None,
+                        time_field: str = "event_time", suppressed: Optional[bool] = None,
+                        limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        filters: Dict[str, Any] = {}
+        if rule_id is not None:
+            filters["rule_id"] = rule_id
+        elif rule_ids is not None:
+            filters["rule_id"] = list(rule_ids)
+        if suppressed is not None:
+            filters["suppressed"] = bool(suppressed)
+        if start is not None or end is not None:
+            span: Dict[str, Any] = {}
+            if start is not None:
+                span["gte"] = iso(start)
+            if end is not None:
+                span["lt"] = iso(end)
+            filters[time_field] = span
+        if limit:
+            page = self.store.list("detections", filters, limit=min(int(limit), 1000),
+                                   order="desc")
+            return [dict(record.body) for record in reversed(page.items)]
+        return [dict(record.body) for record in self.store.list_all("detections", filters)]
+
+    def fired_times(self, rule_id: str, dedup_key: str,
+                    status: Optional[str] = None) -> List[float]:
+        filters: Dict[str, Any] = {"rule_id": rule_id, "dedup_key": dedup_key,
+                                   "suppressed": False}
+        if status is not None:
+            filters["status"] = status
+        page = self.store.list("detections", filters, limit=200, order="desc")
+        times = [epoch(record.body.get("window_end")) for record in page.items]
+        return sorted(moment for moment in times if moment is not None)
+
+    # -- alerts ------------------------------------------------------------------
+
+    @staticmethod
+    def _alert(record: Any) -> Dict[str, Any]:
+        alert = dict(record.body)
+        alert["id"] = record.id
+        return alert
+
+    def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
+        body = alert_from_detection(detection)
+        return self._alert(self.store.create("alerts", body))
+
+    def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The detection and its alert in one transaction of the metadata store: a
+        failure of either write, or a stop between them, leaves neither."""
+        with self.store.transaction():
+            if not self.add_detection(detection):
+                return None
+            return self.open_alert(detection)
+
+    def get_alert(self, alert_id: str) -> Optional[Dict[str, Any]]:
+        found = self.store.find("alerts", alert_id)
+        return self._alert(found) if found is not None else None
+
+    @staticmethod
+    def _alert_filters(status: Any, severity: Any, rule_id: Any, assignee: Any,
+                       start: Optional[float], end: Optional[float]) -> Dict[str, Any]:
+        filters: Dict[str, Any] = {}
+        for name, value in (("status", status), ("severity", severity), ("rule_id", rule_id)):
+            if value not in (None, "", []):
+                filters[name] = list(value) if isinstance(value, (list, tuple, set)) else value
+        if assignee not in (None, ""):
+            filters["assignee"] = None if assignee == "none" else assignee
+        if start is not None or end is not None:
+            span: Dict[str, Any] = {}
+            if start is not None:
+                span["gte"] = iso(start)
+            if end is not None:
+                span["lt"] = iso(end)
+            filters["time"] = span
+        return filters
+
+    def all_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                   assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                   end: Optional[float] = None) -> List[Dict[str, Any]]:
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
+        found = [self._alert(record) for record in self.store.list_all("alerts", filters)]
+        if tag not in (None, ""):
+            found = [alert for alert in found if tag in (alert.get("tags") or [])]
+        found.reverse()
+        return found
+
+    def list_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                    assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                    end: Optional[float] = None, limit: int = 50,
+                    cursor: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if tag not in (None, ""):
+            # Tags are a list inside the body; the store cannot filter on membership.
+            found = self.all_alerts(status, severity, rule_id, assignee, tag, start, end)
+            return _offset_page(found, limit, cursor)
+        filters = self._alert_filters(status, severity, rule_id, assignee, start, end)
+        page = self.store.list("alerts", filters, limit=max(1, int(limit)), cursor=cursor,
+                               order="desc")
+        return [self._alert(record) for record in page.items], page.next_cursor
+
+    def count_alerts(self, status: Any = None, severity: Any = None, rule_id: Any = None,
+                     assignee: Any = None, tag: Any = None, start: Optional[float] = None,
+                     end: Optional[float] = None) -> int:
+        if tag not in (None, ""):
+            return len(self.all_alerts(status, severity, rule_id, assignee, tag, start, end))
+        return self.store.count("alerts", self._alert_filters(status, severity, rule_id,
+                                                              assignee, start, end))
+
+    def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
+                     now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        from trailgrep.store import NotFoundError
+
+        def change(body: Dict[str, Any]) -> Dict[str, Any]:
+            return apply_alert_changes(body, changes, actor, now)
+
+        try:
+            return self._alert(self.store.mutate("alerts", alert_id, change, actor=actor))
+        except NotFoundError:
+            return None
+
+    # -- deliveries --------------------------------------------------------------
+
+    def record_delivery(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        created = self.store.create("deliveries", dict(record))
+        out = dict(created.body)
+        out["id"] = created.id
+        return out
+
+    def list_deliveries(self, alert_id: Optional[str] = None,
+                        detection_id: Optional[str] = None, sink_id: Optional[str] = None,
+                        limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        filters: Dict[str, Any] = {}
+        for name, value in (("alert_id", alert_id), ("detection_id", detection_id),
+                            ("sink_id", sink_id)):
+            if value is not None:
+                filters[name] = value
+        if limit:
+            page = self.store.list("deliveries", filters, limit=min(int(limit), 1000),
+                                   order="desc")
+            records = list(reversed(page.items))
+        else:
+            records = self.store.list_all("deliveries", filters)
+        return [dict(record.body, id=record.id) for record in records]

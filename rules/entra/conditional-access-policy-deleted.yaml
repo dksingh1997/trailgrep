@@ -1,0 +1,62 @@
+id: entra.conditional-access-policy-deleted
+name: Conditional Access policy deleted
+description: >
+  A Conditional Access policy was deleted. Whatever it required (MFA, a compliant device, a
+  trusted location) no longer applies to the users and applications it covered.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"Delete conditional access policy" result=success
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1556.009, attack.t1562.001, policy-weakened]
+alert:
+  title: "Conditional Access policy {{ targetResources.displayName }} deleted by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Policy, value: "{{ targetResources.displayName }}"}
+    - {label: Deleted by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Policy consolidation by the identity team."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins that no policy applied to afterwards: _type=entra:signin status.errorCode=0
+    conditionalAccessStatus=notApplied | stats count() by userPrincipalName, appDisplayName,
+    ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/overview
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: policy deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Delete conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy,
+         oldValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}",
+         newValue: null}]}]}
+    expect: {alerts: 1, groups: [Require MFA for admins]}
+  - name: policy added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy, oldValue: null,
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 0}

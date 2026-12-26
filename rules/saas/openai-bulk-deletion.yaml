@@ -1,0 +1,158 @@
+id: saas.openai-bulk-deletion
+name: "Many OpenAI projects, keys or resources deleted by one actor"
+description: >
+  One actor archived or deleted ten or more projects, keys, service accounts or resources in
+  thirty minutes. This is sabotage, or clean-up after misuse.
+severity: high
+status: active
+data_sources: ["openai:audit"]
+query: |
+  _type=openai:audit type=("project.archived" "project.deleted" "resource.deleted" "api_key.deleted" "service_account.deleted")
+  | stats count() as deletions, values(type) as events, values(ecs.source.ip) as source_ips by ecs.user.name
+  | where deletions >= 10
+window: 30m
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.impact, attack.t1485, attack.t1531, data-destruction]
+alert:
+  title: "{{ ecs.user.name }} deleted {{ deletions }} OpenAI objects in thirty minutes"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: Deletions, value: "{{ deletions }}"}
+    - {label: Events, value: "{{ events }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Key rotation and project clean-up."
+investigation:
+  - "Everything the actor did around the alert: _type=openai:audit ecs.user.name=\"<actor>\" | stats
+    count() by type, ecs.source.ip, project.name"
+  - "Sign-ins of the actor: _type=openai:audit type=(\"login.succeeded\" \"login.failed\")
+    ecs.user.name=\"<actor>\" | table _time, type, ecs.source.ip, ecs.source.geo.country_iso_code"
+  - "Keys and service accounts created in the same period: _type=openai:audit
+    type=(\"api_key.created\" \"service_account.created\" \"user.added\" \"invite.sent\") | table
+    _time, type, ecs.user.name, project.name"
+references:
+  - https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs
+  - https://developers.openai.com/api/docs/guides/admin-apis
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten keys deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0000},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0000, type: api_key}}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0001},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0001, type: api_key}}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0002},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0002, type: api_key}}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0003},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0003, type: api_key}}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0004},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0004, type: api_key}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0005},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0005, type: api_key}}}
+      - {_time: "2026-12-20T10:11:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0006},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0006, type: api_key}}}
+      - {_time: "2026-12-20T10:12:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0007},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0007, type: api_key}}}
+      - {_time: "2026-12-20T10:13:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0008},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0008, type: api_key}}}
+      - {_time: "2026-12-20T10:14:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, api_key.deleted: {id: key_0009},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0009, type: api_key}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one key deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "openai:audit",
+         id: audit_log-api_keydeleted__20261220, type: api_key.deleted, actor: {type: session,
+         session: {user: {id: user-bob, email: bob@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, api_key.deleted: {id: key_0001},
+         ecs: {event: {action: api_key.deleted, outcome: success, provider: openai},
+         user: {name: bob@example.com, id: user-bob, email: bob@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: key_0001, type: api_key}}}
+    expect: {alerts: 0}

@@ -1,0 +1,57 @@
+id: endpoint.osquery.ssh-authorized-key-added
+name: SSH authorized key added on a host
+description: >
+  A differential osquery result shows a new row in the authorized_keys table. An added public key is
+  a login that needs no password and survives password resets, the usual way to keep access to a
+  Linux host.
+severity: medium
+status: active
+data_sources: ["osquery:results"]
+query: |
+  _type=osquery:results action=added (name:"authorized keys" or columns.key_file:*)
+window: 5m
+every: 1m
+group_by: [hostIdentifier]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.004]
+alert:
+  title: "SSH key added for {{ columns.username }} on {{ hostIdentifier }}"
+  fields:
+    - {label: "Host", value: "{{ hostIdentifier }}"}
+    - {label: "Account", value: "{{ columns.username }}"}
+    - {label: "Key file", value: "{{ columns.key_file }}"}
+    - {label: "Key comment", value: "{{ columns.comment }}"}
+false_positives:
+  - "Configuration management deploying a new engineer's key."
+investigation:
+  - "Logons to the host: ecs.event.action=ssh.login ecs.resource.name=\"{{ hostIdentifier }}\" |
+    table _time, ecs.user.name, ecs.source.ip, ecs.event.outcome"
+  - "Processes osquery saw on the host: _type=osquery:results hostIdentifier=\"{{ hostIdentifier
+    }}\" columns.pid:* | table _time, name, columns.path, columns.cmdline, columns.uid"
+  - "The same key on other hosts: _type=osquery:results columns.key=\"{{ columns.key }}\" | stats
+    count() as rows by hostIdentifier, columns.username"
+references:
+  - "https://osquery.readthedocs.io/en/stable/deployment/logging/"
+  - "https://attack.mitre.org/techniques/T1098/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a new authorized key"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"username": "root", "uid": "0", "algorithm": "ssh-ed25519",
+         "key": "AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleExamp",
+         "comment": "ops@example.com", "key_file": "/root/.ssh/authorized_keys"},
+         "name": "pack_incident-response_authorized_keys", "hostIdentifier": "web-01.example.com",
+         "unixTime": 1797761220, "counter": 412, "numerics": false}
+    expect: {alerts: 1, groups: ["web-01.example.com"]}
+  - name: "quiet when a key is removed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "removed",
+         "columns": {"username": "root", "key_file": "/root/.ssh/authorized_keys",
+         "key": "AAAAC3NzaC1lZDI1NTE5AAAAIOldOldOldOldOldOldOldOldOldOldOldOldOldOldOldO"},
+         "name": "pack_incident-response_authorized_keys", "hostIdentifier": "web-01.example.com",
+         "unixTime": 1797761220, "counter": 412, "numerics": false}
+    expect: {alerts: 0}

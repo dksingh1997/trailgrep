@@ -1,0 +1,72 @@
+id: endpoint.windows.defender-remediation-failed
+name: Microsoft Defender failed to remediate malware
+description: >
+  Defender reported that its action against detected malware failed (events 1008, 1118 and 1119).
+  The file or process it found is still there, so the computer should be treated as infected.
+severity: high
+status: active
+data_sources: ["windows:defender"]
+query: |
+  _type=windows:defender ecs.event.action=(MALWAREPROTECTION_STATE_MALWARE_ACTION_FAILED MALWAREPROTECTION_STATE_MALWARE_ACTION_CRITICALLY_FAILED MALWAREPROTECTION_MALWARE_ACTION_FAILED)
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.execution, attack.t1204.002, attack.defense-evasion]
+alert:
+  title: "Defender could not remediate {{ ecs.resource.name }} on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+    - {label: "File", value: "{{ ecs.resource.name }}"}
+    - {label: "Error", value: "{{ ecs.error.code }}"}
+false_positives:
+  - "Detections on read-only or removable media."
+  - "A file removed by the user before Defender acted."
+investigation:
+  - "Defender events on the computer today: _type=windows:defender eval computer =
+    coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer) | where computer ==
+    \"{{ computer }}\" | table _time, ecs.event.action, ecs.resource.name, ecs.user.name"
+  - "The same action on other computers: _type=windows:defender ecs.event.action={{ ecs.event.action
+    }} | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+    | stats count() as events by computer"
+  - "Logons and process creation on the computer: _type=windows:security ecs.resource.name=\"{{
+    computer }}\" | stats count() as events by ecs.event.action, ecs.user.name"
+references:
+  - "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
+  - "https://attack.mitre.org/techniques/T1204/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on event 1118"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:defender",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Windows Defender/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "1118",
+         "provider_name": "Microsoft-Windows-Windows Defender", "record_id": 310180,
+         "event_data": {"Threat Name": "Trojan:Win32/Example.A!ml", "Severity Name": "Severe",
+         "Detection User": "EXAMPLE\\bob", "Path": "file:_C:\\Users\\bob\\Downloads\\invoice.exe",
+         "Action Name": "Quarantine", "Error Code": "0x80508023"}},
+         "ecs": {"event": {"action": "MALWAREPROTECTION_STATE_MALWARE_ACTION_FAILED",
+         "outcome": "failure", "provider": "Microsoft-Windows-Windows Defender"},
+         "user": {"name": "bob"},
+         "resource": {"name": "file:_C:\\Users\\bob\\Downloads\\invoice.exe", "type": "file"},
+         "error": {"code": "0x80508023"}}}
+    expect: {alerts: 1}
+  - name: "quiet when the action succeeded"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:defender",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Windows Defender/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "1117",
+         "provider_name": "Microsoft-Windows-Windows Defender", "record_id": 310180,
+         "event_data": {"Threat Name": "Trojan:Win32/Example.A!ml", "Severity Name": "Severe",
+         "Path": "file:_C:\\Users\\bob\\Downloads\\invoice.exe", "Action Name": "Quarantine"}},
+         "ecs": {"event": {"action": "MALWAREPROTECTION_STATE_MALWARE_ACTION_TAKEN",
+         "outcome": "success", "provider": "Microsoft-Windows-Windows Defender"},
+         "resource": {"name": "file:_C:\\Users\\bob\\Downloads\\invoice.exe", "type": "file"}}}
+    expect: {alerts: 0}

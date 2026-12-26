@@ -1,0 +1,169 @@
+id: aws.ram.external-principal-added-to-resource-share
+name: Principal outside the organization added to a resource share
+description: >
+  An account, user or role outside the organization was associated with a Resource Access
+  Manager share. From that moment the outside principal can use what the share holds, for
+  example attach a shared volume or snapshot and read it, with no change to the resource
+  itself. AWS marks the association as external in its answer, and the rule reads that mark.
+  Resources added later to a share that already has an outside principal are not seen here,
+  because that event does not name the principals.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=ram.amazonaws.com eventName=AssociateResourceShare
+    not errorCode:* requestParameters.principals:*
+    responseElements.resourceShareAssociations.external=true
+window: 5m
+every: 1m
+group_by: [requestParameters.resourceShareArn]
+dedup: 1h
+tags: [attack.exfiltration, attack.persistence, attack.t1537, attack.t1098]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Outside principal {{ requestParameters.principals }} added to a resource share by {{ userIdentity.arn }}"
+  fields:
+    - {label: Share, value: "{{ requestParameters.resourceShareArn }}"}
+    - {label: Principals, value: "{{ requestParameters.principals }}"}
+    - {label: Resources, value: "{{ requestParameters.resourceArns }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Shares with a partner or vendor account, with a record of the agreement.
+  - An account that is not in an organization. Every other account is external to it, your own
+    second account included.
+investigation:
+  - |-
+    What does the share hold, and who else was added to it?
+    _type=aws:cloudtrail eventSource=ram.amazonaws.com eventName:(CreateResourceShare AssociateResourceShare DisassociateResourceShare UpdateResourceShare) | table _time, userIdentity.arn, eventName, requestParameters.resourceShareArn, requestParameters.principals, requestParameters.resourceArns, errorCode
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/ram/latest/APIReference/API_AssociateResourceShare.html
+  - https://docs.aws.amazon.com/ram/latest/userguide/getting-started-sharing.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an outside account is added with a volume
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ram.amazonaws.com,
+         eventName: AssociateResourceShare, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         resourceArns: ["arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718"],
+         principals: ["444455556666"]},
+         responseElements: {resourceShareAssociations: [{resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         associatedEntity: "arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718",
+         associationType: RESOURCE, status: ASSOCIATING, external: false},
+         {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         associatedEntity: "444455556666", associationType: PRINCIPAL, status: ASSOCIATING,
+         external: true}]}, eventID: "87fd3014-f263-5e88-9bf4-d34b20dbaf4c", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AssociateResourceShare, outcome: success,
+         provider: ram.amazonaws.com}, user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ["arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071"]}
+  - name: quiet when the account is in the organization
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ram.amazonaws.com,
+         eventName: AssociateResourceShare, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         resourceArns: ["arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718"],
+         principals: ["444455556666"]},
+         responseElements: {resourceShareAssociations: [{resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         associatedEntity: "arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718",
+         associationType: RESOURCE, status: ASSOCIATING, external: false},
+         {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         associatedEntity: "444455556666", associationType: PRINCIPAL, status: ASSOCIATING,
+         external: false}]}, eventID: "598ad4a9-e793-5010-a75d-8d2cc9ec9ca4", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: AssociateResourceShare, outcome: success,
+         provider: ram.amazonaws.com}, user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet when only a resource is added
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ram.amazonaws.com,
+         eventName: AssociateResourceShare, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         resourceArns: ["arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718"]},
+         responseElements: {resourceShareAssociations: [{resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         associatedEntity: "arn:aws:ec2:us-east-1:111122223333:volume/vol-0a1b2c3d4e5f60718",
+         associationType: RESOURCE, status: ASSOCIATING, external: false}]},
+         eventID: "0e000ee3-2ecc-5aca-bad1-cdae664f3800", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssociateResourceShare, outcome: success,
+         provider: ram.amazonaws.com}, user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet when adding the outside account is refused
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ram.amazonaws.com,
+         eventName: AssociateResourceShare, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:i-0a1b2c3d4e5f60718",
+         arn: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/web-server", accountId: "111122223333",
+         userName: web-server}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, errorCode: OperationNotPermittedException,
+         errorMessage: "You are not authorized to perform this operation.",
+         requestParameters: {resourceShareArn: "arn:aws:ram:us-east-1:111122223333:resource-share/0a1b2c3d-4e5f-4071-8a1b-2c3d4e5f6071",
+         principals: ["444455556666"]}, responseElements: null,
+         eventID: "2723fa35-198a-58a9-b3b0-8bdd96c55501", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssociateResourceShare, outcome: failure,
+         provider: ram.amazonaws.com}, user: {name: i-0a1b2c3d4e5f60718,
+         id: "arn:aws:sts::111122223333:assumed-role/web-server/i-0a1b2c3d4e5f60718"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         error: {code: OperationNotPermittedException,
+         message: "You are not authorized to perform this operation."}}}
+    expect: {alerts: 0}

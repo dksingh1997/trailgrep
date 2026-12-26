@@ -1,0 +1,76 @@
+id: github.activity-from-new-country
+name: Account active from a country that is new for it
+description: >
+  An account acted in the organisation from a country it had not been active from in the last
+  thirty days, after at least a week of activity from elsewhere. A stolen session or token is used
+  from where the thief is; the audit log names the country of every event, so the first event from
+  a new one stands out.
+severity: low
+status: active
+data_sources: ["github:audit"]
+type: new_value
+query: |
+  _type=github:audit actor:* actor_location.country_code:*
+fields: [actor_location.country_code]
+scope: [actor]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [actor, actor_location.country_code]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor }} was active from {{ new_value }} for the first time"
+  fields:
+    - {label: "Actor", value: "{{ actor }}"}
+    - {label: "New country", value: "{{ new_value }}"}
+    - {label: "Countries seen before", value: "{{ known_before }}"}
+    - {label: "Events", value: "{{ events }}"}
+false_positives:
+  - >-
+    Travel, and developers who work through a VPN or a cloud development environment abroad.
+  - >-
+    Automation whose runners are hosted in several regions.
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count() by action, repo, actor_ip"
+  - "Where and how the actor has been active over the last month: _type=github:audit actor=\"<actor>\" | stats count() as events, earliest() as first_seen, latest() as last_seen by actor_location.country_code, programmatic_access_type, user_agent | sort first_seen"
+  - "Credentials and access the actor changed: _type=github:audit actor=\"<actor>\" action=(personal_access_token.* oauth_authorization.* public_key.* org.add_member repo.add_member) | table _time, action, repo, user"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a country the account was never active from
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'github:audit', action: repo.access, actor:
+         alice-example, actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'github:audit', action: git.push, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: repo.download_zip, actor:
+         alice-example, actor_ip: 203.0.113.80, actor_location: {country_code: BR}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example|BR]}
+  - name: quiet for the usual country
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'github:audit', action: repo.access, actor:
+         alice-example, actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: git.push, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api}
+    expect: {alerts: 0}
+  - name: quiet for an account with less than a week of history
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-18T11:50:00Z', _type: 'github:audit', action: repo.access, actor: bob-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: git.push, actor: bob-example,
+         actor_ip: 203.0.113.80, actor_location: {country_code: BR}, org: example-org, repo:
+         example-org/payments-api}
+    expect: {alerts: 0}

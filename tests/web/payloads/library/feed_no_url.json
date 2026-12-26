@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "no_refresh_url",
+  "message": "The table assets has no refresh URL."
+ }
+}

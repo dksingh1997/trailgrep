@@ -1,0 +1,45 @@
+{
+ "ok": true,
+ "checks": [
+  {
+   "id": "assume_role",
+   "name": "Open the folder",
+   "label": "Open the folder",
+   "ok": true,
+   "status": "pass",
+   "cause": null,
+   "detail": "The folder /var/lib/trailgrep/data/demo/logs exists.",
+   "fix": null
+  },
+  {
+   "id": "list_prefix",
+   "name": "List the prefix",
+   "label": "List the prefix",
+   "ok": true,
+   "status": "pass",
+   "cause": null,
+   "detail": "Found at least 200 objects under /var/lib/trailgrep/data/demo/logs/.",
+   "fix": null
+  },
+  {
+   "id": "read_object",
+   "name": "Read one object",
+   "label": "Read one object",
+   "ok": true,
+   "status": "pass",
+   "cause": null,
+   "detail": "Read the start of cloudtrail/AWSLogs/o-exmpl7a2b9c/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T1100Z_R5Cao9YHLTMq7bID.json.gz.",
+   "fix": null
+  },
+  {
+   "id": "read_queue",
+   "name": "Read the notification queue",
+   "label": "Read the notification queue",
+   "ok": true,
+   "status": "skipped",
+   "cause": null,
+   "detail": "No notification queue was given. Trailgrep will list the prefix once a minute.",
+   "fix": null
+  }
+ ]
+}

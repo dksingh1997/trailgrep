@@ -1,0 +1,152 @@
+{
+ "backfill": {
+  "connection_id": "con_01mak5nqds93xyhcvpm2ephh5h",
+  "created_at": "2026-12-24T04:41:42.760000Z",
+  "estimate": {
+   "assumptions": [
+    "Size: 2 sample objects held 3.8 bytes of events per stored byte; the rest is assumed to be alike.",
+    "Time: half the speed at which the samples were parsed here (3.9 MB of events per second), with one worker."
+   ],
+   "estimated_bytes": 4260,
+   "estimated_duration": "0 seconds",
+   "estimated_events": 5,
+   "estimated_gb": 0.0,
+   "estimated_seconds": 0,
+   "index": "aws-cloudtrail",
+   "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+   "newest": "2026-12-20T11:01:00Z",
+   "objects": 2,
+   "oldest": "2026-12-20T11:00:00Z",
+   "sampled_objects": 2,
+   "stored_bytes": 1123,
+   "truncated": false
+  },
+  "id": "bf_01mak5nqk78mxt8gjcrmsdqzr0",
+  "index": "aws-cloudtrail",
+  "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+  "progress": {
+   "bad_records": 0,
+   "bytes": 0,
+   "bytes_total": null,
+   "error": null,
+   "events": 0,
+   "finished_at": null,
+   "fix": null,
+   "objects_done": 0,
+   "objects_failed": 0,
+   "objects_total": null,
+   "percent": 0,
+   "started_at": null,
+   "warning": null
+  },
+  "status": "pending",
+  "updated_at": "2026-12-24T04:41:42.760000Z"
+ },
+ "checks": [
+  {
+   "detail": "Trailgrep assumed arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Assume the role",
+   "name": "Assume the role",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "Found 3 objects under s3://logs-example/AWSLogs/.",
+   "fix": null,
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "Read the start of AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz.",
+   "fix": null,
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "Trailgrep can read the queue. It is empty at the moment.",
+   "fix": null,
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": true,
+   "status": "pass"
+  }
+ ],
+ "collect_rule_id": null,
+ "compression": null,
+ "created_at": "2026-12-24T04:41:42.585402Z",
+ "created_by": "system",
+ "credential": {
+  "expires_at": null,
+  "kind": "role",
+  "last_rotated_at": null
+ },
+ "credential_expires_at": null,
+ "events_24h": 0,
+ "expected_cadence": null,
+ "expected_cadence_seconds": null,
+ "format": null,
+ "gb_24h": 0.0,
+ "health": {
+  "api_errors_24h": 0,
+  "bad_records_24h": 0,
+  "bytes_24h": 0,
+  "events_1h": 0,
+  "events_24h": 0,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "last_arrival_at": null,
+  "last_event_at": null,
+  "reason": "Waiting for the first new file under the bucket. Files that were already there are read by a backfill.",
+  "status": "waiting",
+  "throttled_24h": 0,
+  "warnings": []
+ },
+ "id": "con_01mak5nqds93xyhcvpm2ephh5h",
+ "index": "aws-cloudtrail",
+ "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+ "key_regex": null,
+ "kind": "s3",
+ "last_event_at": null,
+ "method": "s3",
+ "name": "Production CloudTrail",
+ "notes": [],
+ "prefix": "AWSLogs/",
+ "reason": "Waiting for the first new file under the bucket. Files that were already there are read by a backfill.",
+ "retention_days": 365,
+ "rules": {
+  "active": null,
+  "available": 188
+ },
+ "source_name": "AWS CloudTrail",
+ "source_type": "aws:cloudtrail",
+ "state": "active",
+ "status": "waiting",
+ "storage_account": {
+  "bucket": "logs-example",
+  "created_at": "2026-12-24T04:41:42.585019Z",
+  "external_id": "0123456789abcdef0123456789abcdef",
+  "id": "sa_01mak5nqdrshcsknvvftyz4m35",
+  "name": "logs-example",
+  "queue_url": "https://sqs.us-east-1.amazonaws.com/111122223333/trailgrep-logs-example-events",
+  "region": "us-east-1",
+  "role_arn": "arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea",
+  "type": "s3",
+  "updated_at": "2026-12-24T04:41:42.585019Z",
+  "version": 1
+ },
+ "storage_account_id": "sa_01mak5nqdrshcsknvvftyz4m35",
+ "transforms": [],
+ "updated_at": "2026-12-24T04:41:42.585402Z",
+ "vendor": "Amazon Web Services",
+ "version": 1,
+ "waiting_for_first_event": true
+}

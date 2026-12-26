@@ -1,0 +1,200 @@
+{
+ "activity": [
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-21T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-22T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-23T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-24T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-25T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-26T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-27T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-28T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-29T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-30T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-01T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-02T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-03T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-04T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-05T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-06T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-07T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-08T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-09T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-10T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-11T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-12T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-13T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-14T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-15T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-16T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-17T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-18T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-19T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-20T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-21T00:00:00Z"
+  }
+ ],
+ "activity_span_seconds": 86400,
+ "alerts": [],
+ "alerts_7d": 0,
+ "cases": [],
+ "enrichment": {
+  "as": null,
+  "geo": null,
+  "ip": null,
+  "notes": [
+   "Lookup tables are not available, so there is no GeoIP or threat intelligence here."
+  ],
+  "tables_checked": [],
+  "threat_intel": []
+ },
+ "events": 0,
+ "events_7d": 0,
+ "first_seen_at": null,
+ "hidden": [],
+ "kind": "user",
+ "last_seen_at": null,
+ "lookups": {
+  "geoip": null,
+  "intel": []
+ },
+ "notes": [],
+ "partial": false,
+ "query": "(ecs.user.name=\"nobody\" or ecs.user.id=\"nobody\" or ecs.user.email=\"nobody\" or ecs.user.target.name=\"nobody\")",
+ "related": [],
+ "related_sample": {
+  "events": 0,
+  "partial": false
+ },
+ "sources": [],
+ "tags": [],
+ "updated_at": null,
+ "value": "nobody",
+ "watched": false,
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-11-21T12:00:01Z"
+ }
+}

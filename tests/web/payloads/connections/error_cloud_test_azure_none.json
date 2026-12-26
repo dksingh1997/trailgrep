@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "sas_token",
+   "message": "An Azure Blob Storage account needs `account_key` (the storage account key) or `sas_token` (a SAS token for the container with read and list permission). Create a SAS token with: az storage container generate-sas --account-name ACCOUNT --name CONTAINER --permissions rl --expiry 2027-06-30T00:00:00Z --https-only --output tsv. Microsoft Entra ID sign-in is not built.",
+   "reason": "missing_field"
+  }
+ },
+ "status": 400
+}

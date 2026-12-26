@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "conflict",
+   "field": "name",
+   "message": "A connection named Production CloudTrail already exists. Choose another name, or change that one with PUT /v1/connections/<id>."
+  }
+ },
+ "status": 409
+}

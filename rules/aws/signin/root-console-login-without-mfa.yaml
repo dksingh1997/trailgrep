@@ -1,0 +1,78 @@
+id: aws.signin.root-console-login-without-mfa
+name: Root user signed in without MFA
+description: >
+  The root user signed in to the console with a password only. A root user without a second
+  factor is one phished or reused password away from total loss of the account.
+severity: critical
+query: |
+  _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin userIdentity.type=Root
+    responseElements.ConsoleLogin=Success additionalEventData.MFAUsed=No
+window: 5m
+every: 1m
+group_by: [recipientAccountId]
+dedup: 24h
+tags: [attack.initial-access, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Root sign-in WITHOUT MFA to {{ recipientAccountId }} from {{ sourceIPAddress }}"
+  fields:
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - A brand-new account before MFA is registered. Register it now.
+investigation:
+  - |-
+    What did root do after signing in?
+    _type=aws:cloudtrail userIdentity.type=Root recipientAccountId="{{ recipientAccountId }}" not eventSource=signin.amazonaws.com | table _time, eventSource, eventName, sourceIPAddress, errorCode
+  - |-
+    Was the root MFA device removed recently?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(DeactivateMFADevice DeleteVirtualMFADevice) | table _time, userIdentity.arn, requestParameters.serialNumber, sourceIPAddress
+  - |-
+    Which other principals and actions came from the same address?
+    _type=aws:cloudtrail sourceIPAddress="{{ sourceIPAddress }}" | stats count() as calls, dc(eventName) as actions, earliest() as first_seen by userIdentity.arn | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a root sign-in with MFAUsed No
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: Root, principalId: "111122223333",
+         arn: "arn:aws:iam::111122223333:root", accountId: "111122223333"}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "16afc56a-5428-4c8e-a5f7-59aeba105744",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: root, id: "arn:aws:iam::111122223333:root"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when MFA was used
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: Root, principalId: "111122223333",
+         arn: "arn:aws:iam::111122223333:root", accountId: "111122223333"}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: e534280f-69b8-430b-a313-754e56700f90,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: root, id: "arn:aws:iam::111122223333:root"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

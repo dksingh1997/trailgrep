@@ -1,0 +1,55 @@
+id: gitlab.two-factor-requirement-disabled-for-group
+name: GitLab group two-factor requirement switched off
+description: >
+  The setting that requires all members of a group to use two-factor authentication was switched
+  off. Members of the group, and of its subgroups, may again sign in with a password alone.
+severity: high
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=group_require_two_factor_authentication_updated details.to:false
+window: 5m
+every: 1m
+group_by: [details.entity_path]
+dedup: 1d
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Two-factor requirement switched off for group {{ details.entity_path }} by {{ details.author_name }}"
+  fields:
+    - {label: Group, value: "{{ details.entity_path }}"}
+    - {label: Changed by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "Groups that moved to SSO-enforced MFA."
+investigation:
+  - "Other changes to the same project or group: _type=gitlab:audit details.entity_path=\"<path>\" |
+    table _time, event_name, details.author_name, details.custom_message"
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: requirement switched off
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: group_require_two_factor_authentication_updated,
+         details: {author_name: Bob Example, author_email: bob@example.com, target_type: Group,
+         target_details: example-org, ip_address: "203.0.113.80", entity_path: example-org,
+         change: require_two_factor_authentication, from: "true", to: "false"}}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: requirement switched on
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: group_require_two_factor_authentication_updated,
+         details: {author_name: Bob Example, author_email: bob@example.com, target_type: Group,
+         target_details: example-org, ip_address: "198.51.100.24", entity_path: example-org,
+         change: require_two_factor_authentication, from: "false", to: "true"}}
+    expect: {alerts: 0}

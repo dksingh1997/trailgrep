@@ -1,0 +1,61 @@
+id: okta.app-sign-on-policy-changed
+name: Application sign-on policy changed
+description: >
+  The sign-on policy of an application was updated or one of its rules was created or deleted.
+  Dropping the MFA requirement on a single sensitive app, such as the cloud console or the HR
+  system, is less visible than changing the global policy.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(application.policy.sign_on.update application.policy.sign_on.rule.create application.policy.sign_on.rule.delete) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1556.006, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} changed the sign-on policy of {{ target.displayName }}"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Application, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Application owners adjusting session lifetime."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/concepts/policies/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: rule deleted on an app
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: application.policy.sign_on.rule.delete, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: AppInstance,
+         displayName: Example Cloud Console}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: app profile updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: application.lifecycle.update, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: AppInstance,
+         displayName: Example Cloud Console}]}
+    expect: {alerts: 0}

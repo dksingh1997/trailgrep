@@ -1,0 +1,14 @@
+{
+ "candidates": [],
+ "kind": null,
+ "kinds": [
+  "user",
+  "ip",
+  "host",
+  "access_key",
+  "domain",
+  "hash"
+ ],
+ "q": "",
+ "value": null
+}

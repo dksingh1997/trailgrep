@@ -1,0 +1,54 @@
+id: okta.user-reported-suspicious-activity
+name: User reported suspicious activity on their account
+description: >
+  A user clicked the report link in an Okta security notification email to say that a sign-in or
+  factor change was not theirs. This is a direct statement from the account owner that someone
+  else used the account.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.account.report_suspicious_activity_by_enduser
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} reported suspicious activity"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Reported from, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "A user who does not recognise their own sign-in from a new phone."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: report
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.account.report_suspicious_activity_by_enduser,
+         actor: {id: "00u3cdefGHIJklmno7f9", type: User, alternateId: carol@example.com,
+         displayName: Carol Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: password change without a report
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.account.update_password, actor: {id: "00u3cdefGHIJklmno7f9", type: User,
+         alternateId: carol@example.com, displayName: Carol Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

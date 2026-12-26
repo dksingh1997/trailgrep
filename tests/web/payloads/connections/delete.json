@@ -1,0 +1,9 @@
+{
+ "deleted": true,
+ "id": "con_01mak5nqp0bbvb48dgvsf8z3fx",
+ "kept": {
+  "index": "custom-json"
+ },
+ "name": "App logs",
+ "note": "The events already indexed stay in the index custom-json. Delete them with DELETE /v1/indexes/custom-json if they should go too."
+}

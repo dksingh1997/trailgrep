@@ -1,0 +1,13 @@
+{
+ "changed": [],
+ "errors": [],
+ "id": "example",
+ "name": "Example pack",
+ "rule_status": "staging",
+ "unchanged": [
+  "example.key-created",
+  "example.new-rule",
+  "example.sign-in-failed",
+  "example.steady"
+ ]
+}

@@ -1,0 +1,60 @@
+id: atlassian.authentication-policy-changed
+name: Atlassian authentication policy or two-step verification requirement changed
+description: >
+  An authentication policy was created, changed or deleted, or the two-step verification
+  requirement was changed. Policies decide who must use single sign-on and a second factor and
+  how long sessions last.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit (attributes.action:(auth authentication) attributes.action:policy
+    or attributes.action:("two step" 2sv "session duration"))
+window: 5m
+every: 1m
+group_by: [attributes.actor.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Atlassian authentication policy changed by {{ attributes.actor.email }} ({{ attributes.action }})"
+  fields:
+    - {label: Changed by, value: "{{ attributes.actor.email }}"}
+    - {label: Action, value: "{{ attributes.action }}"}
+    - {label: Policy, value: "{{ attributes.context.attributes.name }}"}
+    - {label: Source IP, value: "{{ attributes.location.ip }}"}
+false_positives:
+  - "Planned policy work by the identity team."
+investigation:
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Other administrative changes in the organisation: _type=atlassian:audit not
+    attributes.action=(user_login user_login_failed) | stats count() by attributes.action,
+    attributes.actor.email"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: authentication policy updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: auth_policy_updated,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: policies,
+         attributes: {name: Default policy}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: data residency request
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: data_residency_request_created,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: sites,
+         attributes: {name: example}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

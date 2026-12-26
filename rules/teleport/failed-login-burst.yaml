@@ -1,0 +1,211 @@
+id: teleport.failed-login-burst
+name: Burst of failed Teleport logins from one address
+description: >
+  Ten or more logins to the Teleport proxy failed from one client address within ten minutes. One
+  account tried over and over is password guessing; many accounts tried once or twice each is a
+  spray. The proxy is on the internet by design, so this is the first thing an attacker meets.
+severity: medium
+status: active
+data_sources: ["teleport:audit"]
+query: |
+  _type=teleport:audit event=user.login success=false ecs.source.ip:*
+  | stats count() as failures, dc(user) as users, values(user) as accounts, values(method) as methods by ecs.source.ip
+  | where failures >= 10
+window: 10m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.t1110.003]
+alert:
+  title: "{{ failures }} failed Teleport logins from {{ ecs.source.ip }} for {{ users }} accounts"
+  fields:
+    - {label: "Client address", value: "{{ ecs.source.ip }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Accounts tried", value: "{{ accounts }}"}
+    - {label: "Methods", value: "{{ methods }}"}
+false_positives:
+  - "An office or VPN address behind which a single sign-on outage makes everybody's login fail."
+investigation:
+  - "Did a login from the address succeed: _type=teleport:audit event=user.login
+    ecs.source.ip={{ ecs.source.ip }} success=true | table _time, user, method, user_agent"
+  - "Accounts that were locked or reset afterwards: _type=teleport:audit event=(lock.created
+    user.password_change reset_password_token.create) | table _time, event, user, name"
+  - "The address in other sources: ecs.source.ip={{ ecs.source.ip }} not _type=teleport:audit
+    | stats count() as events by _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://goteleport.com/docs/reference/deployment/monitoring/audit/"
+  - "https://attack.mitre.org/techniques/T1110/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve failures for six accounts"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:51:00Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000000",
+         "time": "2026-12-20T11:51:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:51:42Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-12-20T11:51:42Z", "cluster_name": "teleport.example.com",
+         "user": "bob@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "bob@example.com", "email": "bob@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:52:24Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002",
+         "time": "2026-12-20T11:52:24Z", "cluster_name": "teleport.example.com",
+         "user": "carol@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "carol@example.com", "email": "carol@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:53:06Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:53:06Z", "cluster_name": "teleport.example.com",
+         "user": "dave@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "dave@example.com", "email": "dave@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:53:48Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000004",
+         "time": "2026-12-20T11:53:48Z", "cluster_name": "teleport.example.com",
+         "user": "erin@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "erin@example.com", "email": "erin@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:54:30Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000005",
+         "time": "2026-12-20T11:54:30Z", "cluster_name": "teleport.example.com",
+         "user": "frank@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "frank@example.com", "email": "frank@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:55:12Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000006",
+         "time": "2026-12-20T11:55:12Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:55:54Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000007",
+         "time": "2026-12-20T11:55:54Z", "cluster_name": "teleport.example.com",
+         "user": "bob@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "bob@example.com", "email": "bob@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:56:36Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000008",
+         "time": "2026-12-20T11:56:36Z", "cluster_name": "teleport.example.com",
+         "user": "carol@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "carol@example.com", "email": "carol@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:57:18Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000009",
+         "time": "2026-12-20T11:57:18Z", "cluster_name": "teleport.example.com",
+         "user": "dave@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "dave@example.com", "email": "dave@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:58:00Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000010",
+         "time": "2026-12-20T11:58:00Z", "cluster_name": "teleport.example.com",
+         "user": "erin@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "erin@example.com", "email": "erin@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:58:42Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000011",
+         "time": "2026-12-20T11:58:42Z", "cluster_name": "teleport.example.com",
+         "user": "frank@example.com", "method": "local", "success": false,
+         "addr.remote": "203.0.113.80:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "frank@example.com", "email": "frank@example.com"},
+         "source": {"ip": "203.0.113.80", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for a few mistyped passwords followed by a login"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:55:00Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-12-20T11:55:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "method": "local", "success": false,
+         "addr.remote": "198.51.100.24:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:55:30Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000W", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002",
+         "time": "2026-12-20T11:55:30Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "method": "local", "success": false,
+         "addr.remote": "198.51.100.24:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "error": "invalid username, password or second factor",
+         "ecs": {"event": {"action": "user.login", "outcome": "failure", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}, "error": {"code": "T1000W",
+         "message": "invalid username, password or second factor"}}}
+      - {"_time": "2026-12-20T11:56:00Z", "_type": "teleport:audit", "event": "user.login",
+         "code": "T1000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:56:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "method": "local", "success": true,
+         "addr.remote": "198.51.100.24:44321", "user_agent": "Mozilla/5.0 (X11; Linux x86_64)",
+         "ecs": {"event": {"action": "user.login", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24", "port": 44321},
+         "user_agent": {"original": "Mozilla/5.0 (X11; Linux x86_64)"}}}
+    expect: {alerts: 0}

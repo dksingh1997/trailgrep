@@ -1,0 +1,104 @@
+{
+ "items": [
+  {
+   "id": "blocklist",
+   "name": "blocklist",
+   "title": "Example blocklist",
+   "managed_by": "api",
+   "preset": false,
+   "type": "plain",
+   "format": "plain",
+   "url": "https://feeds.example.com/blocklist.txt",
+   "source": "blocklist",
+   "table": "blocklist",
+   "licence": null,
+   "terms_url": null,
+   "schedule": {
+    "interval_seconds": 3600,
+    "every": "1h",
+    "next_refresh_at": "2026-12-24T13:04:18Z"
+   },
+   "expire_after_seconds": 2592000,
+   "max_age_seconds": null,
+   "options": {},
+   "headers": {},
+   "username": null,
+   "has_password": false,
+   "has_bearer_token": false,
+   "url_has_credentials": false,
+   "allow_private": false,
+   "allow_http": false,
+   "status": "fresh",
+   "last_refresh": {
+    "at": "2026-12-24T12:04:18Z",
+    "wrote_table_at": "2026-12-24T12:04:18.000Z",
+    "changed": true
+   },
+   "indicators": {
+    "total": 4,
+    "by_kind": {
+     "domain": 1,
+     "ip": 3
+    }
+   },
+   "last_change": {
+    "added": 0,
+    "removed": 0,
+    "updated": 4,
+    "listed": 4,
+    "at": "2026-12-24T12:04:18.000Z"
+   },
+   "last_error": null
+  }
+ ],
+ "next": null,
+ "total": 1,
+ "presets": [
+  {
+   "id": "cisa_kev",
+   "title": "CISA Known Exploited Vulnerabilities catalog",
+   "type": "json",
+   "format": "cisa_kev",
+   "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+   "licence": "CC0 1.0 Universal",
+   "terms_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+   "interval_seconds": 86400,
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "enabled": false
+  },
+  {
+   "id": "feodo_tracker",
+   "title": "abuse.ch Feodo Tracker: botnet command-and-control servers",
+   "type": "csv",
+   "format": "feodo",
+   "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.csv",
+   "licence": "CC0 (abuse.ch Terms of Use, section 3.4: free for commercial and non-commercial purposes)",
+   "terms_url": "https://abuse.ch/terms-of-use/",
+   "interval_seconds": 3600,
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "enabled": false
+  },
+  {
+   "id": "tor_exit_nodes",
+   "title": "Tor Project: exit relay addresses",
+   "type": "plain",
+   "format": "tor_exits",
+   "url": "https://collector.torproject.org/recent/exit-lists/",
+   "licence": "CC0 (Tor Metrics: data is freely available under a CC0 no copyright declaration)",
+   "terms_url": "https://metrics.torproject.org/about.html",
+   "interval_seconds": 3600,
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "enabled": false
+  }
+ ],
+ "types": [
+  "plain",
+  "csv",
+  "misp",
+  "stix",
+  "taxii"
+ ]
+}

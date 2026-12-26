@@ -1,0 +1,12 @@
+id: github
+name: "GitHub"
+description: >
+  Detections over the GitHub organisation and enterprise audit log. Covers repositories made
+  public or transferred, bulk clone and download, branch protection and ruleset removal, secret
+  scanning and push protection switched off, deploy keys, personal access tokens, OAuth and GitHub
+  Apps, Actions token permissions, runners and environment protection, owner grants, SAML,
+  two-factor and IP allow list changes, audit log streaming, and Copilot policy changes.
+version: 1
+source_types:
+  - "github:audit"
+maintainer: Trailgrep

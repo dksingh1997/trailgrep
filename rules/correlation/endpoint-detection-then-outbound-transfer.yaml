@@ -1,0 +1,68 @@
+id: correlation.endpoint.detection-then-outbound-transfer
+type: correlation
+name: "Endpoint detection on a host, then a large outbound transfer from it"
+description: >
+  An endpoint security product reported a serious detection on a machine, and within six hours the
+  same internal address sent a gigabyte or more to the internet. The detection says something
+  hostile ran; the transfer says it may have left with data. The join is on the machine's internal
+  address, which is the one identifier endpoint and flow logs share.
+severity: critical
+status: active
+entity: host_ip
+within: 6h
+sequence:
+  - cross.endpoint.detection-by-host-address
+  - cross.network.large-outbound-transfer-by-host
+dedup: 6h
+tags: [attack.exfiltration, attack.t1041, attack.t1048, attack.execution, attack.t1204]
+alert:
+  title: "{{ host_ip }}: endpoint detection followed by a large outbound transfer"
+  fields:
+    - {label: "Host address", value: "{{ host_ip }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "A backup or sync client on a machine with an unrelated detection that was cleaned."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(cross.endpoint.detection-by-host-address cross.network.large-outbound-transfer-by-host)
+    \"{{ host_ip }}\" | table _time, rule_id, severity, title"
+  - "Where the host sent data: ecs.source.ip={{ host_ip }} _type=(aws:vpcflow zeek:conn) | stats
+    count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+  - "Names the host resolved: ecs.event.action=dns.query ecs.source.ip={{ host_ip }} | stats count()
+    as lookups by ecs.dns.question.name | sort -lookups"
+references:
+  - "https://attack.mitre.org/techniques/T1041/"
+  - "https://attack.mitre.org/techniques/T1048/"
+  - "https://attack.mitre.org/techniques/T1204/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one host address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T08:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.endpoint.detection-by-host-address", "group": {"host_ip": "10.0.4.17"}}
+      - {"_time": "2026-12-20T09:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.network.large-outbound-transfer-by-host",
+         "group": {"host_ip": "10.0.4.17"}}
+    expect: {alerts: 1, groups: ["10.0.4.17"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.endpoint.detection-by-host-address", "group": {"host_ip": "10.0.4.17"}}
+      - {"_time": "2026-12-20T08:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.network.large-outbound-transfer-by-host",
+         "group": {"host_ip": "10.0.4.17"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T08:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.endpoint.detection-by-host-address", "group": {"host_ip": "10.0.4.17"}}
+      - {"_time": "2026-12-20T09:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.network.large-outbound-transfer-by-host",
+         "group": {"host_ip": "10.0.4.18"}}
+    expect: {alerts: 0}

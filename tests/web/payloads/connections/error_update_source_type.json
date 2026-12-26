@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "source_type",
+   "message": "`source_type` cannot be changed after a connection is created. Create a new connection for the other source type."
+  }
+ },
+ "status": 400
+}

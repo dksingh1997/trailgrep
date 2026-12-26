@@ -1,0 +1,764 @@
+{
+ "_handwritten": true,
+ "items": [
+  {
+   "fields": [
+    {
+     "help": "SMTP server host name.",
+     "name": "smtp_host",
+     "required": true,
+     "secret": false,
+     "type": "host"
+    },
+    {
+     "default": 587,
+     "help": "SMTP server port.",
+     "name": "smtp_port",
+     "required": false,
+     "secret": false,
+     "type": "integer"
+    },
+    {
+     "help": "Sender: an address, or a name followed by the address in angle brackets.",
+     "name": "from",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Recipient addresses.",
+     "name": "to",
+     "required": true,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "help": "Copy recipients.",
+     "name": "cc",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "help": "SMTP user name, when the server needs a login.",
+     "name": "username",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "SMTP password.",
+     "name": "password",
+     "required": false,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "choices": [
+      "starttls",
+      "tls",
+      "none"
+     ],
+     "default": "starttls",
+     "help": "starttls upgrades the connection, tls connects encrypted (port 465), none sends in the clear and needs allow_http on the sink.",
+     "name": "security",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "default": "[Trailgrep]",
+     "help": "Text put in front of every subject.",
+     "name": "subject_prefix",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Reply-To address.",
+     "name": "reply_to",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    }
+   ],
+   "label": "Email",
+   "summary": "Sends a plain-text and HTML email through an SMTP server.",
+   "supports_resolve": false,
+   "transport": "smtp",
+   "type": "email"
+  },
+  {
+   "fields": [
+    {
+     "help": "User or organization that owns the repo.",
+     "name": "owner",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Repository name.",
+     "name": "repo",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Fine-grained token with read and write access to issues on the repo.",
+     "name": "token",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "help": "Labels to add. Labels that do not exist are created only if the token may do so.",
+     "name": "labels",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "default": false,
+     "help": "Also add each rule tag as a label.",
+     "name": "tags_as_labels",
+     "required": false,
+     "secret": false,
+     "type": "boolean"
+    },
+    {
+     "help": "User names to assign.",
+     "name": "assignees",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "default": "https://api.github.com",
+     "help": "API base URL. For GitHub Enterprise Server: https://HOST/api/v3.",
+     "name": "api_url",
+     "required": false,
+     "secret": false,
+     "type": "url"
+    }
+   ],
+   "label": "GitHub issue",
+   "summary": "Opens an issue in a GitHub repository.",
+   "supports_resolve": false,
+   "transport": "http",
+   "type": "github"
+  },
+  {
+   "fields": [
+    {
+     "help": "Your Jira site, for example https://example.atlassian.net.",
+     "name": "base_url",
+     "required": true,
+     "secret": false,
+     "type": "url"
+    },
+    {
+     "help": "Project key, for example SEC.",
+     "name": "project",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "Task",
+     "help": "Issue type name.",
+     "name": "issue_type",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Email address of the account that owns the API token.",
+     "name": "email",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Atlassian API token.",
+     "name": "api_token",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "help": "Labels added to every issue, besides the rule's tags.",
+     "name": "labels",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "help": "Trailgrep severity to Jira priority name. Default: Highest, High, Medium, Low, Lowest.",
+     "name": "priority_map",
+     "required": false,
+     "secret": false,
+     "type": "map"
+    },
+    {
+     "default": true,
+     "help": "Turn off when the project's issue type has no priority field.",
+     "name": "set_priority",
+     "required": false,
+     "secret": false,
+     "type": "boolean"
+    },
+    {
+     "help": "Component names to set.",
+     "name": "components",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    }
+   ],
+   "label": "Jira",
+   "summary": "Creates an issue in a Jira Cloud project.",
+   "supports_resolve": false,
+   "transport": "http",
+   "type": "jira"
+  },
+  {
+   "fields": [
+    {
+     "help": "s3://bucket/prefix, gs://bucket/prefix or az://container/prefix. Leave empty to use the server's own object store (TRAILGREP_OBJSTORE_URL).",
+     "name": "url",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "alerts",
+     "help": "Key prefix inside the store.",
+     "name": "prefix",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "choices": [
+      "object",
+      "hourly"
+     ],
+     "default": "object",
+     "help": "object writes one new object per delivery. hourly appends to one file per hour by reading and rewriting it, which is only safe with a single writer.",
+     "name": "layout",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    }
+   ],
+   "label": "Object storage",
+   "summary": "Writes alerts as JSON lines to object storage.",
+   "supports_resolve": true,
+   "transport": "objstore",
+   "type": "objstore"
+  },
+  {
+   "fields": [
+    {
+     "help": "API key of an API integration with create and close rights.",
+     "name": "api_key",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "choices": [
+      "us",
+      "eu"
+     ],
+     "default": "us",
+     "help": "Region of your Opsgenie account.",
+     "name": "region",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "help": "Team names to notify.",
+     "name": "responders",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "help": "Trailgrep severity to Opsgenie priority (P1 to P5).",
+     "name": "priority_map",
+     "required": false,
+     "secret": false,
+     "type": "map"
+    },
+    {
+     "help": "Tags added to every alert, besides the rule's tags.",
+     "name": "tags",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "help": "API base URL. Overrides region.",
+     "name": "api_url",
+     "required": false,
+     "secret": false,
+     "type": "url"
+    }
+   ],
+   "label": "Opsgenie",
+   "summary": "Creates and closes alerts through the Opsgenie Alert API.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "opsgenie"
+  },
+  {
+   "fields": [
+    {
+     "help": "Integration key of an Events API v2 integration (32 characters).",
+     "name": "routing_key",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "choices": [
+      "us",
+      "eu"
+     ],
+     "default": "us",
+     "help": "Service region of your PagerDuty account.",
+     "name": "region",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "help": "Trailgrep severity to PagerDuty severity (critical, error, warning, info).",
+     "name": "severity_map",
+     "required": false,
+     "secret": false,
+     "type": "map"
+    },
+    {
+     "default": "trailgrep",
+     "help": "Value of payload.source when the rule does not set one.",
+     "name": "source",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Value of payload.component.",
+     "name": "component",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Value of payload.group.",
+     "name": "group",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Value of payload.class.",
+     "name": "class",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Events endpoint. Overrides region.",
+     "name": "api_url",
+     "required": false,
+     "secret": false,
+     "type": "url"
+    }
+   ],
+   "label": "PagerDuty",
+   "summary": "Triggers and resolves incidents through the Events API v2.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "pagerduty"
+  },
+  {
+   "fields": [
+    {
+     "help": "Incoming webhook URL. Use this or bot_token with channel.",
+     "name": "webhook_url",
+     "required": false,
+     "secret": true,
+     "type": "url"
+    },
+    {
+     "help": "Bot token (xoxb-...) with the chat:write scope. Needs channel.",
+     "name": "bot_token",
+     "required": false,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "help": "Channel ID such as C0123456789, or #name. Required with bot_token.",
+     "name": "channel",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Who to notify: here, channel, everyone, a user ID (U...) or a user group ID (S...).",
+     "name": "mention",
+     "required": false,
+     "secret": false,
+     "type": "list"
+    },
+    {
+     "choices": [
+      "info",
+      "low",
+      "medium",
+      "high",
+      "critical"
+     ],
+     "default": "critical",
+     "help": "Mention only for alerts at or above this severity.",
+     "name": "mention_min_severity",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "default": "https://slack.com/api/chat.postMessage",
+     "help": "chat.postMessage endpoint. Change only for a Slack-compatible server.",
+     "name": "api_url",
+     "required": false,
+     "secret": false,
+     "type": "url"
+    }
+   ],
+   "label": "Slack",
+   "summary": "Posts a Block Kit message through an incoming webhook or a bot token.",
+   "supports_resolve": false,
+   "transport": "http",
+   "type": "slack"
+  },
+  {
+   "fields": [
+    {
+     "help": "ARN of the topic, for example arn:aws:sns:us-east-1:111122223333:alerts.",
+     "name": "topic_arn",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Access key ID.",
+     "name": "access_key_id",
+     "required": true,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "Secret access key of a principal allowed to call sns:Publish.",
+     "name": "secret_access_key",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "help": "Session token, when the keys are temporary.",
+     "name": "session_token",
+     "required": false,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "choices": [
+      "json",
+      "text"
+     ],
+     "default": "json",
+     "help": "json sends the detection record; text sends a readable summary.",
+     "name": "message_format",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "help": "SNS endpoint. Default: the regional endpoint taken from the topic ARN.",
+     "name": "endpoint_url",
+     "required": false,
+     "secret": false,
+     "type": "url"
+    }
+   ],
+   "label": "Amazon SNS",
+   "summary": "Publishes the detection to an SNS topic.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "sns"
+  },
+  {
+   "fields": [
+    {
+     "help": "Base URL of the collector, for example https://splunk.example.com:8088.",
+     "name": "url",
+     "required": true,
+     "secret": false,
+     "type": "url"
+    },
+    {
+     "help": "HEC token.",
+     "name": "token",
+     "required": true,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "help": "Target index. Default: the token's default index.",
+     "name": "index",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "trailgrep",
+     "help": "Value of the source field.",
+     "name": "source",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "trailgrep:detection",
+     "help": "Value of the sourcetype field.",
+     "name": "sourcetype",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "trailgrep",
+     "help": "Value of the host field.",
+     "name": "host",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    }
+   ],
+   "label": "Splunk HEC",
+   "summary": "Sends the detection as an event to a Splunk HTTP Event Collector.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "splunk_hec"
+  },
+  {
+   "fields": [
+    {
+     "help": "Syslog receiver host name or address.",
+     "name": "host",
+     "required": true,
+     "secret": false,
+     "type": "host"
+    },
+    {
+     "default": 514,
+     "help": "Receiver port (6514 is usual for tls).",
+     "name": "port",
+     "required": false,
+     "secret": false,
+     "type": "integer"
+    },
+    {
+     "choices": [
+      "udp",
+      "tcp",
+      "tls"
+     ],
+     "default": "udp",
+     "help": "udp sends one datagram per alert; tcp and tls keep delivery reliable.",
+     "name": "protocol",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "choices": [
+      "cef",
+      "json"
+     ],
+     "default": "cef",
+     "help": "Message body: ArcSight Common Event Format, or the detection as JSON.",
+     "name": "format",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "default": 4,
+     "help": "Syslog facility number, 0 to 23. 4 is security/authorization.",
+     "name": "facility",
+     "required": false,
+     "secret": false,
+     "type": "integer"
+    },
+    {
+     "default": "trailgrep",
+     "help": "APP-NAME field.",
+     "name": "app_name",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "default": "trailgrep",
+     "help": "HOSTNAME field.",
+     "name": "hostname",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "choices": [
+      "octet",
+      "newline"
+     ],
+     "default": "octet",
+     "help": "How messages are separated on tcp and tls (RFC 6587).",
+     "name": "framing",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    }
+   ],
+   "label": "Syslog / CEF",
+   "summary": "Sends each alert as an RFC 5424 syslog message, in CEF or JSON.",
+   "supports_resolve": true,
+   "transport": "socket",
+   "type": "syslog"
+  },
+  {
+   "fields": [
+    {
+     "help": "URL of a workflow that starts with 'When a Teams webhook request is received'.",
+     "name": "webhook_url",
+     "required": true,
+     "secret": true,
+     "type": "url"
+    }
+   ],
+   "label": "Microsoft Teams",
+   "summary": "Posts an adaptive card to a Teams workflow webhook.",
+   "supports_resolve": false,
+   "transport": "http",
+   "type": "teams"
+  },
+  {
+   "fields": [
+    {
+     "help": "URL of a Webhook action in your Tines story. The URL contains its secret.",
+     "name": "webhook_url",
+     "required": true,
+     "secret": true,
+     "type": "url"
+    },
+    {
+     "help": "Optional. Adds the Trailgrep signature headers for a story that checks them.",
+     "name": "hmac_secret",
+     "required": false,
+     "secret": true,
+     "type": "secret"
+    }
+   ],
+   "label": "Tines",
+   "summary": "Sends the detection to a Tines webhook action.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "tines"
+  },
+  {
+   "fields": [
+    {
+     "help": "URL of a webhook integration in Torq.",
+     "name": "webhook_url",
+     "required": true,
+     "secret": true,
+     "type": "url"
+    },
+    {
+     "help": "Extra request headers, for example the authentication header your Torq webhook requires. Values are stored as secrets.",
+     "name": "headers",
+     "required": false,
+     "secret": false,
+     "type": "map"
+    }
+   ],
+   "label": "Torq",
+   "summary": "Sends the detection to a Torq webhook trigger.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "torq"
+  },
+  {
+   "fields": [
+    {
+     "help": "Endpoint that accepts a JSON request body.",
+     "name": "url",
+     "required": true,
+     "secret": false,
+     "type": "url"
+    },
+    {
+     "choices": [
+      "POST",
+      "PUT"
+     ],
+     "default": "POST",
+     "help": "HTTP method.",
+     "name": "method",
+     "required": false,
+     "secret": false,
+     "type": "enum"
+    },
+    {
+     "help": "Extra request headers, for example an Authorization header. Values are stored as secrets.",
+     "name": "headers",
+     "required": false,
+     "secret": false,
+     "type": "map"
+    },
+    {
+     "help": "When set, each request carries a timestamp header and an HMAC-SHA256 signature header.",
+     "name": "hmac_secret",
+     "required": false,
+     "secret": true,
+     "type": "secret"
+    },
+    {
+     "default": "X-Trailgrep-Signature",
+     "help": "Name of the signature header.",
+     "name": "signature_header",
+     "required": false,
+     "secret": false,
+     "type": "string"
+    },
+    {
+     "help": "A JSON template for the request body. Default: the detection record.",
+     "name": "body_template",
+     "required": false,
+     "secret": false,
+     "type": "text"
+    }
+   ],
+   "label": "Webhook",
+   "summary": "Sends the detection as JSON to any HTTPS endpoint, optionally signed.",
+   "supports_resolve": true,
+   "transport": "http",
+   "type": "webhook"
+  }
+ ],
+ "next": null
+}

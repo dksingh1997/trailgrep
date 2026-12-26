@@ -1,0 +1,58 @@
+id: github.branch-protection-removed-then-restored
+name: Branch protection removed and put back within the hour
+description: >
+  The same actor deleted a branch protection rule and created one again on the same repository
+  within an hour. The gap is long enough to force-push or merge unreviewed code and short enough
+  that the settings page looks untouched afterwards.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(protected_branch.destroy protected_branch.create)
+  | stats min(if(action = "protected_branch.destroy", to_epoch(_time), null)) as removed_at,
+          max(if(action = "protected_branch.create", to_epoch(_time), null)) as restored_at,
+          values(actor_ip) as source_ips by repo, actor
+  | where restored_at > removed_at
+window: 1h
+every: 5m
+group_by: [repo, actor]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.impact, attack.t1565.001, security-setting]
+alert:
+  title: "{{ actor }} removed and restored branch protection on {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Editing a rule by deleting and recreating it."
+investigation:
+  - "Pushes made while the branch was unprotected: _type=github:audit repository=\"<repo>\"
+    action=git.push | table _time, actor, actor_ip, user_agent"
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "removed, then restored twenty minutes later"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "github:audit", action: protected_branch.destroy,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: protected_branch.create,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+    expect: {alerts: 1, groups: ["example-org/payments-api|alice-example"]}
+  - name: created only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: protected_branch.create,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+    expect: {alerts: 0}

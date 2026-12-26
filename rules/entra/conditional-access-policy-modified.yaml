@@ -1,0 +1,65 @@
+id: entra.conditional-access-policy-modified
+name: Enforced Conditional Access policy modified
+description: >
+  The conditions or controls of a Conditional Access policy were changed while it stayed
+  enabled. Added exclusions, removed applications or a weaker grant control leave the policy in
+  place but open a path around it.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"Update conditional access policy" result=success
+    targetResources.modifiedProperties.newValue:"state enabled"
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1556.009, policy-weakened]
+alert:
+  title: "Conditional Access policy {{ targetResources.displayName }} modified by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Policy, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Routine policy maintenance; compare old and new values in the event."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/overview
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: enforced policy edited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy,
+         oldValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}",
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"excludeUsers\":[\"4f1d\"],\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 1, groups: [Require MFA for admins]}
+  - name: policy disabled (covered by another rule)
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy,
+         oldValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}",
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"disabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 0}

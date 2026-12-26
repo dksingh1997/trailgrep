@@ -1,0 +1,21 @@
+{
+ "demo_data_available": false,
+ "password": true,
+ "setup_required": false,
+ "signed_in": true,
+ "sso": {
+  "connections": [
+   {
+    "id": "sso_01makqwh80ej1g378zzhxycva3",
+    "name": "Okta"
+   }
+  ],
+  "enabled": true,
+  "provider": "Okta",
+  "start_path": "/v1/auth/oidc/start"
+ },
+ "version": "0.1.0",
+ "workspace": {
+  "name": "Example Corp"
+ }
+}

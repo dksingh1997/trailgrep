@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_sink",
+   "field": "url",
+   "message": "the url must use https; set allow_http on the sink to send over plain http"
+  }
+ },
+ "status": 400
+}

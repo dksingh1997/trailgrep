@@ -1,0 +1,736 @@
+"""Delete the events of an index that match a filter.
+
+    POST /v1/indexes/{name}/deletions  {"query", "start", "end", "reason", "dry_run", "confirm"}
+
+The engine removes events late: a delete task is applied to a split only once the split
+is mature, 48 hours by default. So a deletion here has two halves.
+
+1. **Hidden at once.** The deletion is stored as `pending` with an exclusion: its filter
+   and its time range, in the query language. `exclusions` hands the pending exclusions
+   of an index to whoever runs queries, and they are AND-NOT-ed into every query until
+   the engine has caught up.
+2. **Removed later.** `tick` reads the splits of the index. When every split has had the
+   task (`delete_opstamp` at or past the task's opstamp), it counts what the task's query
+   still matches. Nothing left: the deletion is `applied` and the exclusion is dropped.
+   Something left (events that were not in a split yet when the task was made, or that
+   arrived late): a further task is queued and the exclusion stays.
+
+A deletion must remove exactly what its preview counted. Three things make that so:
+
+- the filter must be one the engine answers exactly (`compile_engine_filter(...).exact`);
+  a filter that needs a row check is refused;
+- the engine query is rewritten in the engine's own query language, which is what a
+  delete task takes, with the time range of the deletion inside it: the engine uses the
+  time range of a delete task itself only to pick splits (`querytext.bounded`). Both
+  forms are counted on the engine, the filter within the time range and the delete
+  query over all time, alone and together. The three counts must be equal, which holds
+  only when both match the same events;
+- the caller must see every event the filter matches: a role with a restriction filter
+  sees a smaller count and is refused.
+
+What happens when the engine fails. The events are never shown again on a guess:
+
+- **The engine turns the request down** before it does anything: it answers with one of
+  `REFUSALS` for the request itself. The deletion is `failed`, nothing is hidden and
+  nothing was deleted.
+- **The engine does not confirm the request**: it does not answer, its answer is lost,
+  or it fails while it is at work. Some of the events may be gone and some not. The
+  deletion stays `pending` and hidden, with `attempts` and a `note`. `tick` counts what
+  is left: none on a complete count, and the deletion is `applied`; else the request is
+  sent again, which is safe on every engine. After `MAX_ATTEMPTS` requests in a row
+  that the engine did not confirm, the deletion is `stuck`: it stays hidden, the
+  health page shows it for a person to look at, and the request is sent again only
+  once every `RETRY_SECONDS`.
+- **A check fails** in `tick` (the engine does not answer, or answers in part): nothing
+  is changed and the log says so. A deletion becomes `applied` on two things only: the
+  engine, asked for the index by name, says it does not exist; or a complete count of
+  the matching events is exactly zero.
+
+A deletion follows the name of its index. While it is pending, matching events inside
+its time range are hidden and removed in an index that was deleted and made again
+under the same name too, as events that arrive late are. What the engine reported
+about the index that is gone (the opstamp) is not carried over to the new one. Once a
+deletion is `applied` it is over: events that are ingested again later are new events.
+
+Stored in the setting `lifecycle.deletions`: `{"items": [deletion, ...]}`, newest first.
+"""
+
+import dataclasses
+import threading
+import time
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from ..engine import EngineError
+from ..query import QueryError, ast
+from ..queryapi.errors import QueryApiError, bad_request, conflict, forbidden
+from ..queryapi.timerange import resolve_range, rfc3339
+from ..store.records import actor_dict, new_id
+from . import holds
+from .querytext import TIME_STYLES, Untranslatable, bounded, to_text
+
+__all__ = ["Deletions", "SETTING", "FIELDS", "pending_counts"]
+
+SETTING = "lifecycle.deletions"
+FIELDS = ("query", "start", "end", "reason", "dry_run", "confirm")
+SAMPLE = 5
+MAX_REASON = 500
+MAX_QUERY = 4000
+MAX_PENDING = 20        # pending deletions of one index: each is a clause of every query
+MAX_KEPT = 200          # finished deletions kept in the list
+MAX_ROUNDS = 20         # delete tasks one deletion may queue before it is left for a person
+MAX_ATTEMPTS = 5        # delete requests in a row the engine may leave unconfirmed, likewise
+RETRY_SECONDS = 3600.0  # after that many: how long until the request is sent once more
+#: What the engine answers when it turns a delete request down before it does anything:
+#: it cannot read the request, will not take it from this caller, or has no such index.
+#: Any other failure (no answer, a timeout, 409, 429, 5xx, an error of this process) may
+#: have come after some of the events were removed.
+REFUSALS = (400, 401, 403, 404, 405)
+CACHE_SECONDS = 5.0     # how long the list is kept in memory between reads of the store
+HARMLESS_SECONDS = 60.0
+COPY_EVENTS = 10000     # events whose ids are looked for in alerts and cases
+COPY_RECORDS = 5000     # records read of each kind
+COPY_KINDS = ("alerts", "detections", "cases")
+_UNRESOLVED = (ast.Subquery, ast.InSet, ast.TableVar, ast.Var, ast.ToScalar)
+_SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined with and, "
+          "or and not, for example user.email=\"alice@example.com\".")
+
+
+def _system() -> Any:
+    from ..auth import Principal
+    return Principal.system()
+
+
+def _count(found: Any) -> int:
+    total = ((found or {}).get("hits") or {}).get("total")
+    return int(total.get("value") if isinstance(total, dict) else total or 0)
+
+
+def _refused(err: BaseException) -> bool:
+    """True when the engine turned a delete request down before it did anything (see
+    `REFUSALS`). False leaves open whether some of the events were removed."""
+    return isinstance(err, EngineError) and err.status in REFUSALS
+
+
+def _whole(found: Any) -> int:
+    """A count the engine gave, when it is one: a whole number from 0 up. Anything else
+    is an `EngineError`, so that a deletion is never ended on an answer that is no
+    count."""
+    if isinstance(found, bool) or not isinstance(found, int) or found < 0:
+        raise EngineError("the engine did not say how many matching events are left: %r"
+                          % (found,))
+    return found
+
+
+def _uid_of(engine: Any, name: str) -> Optional[str]:
+    """The identity of this creation of the index (`index_uid`, which an engine may
+    have), or None when the engine cannot tell."""
+    tell = getattr(engine, "index_uid", None)
+    if not callable(tell):
+        return None
+    try:
+        found = tell(name)
+    except Exception:  # noqa: BLE001 - then it cannot tell
+        return None
+    return found if isinstance(found, str) and found else None
+
+
+def _unconfirmed(err: BaseException, attempts: int) -> str:
+    """The note of a deletion whose delete request the engine did not confirm."""
+    what = "%s: %s" % (type(err).__name__, err)
+    if attempts >= MAX_ATTEMPTS:
+        return ("The search engine did not confirm the delete request %d times in a row "
+                "(last: %s). Some of the matching events may still be in the index. They "
+                "stay hidden. Look at the search engine: the server sends the request again "
+                "once an hour, and ends the deletion when a count finds none of them left."
+                % (attempts, what))
+    return ("The search engine did not confirm the delete request (%s), so some of the "
+            "matching events may be gone and some not. They stay hidden. The server "
+            "counts what is left and sends the request again." % what)
+
+
+def pending_counts(app: Any) -> Dict[str, int]:
+    """Index name -> how many events its pending deletions cover: the sum of the counts
+    of the requests. The engine still counts these events (in `GET /v1/indexes`) until it
+    has applied the deletion; queries leave them out already. Reads the stored list, at
+    most every `CACHE_SECONDS` once the lifecycle service runs."""
+    service = (getattr(app, "services", None) or {}).get("lifecycle")
+    deletions = getattr(service, "deletions", None)
+    if deletions is not None:
+        items = deletions.items()
+    else:
+        read = getattr(getattr(app, "store", None), "get_setting", None)
+        value = read(SETTING, None) if callable(read) else None
+        items = value.get("items") or [] if isinstance(value, dict) else []
+    counts = {}  # type: Dict[str, int]
+    for item in items:
+        if isinstance(item, dict) and item.get("state") == "pending":
+            name = str(item.get("index"))
+            number = item.get("count")
+            if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+                counts[name] = counts.get(name, 0) + number
+    return counts
+
+
+def _view(item: Dict[str, Any]) -> Dict[str, Any]:
+    shown = dict(item)
+    for private in ("exclusion", "start_epoch", "end_epoch", "engine_index", "index_uid",
+                    "attempt_epoch"):
+        shown.pop(private, None)
+    return shown
+
+
+class Deletions(object):
+    def __init__(self, app: Any):
+        self.app = app
+        self._lock = threading.RLock()
+        self._held = None  # type: Optional[Tuple[float, List[Dict[str, Any]]]]
+        self._harmless = {}  # type: Dict[Tuple[str, Tuple[str, ...]], Tuple[float, bool]]
+        self._nodes = {}  # type: Dict[str, Any]
+
+    # -- the stored list ---------------------------------------------------------
+
+    def items(self, fresh: bool = False) -> List[Dict[str, Any]]:
+        with self._lock:
+            held = self._held
+            if held is not None and not fresh and held[0] > time.monotonic():
+                return held[1]
+            value = self.app.store.get_setting(SETTING, None)
+            found = value.get("items") if isinstance(value, dict) else None
+            items = [dict(item) for item in found or [] if isinstance(item, dict)]
+            self._held = (time.monotonic() + CACHE_SECONDS, items)
+            return items
+
+    def _save(self, items: List[Dict[str, Any]], actor: Any = None) -> None:
+        with self._lock:
+            pending = [item for item in items if item.get("state") == "pending"]
+            done = [item for item in items if item.get("state") != "pending"][:MAX_KEPT]
+            kept = sorted(pending + done, key=lambda item: str(item.get("created_at")),
+                          reverse=True)
+            self.app.store.set_setting(SETTING, {"items": kept}, actor=actor)
+            self._held = (time.monotonic() + CACHE_SECONDS, kept)
+            self._harmless.clear()
+
+    def _change(self, deletion_id: str, changes: Dict[str, Any], actor: Any = None) -> None:
+        with self._lock:
+            items = [dict(item) for item in self.items(fresh=True)]
+            for item in items:
+                if item.get("id") == deletion_id:
+                    item.update(changes)
+            self._save(items, actor=actor)
+
+    def list(self, public: str) -> Dict[str, Any]:
+        """`GET /v1/indexes/{name}/deletions`: newest first. Not paged."""
+        found = [_view(item) for item in self.items(fresh=True) if item.get("index") == public]
+        return {"items": found, "next": None}
+
+    def any_pending(self) -> bool:
+        return any(item.get("state") == "pending" for item in self.items())
+
+    # -- what queries must leave out -----------------------------------------------
+
+    def exclusions(self, names: Iterable[str]) -> Dict[str, Tuple[str, ...]]:
+        """Index name -> the filters of its pending deletions (query language text).
+        An index without one is absent. Cheap: the list is held in memory."""
+        wanted = set(names)
+        found = {}  # type: Dict[str, List[str]]
+        for item in self.items():
+            if item.get("state") == "pending" and item.get("index") in wanted \
+                    and item.get("exclusion"):
+                texts = found.setdefault(item["index"], [])
+                if item["exclusion"] not in texts:
+                    texts.append(item["exclusion"])
+        return dict((name, tuple(texts)) for name, texts in found.items())
+
+    def node(self, text: str) -> Any:
+        """The filter node of an exclusion text."""
+        node = self._nodes.get(text)
+        if node is None:
+            from ..query import parse
+            if len(self._nodes) > 500:
+                self._nodes.clear()
+            node = self._nodes[text] = parse(text).filter
+        return node
+
+    def groups(self, names: Iterable[str]) -> List[Tuple[List[str], List[str]]]:
+        """Split the indexes a query reads into groups that can each be searched with one
+        list of filters to AND-NOT: `[(index names, filters), ...]`.
+
+        One group in the usual cases: no deletion is pending, every index has the same
+        ones, or the filter of a deletion matches nothing in the indexes it was not made
+        for (then it hides nothing there and may be applied to all of them). Several
+        groups only when a pending filter also matches live events of another index."""
+        names = list(names)
+        pending = self.exclusions(names)
+        if not pending or not names:
+            return [(names, [])]
+        holders = {}  # type: Dict[str, List[str]]
+        for name in names:
+            for text in pending.get(name, ()):
+                holders.setdefault(text, []).append(name)
+        shared, apart = [], {}  # type: Tuple[List[str], Dict[str, List[str]]]
+        for text, have in holders.items():
+            others = tuple(name for name in names if name not in have)
+            if not others or self._matches_nothing(text, others):
+                shared.append(text)
+            else:
+                apart[text] = have
+        if not apart:
+            return [(names, shared)]
+        buckets = {}  # type: Dict[Tuple[str, ...], List[str]]
+        for name in names:
+            key = tuple(sorted(text for text, have in apart.items() if name in have))
+            buckets.setdefault(key, []).append(name)
+        return [(members, shared + list(key)) for key, members in sorted(buckets.items())]
+
+    def _matches_nothing(self, text: str, others: Tuple[str, ...]) -> bool:
+        """True when no event of `others` matches the exclusion `text`. One count on the
+        engine, kept for a minute. False when it cannot be shown."""
+        key = (text, others)
+        now = time.monotonic()
+        held = self._harmless.get(key)
+        if held is not None and held[0] > now:
+            return held[1]
+        from ..query import compile_engine_filter
+        from ..engine import weakest_caps
+        engine = self.app.engine
+        try:
+            caps = None
+            if callable(getattr(engine, "index_caps", None)):
+                caps = weakest_caps(engine.index_caps(name) for name in others)
+            compiled = compile_engine_filter(self.node(text), caps)
+            found = engine.search(list(others), {"size": 0, "track_total_hits": True,
+                                                 "query": compiled.es_query})
+            nothing = _count(found) == 0   # a superset when the filter is not exact
+        except (EngineError, QueryError):
+            nothing = False
+        self._harmless[key] = (now + HARMLESS_SECONDS, nothing)
+        return nothing
+
+    # -- reading the request -------------------------------------------------------
+
+    def _filter(self, body: Dict[str, Any]) -> Tuple[Any, str, bool]:
+        """`(parsed, text, everything)` for the `query` of a request."""
+        from ..query import format_query, parse
+        from ..query.provenance import walk
+        text = body.get("query")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_QUERY:
+            raise bad_request("`query` is required: the filter of the events to delete, at "
+                              "most %d characters. %s" % (MAX_QUERY, _SHAPE), "query")
+        parsed = parse(text)
+        if parsed.stages or parsed.lets:
+            raise bad_request("A deletion takes a filter only: remove everything from the "
+                              "first | on. %s" % _SHAPE, "query", "unsupported_filter")
+        if parsed.indexes:
+            raise bad_request("The index is in the address of this request; remove _index "
+                              "from the query.", "query", "unsupported_filter")
+        if any(isinstance(node, _UNRESOLVED) for node in walk(parsed)):
+            raise bad_request("A deletion cannot use a subquery, a lookup table or a "
+                              "variable. %s" % _SHAPE, "query", "unsupported_filter")
+        everything = isinstance(parsed.filter, ast.MatchAll)
+        return parsed, format_query(parsed), everything
+
+    def _plan(self, engine_name: str, parsed: Any, start: Optional[int], end: int
+              ) -> Tuple[Dict[str, Any], str, int]:
+        """`(engine query, the same in the engine's query language, events it matches)`.
+        Raises 400 when the engine cannot answer the filter exactly or cannot be told it
+        as a delete task, and 409 when the two forms do not match the same events."""
+        from ..query import compile_engine_filter
+        from ..query.provenance import referenced_fields
+        engine = self.app.engine
+        for needed in ("delete_matching", "splits", "count_delete_query"):
+            if not callable(getattr(engine, needed, None)):
+                raise bad_request("This search engine cannot delete events by a filter.",
+                                  code="unsupported_engine")
+        caps = engine.index_caps(engine_name) if callable(getattr(engine, "index_caps", None)) \
+            else None
+        kinds = None
+        if callable(getattr(engine, "field_types", None)):
+            fields = sorted(set(referenced_fields(parsed)))
+            kinds = engine.field_types([engine_name], fields, start, end) if fields else {}
+        compiled = compile_engine_filter(parsed.filter, caps, kinds)
+        if not compiled.exact and compiled.long_fields and caps is not None:
+            plain = compile_engine_filter(parsed.filter, caps._replace(long_paths=False), kinds)
+            if plain.exact:
+                long_values = engine.search(
+                    [engine_name], {"size": 0, "track_total_hits": True,
+                                    "query": {"terms": {"_long": list(compiled.long_fields)}}},
+                    start, end)
+                if _count(long_values) == 0:
+                    compiled = plain
+        if not compiled.exact:
+            why = "; ".join(compiled.notes) or "part of it is checked after the engine"
+            raise bad_request(
+                "This filter cannot be used for a deletion: the search engine cannot answer "
+                "it exactly on this index (%s), and a deletion must remove exactly the events "
+                "its preview counted. %s" % (why, _SHAPE), "query", "inexact_filter")
+        try:
+            plain = to_text(compiled.es_query)
+            texts = [bounded(plain, start, end, style=style) for style in TIME_STYLES]
+        except Untranslatable as err:
+            raise bad_request("This filter cannot be written as a delete task for the search "
+                              "engine (%s). %s" % (err, _SHAPE), "query", "unsupported_filter")
+        ours = _count(engine.search([engine_name], {"size": 0, "track_total_hits": True,
+                                                    "query": compiled.es_query}, start, end))
+        refused, differs = None, None
+        # The time range can be written in more than one way and it is not known which
+        # the engine reads: the first one all three counts agree on is the one to use.
+        for text in texts:
+            try:
+                # Counted over all time: the delete query has to hold its own range.
+                theirs = engine.count_delete_query(engine_name, text)
+                common = engine.count_delete_query(engine_name, text, start, end,
+                                                   within=compiled.es_query)
+            except EngineError as err:
+                if err.status != 400:
+                    raise
+                refused = refused or err
+                continue
+            if ours == theirs == common:
+                return compiled.es_query, text, ours
+            differs = differs or (theirs, common)
+        if differs is not None:
+            raise conflict(
+                "Nothing was deleted: the filter matches %d events, the delete task the "
+                "engine would run matches %d, and %d are the same events. They must be the "
+                "same. Use a simpler filter, such as field=value."
+                % (ours, differs[0], differs[1]),
+                "filter_mismatch", filter_count=ours, engine_count=differs[0],
+                common=differs[1])
+        raise bad_request("The search engine did not accept the delete query for this "
+                          "filter (%s), so nothing was deleted. %s" % (refused, _SHAPE),
+                          "query", "unsupported_filter")
+
+    def _visible(self, request: Any, public: str, parsed: Any, start: Optional[int], end: int
+                 ) -> Tuple[int, List[Dict[str, Any]], Any]:
+        """`(count, samples, scan)`: the matching events a query shows now, counted as the
+        system and as the caller. Refuses a caller who sees fewer."""
+        from ..query import format_query
+        from .guard import wrap
+        app = wrap(self.app)
+        scan = dataclasses.replace(parsed, indexes=(public,))
+        counting = format_query(scan) + " | stats count() as n"
+        source = getattr(request, "source", "api")
+        whole = app.query(_system(), counting, start, end, source=source)
+        seen = app.query(request, counting, start, end, source=source)
+        if whole.meta.get("partial") or seen.meta.get("partial"):
+            raise conflict("The matching events could not be counted in full, so nothing was "
+                           "deleted. Narrow the time range with `start` and `end`.",
+                           "count_unavailable")
+        count = int((whole.rows or [[0]])[0][0] or 0)
+        mine = int((seen.rows or [[0]])[0][0] or 0)
+        if mine != count:
+            raise forbidden("Your role does not show you every event this filter matches (%d "
+                            "of %d), so you cannot delete them. A restriction filter or a "
+                            "data scope hides the rest." % (mine, count), index=public)
+        samples = []  # type: List[Dict[str, Any]]
+        if count:
+            samples = app.query(request, format_query(scan), start, end, limit=SAMPLE,
+                                source=source).events or []
+        return count, samples[:SAMPLE], scan
+
+    def _copies(self, scan: Any, start: Optional[int], end: int, count: int) -> Dict[str, Any]:
+        """Stored copies of the events: alerts and detections keep sample events, cases
+        keep pinned events. They are counted, never removed."""
+        from ..query import format_query
+        from .guard import wrap
+        store = self.app.store
+        out = {"alerts": 0, "detections": 0, "cases": 0, "events_checked": 0,
+               "complete": True}  # type: Dict[str, Any]
+        try:
+            if not count or not any(store.count(kind) for kind in COPY_KINDS):
+                return out
+            events = wrap(self.app).query(_system(), format_query(scan), start, end,
+                                          limit=COPY_EVENTS).events or []
+            ids = set(event["_id"] for event in events if isinstance(event.get("_id"), str))
+            out["events_checked"] = len(ids)
+            out["complete"] = len(ids) >= count
+            if not ids:
+                return out
+            for kind in COPY_KINDS:
+                cursor, read = None, 0
+                while read < COPY_RECORDS:
+                    page = store.list(kind, None, 500, cursor)
+                    for record in page.items:
+                        if _holds(record.body, ids):
+                            out[kind] += 1
+                    read += len(page.items)
+                    cursor = page.next_cursor
+                    if cursor is None:
+                        break
+                else:
+                    out["complete"] = False
+        except Exception as err:  # noqa: BLE001 - a courtesy count must not block a deletion
+            out["complete"] = False
+            self.app.log("lifecycle: copies of deleted events could not be counted: %s: %s"
+                         % (type(err).__name__, err))
+        return out
+
+    # -- the request ------------------------------------------------------------------
+
+    def request(self, request: Any, engine_name: str, public: str, body: Any,
+                may_delete: bool) -> Dict[str, Any]:
+        """Preview (`dry_run`) or make a deletion. `may_delete`: the caller holds the
+        permission a real deletion needs."""
+        if not isinstance(body, dict):
+            raise bad_request("Send a JSON object with: %s." % ", ".join(FIELDS))
+        unknown = sorted(set(body) - set(FIELDS))
+        if unknown:
+            raise bad_request("`%s` is not a field of this endpoint, so nothing was deleted. "
+                              "It takes: %s." % (unknown[0], ", ".join(FIELDS)), unknown[0])
+        dry = body.get("dry_run", False)
+        if not isinstance(dry, bool):
+            raise bad_request("`dry_run` must be true or false.", "dry_run")
+        app = self.app
+        record = app.store.find("indexes", engine_name)
+        holds.require_none(record.body if record is not None else None, public,
+                           "no event in it can be deleted")
+        parsed, text, everything = self._filter(body)
+        now = app.now()
+        start, end = resolve_range(body.get("start"), body.get("end"), now)
+        if end is None or end > now:
+            end = int(now) + 1  # nothing newer than this request is covered
+        if start is not None and start >= end:
+            raise bad_request("`start` must be before `end`, and `end` cannot be in the "
+                              "future.", "start")
+        if everything and body.get("start") in (None, "") and body.get("end") in (None, ""):
+            raise bad_request("This would delete every event of the index. Give a filter, or "
+                              "`start` and `end` to delete a time range, or delete the index.",
+                              "query")
+        engine_query, engine_text, matched = self._plan(engine_name, parsed, start, end)
+        count, samples, scan = self._visible(request, public, parsed, start, end)
+        copies = self._copies(scan, start, end, count)
+        preview = {"index": public, "query": text, "start": rfc3339(start), "end": rfc3339(end),
+                   "count": count, "already_pending": max(matched - count, 0),
+                   "samples": samples, "copies": copies, "engine_query": engine_text}
+        if dry:
+            return dict(preview, dry_run=True)
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_REASON:
+            raise bad_request("`reason` is required: say in a sentence why these events are "
+                              "deleted (at most %d characters). It goes to the audit log."
+                              % MAX_REASON, "reason")
+        if not may_delete:
+            raise forbidden("Your role may preview a deletion (`dry_run`: true) but not make "
+                            "one. It needs the permission events:delete.",
+                            needs=["events:delete"])
+        confirm = body.get("confirm")
+        if isinstance(confirm, bool) or not isinstance(confirm, int) or confirm != count:
+            raise conflict("`confirm` must be the number of events the deletion removes, "
+                           "which is %d now. Run it with `dry_run`: true, look at the "
+                           "samples, and send that count." % count, "confirm_mismatch",
+                           count=count)
+        if count == 0:
+            raise conflict("No event matches, so there is nothing to delete.",
+                           "nothing_to_delete")
+        return self._create(request, engine_name, parsed, start, end, reason.strip(), preview)
+
+    def _create(self, request: Any, engine_name: str, parsed: Any, start: Optional[int],
+                end: int, reason: str, preview: Dict[str, Any]) -> Dict[str, Any]:
+        from ..query import format_query
+        app = self.app
+        public = preview["index"]
+        now = app.now()
+        bounds = [] if isinstance(parsed.filter, ast.MatchAll) else \
+            list(parsed.filter.children) if isinstance(parsed.filter, ast.And) \
+            else [parsed.filter]
+        if start is not None:
+            bounds.append(ast.Term("_time", ">=", ast.Value(rfc3339(start), True)))
+        bounds.append(ast.Term("_time", "<", ast.Value(rfc3339(end), True)))
+        exclusion = format_query(ast.Query(
+            bounds[0] if len(bounds) == 1 else ast.And(tuple(bounds)), (), ()))
+        actor = actor_dict(request.principal)
+        item = {"id": new_id("del", now), "index": public, "engine_index": engine_name,
+                "query": preview["query"], "start": preview["start"], "end": preview["end"],
+                "start_epoch": start, "end_epoch": end, "reason": reason,
+                "count": preview["count"], "state": "pending", "opstamp": None,
+                "rounds": 0, "engine_query": preview["engine_query"], "exclusion": exclusion,
+                "copies": preview["copies"], "created_at": rfc3339(now),
+                "created_by": str(actor.get("name") or actor.get("id")),
+                "applied_at": None, "note": None, "attempts": 0, "stuck": False,
+                "index_uid": _uid_of(app.engine, engine_name)}
+        with self._lock:
+            items = [dict(found) for found in self.items(fresh=True)]
+            waiting = [found for found in items
+                       if found.get("index") == public and found.get("state") == "pending"]
+            if len(waiting) >= MAX_PENDING:
+                raise conflict("The index %s has %d deletions the search engine has not "
+                               "applied yet. Wait for some to finish; each one is a clause of "
+                               "every query." % (public, len(waiting)), "too_many_pending")
+            self._save([item] + items, actor=request.principal)   # hidden from here on
+        detail = {"deletion_id": item["id"], "query": item["query"], "start": item["start"],
+                  "end": item["end"], "count": item["count"], "reason": reason,
+                  "opstamp": None,
+                  "copies": {kind: item["copies"].get(kind) for kind in COPY_KINDS}}
+        try:
+            task = app.engine.delete_matching(engine_name, item["engine_query"], start, end)
+            opstamp = task["opstamp"]
+        except Exception as err:  # noqa: BLE001 - told apart below
+            if _refused(err):
+                # The engine turned the request down before it did anything.
+                self._change(item["id"], {"state": "failed", "exclusion": None,
+                                          "note": "The search engine did not take the delete "
+                                                  "task: %s" % (err,)},
+                             actor=request.principal)
+                raise
+            # Anything else may have come after some of the events went. They stay
+            # hidden, and `tick` finds out what the engine holds.
+            self._attempted(item, now, 1, err, actor=request.principal)
+            try:
+                app.audit(request, "events.delete", target=public,
+                          detail=dict(detail, unconfirmed="%s: %s" % (type(err).__name__, err)))
+            except Exception as failed:  # noqa: BLE001 - the answer below matters more
+                app.log("lifecycle: the unconfirmed deletion %s could not be audited: %s: %s"
+                        % (item["id"], type(failed).__name__, failed))
+            raise QueryApiError(
+                502, "deletion_unconfirmed",
+                "The search engine did not confirm the deletion (%s), so it is not known "
+                "whether some of the events were removed. They are hidden from every query "
+                "now, and the server counts what is left and sends the request again. Do "
+                "not make the deletion again: follow this one with GET "
+                "/v1/indexes/%s/deletions." % (err, public),
+                deletion_id=item["id"], index=public) from err
+        self._change(item["id"], {"opstamp": opstamp, "rounds": 1}, actor=request.principal)
+        item.update(opstamp=opstamp, rounds=1)
+        app.audit(request, "events.delete", target=public, detail=dict(detail, opstamp=opstamp))
+        return dict(_view(item), samples=preview["samples"], dry_run=False)
+
+    # -- catching up with the engine ---------------------------------------------------
+
+    def tick(self, now: Optional[float] = None) -> Dict[str, int]:
+        """Move pending deletions on. Returns how many are `applied` now, got a further
+        task (`requeued`) or are still `pending`. A deletion that cannot be checked (the
+        engine does not answer, or answers in part) stays as it is, hidden, and the log
+        says why."""
+        out = {"applied": 0, "requeued": 0, "pending": 0}
+        moment = self.app.now() if now is None else now
+        for item in self.items(fresh=True):
+            if item.get("state") != "pending":
+                continue
+            try:
+                out[self._advance(item, moment)] += 1
+            except Exception as err:  # noqa: BLE001 - one deletion must not stop the others
+                out["pending"] += 1
+                self.app.log("lifecycle: the deletion %s could not be checked: %s: %s"
+                             % (item.get("id"), type(err).__name__, err))
+        return out
+
+    def _advance(self, item: Dict[str, Any], now: float) -> str:
+        """One step for a pending deletion. It ends here (`applied`) only on what the
+        engine says for sure: the index is gone, or a complete count of the matching
+        events is zero. Whatever raises on the way leaves it as it is (`tick`)."""
+        engine = self.app.engine
+        name = item.get("engine_index") or item["index"]
+        start, end = item.get("start_epoch"), item.get("end_epoch")
+        # Asked by name. A listing can leave out an index that exists (it may be a
+        # moment old, or name only a part of what the engine holds), and such an index
+        # still holds the events.
+        if not engine.index_exists(name):
+            if name in engine.list_indexes():
+                raise EngineError("the engine lists the index %s and says that it does not "
+                                  "exist" % name)
+            self._finish(item, now, "The index was deleted, and its events with it.")
+            return "applied"
+        uid = _uid_of(engine, name)
+        sent = item.get("opstamp") is not None
+        # The index was deleted and made again: the opstamp is of the one that is gone
+        # and says nothing about this one, which never had the task.
+        remade = bool(sent and uid and item.get("index_uid") and uid != item["index_uid"])
+        sent = sent and not remade
+        progress = None  # type: Optional[Dict[str, int]]
+        if sent:
+            splits = engine.splits(name)
+            behind = [split for split in splits if split["delete_opstamp"] < item["opstamp"]]
+            progress = {"splits": len(splits), "splits_done": len(splits) - len(behind)}
+            if behind:
+                if item.get("progress") != progress:
+                    self._change(item["id"], {"progress": progress})
+                return "pending"
+        left = _whole(engine.count_delete_query(name, item["engine_query"], start, end))
+        if left == 0:
+            note = None
+            if remade:
+                note = ("The index was deleted and made again under the same name, and a "
+                        "count found none of the matching events in it.")
+            elif not sent:
+                note = ("The search engine did not confirm a delete request for this "
+                        "deletion, and a count found none of the matching events left.")
+            self._finish(item, now, note, progress)
+            return "applied"
+        rounds = int(item.get("rounds") or (1 if sent else 0))
+        if rounds >= MAX_ROUNDS:
+            note = ("%d matching events are still in the index after %d delete tasks. They "
+                    "stay hidden. Look at the search engine, then make the deletion again."
+                    % (left, rounds))
+            if item.get("note") != note or not item.get("stuck"):
+                self._change(item["id"], {"note": note, "progress": progress, "stuck": True})
+            return "pending"
+        attempts = int(item.get("attempts") or 0)
+        if attempts >= MAX_ATTEMPTS \
+                and now - float(item.get("attempt_epoch") or 0.0) < RETRY_SECONDS:
+            return "pending"    # left for a person; sent again once in a while
+        try:
+            task = engine.delete_matching(name, item["engine_query"], start, end)
+            opstamp = task["opstamp"]
+        except Exception as err:  # noqa: BLE001 - it may have removed some of them
+            self._attempted(item, now, attempts + 1, err)
+            return "pending"
+        changes = {"opstamp": opstamp, "rounds": rounds + 1, "attempts": 0,
+                   "stuck": False}  # type: Dict[str, Any]
+        if uid:
+            changes["index_uid"] = uid
+        if progress is not None:
+            changes["progress"] = progress
+        if sent:
+            changes["note"] = ("%d matching events reached the index after the delete task "
+                               "was made; a further task was queued. They stay hidden "
+                               "meanwhile." % left)
+        elif remade:
+            changes["note"] = ("The index was deleted and made again under the same name; "
+                               "%d events in it match, and the delete request was sent for "
+                               "them. They stay hidden meanwhile." % left)
+        elif attempts:
+            changes["note"] = ("The search engine did not confirm the delete request at "
+                               "first; it was sent again and the engine took it.")
+        self._change(item["id"], changes)
+        return "requeued"
+
+    def _attempted(self, item: Dict[str, Any], now: float, attempts: int, err: BaseException,
+                   actor: Any = None) -> None:
+        """Keep on the deletion that the engine did not confirm its delete request, for
+        the `attempts`-th time in a row. Its events stay hidden."""
+        changes = {"attempts": attempts, "attempt_epoch": now,
+                   "note": _unconfirmed(err, attempts)}  # type: Dict[str, Any]
+        if attempts >= MAX_ATTEMPTS:
+            changes["stuck"] = True
+        self._change(item["id"], changes, actor=actor)
+        self.app.log("lifecycle: the search engine did not confirm the delete request of the "
+                     "deletion %s (%d in a row), its events stay hidden: %s: %s"
+                     % (item.get("id"), attempts, type(err).__name__, err))
+
+    def _finish(self, item: Dict[str, Any], now: float, note: Optional[str],
+                progress: Optional[Dict[str, int]] = None) -> None:
+        changes = {"state": "applied", "applied_at": rfc3339(now), "exclusion": None,
+                   "note": note, "stuck": False}  # type: Dict[str, Any]
+        if progress is not None:
+            changes["progress"] = progress
+        self._change(item["id"], changes)
+        try:
+            self.app.audit(_system(), "events.delete_applied", target=item["index"],
+                           detail={"deletion_id": item["id"], "query": item.get("query"),
+                                   "count": item.get("count"), "rounds": item.get("rounds")})
+        except Exception:  # noqa: BLE001 - the deletion is done either way
+            pass
+
+
+def _holds(value: Any, ids: Any, depth: int = 0) -> bool:
+    """True when `value` holds an event (a mapping with `_id`) whose id is in `ids`."""
+    if depth > 12:
+        return False
+    if isinstance(value, dict):
+        ident = value.get("_id")
+        if isinstance(ident, str) and ident in ids:
+            return True
+        return any(_holds(item, ids, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return any(_holds(item, ids, depth + 1) for item in value)
+    return False

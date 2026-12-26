@@ -1,0 +1,73 @@
+id: duo.push-flood
+name: Repeated unanswered or rejected Duo pushes for one user
+description: >
+  Five or more pushes for one user were rejected, ignored or reported in ten minutes. Sending
+  prompt after prompt until the owner taps approve is how a stolen password gets past push MFA.
+severity: medium
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth factor=duo_push result=(denied fraud) reason=(no_response user_mistake user_marked_fraud user_cancelled)
+  | stats count() as pushes, values(access_device.ip) as source_ips, values(access_device.location.country) as countries,
+          values(application.name) as applications by user.name
+  | where pushes >= 5
+window: 10m
+every: 1m
+group_by: [user.name]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, account-takeover]
+alert:
+  title: "{{ pushes }} rejected or unanswered Duo pushes for {{ user.name }} in ten minutes"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Pushes, value: "{{ pushes }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Countries, value: "{{ countries }}"}
+    - {label: Applications, value: "{{ applications }}"}
+false_positives:
+  - "A phone without signal while the user retries."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five ignored pushes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [bob]}
+  - name: one ignored push
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 0}

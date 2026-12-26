@@ -1,0 +1,53 @@
+{
+ "items": [],
+ "next": null,
+ "presets": [
+  {
+   "enabled": false,
+   "format": "cisa_kev",
+   "id": "cisa_kev",
+   "interval_seconds": 86400,
+   "licence": "CC0 1.0 Universal",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+   "title": "CISA Known Exploited Vulnerabilities catalog",
+   "type": "json",
+   "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+  },
+  {
+   "enabled": false,
+   "format": "feodo",
+   "id": "feodo_tracker",
+   "interval_seconds": 3600,
+   "licence": "CC0 (abuse.ch Terms of Use, section 3.4: free for commercial and non-commercial purposes)",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://abuse.ch/terms-of-use/",
+   "title": "abuse.ch Feodo Tracker: botnet command-and-control servers",
+   "type": "csv",
+   "url": "https://feodotracker.abuse.ch/downloads/ipblocklist.csv"
+  },
+  {
+   "enabled": false,
+   "format": "tor_exits",
+   "id": "tor_exit_nodes",
+   "interval_seconds": 3600,
+   "licence": "CC0 (Tor Metrics: data is freely available under a CC0 no copyright declaration)",
+   "needs_key": false,
+   "terms_read_on": "2026-12-24",
+   "terms_url": "https://metrics.torproject.org/about.html",
+   "title": "Tor Project: exit relay addresses",
+   "type": "plain",
+   "url": "https://collector.torproject.org/recent/exit-lists/"
+  }
+ ],
+ "total": 0,
+ "types": [
+  "plain",
+  "csv",
+  "misp",
+  "stix",
+  "taxii"
+ ]
+}

@@ -1,0 +1,86 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Kubernetes audit",
+    "description": "API server audit events: who asked for what, and what was refused.",
+    "tags": [
+      "kubernetes"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "multi": true,
+        "all": true,
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace:* | stats count() by objectRef.namespace | sort -count | fields objectRef.namespace",
+        "default": {
+          "all": true
+        }
+      }
+    ],
+    "panels": [
+      {
+        "title": "Requests per hour by verb",
+        "chart": "area",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace | timechart span=1h count() by verb",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Forbidden requests",
+        "chart": "stat",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace responseStatus.code=403 | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Users with forbidden requests",
+        "chart": "bar",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace responseStatus.code=403 | top 10 user.username",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Resources changed",
+        "chart": "bar",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace verb=(create update patch delete) | stats count() by objectRef.resource | sort -count | head 15",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Exec, attach and port-forward",
+        "chart": "table",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace objectRef.subresource=(exec attach portforward) | stats count() as requests, latest() as last_seen by user.username, objectRef.namespace, objectRef.name | sort -requests | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Secret reads",
+        "chart": "table",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace objectRef.resource=secrets verb=(get list watch) | stats count() as reads by user.username, objectRef.namespace | sort -reads | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Namespaces by verb",
+        "chart": "heatmap",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace | stats count() by objectRef.namespace, verb",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Response codes",
+        "chart": "pie",
+        "query": "_type=(\"k8s:audit\" \"aws:eksaudit\") objectRef.namespace=$namespace | stats count() by responseStatus.code",
+        "w": 6,
+        "h": 5
+      }
+    ]
+  }
+}

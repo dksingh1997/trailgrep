@@ -1,0 +1,33 @@
+{
+ "breaker": "closed",
+ "config": {
+  "hmac_secret": {
+   "has_secret": true,
+   "redacted": "********",
+   "source": "inline"
+  },
+  "url": "https://soar.example.com/refused/intake"
+ },
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "enabled": true,
+ "failures_24h": 0,
+ "id": "snk_01makqwh80d73p8h6fy1y54y75",
+ "include_tags": [
+  "attack.*"
+ ],
+ "kind": "webhook",
+ "last_delivery_at": null,
+ "last_error": null,
+ "last_error_at": null,
+ "name": "SOAR intake",
+ "routes": [
+  {
+   "tags": [
+    "attack.*"
+   ]
+  }
+ ],
+ "status": "healthy",
+ "type": "webhook",
+ "updated_at": "2026-12-24T10:00:00.000000Z"
+}

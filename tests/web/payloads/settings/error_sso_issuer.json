@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "issuer",
+   "message": "issuer must be an https URL"
+  }
+ },
+ "status": 400
+}

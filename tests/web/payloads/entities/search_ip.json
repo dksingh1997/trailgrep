@@ -1,0 +1,29 @@
+{
+ "items": [
+  {
+   "alerts_7d": 1,
+   "events": 15,
+   "events_7d": 15,
+   "first_seen_at": "2026-12-20T03:10:00.000Z",
+   "kind": "ip",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail",
+    "okta:system"
+   ],
+   "tags": [],
+   "value": "198.51.100.7",
+   "watched": false
+  }
+ ],
+ "next": null,
+ "notes": [],
+ "partial": false,
+ "sampled_events": 15,
+ "total": 1,
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-12-14T12:00:01Z"
+ }
+}

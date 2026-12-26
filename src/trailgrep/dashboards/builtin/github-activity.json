@@ -1,0 +1,81 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "GitHub activity",
+    "description": "The GitHub audit log: who did what in which repository.",
+    "tags": [
+      "github"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "user",
+        "label": "User",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Events per hour",
+        "chart": "line",
+        "query": "_type=github:audit ecs.user.name=$user | timechart span=1h count()",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Events",
+        "chart": "stat",
+        "query": "_type=github:audit ecs.user.name=$user | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Actions",
+        "chart": "bar",
+        "query": "_type=github:audit ecs.user.name=$user | top 15 ecs.event.action",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Most active people",
+        "chart": "bar",
+        "query": "_type=github:audit ecs.user.name=$user | top 10 ecs.user.name",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Repositories with the most activity",
+        "chart": "bar",
+        "query": "_type=github:audit ecs.user.name=$user repo:* | top 10 repo",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Clones and downloads per hour",
+        "chart": "area",
+        "query": "_type=github:audit ecs.user.name=$user action=(\"git.clone\" \"git.fetch\" \"repo.download_zip\") | timechart span=1h count() by action",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Sensitive changes",
+        "chart": "table",
+        "query": "_type=github:audit ecs.user.name=$user action=(\"repo.destroy\" \"repo.access\" \"repo.add_member\" \"protected_branch.policy_override\" \"protected_branch.destroy\" \"org.add_member\" \"org.remove_member\" \"org.update_member\" \"personal_access_token.access_granted\" \"hook.create\") | stats count() as events, latest() as last_seen by action, ecs.user.name | sort -events",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Where requests come from",
+        "chart": "map-table",
+        "query": "_type=github:audit ecs.user.name=$user ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+        "w": 6,
+        "h": 5
+      }
+    ]
+  }
+}

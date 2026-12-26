@@ -1,0 +1,84 @@
+id: saas.openai-login-from-two-countries
+name: OpenAI sign-ins for one user from two countries within an hour
+description: >
+  One user signed in to the OpenAI organisation from two or more countries within an hour. A
+  session in the wrong hands can mint API keys that keep working after the password is changed.
+severity: medium
+status: active
+data_sources: ["openai:audit"]
+query: |
+  _type=openai:audit type="login.succeeded" ecs.source.geo.country_iso_code:*
+  | stats dc(ecs.source.geo.country_iso_code) as countries, values(ecs.source.geo.country_iso_code) as seen_in,
+          values(ecs.source.ip) as source_ips by ecs.user.name
+  | where countries >= 2
+window: 1h
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ ecs.user.name }} signed in to OpenAI from {{ seen_in }} within an hour"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "VPN egress in another country."
+investigation:
+  - "Everything the actor did around the alert: _type=openai:audit ecs.user.name=\"<actor>\" | stats
+    count() by type, ecs.source.ip, project.name"
+  - "Sign-ins of the actor: _type=openai:audit type=(\"login.succeeded\" \"login.failed\")
+    ecs.user.name=\"<actor>\" | table _time, type, ecs.source.ip, ecs.source.geo.country_iso_code"
+  - "Keys and service accounts created in the same period: _type=openai:audit
+    type=(\"api_key.created\" \"service_account.created\" \"user.added\" \"invite.sent\") | table
+    _time, type, ecs.user.name, project.name"
+references:
+  - https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs
+  - https://developers.openai.com/api/docs/guides/admin-apis
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "United States, then Brazil"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "openai:audit",
+         id: audit_log-loginsucceeded__20261220, type: login.succeeded, actor: {type: session,
+         session: {user: {id: user-alice, email: alice@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, login.succeeded: {},
+         ecs: {event: {action: login.succeeded, outcome: success, provider: openai},
+         user: {name: alice@example.com, id: user-alice, email: alice@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "openai:audit",
+         id: audit_log-loginsucceeded__20261220, type: login.succeeded, actor: {type: session,
+         session: {user: {id: user-alice, email: alice@example.com}, ip_address: "203.0.113.44",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: BR}}}, login.succeeded: {},
+         ecs: {event: {action: login.succeeded, outcome: success, provider: openai},
+         user: {name: alice@example.com, id: user-alice, email: alice@example.com},
+         source: {ip: "203.0.113.44", geo: {country_iso_code: BR}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: two sign-ins in one country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "openai:audit",
+         id: audit_log-loginsucceeded__20261220, type: login.succeeded, actor: {type: session,
+         session: {user: {id: user-alice, email: alice@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, login.succeeded: {},
+         ecs: {event: {action: login.succeeded, outcome: success, provider: openai},
+         user: {name: alice@example.com, id: user-alice, email: alice@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "openai:audit",
+         id: audit_log-loginsucceeded__20261220, type: login.succeeded, actor: {type: session,
+         session: {user: {id: user-alice, email: alice@example.com}, ip_address: "198.51.100.90",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, login.succeeded: {},
+         ecs: {event: {action: login.succeeded, outcome: success, provider: openai},
+         user: {name: alice@example.com, id: user-alice, email: alice@example.com},
+         source: {ip: "198.51.100.90", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}}
+    expect: {alerts: 0}

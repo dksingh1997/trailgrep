@@ -1,0 +1,13 @@
+{
+ "body": {
+  "error": {
+   "code": "forbidden",
+   "fields": [
+    "allow_private"
+   ],
+   "message": "A feed with allow_private may be fetched from the Trailgrep server's own network, so setting it, or changing such a feed, needs the settings:write permission (the admin role has it).",
+   "permission": "settings:write"
+  }
+ },
+ "status": 403
+}

@@ -1,0 +1,71 @@
+id: correlation.kubernetes.pod-security-weakened-then-privileged-workload
+type: correlation
+name: "Namespace pod security weakened, then a privileged workload created by the same identity"
+description: >
+  An identity set a namespace's pod security level to privileged and within an hour created a
+  privileged workload. Removing the guard and then doing what it forbade is a deliberate escape to
+  the node, not a deployment mistake.
+severity: critical
+status: active
+entity: user.username
+within: 1h
+sequence:
+  - k8s.namespace.pod-security-weakened
+  - k8s.pod.privileged-container-created
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.privilege-escalation, attack.t1611]
+alert:
+  title: "{{ user.username }} weakened pod security and then created a privileged workload"
+  fields:
+    - {label: "Identity", value: "{{ user.username }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Platform teams installing a node agent or CNI plugin into a new namespace."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(k8s.namespace.pod-security-weakened k8s.pod.privileged-container-created) \"{{
+    user.username }}\" | table _time, rule_id, severity, title"
+  - "Everything the identity did in the cluster: _type=(k8s:audit aws:eksaudit) user.username={{
+    user.username }} | stats count() as requests by verb, objectRef.resource, objectRef.namespace,
+    responseStatus.code | sort -requests"
+  - "Where the identity connected from: _type=(k8s:audit aws:eksaudit) user.username={{
+    user.username }} | stats count() as requests by ecs.source.ip, userAgent"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-admission/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+  - "https://attack.mitre.org/techniques/T1611/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one identity"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.namespace.pod-security-weakened",
+         "group": {"user.username": "alice@example.com", "objectRef.name": "payments"}}
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.pod.privileged-container-created",
+         "group": {"user.username": "alice@example.com", "objectRef.namespace": "payments"}}
+    expect: {alerts: 1, groups: ["alice@example.com"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.namespace.pod-security-weakened",
+         "group": {"user.username": "alice@example.com", "objectRef.name": "payments"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.pod.privileged-container-created",
+         "group": {"user.username": "alice@example.com", "objectRef.namespace": "payments"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.namespace.pod-security-weakened",
+         "group": {"user.username": "alice@example.com", "objectRef.name": "payments"}}
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "trailgrep:detection",
+         "rule_id": "k8s.pod.privileged-container-created",
+         "group": {"user.username": "bob@example.com", "objectRef.namespace": "payments"}}
+    expect: {alerts: 0}

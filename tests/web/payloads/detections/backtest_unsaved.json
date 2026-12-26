@@ -1,0 +1,190 @@
+{
+ "alerts": 2,
+ "approximate": false,
+ "by_day": [
+  {
+   "alerts": 0,
+   "day": "2026-12-18T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-19T00:00:00Z",
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-20T00:00:00Z",
+   "suppressed": 4
+  }
+ ],
+ "days": [
+  {
+   "alerts": 0,
+   "day": "2026-12-18",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-19",
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-20",
+   "suppressed": 4
+  }
+ ],
+ "dedup": "1h",
+ "detections": [
+  {
+   "_time": "2026-12-19T10:02:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "dedup_key": "aws.iam.access-key-created-for-another-user",
+   "detection_id": "d_4irvdlhe4diwuo77525lmtit7w",
+   "event_time": "2026-12-19T10:01:00.000Z",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.4"
+    }
+   ],
+   "group": {},
+   "latency_ms": null,
+   "mode": "scheduled",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "samples": [
+    {
+     "_id": "a",
+     "_time": "2026-12-19T10:01:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.4",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/alice",
+      "userName": "alice"
+     }
+    }
+   ],
+   "severity": "high",
+   "sinks": [
+    "secops-slack"
+   ],
+   "status": "active",
+   "suppressed": false,
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+   "window_end": "2026-12-19T10:02:00.000Z",
+   "window_start": "2026-12-19T09:57:00.000Z"
+  },
+  {
+   "_time": "2026-12-20T09:01:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "dedup_key": "aws.iam.access-key-created-for-another-user",
+   "detection_id": "d_dqdfvjkbwgipw7brhhmtibv7jg",
+   "event_time": "2026-12-20T09:00:00.000Z",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.4"
+    }
+   ],
+   "group": {},
+   "latency_ms": null,
+   "mode": "scheduled",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "samples": [
+    {
+     "_id": "b",
+     "_time": "2026-12-20T09:00:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.4",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/bob",
+      "userName": "bob"
+     }
+    }
+   ],
+   "severity": "high",
+   "sinks": [
+    "secops-slack"
+   ],
+   "status": "active",
+   "suppressed": false,
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob",
+   "window_end": "2026-12-20T09:01:00.000Z",
+   "window_start": "2026-12-20T08:56:00.000Z"
+  }
+ ],
+ "end": "2026-12-20T11:15:00.000Z",
+ "evaluations": 10,
+ "events_read": 3,
+ "events_scanned": 3,
+ "every": "1m",
+ "exceptions_applied": 0,
+ "group_count": 1,
+ "groups": [
+  {
+   "alerts": 2,
+   "group": {},
+   "suppressed": 8
+  }
+ ],
+ "mode": "replay",
+ "notes": [
+  "8 more evaluation(s) matched inside the dedup period of 1h and would not have raised an alert."
+ ],
+ "queries": 1,
+ "range": {
+  "end": "2026-12-20T11:15:00.000Z",
+  "start": "2026-12-18T11:15:00.000Z"
+ },
+ "rule_id": "aws.iam.access-key-created-for-another-user",
+ "samples": [
+  {
+   "count": 1,
+   "first_event_at": "2026-12-19T10:01:00.000Z",
+   "group": {},
+   "group_value": null,
+   "last_event_at": "2026-12-19T10:01:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+   "window_end": "2026-12-19T10:02:00.000Z"
+  },
+  {
+   "count": 1,
+   "first_event_at": "2026-12-20T09:00:00.000Z",
+   "group": {},
+   "group_value": null,
+   "last_event_at": "2026-12-20T09:00:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob",
+   "window_end": "2026-12-20T09:01:00.000Z"
+  }
+ ],
+ "start": "2026-12-18T11:15:00.000Z",
+ "suppressed": 8,
+ "took_ms": 1,
+ "truncated": false,
+ "warnings": [],
+ "window": "5m",
+ "would_raise": 2
+}

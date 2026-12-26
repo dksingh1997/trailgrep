@@ -1,0 +1,26 @@
+{
+ "ok": true,
+ "valid": true,
+ "error": null,
+ "query": "_type=aws:cloudtrail | stats count() as events by eventName | sort -events | head 8",
+ "stages": [
+  "stats",
+  "sort",
+  "head"
+ ],
+ "indexes": [
+  "demo-cloud",
+  "demo-endpoint",
+  "demo-identity",
+  "demo-network"
+ ],
+ "plan": {
+  "returns": "table",
+  "plan": "engine",
+  "exact": true,
+  "pushdown": true,
+  "profile": "lean",
+  "engine_queries": 2,
+  "notes": []
+ }
+}

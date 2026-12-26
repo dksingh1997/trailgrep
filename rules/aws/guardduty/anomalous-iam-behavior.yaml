@@ -1,0 +1,89 @@
+id: aws.guardduty.anomalous-iam-behavior
+name: GuardDuty saw an identity behave out of character
+description: >
+  GuardDuty's anomaly model reported API calls that the identity does not usually make, from a
+  place or with a client it does not usually use. Taken alone this is a lead, not a verdict; it
+  becomes important next to another alert for the same identity.
+severity: medium
+query: |
+  _type=aws:guardduty service.archived=false type:AnomalousBehavior resource.resourceType=AccessKey
+    severity>=4
+window: 15m
+every: 5m
+group_by: [id]
+dedup: 24h
+tags: [attack.discovery, attack.persistence, attack.t1078.004, attack.t1087.004]
+data_sources: ["aws:guardduty"]
+alert:
+  title: "{{ type }} for {{ resource.accessKeyDetails.userName }} from {{ ecs.source.ip }}"
+  fields:
+    - {label: Identity, value: "{{ resource.accessKeyDetails.userName }}"}
+    - {label: "Access key", value: "{{ resource.accessKeyDetails.accessKeyId }}"}
+    - {label: "Finding type", value: "{{ type }}"}
+    - {label: Title, value: "{{ title }}"}
+    - {label: "GuardDuty severity", value: "{{ severity }}"}
+    - {label: Account, value: "{{ accountId }}"}
+    - {label: Region, value: "{{ region }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+    - {label: "Remote IP", value: "{{ ecs.source.ip }}"}
+false_positives:
+  - New team members, new tooling and people working from a new location.
+investigation:
+  - |-
+    What did the identity do from the unusual address?
+    _type=aws:cloudtrail sourceIPAddress="{{ ecs.source.ip }}" | stats count() as calls, values(errorCode) as errors by userIdentity.arn, eventSource, eventName | sort -calls
+  - |-
+    Are there other alerts for the same identity?
+    _index=_detections "{{ resource.accessKeyDetails.userName }}" | stats count() as detections by rule_id, severity
+  - |-
+    How has this finding developed (first seen, count, last seen)?
+    _type=aws:guardduty id="{{ id }}" | table _time, severity, service.count, service.eventFirstSeen, service.eventLastSeen, title
+references:
+  - https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-iam.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on anomalous privilege escalation
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: "9222fe3d73838861b9ba217ff901b584",
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/9222fe3d73838861b9ba217ff901b584",
+         type: "PrivilegeEscalation:IAMUser/AnomalousBehavior", resource: {resourceType: AccessKey,
+         accessKeyDetails: {accessKeyId: ASIAIOSFODNN7EXAMPLE,
+         principalId: "AROACKCEVSQ6C2EXAMPLE:i-0a1b2c3d4e5f60718", userType: IAMUser,
+         userName: deploy-bot}}, service: {serviceName: guardduty,
+         detectorId: "12abc34d567e8fa901bc2d34e56789f0", action: {actionType: AWS_API_CALL,
+         awsApiCallAction: {api: AttachUserPolicy, serviceName: iam.amazonaws.com,
+         callerType: "Remote IP", remoteIpDetails: {ipAddressV4: "203.0.113.80",
+         organization: {asn: "64500", asnOrg: "example hosting", isp: "example hosting",
+         org: "example hosting"}, country: {countryName: Netherlands, countryCode: NL}}}},
+         resourceRole: TARGET, eventFirstSeen: "2026-12-20T11:48:00.000Z",
+         eventLastSeen: "2026-12-20T11:58:00.000Z", archived: false, count: 1}, severity: 5,
+         createdAt: "2026-12-20T11:53:00.000Z", updatedAt: "2026-12-20T11:58:00.000Z",
+         title: "PrivilegeEscalation:IAMUser/AnomalousBehavior",
+         ecs: {event: {action: "PrivilegeEscalation:IAMUser/AnomalousBehavior", outcome: success,
+         provider: guardduty.amazonaws.com}, user: {name: deploy-bot,
+         id: "AROACKCEVSQ6C2EXAMPLE:i-0a1b2c3d4e5f60718"}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: ASIAIOSFODNN7EXAMPLE, type: AccessKey}}}
+    expect: {alerts: 1}
+  - name: quiet for an S3 anomaly, which has its own rule
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: "85861ae010fe9d16ded470193cf123b0",
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/85861ae010fe9d16ded470193cf123b0",
+         type: "Exfiltration:S3/AnomalousBehavior", resource: {resourceType: S3Bucket,
+         s3BucketDetails: [{name: example-data-lake}]}, service: {serviceName: guardduty,
+         detectorId: "12abc34d567e8fa901bc2d34e56789f0", action: {actionType: AWS_API_CALL},
+         resourceRole: TARGET, eventFirstSeen: "2026-12-20T11:48:00.000Z",
+         eventLastSeen: "2026-12-20T11:58:00.000Z", archived: false, count: 1}, severity: 8,
+         createdAt: "2026-12-20T11:53:00.000Z", updatedAt: "2026-12-20T11:58:00.000Z",
+         title: "Exfiltration:S3/AnomalousBehavior",
+         ecs: {event: {action: "Exfiltration:S3/AnomalousBehavior",
+         provider: guardduty.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: example-data-lake, type: S3Bucket}}}
+    expect: {alerts: 0}

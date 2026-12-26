@@ -1,0 +1,12 @@
+{
+ "body": {
+  "error": {
+   "code": "forbidden",
+   "message": "Your role does not allow creating API keys for other users.",
+   "needs": [
+    "keys:manage"
+   ]
+  }
+ },
+ "status": 403
+}

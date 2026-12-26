@@ -1,0 +1,102 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "components": [
+  {
+   "detail": "Reachable, 3 indexes",
+   "fix": null,
+   "id": "engine",
+   "level": "ok",
+   "name": "Search engine",
+   "path": "/settings/health",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "ok",
+   "summary": "Reachable, 3 indexes"
+  },
+  {
+   "detail": "The newest events carry no ingest time, so lag is not known.",
+   "fix": null,
+   "id": "ingest",
+   "level": "unknown",
+   "name": "Ingest",
+   "path": "/settings/health",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "unknown",
+   "summary": "The newest events carry no ingest time, so lag is not known."
+  },
+  {
+   "detail": "No sources are connected yet.",
+   "fix": "Connect a source on the Connections page.",
+   "id": "sources",
+   "level": "ok",
+   "name": "Sources",
+   "path": "/connections",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "ok",
+   "summary": "No sources are connected yet."
+  },
+  {
+   "detail": "No rules are running yet.",
+   "fix": "Enable the starter rules on the Detections page.",
+   "id": "rules",
+   "level": "ok",
+   "name": "Detection rules",
+   "path": "/detections",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "ok",
+   "summary": "No rules are running yet."
+  },
+  {
+   "detail": "1 delivering, 1 failing",
+   "fix": "Fix the destination \"SOAR intake\": 1 of 1 delivery failed in 24 hours. Last error: HTTP 403",
+   "id": "sinks",
+   "level": "warn",
+   "name": "Alert destinations",
+   "path": "/settings/sinks",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "degraded",
+   "summary": "1 delivering, 1 failing"
+  },
+  {
+   "detail": "452.4 GB free of 994.7 GB (45%) for /var/lib/trailgrep/data; the data directory holds 3.5 MB, the store 3.4 MB",
+   "fix": null,
+   "id": "storage",
+   "level": "ok",
+   "name": "Storage",
+   "path": "/settings/health",
+   "since": "2026-12-24T10:00:00Z",
+   "status": "ok",
+   "summary": "452.4 GB free of 994.7 GB (45%) for /var/lib/trailgrep/data; the data directory holds 3.5 MB, the store 3.4 MB"
+  }
+ ],
+ "fix": "Fix the destination \"SOAR intake\": 1 of 1 delivery failed in 24 hours. Last error: HTTP 403",
+ "history": [
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "id": "overall",
+   "level": "warn",
+   "name": "System health",
+   "previous": null,
+   "status": "degraded",
+   "summary": "1 alert destination is failing"
+  },
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "id": "sinks",
+   "level": "warn",
+   "name": "Alert destinations",
+   "previous": null,
+   "status": "degraded",
+   "summary": "1 delivering, 1 failing"
+  }
+ ],
+ "id": "overall",
+ "level": "warn",
+ "name": "System health",
+ "reason": "1 alert destination is failing",
+ "since": "2026-12-24T10:00:00Z",
+ "status": "degraded",
+ "summary": "1 alert destination is failing",
+ "unknown": [
+  "ingest"
+ ]
+}

@@ -1,0 +1,128 @@
+"""The short text summary of a report run, for sinks that carry a message and no file.
+
+    text = summary.message(body, run, document, files, links(app, run))
+
+A chat channel, a webhook or a pager gets the title, the period, one headline number
+for every section, the file names, and where the output is: a link when the server
+knows its public URL, otherwise the path to ask the API for.
+
+Everything here is plain text. The sink that sends it escapes it for its own markup, so
+a section title or a value that holds markup stays text.
+"""
+
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+__all__ = ["headline", "links", "message", "number", "MAX_MESSAGE_CHARS"]
+
+#: Chat tools cut long messages; the section list is shortened to stay under this.
+MAX_MESSAGE_CHARS = 3000
+_STATES = (("collected", "with evidence"), ("empty", "with no data"),
+           ("not_collected", "not collected"), ("error", "failed"))
+
+
+def _cut(value: Any, limit: int = 120) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
+def number(value: Any) -> str:
+    """A value as a person reads it: `12,345`, `0.25`, or the text itself."""
+    if isinstance(value, bool) or value is None:
+        return "no value" if value is None else str(value).lower()
+    if isinstance(value, int):
+        return format(value, ",")
+    if isinstance(value, float):
+        if value == int(value) and abs(value) < 1e15:
+            return format(int(value), ",")
+        return ("%.2f" % value).rstrip("0").rstrip(".")
+    return _cut(value, 80)
+
+
+def _plural(count: int, word: str) -> str:
+    return "%s %s%s" % (format(count, ","), word, "" if count == 1 else "s")
+
+
+def headline(section: Mapping[str, Any]) -> str:
+    """One line for a section: its title and the number that matters most."""
+    title = _cut(section.get("title") or section.get("id") or "Section")
+    if section.get("status") == "skipped":
+        return "%s: left out (%s)" % (title, _cut(section.get("note") or "no reason given",
+                                                  160))
+    if section.get("status") != "ok":
+        error = section.get("error") or {}
+        return "%s: failed (%s)" % (title, _cut(error.get("message") or "no reason given"))
+    evidence = section.get("evidence")
+    if isinstance(evidence, Mapping):
+        counts = evidence.get("summary") or {}
+        parts = [_plural(int(counts.get("items") or 0), "evidence item")]
+        parts += ["%s %s" % (format(int(counts.get(key) or 0), ","), words)
+                  for key, words in _STATES if counts.get(key)]
+        return "%s: %s" % (title, ", ".join(parts))
+    blocks = [block for block in section.get("blocks") or [] if isinstance(block, Mapping)]
+    failed = sum(1 for block in blocks if block.get("status") != "ok")
+    rows = sum(len((block.get("table") or {}).get("rows") or []) for block in blocks)
+    if section.get("source") == "dashboard":
+        text = "%s, %s" % (_plural(len(blocks), "panel"), _plural(rows, "row"))
+    elif len(blocks) == 1 and blocks[0].get("kind") == "stat" and not failed:
+        text = number((blocks[0].get("data") or {}).get("value"))
+    else:
+        text = _plural(rows, "row") if rows else "no rows"
+    if failed:
+        text += ", %s failed" % _plural(failed, "part")
+    return "%s: %s" % (title, text)
+
+
+def links(app: Any, run: Mapping[str, Any]) -> Dict[str, Optional[str]]:
+    """Where a run's output is: `page` and `download` are full URLs when the server
+    knows its public URL, and `path` is always the API path of the download."""
+    path = "/v1/reports/%s/runs/%s/download" % (run.get("report_id"), run.get("id"))
+    config = getattr(app, "config", None)
+    base = config.get("public_url") if hasattr(config, "get") else None
+    base = str(base).rstrip("/") if isinstance(base, str) and base.strip() else None
+    if base is None or not base.lower().startswith(("https://", "http://")):
+        return {"page": None, "download": None, "path": path}
+    return {"page": "%s/dashboards/reports/%s" % (base, run.get("report_id")),
+            "download": base + path, "path": path}
+
+
+def _size(count: int) -> str:
+    if count < 1024:
+        return "%d bytes" % count
+    if count < 1024 * 1024:
+        return "%.1f kB" % (count / 1024.0)
+    return "%.1f MB" % (count / (1024.0 * 1024.0))
+
+
+def message(body: Mapping[str, Any], run: Mapping[str, Any],
+            document: Optional[Mapping[str, Any]], files: Sequence[Mapping[str, Any]],
+            where: Mapping[str, Optional[str]]) -> str:
+    """The summary text: period, who it ran as, a line per section, the files, and
+    where to get them."""
+    period = run.get("period") or {}
+    head = []  # type: List[str]
+    if body.get("description"):
+        head.append(_cut(body["description"], 300))
+    head.append("Period: %s to %s (UTC)" % (period.get("start"), period.get("end")))
+    head.append("Run as: %s" % (run.get("ran_as") or "system"))
+    names = ", ".join("%s (%s)" % (item["name"], _size(len(item["data"])))
+                      for item in list(files)[:5])
+    if len(files) > 5:
+        names += " and %d more" % (len(files) - 5)
+    tail = ["%s: %s" % ("File" if len(files) == 1 else "Files", names)] if files else []
+    if where.get("download"):
+        tail.append("Download (sign in first): %s" % where["download"])
+    else:
+        tail.append("Download it in Trailgrep under Dashboards, Reports, %s, run %s, or from "
+                    "the API at %s." % (_cut(body.get("name") or "this report", 80),
+                                       run.get("id"), where.get("path")))
+    sections = [headline(section) for section in (document or {}).get("sections") or []]
+    room = MAX_MESSAGE_CHARS - sum(len(line) + 1 for line in head + tail) - 40
+    shown = []  # type: List[str]
+    for line in sections:
+        if len(line) + 1 > room:
+            break
+        shown.append(line)
+        room -= len(line) + 1
+    if len(shown) < len(sections):
+        shown.append("and %s" % _plural(len(sections) - len(shown), "more section"))
+    return "\n".join(head + [""] + shown + [""] + tail)

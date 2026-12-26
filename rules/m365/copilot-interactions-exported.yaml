@@ -1,0 +1,52 @@
+id: m365.copilot-interactions-exported
+name: Copilot interactions exported by an administrator
+description: >
+  An administrator exported users' interactions with Copilot. Prompts and responses contain
+  whatever people asked about, including summaries of confidential documents and mail.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Operation=AIEnterpriseInteractionsExported
+window: 5m
+every: 1m
+group_by: [UserId]
+dedup: 6h
+tags: [attack.collection, attack.t1213, attack.exfiltration, ai-admin-change, data-exposure]
+alert:
+  title: "Copilot interactions exported by {{ UserId }}"
+  fields:
+    - {label: Exported by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Object, value: "{{ ObjectId }}"}
+false_positives:
+  - "Compliance reviews by named staff."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-copilot
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: interactions exported
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit",
+         Operation: AIEnterpriseInteractionsExported, Workload: Copilot, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         ObjectId: copilot-interactions}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: ordinary Copilot prompt
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: CopilotInteraction,
+         Workload: Copilot, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 261, AppHost: Word}
+    expect: {alerts: 0}

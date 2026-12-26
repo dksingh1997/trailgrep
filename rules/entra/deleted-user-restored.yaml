@@ -1,0 +1,57 @@
+id: entra.deleted-user-restored
+name: Deleted user restored
+description: >
+  A deleted account was restored from the recycle bin. The account returns with its group
+  memberships, roles and application access, which makes a restored leaver account a ready-made
+  identity that nobody is watching.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Restore user" result=success
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 1d
+tags: [attack.persistence, attack.t1078.004, attack.t1098, offboarding-gap]
+alert:
+  title: "Deleted user {{ targetResources.userPrincipalName }} restored by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: User, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Restored by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "A rehire, or a deletion made by mistake."
+investigation:
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: leaver restored
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit", activityDisplayName: Restore user,
+         category: UserManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: User, userPrincipalName: frank@example.com,
+         displayName: Frank Example}]}
+    expect: {alerts: 1, groups: [frank@example.com]}
+  - name: user created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit", activityDisplayName: Add user,
+         category: UserManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: grace@example.com,
+         displayName: Grace Example}]}
+    expect: {alerts: 0}

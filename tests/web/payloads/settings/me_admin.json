@@ -1,0 +1,92 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh8008bgjtxmc01cd2v0",
+  "via": "password"
+ },
+ "csrf_token": "c17c104c870b302877e0bd39a13096c0039a812247d9aaed40d49c51cbf24540",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "*",
+     "_audit",
+     "_usage",
+     "_detections"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null,
+    "role": "admin"
+   }
+  ],
+  "indexes": [
+   "*",
+   "_audit",
+   "_usage",
+   "_detections"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "alerts:write",
+  "audit:read",
+  "cases:read",
+  "cases:write",
+  "connections:read",
+  "connections:write",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "ingest:write",
+  "keys:manage",
+  "keys:read",
+  "lookups:read",
+  "lookups:write",
+  "query:run",
+  "rules:promote",
+  "rules:read",
+  "rules:write",
+  "settings:read",
+  "settings:write",
+  "sinks:read",
+  "sinks:write",
+  "usage:read",
+  "users:manage",
+  "users:read",
+  "*"
+ ],
+ "roles": [
+  {
+   "id": "admin",
+   "name": "admin"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh8008bgjtxmc01cd2v0"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Root Example",
+  "email": null,
+  "id": "usr_01makqwh80web2xg23y7ckr6ad",
+  "name": "Root Example",
+  "source": "local",
+  "type": "human",
+  "username": "root@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

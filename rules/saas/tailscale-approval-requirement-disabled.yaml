@@ -1,0 +1,53 @@
+id: saas.tailscale-approval-requirement-disabled
+name: Tailscale device or user approval disabled
+description: >
+  Device approval or user approval was disabled for the tailnet. New machines and users can then
+  join without an administrator looking at them first.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit action=DISABLE target.type=TAILNET target.property:approval not error:*
+window: 5m
+every: 1m
+group_by: [actor.loginName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.persistence, policy-weakened]
+alert:
+  title: "Tailscale approval requirement disabled by {{ actor.loginName }}"
+  fields:
+    - {label: Changed by, value: "{{ actor.loginName }}"}
+    - {label: Property, value: "{{ target.property }}"}
+    - {label: Tailnet, value: "{{ target.name }}"}
+    - {label: Origin, value: "{{ origin }}"}
+false_positives:
+  - "A move to tag-based auto-approval."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: device approval disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: DISABLE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tTAILNEDEVEL, name: example.com, type: TAILNET,
+         property: MACHINE_APPROVAL_NEEDED}, type: CONFIG}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: device approval enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: ENABLE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tTAILNEDEVEL, name: example.com, type: TAILNET,
+         property: MACHINE_APPROVAL_NEEDED}, type: CONFIG}
+    expect: {alerts: 0}

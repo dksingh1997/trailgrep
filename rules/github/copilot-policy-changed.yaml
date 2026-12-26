@@ -1,0 +1,53 @@
+id: github.copilot-policy-changed
+name: GitHub Copilot policy or enablement changed
+description: >
+  Copilot settings were changed for an organisation or the enterprise: which organisations may
+  use it, and policies such as suggestions matching public code, chat, and which models and
+  agents are allowed. These settings decide where prompts and code may be sent.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(copilot.cfb_org_settings_changed copilot.cfb_enterprise_settings_changed copilot.enterprise_enablement_changed copilot.cfb_enterprise_org_enablement_changed)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567, ai-admin-change]
+alert:
+  title: "{{ actor }} changed Copilot settings ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Roll-out decisions by the engineering productivity team."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-organization/manage-policies
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: org policy changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: copilot.cfb_org_settings_changed, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: seat assigned
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: copilot.cfb_seat_assignment_created, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         user: bob-example}
+    expect: {alerts: 0}

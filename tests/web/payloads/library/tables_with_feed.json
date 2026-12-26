@@ -1,0 +1,65 @@
+{
+ "items": [
+  {
+   "builtin": false,
+   "can_rollback": true,
+   "checksum": "5624aa6a2d1cb4b6d2c4e98392fdc5e0da74ed2a3f49c92a23e13448d3b47bf2",
+   "columns": [
+    "ip",
+    "owner",
+    "team"
+   ],
+   "content_version": "5624aa6a2d1cb4b6",
+   "created_at": "2026-12-24T04:52:19.931638Z",
+   "description": "Owners of address ranges.",
+   "format": "csv",
+   "id": "lkp_01mak695tvg8sndzpree0s2peg",
+   "key_column": "ip",
+   "key_type": "cidr",
+   "name": "assets",
+   "previous_version": 3,
+   "refresh": null,
+   "rows": 2,
+   "size_bytes": 59,
+   "updated_at": "2026-12-24T10:05:00.000Z",
+   "updated_by": "usr_01mak695tk5b2vk1hcw80s04ge",
+   "version": 4
+  },
+  {
+   "builtin": false,
+   "can_rollback": false,
+   "checksum": "ee480585568838fa96b171f92fba3ac22736150ef5b595c754155331d9b0943b",
+   "columns": [
+    "indicator",
+    "type",
+    "source",
+    "confidence",
+    "first_listed_at"
+   ],
+   "content_version": "ee480585568838fa",
+   "created_at": "2026-12-24T04:52:19.948041Z",
+   "description": "Addresses an example feed lists as scanners.",
+   "format": "csv",
+   "id": "lkp_01mak695vbbxqreyhzsf7edyzb",
+   "key_column": "indicator",
+   "key_type": "cidr",
+   "name": "intel_example",
+   "previous_version": null,
+   "refresh": {
+    "every": "6h",
+    "format": "csv",
+    "last_error": null,
+    "last_run_at": "2026-12-24T10:05:00.000Z",
+    "last_status": "unchanged",
+    "next_run_at": "2026-12-24T16:05:00.000Z",
+    "url": "https://feeds.example.com/indicators.csv"
+   },
+   "rows": 2,
+   "size_bytes": 136,
+   "updated_at": "2026-12-24T10:05:00.000Z",
+   "updated_by": "usr_01mak695tk5b2vk1hcw80s04ge",
+   "version": 1
+  }
+ ],
+ "next": null
+}

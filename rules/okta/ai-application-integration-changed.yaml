@@ -1,0 +1,60 @@
+id: okta.ai-application-integration-changed
+name: AI assistant application added or reconfigured in Okta
+description: >
+  An application integration whose name matches a generative AI service was created, updated,
+  deactivated, deleted or had its sign-on policy changed. These integrations decide who may send
+  company data to the service and under which tenant, so changes need an owner.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system outcome.result=SUCCESS
+    eventType=(application.lifecycle.create application.lifecycle.update application.lifecycle.deactivate
+               application.lifecycle.delete application.policy.sign_on.update application.policy.sign_on.rule.delete)
+    target.displayName:(openai chatgpt anthropic claude copilot gemini perplexity cursor mistral)
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.t1671, attack.exfiltration, attack.t1567, ai-admin-change]
+alert:
+  title: "{{ actor.alternateId }} changed AI application {{ target.displayName }} ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Application, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Approved roll-out of an AI assistant by IT."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Who has been assigned the application: _type=okta:system
+    eventType=application.user_membership.add target.displayName=\"<name>\" | table _time,
+    actor.alternateId, target.alternateId"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ChatGPT integration created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: application.lifecycle.create, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: AppInstance, displayName: ChatGPT Enterprise}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: payroll integration created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: application.lifecycle.create, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: AppInstance, displayName: Example Payroll}]}
+    expect: {alerts: 0}

@@ -1,0 +1,65 @@
+id: network.zeek.command-line-client-downloaded-executable
+name: Command-line HTTP client downloaded an executable or script
+description: >
+  Zeek saw curl, wget, PowerShell, certutil, BITS or a scripting-language HTTP library fetch an
+  executable, library or script from a public address over plain HTTP. That is how a second-stage
+  payload arrives after initial code execution.
+severity: high
+status: active
+data_sources: ["zeek:http"]
+query: |
+  _type=zeek:http method=GET status_code=200 user_agent:(curl wget powershell python urllib "go http client" certutil "microsoft bits" winhttp libwww)
+  (uri=(*.exe *.dll *.ps1 *.sh *.msi *.hta *.bat *.vbs *.elf *.bin *.jar) or resp_mime_types=(application/x-dosexec application/x-executable application/x-sharedlib text/x-shellscript))
+  | where not is_private_ip(id.resp_h)
+window: 5m
+every: 1m
+group_by: [id.orig_h]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1105]
+alert:
+  title: "{{ id.orig_h }} downloaded {{ uri }} from {{ host }} with {{ user_agent }}"
+  fields:
+    - {label: "Client", value: "{{ id.orig_h }}"}
+    - {label: "Server", value: "{{ id.resp_h }}"}
+    - {label: "Host", value: "{{ host }}"}
+    - {label: "URI", value: "{{ uri }}"}
+    - {label: "User agent", value: "{{ user_agent }}"}
+false_positives:
+  - "Package managers and build scripts fetching installers over HTTP."
+investigation:
+  - "Other downloads by the client: _type=zeek:http id.orig_h={{ id.orig_h }} | table _time, host,
+    uri, user_agent, status_code, resp_mime_types"
+  - "Other clients that fetched from the server: _type=zeek:http id.resp_h={{ id.resp_h }} | stats
+    count() as requests by id.orig_h, uri"
+  - "Connections from the client afterwards: _type=zeek:conn id.orig_h={{ id.orig_h }} | stats
+    count() as connections, sum(orig_bytes) as sent by id.resp_h, id.resp_p"
+references:
+  - "https://docs.zeek.org/en/master/logs/http.html"
+  - "https://attack.mitre.org/techniques/T1105/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when curl fetches a shell script"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:http", "ts": 1797761220.0,
+         "uid": "CUM0KZ3MLUfNB0cl00", "id.orig_h": "10.0.1.25", "id.orig_p": 51822,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 80, "method": "GET", "host": "203.0.113.80",
+         "uri": "/i.sh", "version": "1.1", "user_agent": "curl/8.5.0", "request_body_len": 0,
+         "response_body_len": 2048, "status_code": 200, "resp_mime_types": ["text/x-shellscript"]}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for a browser and for a JSON API call"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:http", "ts": 1797761220.0,
+         "uid": "CUM0KZ3MLUfNB0cl00", "id.orig_h": "10.0.4.142", "id.orig_p": 51822,
+         "id.resp_h": "203.0.113.90", "id.resp_p": 80, "method": "GET",
+         "host": "downloads.example.com", "uri": "/setup.exe", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0",
+         "request_body_len": 0, "response_body_len": 39, "status_code": 200}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "zeek:http", "ts": 1797761280.0,
+         "uid": "CUM0KZ3MLUfNB0cl00", "id.orig_h": "10.0.1.25", "id.orig_p": 51822,
+         "id.resp_h": "203.0.113.91", "id.resp_p": 80, "method": "GET", "host": "api.example.com",
+         "uri": "/v1/status", "version": "1.1", "user_agent": "curl/8.5.0", "request_body_len": 0,
+         "response_body_len": 39, "status_code": 200}
+    expect: {alerts: 0}

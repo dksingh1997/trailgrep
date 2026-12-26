@@ -1,0 +1,385 @@
+# Benchmark queries: thirty queries in the Trailgrep query language, five per class.
+#
+# Literal values are placeholders, `{{ dotted.path }}`, filled in from a dataset's
+# answer_key.json by bench.suite.load_queries (see bench/suite/__init__.py for the paths
+# that exist). Fields of an entry:
+#
+#   id           unique name, used in every report
+#   class        lookup | rare_token | substring | count_by_field | time_histogram | entity_timeline
+#   description  what an analyst is asking
+#   shape        events (matching events, newest first) or table (columns and rows)
+#   query        the query text
+#   start, end   optional time range, RFC 3339; the whole dataset when left out
+#   baseline     optional equivalents for benchmark B5:
+#     rg           a fixed string for `gzip -dc <files> | rg --count-matches -F`
+#     sql          DuckDB SQL over the views `cloudtrail`, `okta` and `github`, each with
+#                  one JSON column `e` holding a raw event
+#
+# Field names are those of the stored events. GitHub's `_document_id` is stored as
+# `src_document_id`, because source keys that start with `_` are renamed at ingest.
+
+queries:
+
+  # -- lookup by IP, user or access key -------------------------------------------------
+
+  - id: lookup-ip-cloudtrail
+    class: lookup
+    description: Every AWS API call made from the address that used the stolen access key.
+    shape: events
+    query: >-
+      _type=aws:cloudtrail sourceIPAddress={{ scenario.stolen_key_exfil.entities.attacker_ip }}
+    baseline:
+      rg: '"sourceIPAddress":"{{ scenario.stolen_key_exfil.entities.attacker_ip }}"'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE e->>'$.sourceIPAddress' = '{{ scenario.stolen_key_exfil.entities.attacker_ip }}'
+
+  - id: lookup-access-key
+    class: lookup
+    description: Everything a busy deployment tool did with its long-lived access key.
+    shape: events
+    query: >-
+      userIdentity.accessKeyId={{ sample.iam_access_key_id }}
+    baseline:
+      rg: '"accessKeyId":"{{ sample.iam_access_key_id }}"'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE e->>'$.userIdentity.accessKeyId' = '{{ sample.iam_access_key_id }}'
+
+  - id: lookup-okta-user
+    class: lookup
+    description: The Okta activity of one employee.
+    shape: events
+    query: >-
+      _type=okta:system actor.alternateId={{ sample.employee_email }}
+    baseline:
+      rg: '"alternateId":"{{ sample.employee_email }}"'
+      sql: >-
+        SELECT count(*) FROM okta
+        WHERE e->>'$.actor.alternateId' = '{{ sample.employee_email }}'
+
+  - id: lookup-github-actor
+    class: lookup
+    description: The GitHub audit events of one engineer.
+    shape: events
+    query: >-
+      _type=github:audit actor={{ sample.employee_github_login }}
+    baseline:
+      rg: '"actor":"{{ sample.employee_github_login }}"'
+      sql: >-
+        SELECT count(*) FROM github
+        WHERE e->>'$.actor' = '{{ sample.employee_github_login }}'
+
+  - id: lookup-ip-okta
+    class: lookup
+    description: Okta events from the address behind the MFA fatigue attack.
+    shape: events
+    query: >-
+      client.ipAddress={{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}
+    baseline:
+      rg: '"ipAddress":"{{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}"'
+      sql: >-
+        SELECT count(*) FROM okta
+        WHERE e->>'$.client.ipAddress' = '{{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}'
+
+  # -- rare token anywhere --------------------------------------------------------------
+
+  - id: rare-new-access-key
+    class: rare_token
+    description: An access key id seen in an alert, searched for in every field of every source.
+    shape: events
+    query: >-
+      {{ scenario.iam_persistence.entities.new_access_key_id }}
+    baseline:
+      rg: '{{ scenario.iam_persistence.entities.new_access_key_id }}'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE CAST(e AS VARCHAR) LIKE '%{{ scenario.iam_persistence.entities.new_access_key_id }}%'
+
+  - id: rare-event-id
+    class: rare_token
+    description: One CloudTrail event found by its event id (the StopLogging call).
+    shape: events
+    query: >-
+      {{ scenario.cloudtrail_tampering.facts.stop_logging_event_id }}
+    baseline:
+      rg: '{{ scenario.cloudtrail_tampering.facts.stop_logging_event_id }}'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE e->>'$.eventID' = '{{ scenario.cloudtrail_tampering.facts.stop_logging_event_id }}'
+
+  - id: rare-okta-user-id
+    class: rare_token
+    description: An Okta user id, wherever it appears as actor or as target.
+    shape: events
+    query: >-
+      {{ scenario.okta_admin_grant.entities.target_okta_id }}
+    baseline:
+      rg: '{{ scenario.okta_admin_grant.entities.target_okta_id }}'
+      sql: >-
+        SELECT count(*) FROM okta
+        WHERE CAST(e AS VARCHAR) LIKE '%{{ scenario.okta_admin_grant.entities.target_okta_id }}%'
+
+  - id: rare-github-document-id
+    class: rare_token
+    description: One GitHub audit event found by its document id.
+    shape: events
+    query: >-
+      {{ scenario.github_protection_disabled.facts.protected_branch_destroy_document_id }}
+    baseline:
+      rg: '{{ scenario.github_protection_disabled.facts.protected_branch_destroy_document_id }}'
+
+  - id: rare-new-user-name
+    class: rare_token
+    description: The name of an IAM user created by an attacker, anywhere in any event.
+    shape: events
+    query: >-
+      {{ scenario.iam_persistence.entities.new_user_name }}
+    baseline:
+      rg: '{{ scenario.iam_persistence.entities.new_user_name }}'
+
+  # -- substring ------------------------------------------------------------------------
+
+  - id: substring-event-name
+    class: substring
+    description: Every API call whose name contains AccessKey (create, delete, list, update).
+    shape: events
+    query: >-
+      _type=aws:cloudtrail eventName=*AccessKey*
+    baseline:
+      rg: 'AccessKey'
+      sql: >-
+        SELECT count(*) FROM cloudtrail WHERE e->>'$.eventName' LIKE '%AccessKey%'
+
+  - id: substring-user-agent
+    class: substring
+    description: Calls made by Terraform, found by a fragment of the user agent.
+    shape: events
+    query: >-
+      userAgent:*terraform*
+    baseline:
+      rg: 'Terraform/'
+      sql: >-
+        SELECT count(*) FROM cloudtrail WHERE lower(e->>'$.userAgent') LIKE '%terraform%'
+
+  - id: substring-role-in-arn
+    class: substring
+    description: Sessions of one role, found by the role name inside the caller ARN.
+    shape: events
+    query: >-
+      userIdentity.arn=*{{ sample.role_name }}*
+    baseline:
+      rg: 'assumed-role/{{ sample.role_name }}'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE e->>'$.userIdentity.arn' LIKE '%{{ sample.role_name }}%'
+
+  - id: substring-error-message
+    class: substring
+    description: Error messages that mention the IAM user whose key was stolen.
+    shape: events
+    query: >-
+      errorMessage=*{{ scenario.stolen_key_exfil.entities.user_name }}*
+    baseline:
+      rg: 'user/{{ scenario.stolen_key_exfil.entities.user_name }} is not authorized'
+      sql: >-
+        SELECT count(*) FROM cloudtrail
+        WHERE e->>'$.errorMessage' LIKE '%{{ scenario.stolen_key_exfil.entities.user_name }}%'
+
+  - id: substring-okta-uri
+    class: substring
+    description: Okta requests whose URI contains the SAML sign-on path.
+    shape: events
+    query: >-
+      _type=okta:system debugContext.debugData.requestUri=*/sso/saml*
+    baseline:
+      rg: '/sso/saml"'
+      sql: >-
+        SELECT count(*) FROM okta
+        WHERE e->>'$.debugContext.debugData.requestUri' LIKE '%/sso/saml%'
+
+  # -- count by field -------------------------------------------------------------------
+
+  - id: count-by-event-name
+    class: count_by_field
+    description: The twenty most common AWS API calls.
+    shape: table
+    query: >-
+      _type=aws:cloudtrail | stats count() by eventName | sort -count | head 20
+    baseline:
+      sql: >-
+        SELECT e->>'$.eventName' AS eventName, count(*) AS n FROM cloudtrail
+        GROUP BY 1 ORDER BY n DESC LIMIT 20
+
+  - id: count-errors-by-code
+    class: count_by_field
+    description: AWS errors by error code, with the number of distinct callers behind each.
+    shape: table
+    query: >-
+      _type=aws:cloudtrail errorCode:*
+      | stats count() as errors, dc(userIdentity.arn) as principals by errorCode
+      | sort -errors
+    baseline:
+      sql: >-
+        SELECT e->>'$.errorCode' AS errorCode, count(*) AS errors,
+        count(DISTINCT e->>'$.userIdentity.arn') AS principals
+        FROM cloudtrail WHERE e->>'$.errorCode' IS NOT NULL
+        GROUP BY 1 ORDER BY errors DESC
+
+  - id: count-okta-failures-by-user
+    class: count_by_field
+    description: The twenty accounts with the most failed Okta events.
+    shape: table
+    query: >-
+      _type=okta:system outcome.result=FAILURE
+      | stats count() as failures by actor.alternateId
+      | sort -failures
+      | head 20
+    baseline:
+      sql: >-
+        SELECT e->>'$.actor.alternateId' AS actor, count(*) AS failures FROM okta
+        WHERE e->>'$.outcome.result' = 'FAILURE'
+        GROUP BY 1 ORDER BY failures DESC LIMIT 20
+
+  - id: count-clones-by-actor
+    class: count_by_field
+    description: Who cloned the most distinct repositories (the mass clone stands out).
+    shape: table
+    query: >-
+      _type=github:audit action=git.clone
+      | stats dc(repo) as repos, count() as clones by actor
+      | sort -repos
+      | head 10
+    baseline:
+      sql: >-
+        SELECT e->>'$.actor' AS actor, count(DISTINCT e->>'$.repo') AS repos, count(*) AS clones
+        FROM github WHERE e->>'$.action' = 'git.clone'
+        GROUP BY 1 ORDER BY repos DESC LIMIT 10
+
+  - id: count-top-services-in-account
+    class: count_by_field
+    description: The fifteen busiest AWS services in the production account.
+    shape: table
+    query: >-
+      _type=aws:cloudtrail recipientAccountId={{ sample.account_id }} | top 15 eventSource
+    baseline:
+      sql: >-
+        SELECT e->>'$.eventSource' AS eventSource, count(*) AS n FROM cloudtrail
+        WHERE e->>'$.recipientAccountId' = '{{ sample.account_id }}'
+        GROUP BY 1 ORDER BY n DESC LIMIT 15
+
+  # -- time histogram -------------------------------------------------------------------
+
+  - id: histogram-all-by-type
+    class: time_histogram
+    description: Events per hour for every source type, over the whole dataset.
+    shape: table
+    query: >-
+      * | timechart span=1h count() by _type
+
+  - id: histogram-access-denied
+    class: time_histogram
+    description: AccessDenied errors per hour.
+    shape: table
+    query: >-
+      _type=aws:cloudtrail errorCode=AccessDenied | timechart span=1h count()
+    baseline:
+      sql: >-
+        SELECT substr(e->>'$.eventTime', 1, 13) AS hour, count(*) AS n FROM cloudtrail
+        WHERE e->>'$.errorCode' = 'AccessDenied' GROUP BY 1 ORDER BY 1
+
+  - id: histogram-okta-sign-ins
+    class: time_histogram
+    description: Okta sign-ins per day, with the number of distinct users.
+    shape: table
+    query: >-
+      _type=okta:system eventType=user.session.start
+      | timechart span=1d count() as sign_ins, dc(actor.alternateId) as users
+    baseline:
+      sql: >-
+        SELECT substr(e->>'$.published', 1, 10) AS day, count(*) AS sign_ins,
+        count(DISTINCT e->>'$.actor.alternateId') AS users
+        FROM okta WHERE e->>'$.eventType' = 'user.session.start' GROUP BY 1 ORDER BY 1
+
+  - id: histogram-git-by-action
+    class: time_histogram
+    description: Git clones, fetches and pushes per hour.
+    shape: table
+    query: >-
+      _type=github:audit action=git.* | timechart span=1h count() by action
+    baseline:
+      sql: >-
+        SELECT CAST(e->>'@timestamp' AS BIGINT) // 3600000 AS hour, e->>'$.action' AS action,
+        count(*) AS n FROM github WHERE e->>'$.action' LIKE 'git.%' GROUP BY 1, 2 ORDER BY 1, 2
+
+  - id: histogram-stolen-key-by-ip
+    class: time_histogram
+    description: Calls per minute made with the stolen key, by source address, around the attack.
+    shape: table
+    start: "{{ scenario.stolen_key_exfil.window_start }}"
+    end: "{{ scenario.stolen_key_exfil.window_end }}"
+    query: >-
+      userIdentity.accessKeyId={{ scenario.stolen_key_exfil.entities.access_key_id }}
+      | timechart span=1m count() by sourceIPAddress
+    baseline:
+      sql: >-
+        SELECT substr(e->>'$.eventTime', 1, 16) AS minute, e->>'$.sourceIPAddress' AS ip, count(*) AS n
+        FROM cloudtrail
+        WHERE e->>'$.userIdentity.accessKeyId' = '{{ scenario.stolen_key_exfil.entities.access_key_id }}'
+        AND e->>'$.eventTime' >= '{{ scenario.stolen_key_exfil.window_start }}'
+        AND e->>'$.eventTime' < '{{ scenario.stolen_key_exfil.window_end }}'
+        GROUP BY 1, 2 ORDER BY 1, 2
+
+  # -- entity timeline across sources ---------------------------------------------------
+
+  - id: timeline-user-across-sources
+    class: entity_timeline
+    description: What one user did in Okta and AWS around the time their MFA was worn down.
+    shape: events
+    start: "{{ scenario.okta_mfa_fatigue_sso.window_start }}"
+    end: "{{ scenario.okta_mfa_fatigue_sso.window_end }}"
+    query: >-
+      ecs.user.email={{ scenario.okta_mfa_fatigue_sso.entities.user_email }}
+
+  - id: timeline-attacker-ip-anywhere
+    class: entity_timeline
+    description: Every event in any source that mentions the attacker's address.
+    shape: events
+    query: >-
+      {{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}
+    baseline:
+      rg: '"{{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}"'
+
+  - id: timeline-employee-last-day
+    class: entity_timeline
+    description: One employee's last day across Okta, AWS and GitHub, oldest first.
+    shape: table
+    start: "{{ time_range.last_day_start }}"
+    query: >-
+      {{ sample.employee_email }}
+      | sort _time
+      | table _time, _type, ecs.event.action, ecs.source.ip, ecs.event.outcome
+    baseline:
+      rg: '{{ sample.employee_email }}'
+
+  - id: timeline-github-user
+    class: entity_timeline
+    description: The owner of the abused GitHub token, in every source, around the mass clone.
+    shape: table
+    start: "{{ scenario.github_token_mass_clone.window_start }}"
+    end: "{{ scenario.github_token_mass_clone.window_end }}"
+    query: >-
+      ecs.user.email={{ scenario.github_token_mass_clone.entities.user_email }}
+      or actor={{ scenario.github_token_mass_clone.entities.actor }}
+      | sort _time
+      | table _time, _type, ecs.event.action, ecs.source.ip, ecs.resource.name
+
+  - id: timeline-attacker-network
+    class: entity_timeline
+    description: Who appeared from the attackers' network, in which source, and when.
+    shape: table
+    query: >-
+      ecs.source.ip={{ scenario.stolen_key_exfil.facts.attacker_cidr }}
+      | stats count() as events, earliest() as first_seen, latest() as last_seen
+        by _type, ecs.source.ip, ecs.user.name
+      | sort first_seen

@@ -1,0 +1,248 @@
+{
+ "id": "bt_0001",
+ "state": "done",
+ "rules_total": 4,
+ "rules_done": 4,
+ "rules_fired": 3,
+ "would_raise": 17,
+ "started_at": "2026-12-24T12:03:24.000Z",
+ "finished_at": "2026-12-24T12:03:24.000Z",
+ "started_by": "admin@example.com",
+ "request": {
+  "start": "2026-12-17T12:03:24.000Z",
+  "end": "2026-12-24T12:03:24.000Z",
+  "index": null,
+  "open_alerts": false,
+  "notify": false,
+  "rules": 4
+ },
+ "error": null,
+ "summary": {
+  "rules_selected": 4,
+  "rules_run": 4,
+  "rules_fired": 3,
+  "rules_failed": 0,
+  "rules_waiting": 0,
+  "rules_partial": 0,
+  "would_raise": 17,
+  "by_severity": {
+   "high": 1,
+   "medium": 1,
+   "info": 15
+  },
+  "events_read": 88,
+  "engine_queries": 13,
+  "rules_screened": 0,
+  "rules_without_events": 1,
+  "first_at": "2026-12-17T14:20:44.000Z",
+  "last_at": "2026-12-24T08:30:00.000Z",
+  "partial": false,
+  "took_ms": 0,
+  "unknown_rule_ids": [],
+  "rules_over_limit": 0,
+  "start": "2026-12-17T12:03:24.000Z",
+  "end": "2026-12-24T12:03:24.000Z",
+  "index": null,
+  "open_alerts": false,
+  "notify": false,
+  "cancelled": false
+ },
+ "rules": [
+  {
+   "rule_id": "k8s.pod.exec-attack-tool-command",
+   "name": "Exec command uses a container escape or network attack tool",
+   "severity": "high",
+   "status": "active",
+   "pack": "kubernetes",
+   "source_types": [
+    "k8s:audit",
+    "aws:eksaudit"
+   ],
+   "would_raise": 1,
+   "suppressed": 4,
+   "groups": [
+    {
+     "group": {
+      "user.username": "system:serviceaccount:ci:deployer",
+      "objectRef.name": "debug-shell"
+     },
+     "alerts": 1,
+     "suppressed": 4,
+     "group_value": "system:serviceaccount:ci:deployer|debug-shell"
+    }
+   ],
+   "group_count": 1,
+   "first_at": "2026-12-18T16:32:50.000Z",
+   "last_at": "2026-12-18T16:32:50.000Z",
+   "partial": false,
+   "lower_bound": false,
+   "approximate": false,
+   "mode": "replay",
+   "events_read": 3,
+   "events_matched": null,
+   "evaluations": 15,
+   "queries": 1,
+   "engine_queries": 2,
+   "screen": null,
+   "suppressed_is_lower_bound": false,
+   "notes": [],
+   "waiting": null,
+   "error": null,
+   "took_ms": 0
+  },
+  {
+   "rule_id": "cross.auth.sign-in-from-multiple-countries",
+   "name": "Account signed in from two or more countries within an hour",
+   "severity": "medium",
+   "status": "active",
+   "pack": "cross-source",
+   "source_types": [
+    "entra:signin",
+    "azure:signin",
+    "auth0:logs",
+    "1password:events",
+    "openai:audit"
+   ],
+   "would_raise": 1,
+   "suppressed": 8,
+   "groups": [
+    {
+     "group": {
+      "account": "olivia.brown@example.com"
+     },
+     "alerts": 1,
+     "suppressed": 8,
+     "group_value": "olivia.brown@example.com"
+    }
+   ],
+   "group_count": 1,
+   "first_at": "2026-12-24T08:30:00.000Z",
+   "last_at": "2026-12-24T08:30:00.000Z",
+   "partial": false,
+   "lower_bound": false,
+   "approximate": false,
+   "mode": "replay",
+   "events_read": 70,
+   "events_matched": null,
+   "evaluations": 357,
+   "queries": 1,
+   "engine_queries": 3,
+   "screen": null,
+   "suppressed_is_lower_bound": false,
+   "notes": [],
+   "waiting": null,
+   "error": null,
+   "took_ms": 0
+  },
+  {
+   "rule_id": "cross.cloud.console-sign-in",
+   "name": "Interactive sign-in to a cloud management console",
+   "severity": "info",
+   "status": "active",
+   "pack": "cross-source",
+   "source_types": [
+    "aws:cloudtrail",
+    "entra:signin",
+    "azure:signin"
+   ],
+   "would_raise": 15,
+   "suppressed": 60,
+   "groups": [
+    {
+     "group": {
+      "account": "nina.petrova@example.com"
+     },
+     "alerts": 2,
+     "suppressed": 8,
+     "group_value": "nina.petrova@example.com"
+    },
+    {
+     "group": {
+      "account": "noah.fischer@example.com"
+     },
+     "alerts": 2,
+     "suppressed": 8,
+     "group_value": "noah.fischer@example.com"
+    },
+    {
+     "group": {
+      "account": "ben.carter@example.com"
+     },
+     "alerts": 1,
+     "suppressed": 4,
+     "group_value": "ben.carter@example.com"
+    },
+    {
+     "group": {
+      "account": "chloe.dubois@example.com"
+     },
+     "alerts": 1,
+     "suppressed": 4,
+     "group_value": "chloe.dubois@example.com"
+    },
+    {
+     "group": {
+      "account": "daniel.kim@example.com"
+     },
+     "alerts": 1,
+     "suppressed": 4,
+     "group_value": "daniel.kim@example.com"
+    }
+   ],
+   "group_count": 13,
+   "first_at": "2026-12-17T14:20:44.000Z",
+   "last_at": "2026-12-23T18:48:46.000Z",
+   "partial": false,
+   "lower_bound": false,
+   "approximate": false,
+   "mode": "replay",
+   "events_read": 15,
+   "events_matched": null,
+   "evaluations": 75,
+   "queries": 1,
+   "engine_queries": 6,
+   "screen": null,
+   "suppressed_is_lower_bound": false,
+   "notes": [],
+   "waiting": null,
+   "error": null,
+   "took_ms": 0
+  },
+  {
+   "rule_id": "cross.cloud.long-lived-credential-created",
+   "name": "Long-lived cloud or API credential created",
+   "severity": "low",
+   "status": "active",
+   "pack": "cross-source",
+   "source_types": [
+    "aws:cloudtrail",
+    "gcp:audit",
+    "okta:system",
+    "entra:audit"
+   ],
+   "would_raise": 0,
+   "suppressed": 0,
+   "groups": [],
+   "group_count": 0,
+   "first_at": null,
+   "last_at": null,
+   "partial": false,
+   "lower_bound": false,
+   "approximate": false,
+   "mode": "empty",
+   "events_read": 0,
+   "events_matched": 0,
+   "evaluations": 0,
+   "queries": 1,
+   "engine_queries": 2,
+   "screen": null,
+   "suppressed_is_lower_bound": false,
+   "notes": [
+    "No event in this range matches the rule's filter, so there was nothing to evaluate."
+   ],
+   "waiting": null,
+   "error": null,
+   "took_ms": 0
+  }
+ ]
+}

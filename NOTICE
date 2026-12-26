@@ -1,0 +1,37 @@
+Trailgrep
+Copyright 2026 The Trailgrep Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software
+--------------------
+
+Trailgrep talks to Quickwit (https://quickwit.io) over HTTP. Quickwit is a separate program,
+licensed under the Apache License 2.0. It is not included in this repository; the local
+installer downloads a release and verifies its checksum.
+
+Trailgrep's Python code depends on PyYAML (MIT License). Optional features use zstandard
+(BSD License) and pyarrow (Apache License 2.0) when they are installed.
+
+Detection content
+-----------------
+
+The detection rules under rules/ were written for this project and are licensed under the
+Apache License 2.0. Technique identifiers and names come from MITRE ATT&CK(R), used under
+the MITRE ATT&CK terms of use (https://attack.mitre.org/resources/terms-of-use/).
+Rules imported by a user with the Sigma importer keep the licence of their source.
+
+Public data sets used for testing
+---------------------------------
+
+No data set is included in this repository. bench/datasets/fetch.py downloads the
+following at run time for local testing and writes a licence note beside each:
+
+- Stratus Red Team detonation logs, Datadog, Apache License 2.0
+- Invictus Incident Response AWS data set, MIT License
+- MACCDC 2012 Zeek logs, as published by SecRepo (secrepo.com) under CC BY 4.0
+- Kubernetes audit log from the kubernetes-event-dataset repository (hkerma), CC BY 4.0
+- flaws.cloud CloudTrail logs, Summit Route. The publisher states no licence; the data
+  is fetched for local runs only and nothing derived from it may be committed.
+
+Small hand-written or synthetic fixtures under tests/ were created for this project.

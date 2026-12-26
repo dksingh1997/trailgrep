@@ -1,0 +1,59 @@
+id: okta.threat-protection-settings-changed
+name: ThreatInsight or attack protection settings changed
+description: >
+  ThreatInsight, attack protection or behaviour detection settings were changed. Switching
+  ThreatInsight from block to audit, or deleting a behaviour, removes the controls that slow
+  password spraying and flag unusual sign-ins.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(security.threat.configuration.update security.attack_protection.settings.update security.behavior.settings.update security.behavior.settings.delete) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} changed threat protection settings ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Tuning after a false-positive block of a partner network."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Failed sign-ins since the change, by address: _type=okta:system eventType=user.session.start
+    outcome.result=FAILURE | stats dc(actor.alternateId) as users, count() as failures by
+    client.ipAddress | sort -users"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/threat-insight/about-threatinsight.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ThreatInsight setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: security.threat.configuration.update, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: behaviour created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: security.behavior.settings.create, actor: {id: "00u4defgHIJKlmnop8g0",
+         type: User, alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

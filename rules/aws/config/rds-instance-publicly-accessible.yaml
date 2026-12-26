@@ -1,0 +1,76 @@
+id: aws.config.rds-instance-publicly-accessible
+name: AWS Config recorded a publicly accessible RDS instance
+description: >
+  A configuration item shows a database instance with the publicly accessible flag set. Together
+  with a permissive security group this puts the database login on the internet, where it will
+  be found and attacked within hours.
+severity: medium
+query: |
+  _type=aws:config resourceType=AWS::RDS::DBInstance configuration.publiclyAccessible=true
+    configurationItemStatus:(OK ResourceDiscovered)
+window: 1h
+every: 15m
+group_by: [resourceId]
+dedup: 24h
+tags: [attack.initial-access, attack.t1190, attack.t1133]
+data_sources: ["aws:config"]
+alert:
+  title: "RDS instance {{ resourceName }} is publicly accessible"
+  fields:
+    - {label: Instance, value: "{{ resourceName }}"}
+    - {label: Engine, value: "{{ configuration.engine }}"}
+    - {label: Endpoint, value: "{{ configuration.endpoint.address }}"}
+    - {label: Account, value: "{{ awsAccountId }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+false_positives:
+  - Databases that are public by design and protected by an allow list.
+investigation:
+  - |-
+    Who made the instance public?
+    _type=aws:cloudtrail eventSource=rds.amazonaws.com eventName:(CreateDBInstance ModifyDBInstance RestoreDBInstanceFromDBSnapshot) requestParameters.publiclyAccessible=true | table _time, userIdentity.arn, eventName, requestParameters.dBInstanceIdentifier
+  - |-
+    Which security groups guard it?
+    _type=aws:config resourceId="{{ resourceId }}" | table _time, configuration.vpcSecurityGroups.vpcSecurityGroupId, configuration.endpoint.address, configuration.endpoint.port
+  - |-
+    Are there GuardDuty login findings for the database?
+    _type=aws:guardduty resource.resourceType=RDSDBInstance | stats count() as updates, latest() as last_seen by type, ecs.resource.name
+references:
+  - https://docs.aws.amazon.com/config/latest/developerguide/rds-instance-public-access-check.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a public instance
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:config", relatedEvents: [],
+         relationships: [], configuration: {dBInstanceIdentifier: orders-prod, engine: postgres,
+         publiclyAccessible: true, storageEncrypted: true,
+         endpoint: {address: orders-prod.abcdefghijkl.us-east-1.rds.amazonaws.com, port: 5432}},
+         supplementaryConfiguration: {}, tags: {}, configurationItemVersion: "1.3",
+         configurationItemCaptureTime: "2026-12-20T11:58:00.000Z",
+         configurationStateId: 1797764412417, awsAccountId: "111122223333",
+         configurationItemStatus: OK, resourceType: "AWS::RDS::DBInstance",
+         resourceId: db-ABCDEFGHIJKLMNOPQRSTUVWXYZ, resourceName: orders-prod,
+         ARN: "arn:aws:rds:us-east-1:111122223333:db:orders-prod", awsRegion: us-east-1,
+         availabilityZone: "Not Applicable", ecs: {event: {action: UPDATE,
+         provider: config.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: "arn:aws:rds:us-east-1:111122223333:db:orders-prod",
+         type: "AWS::RDS::DBInstance"}}}
+    expect: {alerts: 1}
+  - name: quiet for a private instance
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:config", relatedEvents: [],
+         relationships: [], configuration: {dBInstanceIdentifier: orders-prod, engine: postgres,
+         publiclyAccessible: false}, supplementaryConfiguration: {}, tags: {},
+         configurationItemVersion: "1.3", configurationItemCaptureTime: "2026-12-20T11:58:00.000Z",
+         configurationStateId: 1797764412417, awsAccountId: "111122223333",
+         configurationItemStatus: OK, resourceType: "AWS::RDS::DBInstance",
+         resourceId: db-ABCDEFGHIJKLMNOPQRSTUVWXYZ, resourceName: orders-prod,
+         ARN: "arn:aws:rds:us-east-1:111122223333:db-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+         awsRegion: us-east-1, availabilityZone: "Not Applicable", ecs: {event: {action: UPDATE,
+         provider: config.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1},
+         resource: {name: "arn:aws:rds:us-east-1:111122223333:db-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+         type: "AWS::RDS::DBInstance"}}}
+    expect: {alerts: 0}

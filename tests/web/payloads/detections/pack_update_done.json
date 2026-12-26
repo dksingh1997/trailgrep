@@ -1,0 +1,32 @@
+{
+ "changed": [
+  "example.key-created"
+ ],
+ "created": [],
+ "demoted": [],
+ "errors": [],
+ "forced": false,
+ "id": "example",
+ "kept_modified": [],
+ "lookup_tables": {
+  "created": [],
+  "errors": [],
+  "existing": [],
+  "waiting": []
+ },
+ "name": "Example pack",
+ "needs_promote": [],
+ "previous_version": "2",
+ "removed": [
+  "example.old-active"
+ ],
+ "rule_count": 4,
+ "status": "installed",
+ "unchanged": [
+  "example.new-rule",
+  "example.sign-in-failed",
+  "example.steady"
+ ],
+ "updated": [],
+ "version": "2"
+}

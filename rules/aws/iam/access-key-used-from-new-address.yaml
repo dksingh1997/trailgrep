@@ -1,0 +1,141 @@
+id: aws.iam.access-key-used-from-new-address
+name: Long-term access key used from an address that is new for the key
+description: >
+  A long-term IAM user key made a call from a client address it had not been used from in the last
+  thirty days, after at least a week of use from elsewhere. A key lives on one host or in one
+  pipeline, so a new address is where a copied key shows first. CloudTrail carries no network
+  name; with GeoIP enrichment the same rule over ecs.source.as.number is quieter.
+severity: low
+type: new_value
+query: |
+  _type=aws:cloudtrail userIdentity.type=IAMUser userIdentity.accessKeyId=AKIA* not
+    sourceIPAddress:amazonaws.com not userIdentity.invokedBy:*
+fields: [sourceIPAddress]
+scope: [userIdentity.accessKeyId]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [userIdentity.accessKeyId, sourceIPAddress]
+dedup: 1d
+tags: [attack.initial-access, attack.credential-access, attack.t1078.004, attack.t1552.001]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Key {{ userIdentity.accessKeyId }} used from {{ new_value }} for the first time"
+  fields:
+    - {label: "Key", value: "{{ userIdentity.accessKeyId }}"}
+    - {label: "New address", value: "{{ new_value }}"}
+    - {label: "Addresses seen before", value: "{{ known_before }}"}
+    - {label: "Calls", value: "{{ events }}"}
+false_positives:
+  - >-
+    Keys on laptops and home networks, whose address changes every few days.
+  - >-
+    Build agents with public addresses from a pool, and NAT gateways that were replaced. Add an
+    exception for such a key, or use the network number instead of the address.
+investigation:
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+  - |-
+    What did the key do from the new address?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" sourceIPAddress="{{ sourceIPAddress }}" | stats count() as calls by eventSource, eventName, errorCode | sort -calls
+  - |-
+    Was the caller finding out who it is or what it may do?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" eventName=(GetCallerIdentity ListAttachedUserPolicies ListUserPolicies GetAccountAuthorizationDetails) | stats count() as calls by eventName, sourceIPAddress
+references:
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when the key calls from an address it never used
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: ListBuckets, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: alice, id: 'arn:aws:iam::111122223333:user/alice'},
+         source: {ip: 198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64}, cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-16T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: ListBuckets, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: alice, id: 'arn:aws:iam::111122223333:user/alice'},
+         source: {ip: 198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64}, cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: sts.amazonaws.com, eventName: GetCallerIdentity, awsRegion:
+         us-east-1, sourceIPAddress: 203.0.113.80, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: GetCallerIdentity, outcome:
+         success, provider: sts.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 203.0.113.80}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 1, groups: [AKIA3P5TXUAUREXAMPLE|203.0.113.80]}
+  - name: quiet for the address the key always uses
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: ListBuckets, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: alice, id: 'arn:aws:iam::111122223333:user/alice'},
+         source: {ip: 198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64}, cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: ListBuckets, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: alice, id: 'arn:aws:iam::111122223333:user/alice'},
+         source: {ip: 198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64}, cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet for temporary role credentials
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: '111122223333', eventCategory: Management, ecs: {event: {action:
+         ListBuckets, outcome: success, provider: s3.amazonaws.com}, user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: s3.amazonaws.com, eventName: ListBuckets, awsRegion:
+         us-east-1, sourceIPAddress: 203.0.113.80, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: '111122223333', eventCategory: Management, ecs: {event: {action:
+         ListBuckets, outcome: success, provider: s3.amazonaws.com}, user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         203.0.113.80}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 0}

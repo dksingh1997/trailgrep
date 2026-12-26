@@ -1,0 +1,28 @@
+{
+ "id": "usr_0001",
+ "username": "admin@example.com",
+ "name": "Dana Admin",
+ "display_name": "Dana Admin",
+ "email": "admin@example.com",
+ "roles": [
+  "admin"
+ ],
+ "effective_roles": [
+  "admin"
+ ],
+ "status": "active",
+ "active": true,
+ "type": "human",
+ "source": "local",
+ "auth": "password",
+ "locked": false,
+ "last_seen_at": "2026-12-24T12:00:03.000000Z",
+ "created_at": "2026-12-24T12:00:01.000000Z",
+ "updated_at": "2026-12-24T12:00:01.000000Z",
+ "version": 1,
+ "mfa": {
+  "enabled": false,
+  "methods": [],
+  "enrolled_at": null
+ }
+}

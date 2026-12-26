@@ -1,0 +1,79 @@
+id: github.bulk-archive-download
+name: One account downloaded source archives of many repositories
+description: >
+  One account downloaded the ZIP archive of ten or more repositories in thirty minutes. Archive
+  downloads need no git client and leave no clone event, which makes them a quiet way to copy
+  code out through the browser.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=repo.download_zip
+  | stats dc(repo) as repos, values(actor_ip) as source_ips by actor
+  | where repos >= 10
+window: 30m
+every: 5m
+group_by: [actor]
+dedup: 6h
+tags: [attack.collection, attack.t1213.003, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor }} downloaded archives of {{ repos }} repositories"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repositories, value: "{{ repos }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Dependency mirroring jobs that fetch archives instead of cloning."
+investigation:
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten archives
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-00}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-01}
+      - {_time: "2026-12-20T10:12:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-02}
+      - {_time: "2026-12-20T10:13:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-03}
+      - {_time: "2026-12-20T10:14:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-04}
+      - {_time: "2026-12-20T10:15:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-05}
+      - {_time: "2026-12-20T10:16:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-06}
+      - {_time: "2026-12-20T10:17:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-07}
+      - {_time: "2026-12-20T10:18:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-08}
+      - {_time: "2026-12-20T10:19:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/service-09}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: one archive
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: repo.download_zip,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 0}

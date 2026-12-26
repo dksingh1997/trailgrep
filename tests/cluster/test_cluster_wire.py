@@ -1,0 +1,120 @@
+"""What crosses between a search node and the process that plans: the wire format and
+the signatures."""
+
+import json
+import zlib
+
+import pytest
+
+from trailgrep.cluster import signing, wire
+
+KEY = b"a-key-for-these-tests-only"
+
+
+@pytest.mark.parametrize("value", [
+    None, True, False, 0, -7, 2 ** 70, 1.5, -0.0, "", "text", "\u0001t looks like a mark",
+    [], [1, [2, [3]]], (), (1, "two", 3.0, None), b"", b"\x00\x01\xff" * 40,
+    {}, {"a": 1, "b": [1, 2]}, {1: "one", 2.5: "float", None: "none"},
+    {("a", 1): {"nested": (b"bytes", {"k": "v"})}}, {"\u0001t": 1},
+    set(), {1, 2, 3}, {"a", ("b", 1)},
+    [(int, float, str, bool, type(None))], {"types": (int, str)},
+    {"body": {"query": {"bool": {"must": [{"term": {"_type": "x"}}]}}, "size": 10,
+              "sort": [{"_time": "desc"}], "search_after": [1797760800000, 5]}},
+])
+def test_a_value_comes_back_as_it_was(value):
+    packed = wire.pack(value)
+    json.dumps(packed)      # what is sent is plain JSON
+    back = wire.unpack(packed)
+    assert back == value and type(back) is type(value)
+    assert wire.loads(wire.dumps(packed)) == packed
+
+
+def test_floats_and_integers_stay_what_they_were():
+    back = wire.unpack(wire.pack([1, 1.0, True, -0.0]))
+    assert [type(item) for item in back] == [int, float, bool, float]
+    assert str(back[3]) == "-0.0"
+
+
+def test_what_cannot_be_sent_is_refused():
+    with pytest.raises(wire.WireError):
+        wire.pack(object())
+    with pytest.raises(wire.WireError):
+        wire.pack([complex])
+    with pytest.raises(wire.WireError):
+        wire.unpack({"\u0001y": "os.system"})
+
+
+def test_a_long_message_is_compressed():
+    value = wire.pack({"rows": [{"eventName": "GetObject", "n": number}
+                                for number in range(500)]})
+    data = wire.dumps(value)
+    assert data[:1] == b"Z" and len(data) < len(json.dumps(value)) // 4
+    assert wire.loads(data) == value
+    assert wire.dumps([1])[:1] == b"J"
+
+
+@pytest.mark.parametrize("data", [b"", b"X{}", b"J{not json", b"Znot zlib", b"J\xff\xfe",
+                                  b"Z" + zlib.compress(b"{not json")])
+def test_bytes_that_are_not_a_message(data):
+    with pytest.raises(wire.WireError):
+        wire.loads(data)
+
+
+def test_a_message_that_unpacks_to_too_much_is_refused(monkeypatch):
+    monkeypatch.setattr(wire, "MAX_BYTES", 1000)
+    data = b"Z" + zlib.compress(b'"' + b"a" * 5000 + b'"')
+    with pytest.raises(wire.WireError):
+        wire.loads(data)
+
+
+def test_the_answers_of_a_scan_come_back_as_they_were():
+    results = [
+        (0, None, None),
+        (3, None, ([1, 2], [(1797760800000, 4), (1797760800001, 9)])),
+        (2, ([(1797760800000000000, 5, (("GetObject",), (None,))),
+              (1797760800000000001, 6, (("x", 1), (2.5, True)), (str, int, float, bool),
+               ("2.5",))],
+             b"\x00\x01\x02", [(17, 0), (18, 40)]), ([], [])),
+    ]
+    back = wire.unpack_scanned(wire.loads(wire.dumps(wire.pack_scanned(results))))
+    assert back == results
+    assert back[2][1][0][1][3] == (str, int, float, bool)
+    assert type(back[2][1][1]) is bytes
+
+
+def test_a_request_is_signed_for_what_it_is():
+    headers = signing.sign(KEY, "POST", "/v1/scan", b"body", moment=1000)
+    stamp, signature = headers[signing.TIME_HEADER], headers[signing.SIGNATURE_HEADER]
+    assert stamp == "1000"
+    good = dict(key=KEY, method="POST", path="/v1/scan", body=b"body", stamp=stamp,
+                signature=signature, now=1000)
+    assert signing.verify(**good)
+    assert signing.verify(**dict(good, method="post"))
+    for change in ({"key": b"another-key-for-the-tests"}, {"method": "GET"},
+                   {"path": "/v1/page"}, {"body": b"bodY"}, {"stamp": "1001"},
+                   {"signature": signature[:-1] + "0" if signature[-1] != "0" else "1"},
+                   {"signature": None}, {"stamp": None}, {"stamp": "soon"},
+                   {"now": 1000 + signing.WINDOW_SECONDS + 1},
+                   {"now": 1000 - signing.WINDOW_SECONDS - 1}):
+        assert not signing.verify(**dict(good, **change)), change
+    assert signing.verify(**dict(good, now=1000 + signing.WINDOW_SECONDS))
+
+
+def test_an_answer_is_signed_for_its_request():
+    signature = signing.sign_reply(KEY, "request-signature", 200, b"answer")
+    assert signing.verify_reply(KEY, "request-signature", 200, b"answer", signature)
+    assert not signing.verify_reply(KEY, "another-request", 200, b"answer", signature)
+    assert not signing.verify_reply(KEY, "request-signature", 500, b"answer", signature)
+    assert not signing.verify_reply(KEY, "request-signature", 200, b"other", signature)
+    assert not signing.verify_reply(b"another-key-for-the-tests", "request-signature", 200,
+                                    b"answer", signature)
+    assert not signing.verify_reply(KEY, "request-signature", 200, b"answer", None)
+
+
+def test_the_key_of_the_environment():
+    assert signing.cluster_key({}) is None
+    assert signing.cluster_key({signing.KEY_VARIABLE: "  "}) is None
+    assert signing.cluster_key({signing.KEY_VARIABLE: " 0123456789abcdef "}) == \
+        b"0123456789abcdef"
+    with pytest.raises(ValueError):
+        signing.cluster_key({signing.KEY_VARIABLE: "too-short"})

@@ -1,0 +1,68 @@
+id: correlation.github.token-in-two-countries-then-bulk-clone
+type: correlation
+name: "GitHub token used from two countries, then many repositories cloned"
+description: >
+  One GitHub token was used from two countries, and within six hours the same account cloned many
+  repositories. A token does not travel; a copy of it does, and the bulk clone is the copy being put
+  to use.
+severity: critical
+status: active
+entity: actor
+within: 6h
+sequence:
+  - github.token-used-from-two-countries
+  - github.bulk-repository-clone
+dedup: 6h
+tags: [attack.credential-access, attack.t1528, attack.collection, attack.t1213.003, attack.exfiltration, attack.t1567]
+alert:
+  title: "{{ actor }}: token seen in two countries and then many repositories cloned"
+  fields:
+    - {label: "Actor", value: "{{ actor }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Build fleets that share one token across regions; give each region its own."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(github.token-used-from-two-countries github.bulk-repository-clone) \"{{ actor }}\" |
+    table _time, rule_id, severity, title"
+  - "Where the actor's tokens were used: _type=github:audit actor={{ actor }} | stats count() as
+    events by hashed_token, actor_location.country_code, actor_ip, user_agent"
+  - "Repositories the actor cloned: _type=github:audit actor={{ actor }} action=git.clone | stats
+    count() as clones by repository, actor_ip | sort -clones"
+references:
+  - "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization"
+  - "https://attack.mitre.org/techniques/T1528/"
+  - "https://attack.mitre.org/techniques/T1213/003/"
+  - "https://attack.mitre.org/techniques/T1567/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one actor"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.token-used-from-two-countries",
+         "group": {"hashed_token": "ZXhhbXBsZS10b2tlbi0x", "actor": "deploy-bot-example"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.bulk-repository-clone", "group": {"actor": "deploy-bot-example"}}
+    expect: {alerts: 1, groups: ["deploy-bot-example"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.token-used-from-two-countries",
+         "group": {"hashed_token": "ZXhhbXBsZS10b2tlbi0x", "actor": "deploy-bot-example"}}
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.bulk-repository-clone", "group": {"actor": "deploy-bot-example"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.token-used-from-two-countries",
+         "group": {"hashed_token": "ZXhhbXBsZS10b2tlbi0x", "actor": "deploy-bot-example"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.bulk-repository-clone", "group": {"actor": "carol-example"}}
+    expect: {alerts: 0}

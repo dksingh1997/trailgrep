@@ -1,0 +1,216 @@
+{
+ "items": [
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "Everything, including users, roles, keys and settings.",
+   "id": "admin",
+   "indexes": [
+    "*"
+   ],
+   "masked_fields": [],
+   "name": "admin",
+   "permissions": [
+    "*"
+   ],
+   "restriction_filter": null,
+   "user_count": 1
+  },
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "Writes and ships detection rules, lookup tables and dashboards. Reads everything else.",
+   "id": "detection_engineer",
+   "indexes": [
+    "*"
+   ],
+   "masked_fields": [],
+   "name": "detection_engineer",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "audit:read",
+    "cases:read",
+    "connections:read",
+    "dashboards:read",
+    "dashboards:write",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "keys:read",
+    "lookups:read",
+    "lookups:write",
+    "query:run",
+    "rules:promote",
+    "rules:read",
+    "rules:write",
+    "settings:read",
+    "sinks:read",
+    "usage:read",
+    "users:read"
+   ],
+   "restriction_filter": null,
+   "user_count": 1
+  },
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "Searches, works alerts and cases, opens entity pages and builds dashboards. Cannot change rules or connections.",
+   "id": "analyst",
+   "indexes": [
+    "*"
+   ],
+   "masked_fields": [],
+   "name": "analyst",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "alerts:write",
+    "cases:read",
+    "cases:write",
+    "connections:read",
+    "dashboards:read",
+    "dashboards:write",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "lookups:read",
+    "query:run",
+    "rules:read",
+    "sinks:read"
+   ],
+   "restriction_filter": null,
+   "user_count": 1
+  },
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "Read only: searches and reads alerts, cases, entities, rules, connections, sinks, lookup tables and dashboards.",
+   "id": "reader",
+   "indexes": [
+    "*"
+   ],
+   "masked_fields": [],
+   "name": "reader",
+   "permissions": [
+    "alerts:read",
+    "cases:read",
+    "connections:read",
+    "dashboards:read",
+    "entities:read",
+    "health:read",
+    "indexes:read",
+    "lookups:read",
+    "query:run",
+    "rules:read",
+    "sinks:read"
+   ],
+   "restriction_filter": null,
+   "user_count": 3
+  },
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "Push endpoints only. Reads no data.",
+   "id": "ingest",
+   "indexes": [],
+   "masked_fields": [],
+   "name": "ingest",
+   "permissions": [
+    "health:read",
+    "ingest:write"
+   ],
+   "restriction_filter": null,
+   "user_count": 1
+  },
+  {
+   "builtin": true,
+   "data_scope": {
+    "indexes": [
+     "*"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null
+   },
+   "description": "What an AI agent gets by default: searches, reads alerts and rules, and proposes rules into staging. Nothing else.",
+   "id": "agent",
+   "indexes": [
+    "*"
+   ],
+   "masked_fields": [],
+   "name": "agent",
+   "permissions": [
+    "agents:use",
+    "alerts:read",
+    "indexes:read",
+    "query:run",
+    "rules:read",
+    "rules:write"
+   ],
+   "restriction_filter": null,
+   "user_count": 1
+  },
+  {
+   "builtin": false,
+   "data_scope": {
+    "indexes": [
+     "aws-*"
+    ],
+    "masked_fields": [
+     "userIdentity.accessKeyId",
+     "*.email"
+    ],
+    "restriction_filter": "cloud.account.id=111122223333"
+   },
+   "description": "Outside responders: cloud audit logs only.",
+   "id": "contractor",
+   "indexes": [
+    "aws-*"
+   ],
+   "masked_fields": [
+    "userIdentity.accessKeyId",
+    "*.email"
+   ],
+   "name": "contractor",
+   "permissions": [
+    "query:run",
+    "alerts:read",
+    "cases:read",
+    "entities:read",
+    "dashboards:read"
+   ],
+   "restriction_filter": "cloud.account.id=111122223333",
+   "user_count": 1
+  }
+ ],
+ "next": null,
+ "total": 7
+}

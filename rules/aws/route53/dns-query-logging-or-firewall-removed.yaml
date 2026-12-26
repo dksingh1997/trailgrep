@@ -1,0 +1,97 @@
+id: aws.route53.dns-query-logging-or-firewall-removed
+name: Resolver query logging or DNS firewall removed
+description: >
+  A Route 53 Resolver query log configuration was deleted or detached from a VPC, or a DNS
+  Firewall rule group was deleted or detached. DNS logs show which names a host looked up, and
+  the firewall blocks known bad ones; with both gone, command-and-control over DNS goes unseen
+  and unblocked.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=route53resolver.amazonaws.com
+    eventName:(DeleteResolverQueryLogConfig DisassociateResolverQueryLogConfig DeleteFirewallRuleGroup
+    DisassociateFirewallRuleGroup DeleteFirewallRule) not errorCode:*
+window: 5m
+every: 1m
+group_by: [recipientAccountId, awsRegion]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.008, attack.t1562.007]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} in {{ awsRegion }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: VPC, value: "{{ requestParameters.resourceId }}{{ requestParameters.vpcId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Replacing a log configuration or rule group with a new one.
+investigation:
+  - |-
+    What else did the principal change in this service?
+    _type=aws:cloudtrail eventSource=route53resolver.amazonaws.com userIdentity.arn="{{ userIdentity.arn }}" readOnly=false | table _time, eventName, awsRegion, sourceIPAddress, errorCode
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs.html
+  - https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-dns-firewall.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when query logging is detached from a VPC
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: route53resolver.amazonaws.com,
+         eventName: DisassociateResolverQueryLogConfig, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {resolverQueryLogConfigId: rqlc-0a1b2c3d4e5f60718,
+         resourceId: vpc-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: "17f1ddb9-0b1c-4b65-a8f1-d14371f32233", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DisassociateResolverQueryLogConfig, outcome: success,
+         provider: route53resolver.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when query logging is attached
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: route53resolver.amazonaws.com,
+         eventName: AssociateResolverQueryLogConfig, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {resolverQueryLogConfigId: rqlc-0a1b2c3d4e5f60718,
+         resourceId: vpc-0a1b2c3d4e5f60718}, responseElements: null,
+         eventID: "74a2d870-0d06-4d96-acf9-d0252b99c369", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssociateResolverQueryLogConfig, outcome: success,
+         provider: route53resolver.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

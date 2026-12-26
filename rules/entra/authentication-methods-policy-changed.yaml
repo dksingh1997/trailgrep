@@ -1,0 +1,62 @@
+id: entra.authentication-methods-policy-changed
+name: Authentication methods policy changed
+description: >
+  The tenant policy that decides which sign-in methods are allowed, and for whom, was changed.
+  Enabling SMS, voice or email one-time passcodes, or widening who may use a Temporary Access
+  Pass, weakens MFA for everyone in scope.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Authentication Methods Policy Update" "Authentication Methods Policy Reset") result=success
+window: 5m
+every: 1m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Authentication methods policy changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Policy, value: "{{ targetResources.displayName }}"}
+    - {label: New value, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Planned roll-out of passkeys or retirement of older methods."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: methods policy updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Authentication Methods Policy Update, category: Policy,
+         result: success, loggedByService: Authentication Methods,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Authentication Methods Policy,
+         modifiedProperties: [{displayName: AuthenticationMethodsPolicy,
+         oldValue: "{\"sms\":{\"state\":\"disabled\"}}",
+         newValue: "{\"sms\":{\"state\":\"enabled\"}}"}]}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: strength policy read
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update authorization policy, category: Policy, result: success,
+         loggedByService: Core Directory, initiatedBy: {user: {userPrincipalName: admin@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: Policy,
+         displayName: Authorization Policy}]}
+    expect: {alerts: 0}

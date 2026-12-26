@@ -1,0 +1,67 @@
+id: network.dns.tunnelling-service-lookup
+name: Lookup of a reverse tunnel or port-forwarding service
+description: >
+  A client resolved a name under a public tunnelling service (ngrok, Cloudflare quick tunnels,
+  serveo, localtunnel, pagekite, portmap). These publish an internal port on the internet or relay
+  command traffic through a reputable domain.
+severity: medium
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  ecs.event.action=dns.query ecs.dns.question.name=(*.ngrok.io *.ngrok-free.app *.ngrok.app *.ngrok.com *.trycloudflare.com *.serveo.net *.loca.lt *.localtunnel.me *.pagekite.me *.portmap.io *.localhost.run *.tunnelmole.net *.devtunnels.ms)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.command-and-control, attack.t1572, attack.t1090]
+alert:
+  title: "{{ ecs.source.ip }} looked up tunnelling service {{ ecs.dns.question.name }}"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Name", value: "{{ ecs.dns.question.name }}"}
+    - {label: "Query type", value: "{{ ecs.dns.question.type }}"}
+    - {label: "Response", value: "{{ ecs.dns.response_code }}"}
+false_positives:
+  - "Developers sharing a local service for a demonstration or a webhook test."
+investigation:
+  - "Other clients that looked up the name: ecs.event.action=dns.query ecs.dns.question.name=\"{{
+    ecs.dns.question.name }}\" | stats count() as lookups by ecs.source.ip"
+  - "Connections from the client: ecs.source.ip={{ ecs.source.ip }} _type=(aws:vpcflow zeek:conn) |
+    stats count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+  - "The client in endpoint and identity logs: ecs.source.ip={{ ecs.source.ip }} not
+    ecs.event.action=dns.query | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://docs.zeek.org/en/master/logs/dns.html"
+  - "https://attack.mitre.org/techniques/T1572/"
+  - "https://attack.mitre.org/techniques/T1090/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an ngrok name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp",
+         "query": "a1b2-203-0-113-80.ngrok-free.app", "qclass": 1, "qclass_name": "C_INTERNET",
+         "qtype": 1, "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR",
+         "ecs": {"event": {"provider": "zeek", "action": "dns.query", "outcome": "success"},
+         "source": {"ip": "10.0.1.25", "port": 53211}, "destination": {"ip": "10.0.0.2",
+         "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "a1b2-203-0-113-80.ngrok-free.app", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "a1b2-203-0-113-80.ngrok-free.app",
+         "type": "domain"}}}
+    expect: {alerts: 1}
+  - name: "quiet for an ordinary name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "www.example.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "www.example.com", "type": "A"}, "response_code": "NOERROR"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+    expect: {alerts: 0}

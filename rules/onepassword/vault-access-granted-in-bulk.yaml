@@ -1,0 +1,74 @@
+id: onepassword.vault-access-granted-in-bulk
+name: Access to many 1Password vaults granted by one actor
+description: >
+  One actor granted user or group access to five or more vaults in an hour. Granting yourself or
+  an accomplice access vault by vault is how an administrator account is turned into access to
+  the secrets.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events action=grant object_type=(uva gva)
+  | stats dc(object_details.name) as vaults, values(object_details.name) as vault_names, values(aux_details.email) as grantees,
+          values(session.ip) as source_ips by actor_details.email
+  | where vaults >= 5
+window: 1h
+every: 5m
+group_by: [actor_details.email]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.t1098, attack.credential-access, attack.t1555.005, privilege-change]
+alert:
+  title: "{{ actor_details.email }} granted access to {{ vaults }} 1Password vaults in an hour"
+  fields:
+    - {label: Actor, value: "{{ actor_details.email }}"}
+    - {label: Vaults, value: "{{ vault_names }}"}
+    - {label: Grantees, value: "{{ grantees }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Onboarding of a new team."
+investigation:
+  - "Other administrative actions by the actor: _type=1password:events object_type:*
+    actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name,
+    aux_details.email, session.ip"
+  - "Account changes in the same period: _type=1password:events object_type:* | stats count() by
+    action, object_type, actor_details.email"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five vaults opened to one user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Vault 0}, aux_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Vault 1}, aux_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Vault 2}, aux_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Vault 3}, aux_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Vault 4}, aux_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, session: {ip: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one vault shared with a colleague
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: grant, object_type: uva,
+         actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         object_details: {name: Design}, aux_details: {uuid: EXAMPLEUSERCAROL, name: Carol Example,
+         email: carol@example.com}, session: {ip: "198.51.100.77"}, location: {country: IE}}
+    expect: {alerts: 0}

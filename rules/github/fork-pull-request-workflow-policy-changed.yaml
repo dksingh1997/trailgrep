@@ -1,0 +1,57 @@
+id: github.fork-pull-request-workflow-policy-changed
+name: Policy for workflows from fork pull requests changed
+description: >
+  The policy that controls workflows triggered by pull requests from forks was changed.
+  Depending on the setting, a pull request from any outside account can run with write tokens
+  and secrets, or without a maintainer approving the run first.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(repo.set_fork_pr_workflows_policy org.set_fork_pr_workflows_policy business.set_fork_pr_workflows_policy
+                             repo.set_actions_fork_pr_approvals_policy org.set_actions_fork_pr_approvals_policy
+                             business.set_actions_fork_pr_approvals_policy)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.initial-access, attack.t1195.002, attack.credential-access, attack.t1552, actions-abuse]
+alert:
+  title: "{{ actor }} changed the fork pull request workflow policy ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Tightening the approval requirement produces the same event."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "Workflow runs triggered from pull requests since: _type=github:audit
+    action=workflows.created_workflow_run event=(pull_request pull_request_target) | stats count()
+    by repo, actor"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/actions/reference/security/secure-use
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: repository policy changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repo.set_fork_pr_workflows_policy, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: default permissions changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repo.set_default_workflow_permissions, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 0}

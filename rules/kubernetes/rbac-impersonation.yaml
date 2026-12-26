@@ -1,0 +1,73 @@
+id: k8s.rbac.impersonation-used
+name: Request made with user impersonation
+description: >
+  A caller acted as another user through the Impersonate headers (kubectl --as). The audit trail
+  then attributes later actions to the impersonated name, so impersonation is used both to gain
+  rights and to hide who really acted.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) impersonatedUser.username:* responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username, impersonatedUser.username]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1550, attack.privilege-escalation, attack.t1548]
+alert:
+  title: "{{ user.username }} impersonated {{ impersonatedUser.username }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Impersonated", value: "{{ impersonatedUser.username }}"}
+    - {label: "Request", value: "{{ verb }} {{ objectRef.resource }}"}
+false_positives:
+  - "Access gateways (Teleport, Rancher, cloud consoles) that impersonate the signed-in user."
+  - "Administrators testing permissions with kubectl --as."
+investigation:
+  - "What was done under impersonation: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" impersonatedUser.username:* | stats count() as requests by
+    impersonatedUser.username, verb, objectRef.resource, objectRef.namespace"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/authentication/#user-impersonation"
+  - "https://attack.mitre.org/techniques/T1550/"
+  - "https://attack.mitre.org/techniques/T1548/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user acts as another user"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/secrets", "verb": "list",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "impersonatedUser": {"username": "bob@example.com",
+         "groups": ["developers"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "namespace": "payments", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|bob@example.com"]}
+  - name: "quiet without impersonation"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/secrets", "verb": "list",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "namespace": "payments", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

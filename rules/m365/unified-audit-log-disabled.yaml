@@ -1,0 +1,56 @@
+id: m365.unified-audit-log-disabled
+name: Unified audit logging switched off
+description: >
+  Ingestion into the unified audit log was disabled for the organisation. From that moment
+  nothing users or administrators do in Microsoft 365 is recorded, including what follows.
+severity: critical
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Operation="Set-AdminAuditLogConfig" Parameters.Name=UnifiedAuditLogIngestionEnabled Parameters.Value=False
+window: 5m
+every: 1m
+group_by: [UserId]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "Unified audit logging disabled by {{ UserId }}"
+  fields:
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "None expected in a production tenant."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-enable-disable
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: audit ingestion disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-AdminAuditLogConfig,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1,
+         Parameters: [{Name: UnifiedAuditLogIngestionEnabled, Value: "False"}],
+         ObjectId: Admin Audit Log Settings}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: audit ingestion enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-AdminAuditLogConfig,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1,
+         Parameters: [{Name: UnifiedAuditLogIngestionEnabled, Value: "True"}],
+         ObjectId: Admin Audit Log Settings}
+    expect: {alerts: 0}

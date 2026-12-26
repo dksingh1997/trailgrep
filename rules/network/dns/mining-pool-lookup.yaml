@@ -1,0 +1,69 @@
+id: network.dns.cryptocurrency-mining-pool-lookup
+name: Lookup of a cryptocurrency mining pool
+description: >
+  A client resolved a hostname of a public mining pool. Miners are the most common payload dropped
+  on compromised cloud workloads and containers; the pool lookup is usually the first network
+  evidence.
+severity: high
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  ecs.event.action=dns.query ecs.dns.question.name=(*.nanopool.org *.2miners.com *.f2pool.com *.ethermine.org *.minexmr.com *.supportxmr.com supportxmr.com *.moneroocean.stream *.hashvault.pro *.herominers.com *.minergate.com *.unmineable.com *.nicehash.com xmr.pool.* *.xmrpool.eu *.c3pool.com *.kryptex.network)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.impact, attack.t1496]
+alert:
+  title: "{{ ecs.source.ip }} looked up mining pool {{ ecs.dns.question.name }}"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Name", value: "{{ ecs.dns.question.name }}"}
+    - {label: "Query type", value: "{{ ecs.dns.question.type }}"}
+    - {label: "Response", value: "{{ ecs.dns.response_code }}"}
+false_positives:
+  - "Research or finance staff who work with cryptocurrency."
+investigation:
+  - "Other clients that looked up the name: ecs.event.action=dns.query ecs.dns.question.name=\"{{
+    ecs.dns.question.name }}\" | stats count() as lookups by ecs.source.ip"
+  - "Connections from the client: ecs.source.ip={{ ecs.source.ip }} _type=(aws:vpcflow zeek:conn) |
+    stats count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+  - "The client in endpoint and identity logs: ecs.source.ip={{ ecs.source.ip }} not
+    ecs.event.action=dns.query | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-format.html"
+  - "https://attack.mitre.org/techniques/T1496/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a pool hostname"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "xmr-eu1.nanopool.org.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "ecs": {"event": {"action": "dns.query",
+         "outcome": "success", "provider": "route53resolver.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 52345}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "xmr-eu1.nanopool.org", "type": "A"},
+         "response_code": "NOERROR"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "xmr-eu1.nanopool.org", "type": "domain"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for an ordinary name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "www.example.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "ecs": {"event": {"action": "dns.query",
+         "outcome": "success", "provider": "route53resolver.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 52345}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "www.example.com", "type": "A"}, "response_code": "NOERROR"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+    expect: {alerts: 0}

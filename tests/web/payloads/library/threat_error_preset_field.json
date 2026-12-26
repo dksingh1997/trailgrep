@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "url",
+   "message": "A built-in feed takes only its schedule (interval_seconds, expire_after_seconds, max_age_seconds); url cannot be changed. Define a feed of your own to change more."
+  }
+ },
+ "status": 400
+}

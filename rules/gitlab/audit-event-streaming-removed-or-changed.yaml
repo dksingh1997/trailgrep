@@ -1,0 +1,62 @@
+id: gitlab.audit-event-streaming-removed-or-changed
+name: GitLab audit event streaming destination removed or changed
+description: >
+  An audit event streaming destination was deleted or changed, or its filters or cloud logging
+  configuration were removed. Streaming is how audit events leave GitLab for the SIEM; without
+  it, what follows is only visible inside GitLab.
+severity: high
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(destroy_event_streaming_destination destroy_instance_event_streaming_destination
+    deleted_group_audit_event_streaming_destination deleted_instance_audit_event_streaming_destination
+    update_event_streaming_destination update_instance_event_streaming_destination
+    updated_group_audit_event_streaming_destination updated_instance_audit_event_streaming_destination
+    amazon_s3_configuration_deleted instance_amazon_s3_configuration_deleted
+    google_cloud_logging_configuration_deleted instance_google_cloud_logging_configuration_deleted)
+window: 5m
+every: 1m
+group_by: [details.entity_path]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "Audit event streaming changed on {{ details.entity_path }} by {{ details.author_name }}"
+  fields:
+    - {label: Group, value: "{{ details.entity_path }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: Changed by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+    - {label: Detail, value: "{{ details.custom_message }}"}
+false_positives:
+  - "Planned move to another log destination."
+investigation:
+  - "Other changes to the same project or group: _type=gitlab:audit details.entity_path=\"<path>\" |
+    table _time, event_name, details.author_name, details.custom_message"
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/administration/compliance/audit_event_streaming/
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: streaming destination deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: deleted_group_audit_event_streaming_destination,
+         details: {author_name: Bob Example, author_email: bob@example.com, target_type: Group,
+         target_details: example-org, ip_address: "203.0.113.80", entity_path: example-org,
+         custom_message: Destroyed event streaming destination siem.example.com}}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: streaming destination created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: created_group_audit_event_streaming_destination,
+         details: {author_name: Bob Example, author_email: bob@example.com, target_type: Group,
+         target_details: example-org, ip_address: "198.51.100.24", entity_path: example-org}}
+    expect: {alerts: 0}

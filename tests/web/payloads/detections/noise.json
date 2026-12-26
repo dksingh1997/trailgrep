@@ -1,0 +1,35 @@
+{
+ "end": "2026-12-20T11:15:00.000Z",
+ "rules": [
+  {
+   "acknowledged": 0,
+   "alerts": 6,
+   "alerts_per_day": 0.86,
+   "benign": 0,
+   "closed": 0,
+   "duplicate": 0,
+   "false_positive": 0,
+   "false_positive_rate": null,
+   "groups": 5,
+   "judged": 0,
+   "noisy": false,
+   "open": 6,
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "severity": "high",
+   "status": "active",
+   "suppressed": 0,
+   "true_positive": 0
+  }
+ ],
+ "start": "2026-12-13T11:15:00.000Z",
+ "totals": {
+  "alerts": 6,
+  "false_positive": 0,
+  "false_positive_rate": null,
+  "judged": 0,
+  "noisy_rules": 0,
+  "rules": 1,
+  "suppressed": 0
+ }
+}

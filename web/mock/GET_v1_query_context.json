@@ -1,0 +1,2430 @@
+{
+ "anchor_id": "841eb30f653aba57",
+ "index": "demo-cloud",
+ "fields": [
+  "ecs.user.name"
+ ],
+ "before": "300s",
+ "after": "300s",
+ "events": [
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:28:35Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-024"
+   },
+   "responseElements": null,
+   "requestID": "620aeb9f-7ace-4ab2-abdb-745504c4e99a",
+   "eventID": "d3203487-6e50-4b77-8618-fbf21d03f558",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "ULNnu2czqJ3R0e5926pIGoGQdLKMDYBPDv3jU4boUQs2T0au1Xdm2Jp5=",
+    "bytesTransferredOut": 327099286
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-024"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-024",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:28:35Z",
+   "_type": "aws:cloudtrail",
+   "_id": "fed544797e43f5fd",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:28:23Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-023"
+   },
+   "responseElements": null,
+   "requestID": "40abe9b9-4b35-4424-a145-af5152f1879e",
+   "eventID": "5cbb96a4-a415-4084-a445-24a3184030ae",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "i4zPRcQg2AgSqcim04OO9sD307gpK25U1DhNdv4oiVoSoaC0hgMtouxw=",
+    "bytesTransferredOut": 299011118
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-023"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-023",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:28:23Z",
+   "_type": "aws:cloudtrail",
+   "_id": "32ce1984125cc6a9",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:28:11Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-022"
+   },
+   "responseElements": null,
+   "requestID": "09418ae1-1bdd-49f6-ada8-41760ac8b672",
+   "eventID": "c1053868-968b-4698-8d0d-1d6967744d38",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "WZEKnMgsuVuFyoWa6ktRcxebgh3t8aXRnHvH7l1ys0MYZJXSksMACHir=",
+    "bytesTransferredOut": 300811895
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-022"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-022",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:28:11Z",
+   "_type": "aws:cloudtrail",
+   "_id": "956a4934c3d3677d",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:27:59Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-021"
+   },
+   "responseElements": null,
+   "requestID": "7341039a-bdc1-4557-a4dd-0b37cbce1fa2",
+   "eventID": "4fc134c9-6bca-4e5c-94e8-cb1af94d6d15",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "OaoJoos6r45dX8FQz94IxyHTi4JyEZtODhC75AmuSOMohWJW19Z5SvHZ=",
+    "bytesTransferredOut": 312817422
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-021"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-021",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:27:59Z",
+   "_type": "aws:cloudtrail",
+   "_id": "9ee20668cff09cb5",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:27:46Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-020"
+   },
+   "responseElements": null,
+   "requestID": "3f0cf092-9921-474b-958d-95e3d7894f2d",
+   "eventID": "f5c080cf-3ad2-4d58-9bb6-6b4293d89319",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "PwScLtMfMk9W5FrXG7XZDr4y9imHs8kzcXiok8cDJni9lWKn8ZRkTVFX=",
+    "bytesTransferredOut": 363847286
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-020"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-020",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:27:46Z",
+   "_type": "aws:cloudtrail",
+   "_id": "32806fbfbef00c52",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:27:31Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-019"
+   },
+   "responseElements": null,
+   "requestID": "a3d7d531-ef34-4e66-be7d-4f43eaa28eef",
+   "eventID": "fa922873-85c4-4904-9e5e-625c11f00085",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "iEkE0YoqC59hvHPsnXdmHJysZ6YA3hKYlacYAoKvefmsCTLZqgvvBICz=",
+    "bytesTransferredOut": 335530987
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-019"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-019",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:27:31Z",
+   "_type": "aws:cloudtrail",
+   "_id": "1535a6892444fc3c",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:27:17Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-018"
+   },
+   "responseElements": null,
+   "requestID": "46472fd9-0434-4573-bba9-da239f8ed65b",
+   "eventID": "bdea268a-2b1c-4033-b93b-dcd922ba0c33",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "8ac1i6NtLuGnX4RvPVUc3yxVBX1Uj5l30tKLo8sLlKbMUyAkVhcBuUpU=",
+    "bytesTransferredOut": 387129384
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-018"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-018",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:27:17Z",
+   "_type": "aws:cloudtrail",
+   "_id": "d3b06119af14b5db",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:27:08Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-017"
+   },
+   "responseElements": null,
+   "requestID": "cb3f680c-d690-4cd2-a7ea-051bde7c6a46",
+   "eventID": "05ae1769-57d8-4c62-9acd-05ac7a402a8d",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "Fb0H7FKLSsM3xvBAn90kdzkn6WpNYrY6as5rNlrDNJ1pthCjRwruI4sm=",
+    "bytesTransferredOut": 385950259
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-017"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-017",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:27:08Z",
+   "_type": "aws:cloudtrail",
+   "_id": "238a798b05cc3e1c",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:26:53Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-016"
+   },
+   "responseElements": null,
+   "requestID": "a82a9eec-6dda-479d-835c-fdbd1bbcc7f4",
+   "eventID": "c8fc86e3-ff34-43e9-8845-bd8caf114d60",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "aH3XifTQ6z8p5ytJ05W03GVwHpEgoCcgj2FWKTyZQBGsUXLFdKhmTcYB=",
+    "bytesTransferredOut": 296390359
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-016"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-016",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:26:53Z",
+   "_type": "aws:cloudtrail",
+   "_id": "04caa0c474ebdef4",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:26:43Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-015"
+   },
+   "responseElements": null,
+   "requestID": "daaf9ea0-0a4b-4541-a49c-9367d69450fa",
+   "eventID": "f715141b-55ff-4f38-aa68-0162b0a3c5a2",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "IAG12nvqXAeaNQSkEcLnG1gPFkqPbWA6f42OJmIRnuFc5fhBEU7IKIVm=",
+    "bytesTransferredOut": 385913440
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-015"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-015",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:26:43Z",
+   "_type": "aws:cloudtrail",
+   "_id": "94e270dd2216a52b",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:26:34Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-014"
+   },
+   "responseElements": null,
+   "requestID": "502337b5-66a4-4997-b41c-323aaab1369b",
+   "eventID": "eea80d8b-e96f-438f-ac10-d6f3cfc43d76",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "Q21yv7K18yUxze0rDW8QRzYdTBDC49KGTdsuF6siaW1v49989Yw0AQ60=",
+    "bytesTransferredOut": 314904908
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-014"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-014",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:26:34Z",
+   "_type": "aws:cloudtrail",
+   "_id": "37df3d25e099e31f",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:26:21Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-013"
+   },
+   "responseElements": null,
+   "requestID": "cffd74c0-c374-4120-81b0-4f88467ca560",
+   "eventID": "86c4bf90-fbed-40b2-b620-3a6598685b17",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "GyWaYFDfIpbRVDh9uUvN1bVHfEhcRYI5eaJzuaYCdizO4DWYjHpw2Fv5=",
+    "bytesTransferredOut": 385902559
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-013"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-013",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:26:21Z",
+   "_type": "aws:cloudtrail",
+   "_id": "4523fbff35fbe546",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:26:08Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-012"
+   },
+   "responseElements": null,
+   "requestID": "263f2e42-e623-4e37-afe0-597d019f50f2",
+   "eventID": "f1d944f0-91e6-4a91-8158-771192ded7c8",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "pJNTPEDK5Ll00eUKBmUaWIeZuS9EPbq6TJ4PPIboQL0BU4q7cDlMOVIW=",
+    "bytesTransferredOut": 333522765
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-012"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-012",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:26:08Z",
+   "_type": "aws:cloudtrail",
+   "_id": "dd703eeda1670a90",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:25:53Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-011"
+   },
+   "responseElements": null,
+   "requestID": "9254e1de-74ad-44a4-85a5-478bb5ba2438",
+   "eventID": "4b74131e-07f7-4a08-be10-7db81ae52d8b",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "HJfX3RyNAld2tqA1S8huQj1PWxIdUrOOQKv3RmxWXW0fH2lZ7vNO2GZC=",
+    "bytesTransferredOut": 416491243
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-011"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-011",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:25:53Z",
+   "_type": "aws:cloudtrail",
+   "_id": "9004c39947c70533",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:25:44Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-010"
+   },
+   "responseElements": null,
+   "requestID": "91eeeb24-128d-4eff-8ab6-73ccc8ccb2d0",
+   "eventID": "80bfac54-81cb-441f-9f67-d1f9300607b5",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "4R1JapiiT5FVAE69iv7LUqLHoiNVNvwHCtHG1ScR7MfDrVTLxVdSaIBe=",
+    "bytesTransferredOut": 403883694
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-010"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-010",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:25:44Z",
+   "_type": "aws:cloudtrail",
+   "_id": "b4f9ab5d3e9c7e1f",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:25:33Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-009"
+   },
+   "responseElements": null,
+   "requestID": "2bf05a72-1d27-4d55-9738-b9e48129e0d1",
+   "eventID": "013d785a-b0f0-4dc4-af5d-e3d7dcaf8cba",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "cpD4O9iIq3T82JhoUCmxN8ZF3EwFYmtZctma1WMxig2ZRbcAjpqNI2d1=",
+    "bytesTransferredOut": 327524858
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-009"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-009",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:25:33Z",
+   "_type": "aws:cloudtrail",
+   "_id": "c7499d3ba5cb74db",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:25:19Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-008"
+   },
+   "responseElements": null,
+   "requestID": "d11549b0-999a-4bbc-ad3f-2cb1bfeb12ea",
+   "eventID": "aed07658-6d61-4e3d-b72d-260297e8e6af",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "F44Tf3GVQSmfg1gWYHfWKDKRqqz7El6C22lWQtcuASuzTQ7NdalKdYe5=",
+    "bytesTransferredOut": 348904813
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-008"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-008",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:25:19Z",
+   "_type": "aws:cloudtrail",
+   "_id": "765aa35f252b538e",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:25:10Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-007"
+   },
+   "responseElements": null,
+   "requestID": "1f824348-58d4-47b0-9596-1242b0a06d7d",
+   "eventID": "f4dbfa43-24e2-4773-ab24-59bd5a7e289a",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "m6XTlqA4sSxkCfsDEUfBNdDLo2xETBny8qpw8d0ZDU7YPmXqwgbHZeVW=",
+    "bytesTransferredOut": 386938725
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-007"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-007",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:25:10Z",
+   "_type": "aws:cloudtrail",
+   "_id": "6f50b50e2d4794be",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:58Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-006"
+   },
+   "responseElements": null,
+   "requestID": "94649bb6-72d1-4d93-a337-12e6eba09522",
+   "eventID": "565cc8d5-4a0c-419d-aa6b-19d3bc02713e",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "7jyfDQUCM1I6tOPBk62DsNipFec60wYEhTYvDNby71TtQqE3wVePTtZF=",
+    "bytesTransferredOut": 348571609
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-006"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-006",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:58Z",
+   "_type": "aws:cloudtrail",
+   "_id": "5ea26b3c840a3c07",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:49Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-005"
+   },
+   "responseElements": null,
+   "requestID": "a73c505f-afd1-41a8-bdff-d200037519a7",
+   "eventID": "cd579139-3650-4f06-8dea-d7212e1d9b60",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "BdTxFuvhaBiSnmslyYme7EAzS7XrhI2NE6RMc17ZPI9ZvESIU09cmoQX=",
+    "bytesTransferredOut": 389732397
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-005"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-005",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:49Z",
+   "_type": "aws:cloudtrail",
+   "_id": "af1d164c2d6cb128",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:40Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-004"
+   },
+   "responseElements": null,
+   "requestID": "e2e8abbd-8cfb-41e4-a7d7-b148b3aa0212",
+   "eventID": "7c5f157e-d5d3-47ea-8501-ed3e41f30ba8",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "7N63dQ921PEqVw4ISF36zZ0jnvvaUeLFiFEymU7V18LxQ3NYUSUUvUVP=",
+    "bytesTransferredOut": 413645897
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-004"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-004",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:40Z",
+   "_type": "aws:cloudtrail",
+   "_id": "9afa211f6b39835e",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:30Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-003"
+   },
+   "responseElements": null,
+   "requestID": "4a8e4b68-bcc8-490b-aa67-433275e39662",
+   "eventID": "8bee47e2-c93f-40c6-bb5a-2873b0de9737",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "k7jJjDRoy8KVp74vT6yNm7weGYeTEh8mb0YQZTkm5yp935PU0IlkW6sv=",
+    "bytesTransferredOut": 306876936
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-003"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-003",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:30Z",
+   "_type": "aws:cloudtrail",
+   "_id": "f4baa426d486c7a9",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:19Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-002"
+   },
+   "responseElements": null,
+   "requestID": "9f8f5130-ccad-4173-8dd9-6777ce5ff11c",
+   "eventID": "31a28ac4-f3df-4e1e-be11-97245f827247",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "sOThHMFtrE9gm1c0IxNQWAaoCBBhXMzvAc3KoOTtSa3orje97aI4Z1pX=",
+    "bytesTransferredOut": 415729311
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-002"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-002",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:19Z",
+   "_type": "aws:cloudtrail",
+   "_id": "e49b4ac46288801f",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:24:07Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-001"
+   },
+   "responseElements": null,
+   "requestID": "996feb22-00e3-40a6-b873-e105e8c0db5f",
+   "eventID": "75b2160f-6883-4cd4-8bb8-81490407f6a8",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "fYXld6qxMr84eH2pG1QZTQ2oQS3DU2t0e77Lr7rfRpVGIWLv6b9UyVrg=",
+    "bytesTransferredOut": 353138244
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-001"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-001",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:24:07Z",
+   "_type": "aws:cloudtrail",
+   "_id": "38101e8e0654e4c9",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:23:52Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "bucketName": "example-corp-db-backups",
+    "Host": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+    "key": "postgres/payments/full-backup.sql.gz.part-000"
+   },
+   "responseElements": null,
+   "requestID": "0170b226-ed5b-4b09-849a-a7a872cae3d4",
+   "eventID": "36b41086-fba1-40c7-974b-840ddd036db5",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": false,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Data",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "additionalEventData": {
+    "SignatureVersion": "SigV4",
+    "CipherSuite": "TLS_AES_128_GCM_SHA256",
+    "bytesTransferredIn": 0,
+    "AuthenticationMethod": "AuthHeader",
+    "x-amz-id-2": "OzKJrT0w4QpC7kTwXs5nZibGUEf4YqukOZieS9VrK07TqhCxE4S770Z0=",
+    "bytesTransferredOut": 385131675
+   },
+   "resources": [
+    {
+     "type": "AWS::S3::Object",
+     "ARN": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-000"
+    },
+    {
+     "accountId": "123456789012",
+     "type": "AWS::S3::Bucket",
+     "ARN": "arn:aws:s3:::example-corp-db-backups"
+    }
+   ],
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "arn:aws:s3:::example-corp-db-backups/postgres/payments/full-backup.sql.gz.part-000",
+     "type": "AWS::S3::Object"
+    }
+   },
+   "_time": "2026-12-14T02:23:52Z",
+   "_type": "aws:cloudtrail",
+   "_id": "1c266fb7ea87d2b7",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  },
+  {
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAH1MKEE61WUTS7BAT2",
+    "arn": "arn:aws:iam::123456789012:user/svc-backup",
+    "accountId": "123456789012",
+    "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+    "userName": "svc-backup"
+   },
+   "eventTime": "2026-12-14T02:23:37Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "ListBuckets",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+   "requestParameters": {
+    "Host": "s3.amazonaws.com"
+   },
+   "responseElements": null,
+   "requestID": "27c9ba56-1117-4bf4-afa5-c352c13df6ce",
+   "eventID": "8b6d38e0-24e9-451e-a8b3-ede63cf94ff2",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "123456789012",
+   "eventCategory": "Management",
+   "tlsDetails": {
+    "tlsVersion": "TLSv1.3",
+    "cipherSuite": "TLS_AES_128_GCM_SHA256",
+    "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+   },
+   "ecs": {
+    "event": {
+     "action": "ListBuckets",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::123456789012:user/svc-backup",
+     "access_key": {
+      "id": "AKIAN1O3QLJY0EXAMPLE"
+     }
+    },
+    "source": {
+     "ip": "203.0.113.66"
+    },
+    "user_agent": {
+     "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "123456789012"
+     },
+     "region": "us-east-1"
+    }
+   },
+   "_time": "2026-12-14T02:23:37Z",
+   "_type": "aws:cloudtrail",
+   "_id": "841eb30f653aba57",
+   "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+   "_ingest_time": "2026-12-24T12:00:00.000Z",
+   "_index": "demo-cloud"
+  }
+ ],
+ "event": {
+  "eventVersion": "1.09",
+  "userIdentity": {
+   "type": "IAMUser",
+   "principalId": "AIDAH1MKEE61WUTS7BAT2",
+   "arn": "arn:aws:iam::123456789012:user/svc-backup",
+   "accountId": "123456789012",
+   "accessKeyId": "AKIAN1O3QLJY0EXAMPLE",
+   "userName": "svc-backup"
+  },
+  "eventTime": "2026-12-14T02:23:37Z",
+  "eventSource": "s3.amazonaws.com",
+  "eventName": "ListBuckets",
+  "awsRegion": "us-east-1",
+  "sourceIPAddress": "203.0.113.66",
+  "userAgent": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+  "requestParameters": {
+   "Host": "s3.amazonaws.com"
+  },
+  "responseElements": null,
+  "requestID": "27c9ba56-1117-4bf4-afa5-c352c13df6ce",
+  "eventID": "8b6d38e0-24e9-451e-a8b3-ede63cf94ff2",
+  "readOnly": true,
+  "eventType": "AwsApiCall",
+  "managementEvent": true,
+  "recipientAccountId": "123456789012",
+  "eventCategory": "Management",
+  "tlsDetails": {
+   "tlsVersion": "TLSv1.3",
+   "cipherSuite": "TLS_AES_128_GCM_SHA256",
+   "clientProvidedHostHeader": "s3.us-east-1.amazonaws.com"
+  },
+  "ecs": {
+   "event": {
+    "action": "ListBuckets",
+    "outcome": "success",
+    "provider": "s3.amazonaws.com"
+   },
+   "user": {
+    "name": "svc-backup",
+    "id": "arn:aws:iam::123456789012:user/svc-backup",
+    "access_key": {
+     "id": "AKIAN1O3QLJY0EXAMPLE"
+    }
+   },
+   "source": {
+    "ip": "203.0.113.66"
+   },
+   "user_agent": {
+    "original": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7"
+   },
+   "cloud": {
+    "provider": "aws",
+    "account": {
+     "id": "123456789012"
+    },
+    "region": "us-east-1"
+   }
+  },
+  "_time": "2026-12-14T02:23:37Z",
+  "_type": "aws:cloudtrail",
+  "_id": "841eb30f653aba57",
+  "_file": "cloudtrail/AWSLogs/o-exmpl7a2b9c/123456789012/CloudTrail/us-east-1/2026/12/14/123456789012_CloudTrail_us-east-1_20261214T0300Z_beUPTiu14rg6r82w.json.gz",
+  "_ingest_time": "2026-12-24T12:00:00.000Z",
+  "_index": "demo-cloud"
+ },
+ "values": {
+  "ecs.user.name": [
+   "svc-backup"
+  ]
+ },
+ "position": 25,
+ "older": 0,
+ "newer": 25,
+ "query": "ecs.user.name=\"svc-backup\"",
+ "start": "2026-12-14T02:18:37Z",
+ "end": "2026-12-14T02:28:38Z",
+ "truncated": false
+}

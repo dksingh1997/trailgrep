@@ -1,0 +1,235 @@
+/* Entities: the search and the entity page. Colours come from tokens.css. */
+
+.entities-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.entities-search .field {
+  margin: 0;
+  min-width: 160px;
+}
+
+.entities-search .field:first-child {
+  flex: 1 1 280px;
+}
+
+.entities-summary {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.entities-notes-bar {
+  display: grid;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+
+.entities-value {
+  display: block;
+}
+
+.entities-detail {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.entities-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.entities-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+
+.entities-columns > section {
+  min-width: 0;
+}
+
+.entities-timeline,
+.entities-links,
+.entities-notes,
+.entities-intel,
+.entities-event-others {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.entities-event {
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.entities-event:first-child {
+  border-top: 0;
+}
+
+.entities-event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.entities-event-head time {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+.entities-event-text {
+  margin: var(--s-1) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.entities-event-others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  margin-top: var(--s-1);
+  font-size: var(--fs-sm);
+}
+
+.entities-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--s-3);
+}
+
+.entities-links > li,
+.entities-intel > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.entities-links > li:first-child,
+.entities-intel > li:first-child {
+  border-top: 0;
+}
+
+.entities-link-title {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.entities-tags-block {
+  margin-bottom: var(--s-4);
+}
+
+.entities-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+
+.entities-inline-form {
+  max-width: 420px;
+}
+
+.entities-notes > li {
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.entities-notes > li:first-child {
+  border-top: 0;
+}
+
+.entities-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.entities-note-text {
+  margin: var(--s-1) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Risk: the badge on the entity page opens the reasons (pages/entities/risk.js). */
+.entities-risk {
+  position: relative;
+}
+.entities-risk-summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.entities-risk-summary::-webkit-details-marker {
+  display: none;
+}
+.entities-risk-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--s-2));
+  z-index: 20;
+  width: min(30rem, 86vw);
+  padding: var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+  text-align: left;
+}
+.entities-risk-title {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-lg);
+}
+.entities-risk-reasons {
+  margin: 0 0 var(--s-3);
+  padding: 0;
+  list-style: none;
+}
+.entities-risk-reason {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+.entities-risk-reason:first-child {
+  border-top: 0;
+}
+.entities-risk-points {
+  font-weight: 650;
+  text-align: right;
+}
+.entities-risk-rule {
+  font-weight: 600;
+}
+.entities-risk-text {
+  margin: var(--s-1) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.entities-risk-foot {
+  margin: 0;
+}
+.entities-risk-partial {
+  margin: var(--s-2) 0 0;
+  color: var(--text-2);
+}
+.entities-risk-cell .badge {
+  white-space: nowrap;
+}

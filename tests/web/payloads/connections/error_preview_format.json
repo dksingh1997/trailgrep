@@ -1,0 +1,47 @@
+{
+ "compression": "gzip",
+ "events": [],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": "This file could not be read to its end: FormatError: Parquet objects need the 'pyarrow' package, which is not installed: pip install pyarrow. Check the format and the compression.",
+   "events": 0,
+   "key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz",
+   "last_modified": "2026-12-20T11:01:00Z",
+   "modified_at": "2026-12-20T11:01:00Z",
+   "size": 556
+  },
+  {
+   "bad_records": 0,
+   "error": "This file could not be read to its end: FormatError: Parquet objects need the 'pyarrow' package, which is not installed: pip install pyarrow. Check the format and the compression.",
+   "events": 0,
+   "key": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1100Z_old.json.gz",
+   "last_modified": "2026-12-20T11:00:00Z",
+   "modified_at": "2026-12-20T11:00:00Z",
+   "size": 567
+  }
+ ],
+ "format": "parquet",
+ "index": "aws-cloudtrail",
+ "method": "s3",
+ "origin": "files",
+ "source_type": "aws:cloudtrail",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 0,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": [
+  "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1105Z_old2.json.gz: This file could not be read to its end: FormatError: Parquet objects need the 'pyarrow' package, which is not installed: pip install pyarrow. Check the format and the compression.",
+  "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/20/111122223333_CloudTrail_us-east-1_20261220T1100Z_old.json.gz: This file could not be read to its end: FormatError: Parquet objects need the 'pyarrow' package, which is not installed: pip install pyarrow. Check the format and the compression."
+ ]
+}

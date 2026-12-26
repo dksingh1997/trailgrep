@@ -1,0 +1,79 @@
+id: auth0.mfa-rejected-or-failed-repeatedly
+name: Repeated failed or rejected MFA for one Auth0 user
+description: >
+  Three or more MFA challenges for one user failed or were rejected in ten minutes. The password
+  step had already passed, so someone who knows it is working on the second factor.
+severity: medium
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=(gd_auth_failed gd_auth_rejected gd_otp_rate_limit_exceed)
+  | stats count() as failures, values(ecs.event.action) as types, values(ecs.source.ip) as source_ips by ecs.user.name
+  | where failures >= 3
+window: 10m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, account-takeover]
+alert:
+  title: "{{ failures }} failed MFA challenges for {{ ecs.user.name }} in ten minutes"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Types, value: "{{ types }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user with an out-of-sync authenticator."
+investigation:
+  - "Events for the user: _type=auth0:logs ecs.user.name=\"<user>\" | table _time, ecs.event.action,
+    ecs.source.ip, ecs.source.geo.country_iso_code, data.client_name, data.description"
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+  - "Applications the user signed in to: _type=auth0:logs ecs.event.action=(s seacft ssa)
+    ecs.user.name=\"<user>\" | stats count() by data.client_name, ecs.source.ip"
+references:
+  - https://auth0.com/docs/secure/multi-factor-authentication
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three rejected pushes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:20:00Z",
+         type: gd_auth_rejected, description: Guardian - User rejected push notification,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: carol@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: gd_auth_rejected, outcome: unknown, provider: auth0},
+         user: {name: carol@example.com, email: carol@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal,
+         type: application}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:21:00Z",
+         type: gd_auth_rejected, description: Guardian - User rejected push notification,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: carol@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: gd_auth_rejected, outcome: unknown, provider: auth0},
+         user: {name: carol@example.com, email: carol@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal,
+         type: application}}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:22:00Z",
+         type: gd_auth_rejected, description: Guardian - User rejected push notification,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: carol@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: gd_auth_rejected, outcome: unknown, provider: auth0},
+         user: {name: carol@example.com, email: carol@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal,
+         type: application}}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: one wrong code
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:21:00Z",
+         type: gd_auth_failed, description: Guardian - Second factor authentication failed,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "198.51.100.24", user_name: carol@example.com, location_info: {country_code: IE}},
+         ecs: {event: {action: gd_auth_failed, outcome: unknown, provider: auth0},
+         user: {name: carol@example.com, email: carol@example.com}, source: {ip: "198.51.100.24",
+         geo: {country_iso_code: IE}}, resource: {name: Example Customer Portal,
+         type: application}}}
+    expect: {alerts: 0}

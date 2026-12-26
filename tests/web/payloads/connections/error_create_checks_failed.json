@@ -1,0 +1,47 @@
+{
+ "body": {
+  "error": {
+   "checks": [
+    {
+     "detail": "AWS refused to let Trailgrep assume arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id.",
+     "fix": "In the account that owns the bucket, open the role's trust policy and check that it names the Trailgrep service role and that sts:ExternalId is exactly 0123456789abcdef0123456789abcdef. Check that the role ARN is the RoleArn output of the stack. In the Trailgrep account, the service role must also be allowed to call sts:AssumeRole on this role.",
+     "id": "assume_role",
+     "label": "Assume the role",
+     "name": "Assume the role",
+     "ok": false,
+     "status": "fail"
+    },
+    {
+     "detail": "Not checked, because the step before it failed.",
+     "fix": "Fix the step above, then check again.",
+     "id": "list_prefix",
+     "label": "List the prefix",
+     "name": "List the prefix",
+     "ok": false,
+     "status": "skipped"
+    },
+    {
+     "detail": "Not checked, because the step before it failed.",
+     "fix": "Fix the step above, then check again.",
+     "id": "read_object",
+     "label": "Read one object",
+     "name": "Read one object",
+     "ok": false,
+     "status": "skipped"
+    },
+    {
+     "detail": "Not checked, because the step before it failed.",
+     "fix": "Fix the step above, then check again.",
+     "id": "read_queue",
+     "label": "Read the notification queue",
+     "name": "Read the notification queue",
+     "ok": false,
+     "status": "skipped"
+    }
+   ],
+   "code": "checks_failed",
+   "message": "The connection was not created because a check failed. Fix it and try again, or send \"skip_checks\": true to save it as it is."
+  }
+ },
+ "status": 422
+}

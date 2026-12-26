@@ -1,0 +1,32 @@
+{
+ "id": "rol_emea_soc",
+ "name": "emea-soc",
+ "builtin": false,
+ "description": "Analysts who may read only the EU index.",
+ "permissions": [
+  "query:run",
+  "alerts:read",
+  "alerts:write",
+  "cases:read",
+  "cases:write",
+  "entities:read",
+  "dashboards:read",
+  "dashboards:write",
+  "saved_queries:read",
+  "saved_queries:write",
+  "rules:read",
+  "connections:read",
+  "lookups:read",
+  "health:read"
+ ],
+ "data_scope": {
+  "indexes": [
+   "eu-*"
+  ],
+  "restriction_filter": "ecs.cloud.region:(eu-west-1 eu-central-1)",
+  "masked_fields": [
+   "ecs.user.email"
+  ]
+ },
+ "user_count": 0
+}

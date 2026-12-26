@@ -1,0 +1,21 @@
+{
+ "items": [
+  {
+   "alerts_7d": null,
+   "events": 0,
+   "events_7d": 0,
+   "first_seen_at": null,
+   "kind": "user",
+   "last_seen_at": null,
+   "notes": 1,
+   "sources": [],
+   "tags": [
+    "finance"
+   ],
+   "value": "alice",
+   "watched": true
+  }
+ ],
+ "next": null,
+ "total": 1
+}

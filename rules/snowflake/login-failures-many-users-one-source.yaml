@@ -1,0 +1,135 @@
+id: snowflake.login-failures-many-users-one-source
+name: One address failed Snowflake login for several users
+description: >
+  One address had failed logins for five or more Snowflake users in fifteen minutes. Data
+  warehouse accounts are tried with credentials harvested from infostealer logs, many users from
+  a single address.
+severity: medium
+status: active
+data_sources: ["snowflake:login"]
+query: |
+  _type=snowflake:login IS_SUCCESS=NO
+  | stats dc(USER_NAME) as users, count() as failures, values(ERROR_MESSAGE) as errors by CLIENT_IP
+  | where users >= 5
+window: 15m
+every: 1m
+group_by: [CLIENT_IP]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.004, attack.t1110.003, account-takeover]
+alert:
+  title: "Snowflake login failures for {{ users }} users from {{ CLIENT_IP }}"
+  fields:
+    - {label: Source IP, value: "{{ CLIENT_IP }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Errors, value: "{{ errors }}"}
+false_positives:
+  - "A shared egress address after a password rotation."
+investigation:
+  - "Other users seen from the address: _type=snowflake:login CLIENT_IP=\"<ip>\" | stats count() by
+    USER_NAME, IS_SUCCESS, ERROR_MESSAGE"
+  - "Successes from the address: _type=snowflake:login CLIENT_IP=\"<ip>\" IS_SUCCESS=YES | stats
+    count() by USER_NAME, REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR"
+  - "Clients used by the address: _type=snowflake:login CLIENT_IP=\"<ip>\" | stats count() by
+    REPORTED_CLIENT_TYPE, REPORTED_CLIENT_VERSION"
+references:
+  - https://docs.snowflake.com/en/sql-reference/account-usage/login_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five users from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "snowflake:login", EVENT_ID: "24518112424",
+         EVENT_TYPE: LOGIN, USER_NAME: USER_00, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: USER_00}, source: {ip: "203.0.113.80"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "snowflake:login", EVENT_ID: "24518161048",
+         EVENT_TYPE: LOGIN, USER_NAME: USER_01, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: USER_01}, source: {ip: "203.0.113.80"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "snowflake:login", EVENT_ID: "24518152264",
+         EVENT_TYPE: LOGIN, USER_NAME: USER_02, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: USER_02}, source: {ip: "203.0.113.80"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "snowflake:login", EVENT_ID: "24518195544",
+         EVENT_TYPE: LOGIN, USER_NAME: USER_03, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: USER_03}, source: {ip: "203.0.113.80"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "snowflake:login", EVENT_ID: "24518137257",
+         EVENT_TYPE: LOGIN, USER_NAME: USER_04, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: USER_04}, source: {ip: "203.0.113.80"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: one service retrying
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "snowflake:login", EVENT_ID: "24518125137",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "snowflake:login", EVENT_ID: "24518117127",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "snowflake:login", EVENT_ID: "24518162004",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "snowflake:login", EVENT_ID: "24518101026",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "snowflake:login", EVENT_ID: "24518195996",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "snowflake:login", EVENT_ID: "24518127562",
+         EVENT_TYPE: LOGIN, USER_NAME: ETL_LOADER, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390100",
+         ERROR_MESSAGE: INCORRECT_USERNAME_PASSWORD, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: ETL_LOADER}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390100",
+         message: INCORRECT_USERNAME_PASSWORD}}}
+    expect: {alerts: 0}

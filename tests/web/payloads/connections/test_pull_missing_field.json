@@ -1,0 +1,25 @@
+{
+ "checks": [
+  {
+   "detail": "This field is missing: API token (api_token).",
+   "fix": "Fill in it and test again.",
+   "id": "config",
+   "label": "Check the fields",
+   "name": "Check the fields",
+   "ok": false,
+   "status": "fail"
+  },
+  {
+   "detail": "Not checked, because the step before it failed.",
+   "fix": "Fix the step above, then check again.",
+   "id": "read",
+   "label": "Read from the vendor",
+   "name": "Read from the vendor",
+   "ok": false,
+   "status": "skipped"
+  }
+ ],
+ "method": "pull",
+ "ok": false,
+ "source_type": "okta:system"
+}

@@ -1,0 +1,78 @@
+id: k8s.discovery.attack-tool-user-agent
+name: API request from a Kubernetes attack or scanning tool
+description: >
+  The user agent of a request names a tool built to attack or scan Kubernetes clusters (Peirates,
+  kube-hunter, kubeletctl, Kubesploit, BOtB, CDK) or a general scanner. Whether or not the request
+  succeeded, somebody is running offensive tooling against the API.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) userAgent:(peirates kube-hunter kubehunter kubeletctl kubesploit botb cdk-team nuclei nmap zgrab masscan)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.discovery, attack.t1613, attack.reconnaissance, attack.t1595.002]
+alert:
+  title: "{{ userAgent }} sent requests to the API server from {{ sourceIPs }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Request", value: "{{ verb }} {{ requestURI }}"}
+    - {label: "Status", value: "{{ responseStatus.code }}"}
+false_positives:
+  - "Authorised penetration tests and scheduled kube-hunter runs."
+investigation:
+  - "Everything sent with this user agent: _type=(k8s:audit aws:eksaudit) userAgent=\"{{ userAgent
+    }}\" | stats count() as requests by user.username, verb, objectRef.resource, responseStatus.code
+    | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+references:
+  - "https://microsoft.github.io/Threat-Matrix-for-Kubernetes/"
+  - "https://attack.mitre.org/techniques/T1613/"
+  - "https://attack.mitre.org/techniques/T1595/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on kube-hunter"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/pods", "verb": "list", "user": {"username": "system:anonymous",
+         "groups": ["system:unauthenticated"]}, "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kube-hunter/0.6.8", "objectRef": {"resource": "pods", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"},
+         "ecs": {"event": {"action": "list", "outcome": "failure", "provider": "kubernetes"},
+         "user": {"name": "system:anonymous"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "kube-hunter/0.6.8"}, "resource": {"type": "pods"},
+         "error": {"code": "Forbidden"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for kubectl"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"},
+         "ecs": {"event": {"action": "list", "outcome": "success", "provider": "kubernetes"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24"},
+         "user_agent": {"original": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46"},
+         "resource": {"name": "default", "type": "pods"}}}
+    expect: {alerts: 0}

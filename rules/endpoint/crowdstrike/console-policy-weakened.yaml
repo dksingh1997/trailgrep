@@ -1,0 +1,63 @@
+id: endpoint.crowdstrike.console-policy-weakened
+name: "Falcon prevention or sensor policy disabled, deleted or changed"
+description: >
+  A console user disabled, deleted or edited a prevention, sensor update, response or device control
+  policy, or changed host group membership for one. Weakening the policy turns blocking off for
+  every host it covers without touching any endpoint, which is quieter than uninstalling the sensor.
+severity: high
+status: active
+data_sources: ["crowdstrike:events"]
+query: |
+  _type=crowdstrike:events metadata.eventType=UserActivityAuditEvent event.ServiceName:(policy policies prevention* sensor_update* device_control* response_policy*)
+  event.OperationName:(disable* delete* remove* update* modify* edit* set*)
+window: 5m
+every: 1m
+group_by: [event.UserId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "{{ event.UserId }} ran {{ event.OperationName }} on a Falcon policy"
+  fields:
+    - {label: "Console user", value: "{{ event.UserId }}"}
+    - {label: "Operation", value: "{{ event.OperationName }}"}
+    - {label: "Service", value: "{{ event.ServiceName }}"}
+    - {label: "Source IP", value: "{{ event.UserIp }}"}
+false_positives:
+  - "Planned tuning of prevention policies by the security team."
+investigation:
+  - "Other console actions by the same account: _type=crowdstrike:events event.UserId=\"{{
+    event.UserId }}\" | table _time, metadata.eventType, event.OperationName, event.ServiceName,
+    event.UserIp, event.Success"
+  - "How and from where the account signed in: _type=crowdstrike:events
+    metadata.eventType=AuthActivityAuditEvent event.UserId=\"{{ event.UserId }}\" | table _time,
+    event.OperationName, event.UserIp, event.Success"
+  - "Detections that were not blocked after the change: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent event.PatternDispositionDescription:detection | stats
+    count() as detections by event.ComputerName, event.SeverityName"
+references:
+  - "https://www.falconpy.io/Service-Collections/Event-Streams.html"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a prevention policy is disabled"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "UserActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "mallory@example.com", "UserIp": "203.0.113.80",
+         "OperationName": "disable_policy", "ServiceName": "prevention_policy", "Success": true,
+         "AuditKeyValues": [{"Key": "policy_name", "ValueString": "Workstations - strict"}],
+         "UTCTimestamp": 1797761220}}
+    expect: {alerts: 1, groups: ["mallory@example.com"]}
+  - name: "quiet for detection triage activity"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "UserActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "erin@example.com", "UserIp": "198.51.100.77",
+         "OperationName": "detection_update", "ServiceName": "detections", "Success": true,
+         "UTCTimestamp": 1797761220}}
+    expect: {alerts: 0}

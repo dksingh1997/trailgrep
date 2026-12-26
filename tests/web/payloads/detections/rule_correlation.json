@@ -1,0 +1,70 @@
+{
+ "created_at": "2026-12-24T03:59:09.475911Z",
+ "created_by": "usr_01mak37t4n32s7k1vprwqcf3ga",
+ "dedup": "30m",
+ "description": "",
+ "entity": "userIdentity.arn",
+ "errors_24h": 0,
+ "every": "1m",
+ "exceptions_count": 0,
+ "group_by": [],
+ "hits_7d": 0,
+ "id": "aws.correlation.new-key-then-data-access",
+ "last_error": null,
+ "last_fired_at": null,
+ "last_run_at": null,
+ "managed_by": null,
+ "mode": "correlation",
+ "mode_reason": "a correlation rule reads the detections store",
+ "name": "Access key created, then bulk object reads, by the same principal",
+ "noise": {
+  "alerts_per_day": 0.0,
+  "false_positive_share": 0.0
+ },
+ "pack_id": null,
+ "promoted_at": null,
+ "promoted_by": null,
+ "runbook_url": null,
+ "schedule": "every 1m",
+ "sequence": [
+  "aws.iam.access-key-created-for-another-user",
+  "aws.s3.bulk-object-read"
+ ],
+ "severity": "critical",
+ "sinks": [],
+ "source_types": [],
+ "status": "paused",
+ "tactics": [],
+ "tags": [],
+ "techniques": [],
+ "tests": [
+  {
+   "events": 2,
+   "expect": "alert",
+   "expected_alerts": 1,
+   "expected_groups": [
+    "alice"
+   ],
+   "name": "key first, then reads"
+  },
+  {
+   "events": 2,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "reads first is the wrong order"
+  },
+  {
+   "events": 2,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "different principals do not correlate"
+  }
+ ],
+ "type": "correlation",
+ "updated_at": "2026-12-24T03:59:09.475911Z",
+ "updated_by": "admin-user",
+ "within": "30m",
+ "yaml": "id: aws.correlation.new-key-then-data-access\nname: Access key created, then bulk object reads, by the same principal\nseverity: critical\nstatus: paused\ntype: correlation\nentity: userIdentity.arn\nwithin: 30m\nsequence:\n- aws.iam.access-key-created-for-another-user\n- aws.s3.bulk-object-read\nevery: 1m\ndedup: 30m\ntests:\n- name: key first, then reads\n  now: '2026-12-20T10:30:00Z'\n  detections:\n  - _time: '2026-12-20T10:05:00Z'\n    rule_id: aws.iam.access-key-created-for-another-user\n    entity: alice\n  - _time: '2026-12-20T10:12:00Z'\n    rule_id: aws.s3.bulk-object-read\n    entity: alice\n  expect:\n    alerts: 1\n    groups:\n    - alice\n- name: reads first is the wrong order\n  now: '2026-12-20T10:30:00Z'\n  detections:\n  - _time: '2026-12-20T10:12:00Z'\n    rule_id: aws.iam.access-key-created-for-another-user\n    entity: alice\n  - _time: '2026-12-20T10:05:00Z'\n    rule_id: aws.s3.bulk-object-read\n    entity: alice\n  expect:\n    alerts: 0\n- name: different principals do not correlate\n  now: '2026-12-20T10:30:00Z'\n  detections:\n  - _time: '2026-12-20T10:05:00Z'\n    rule_id: aws.iam.access-key-created-for-another-user\n    entity: alice\n  - _time: '2026-12-20T10:12:00Z'\n    rule_id: aws.s3.bulk-object-read\n    entity: bob\n  expect:\n    alerts: 0\n"
+}

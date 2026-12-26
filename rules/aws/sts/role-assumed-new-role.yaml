@@ -1,0 +1,143 @@
+id: aws.sts.role-assumed-new-role
+name: Role session assumed a role that is new for the role it came from
+description: >
+  A session of one role assumed another role, and no session of the first role had assumed that
+  one in the last thirty days. Role chaining is how an intruder moves from the role a workload
+  runs as to the roles it may reach, and across accounts; a pair of roles never seen together is
+  worth a look.
+severity: low
+type: new_value
+query: |
+  _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole
+    userIdentity.type=AssumedRole requestParameters.roleArn:* not errorCode:* not
+    userIdentity.invokedBy:*
+fields: [requestParameters.roleArn]
+scope: [userIdentity.sessionContext.sessionIssuer.arn]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [userIdentity.sessionContext.sessionIssuer.arn, requestParameters.roleArn]
+dedup: 1d
+tags: [attack.lateral-movement, attack.privilege-escalation, attack.t1550.001, attack.t1548.005]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.sessionContext.sessionIssuer.arn }} assumed {{ new_value }} for the first time"
+  fields:
+    - {label: "From role", value: "{{ userIdentity.sessionContext.sessionIssuer.arn }}"}
+    - {label: "New role", value: "{{ new_value }}"}
+    - {label: "Roles assumed before", value: "{{ known_before }}"}
+    - {label: "Calls", value: "{{ events }}"}
+false_positives:
+  - >-
+    A deployment role that reaches a new account or a new environment for the first time.
+  - >-
+    Tools that walk every role of an organisation, such as inventory and compliance scanners.
+investigation:
+  - |-
+    Which roles do sessions of this role assume, and since when?
+    _type=aws:cloudtrail eventName=AssumeRole userIdentity.sessionContext.sessionIssuer.arn="{{ userIdentity.sessionContext.sessionIssuer.arn }}" | stats count() as calls, earliest() as first_seen by requestParameters.roleArn, sourceIPAddress | sort first_seen
+  - |-
+    What was done with the new role?
+    _type=aws:cloudtrail userIdentity.sessionContext.sessionIssuer.arn="{{ requestParameters.roleArn }}" | stats count() as calls by eventSource, eventName, sourceIPAddress | sort -calls
+  - |-
+    Who or what started the first session?
+    _type=aws:cloudtrail eventName=(AssumeRole AssumeRoleWithSAML AssumeRoleWithWebIdentity) requestParameters.roleArn="{{ userIdentity.sessionContext.sessionIssuer.arn }}" | stats count() as calls by userIdentity.arn, sourceIPAddress
+references:
+  - https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a pair of roles not seen together
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: sts.amazonaws.com, eventName: AssumeRole, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, requestParameters: {roleArn:
+         'arn:aws:iam::111122223333:role/ReadOnly', roleSessionName: session}, responseElements:
+         {assumedRoleUser: {arn: 'arn:aws:sts::111122223333:assumed-role/ReadOnly/session'}}, eventType:
+         AwsApiCall, managementEvent: true, recipientAccountId: '111122223333', eventCategory:
+         Management, ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-16T11:50:00Z', eventSource: sts.amazonaws.com, eventName: AssumeRole, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, requestParameters: {roleArn:
+         'arn:aws:iam::111122223333:role/ReadOnly', roleSessionName: session}, responseElements:
+         {assumedRoleUser: {arn: 'arn:aws:sts::111122223333:assumed-role/ReadOnly/session'}}, eventType:
+         AwsApiCall, managementEvent: true, recipientAccountId: '111122223333', eventCategory:
+         Management, ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: sts.amazonaws.com, eventName: AssumeRole, awsRegion:
+         us-east-1, sourceIPAddress: 203.0.113.80, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, requestParameters: {roleArn:
+         'arn:aws:iam::111122223333:role/OrganizationAdmin', roleSessionName: session}, responseElements:
+         {assumedRoleUser: {arn: 'arn:aws:sts::111122223333:assumed-role/OrganizationAdmin/session'}},
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: '111122223333', eventCategory:
+         Management, ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         203.0.113.80}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ['arn:aws:iam::111122223333:role/Developer|arn:aws:iam::111122223333:role/OrganizationAdmin']}
+  - name: quiet for the role these sessions always assume
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: sts.amazonaws.com, eventName: AssumeRole, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, requestParameters: {roleArn:
+         'arn:aws:iam::111122223333:role/ReadOnly', roleSessionName: session}, responseElements:
+         {assumedRoleUser: {arn: 'arn:aws:sts::111122223333:assumed-role/ReadOnly/session'}}, eventType:
+         AwsApiCall, managementEvent: true, recipientAccountId: '111122223333', eventCategory:
+         Management, ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: sts.amazonaws.com, eventName: AssumeRole, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, requestParameters: {roleArn:
+         'arn:aws:iam::111122223333:role/ReadOnly', roleSessionName: session}, responseElements:
+         {assumedRoleUser: {arn: 'arn:aws:sts::111122223333:assumed-role/ReadOnly/session'}}, eventType:
+         AwsApiCall, managementEvent: true, recipientAccountId: '111122223333', eventCategory:
+         Management, ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: carol@example.com, id:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 0}

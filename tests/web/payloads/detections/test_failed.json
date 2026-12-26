@@ -1,0 +1,30 @@
+{
+ "failed": 1,
+ "passed": 1,
+ "tests": [
+  {
+   "actual": "no_alert",
+   "alerts": 0,
+   "expected": "alert",
+   "expected_alerts": 1,
+   "expected_groups": null,
+   "groups": [],
+   "message": "expected 1 alert(s), got 0",
+   "name": "fires when the target differs",
+   "passed": false,
+   "rule_id": "aws.iam.access-key-created-for-another-user"
+  },
+  {
+   "actual": "no_alert",
+   "alerts": 0,
+   "expected": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "groups": [],
+   "message": null,
+   "name": "quiet when a user rotates their own key",
+   "passed": true,
+   "rule_id": "aws.iam.access-key-created-for-another-user"
+  }
+ ]
+}

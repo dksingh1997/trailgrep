@@ -1,0 +1,74 @@
+{
+ "alert": {
+  "title": "{{ n }} object reads by {{ userIdentity.arn }}"
+ },
+ "created_at": "2026-12-24T03:59:09.471044Z",
+ "created_by": "usr_01mak37t4n32s7k1vprwqcf3ga",
+ "dedup": "10m",
+ "description": "",
+ "errors_24h": 0,
+ "every": "1m",
+ "exceptions_count": 0,
+ "group_by": [
+  "userIdentity.arn"
+ ],
+ "hits_7d": 0,
+ "id": "aws.s3.bulk-object-read",
+ "last_error": null,
+ "last_fired_at": null,
+ "last_run_at": "2026-12-20T11:13:00.000Z",
+ "managed_by": null,
+ "mode": "stream",
+ "mode_reason": "stream shape: filter, mergeable stats",
+ "name": "Bulk object reads by one principal",
+ "noise": {
+  "alerts_per_day": 0.0,
+  "false_positive_share": 0.0
+ },
+ "pack_id": null,
+ "promoted_at": "2026-12-20T11:15:00.000Z",
+ "promoted_by": "admin-user",
+ "query": "_type=aws:cloudtrail eventName=GetObject\n| stats count() as n, dc(requestParameters.key) as objects by userIdentity.arn\n| where n >= 3\n",
+ "runbook_url": null,
+ "schedule": "every 1m",
+ "severity": "medium",
+ "sinks": [],
+ "source_types": [
+  "aws:cloudtrail"
+ ],
+ "status": "active",
+ "tactics": [
+  "Collection"
+ ],
+ "tags": [
+  "attack.collection",
+  "attack.t1530"
+ ],
+ "techniques": [
+  "T1530"
+ ],
+ "tests": [
+  {
+   "events": 4,
+   "expect": "alert",
+   "expected_alerts": 1,
+   "expected_groups": [
+    "arn:aws:iam::111122223333:user/alice"
+   ],
+   "name": "three reads"
+  },
+  {
+   "events": 2,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "two reads are not enough"
+  }
+ ],
+ "tests_passed": 2,
+ "type": "threshold",
+ "updated_at": "2026-12-24T03:59:09.540993Z",
+ "updated_by": "admin-user",
+ "window": "10m",
+ "yaml": "id: aws.s3.bulk-object-read\nname: Bulk object reads by one principal\nseverity: medium\nstatus: active\nquery: '_type=aws:cloudtrail eventName=GetObject\n\n  | stats count() as n, dc(requestParameters.key) as objects by userIdentity.arn\n\n  | where n >= 3\n\n  '\nwindow: 10m\nevery: 1m\ngroup_by:\n- userIdentity.arn\ndedup: 10m\ntags:\n- attack.collection\n- attack.t1530\nalert:\n  title: '{{ n }} object reads by {{ userIdentity.arn }}'\ntests:\n- name: three reads\n  now: '2026-12-20T10:10:00Z'\n  events:\n  - _time: '2026-12-20T10:01:00Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n    requestParameters:\n      key: a\n  - _time: '2026-12-20T10:02:00Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n    requestParameters:\n      key: b\n  - _time: '2026-12-20T10:03:00Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n    requestParameters:\n      key: c\n  - _time: '2026-12-20T10:03:30Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/bob\n    requestParameters:\n      key: c\n  expect:\n    alerts: 1\n    groups:\n    - arn:aws:iam::111122223333:user/alice\n- name: two reads are not enough\n  now: '2026-12-20T10:10:00Z'\n  events:\n  - _time: '2026-12-20T10:01:00Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n    requestParameters:\n      key: a\n  - _time: '2026-12-20T10:02:00Z'\n    _type: aws:cloudtrail\n    eventName: GetObject\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n    requestParameters:\n      key: b\n  expect:\n    alerts: 0\n"
+}

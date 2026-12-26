@@ -1,0 +1,89 @@
+id: aws.logs.log-group-deleted
+name: CloudWatch Logs log group or stream deleted
+description: >
+  A log group or log stream was deleted by a principal that is not an AWS service. Log groups
+  hold application, VPC flow, Lambda and CloudTrail logs. Deleting one erases history that an
+  investigation would need, and it cannot be restored.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=logs.amazonaws.com eventName:(DeleteLogGroup DeleteLogStream)
+    not errorCode:* not userIdentity.invokedBy:*
+    not userIdentity.sessionContext.sessionIssuer.userName=AWSServiceRoleFor*
+window: 5m
+every: 1m
+group_by: [requestParameters.logGroupName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1070, attack.t1562.008]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }}: {{ requestParameters.logGroupName }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: "Log group", value: "{{ requestParameters.logGroupName }}"}
+    - {label: "Log stream", value: "{{ requestParameters.logStreamName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Removing the log groups of deleted functions and review environments; exclude the pipeline
+    role.
+investigation:
+  - |-
+    Who created, changed or read this log group?
+    _type=aws:cloudtrail requestParameters.logGroupName="{{ requestParameters.logGroupName }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName, userIdentity.arn | sort first_seen
+  - |-
+    What did this principal change (write calls only)?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" readOnly=false not errorCode:* | table _time, eventSource, eventName, awsRegion, sourceIPAddress
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteLogGroup.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a trail's log group is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: logs.amazonaws.com,
+         eventName: DeleteLogGroup, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {logGroupName: aws-cloudtrail-logs-111122223333},
+         responseElements: null, eventID: b52b19bf-4923-4674-ac07-2ec36637e8e0, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteLogGroup, outcome: success,
+         provider: logs.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when a service-linked role removes a log group
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: logs.amazonaws.com,
+         eventName: DeleteLogGroup, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAPDWD6D3FV3EXAMPLE:stacksets",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSServiceRoleForCloudFormationStackSetsOrgMember/stacksets",
+         accountId: "111122223333", accessKeyId: ASIAUPSW7PAF4EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAPDWD6D3FV3EXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/aws-service-role/member.org.stacksets.cloudformation.amazonaws.com/AWSServiceRoleForCloudFormationStackSetsOrgMember",
+         accountId: "111122223333", userName: AWSServiceRoleForCloudFormationStackSetsOrgMember},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}},
+         invokedBy: member.org.stacksets.cloudformation.amazonaws.com},
+         requestParameters: {logGroupName: "/aws/lambda/review-1234"}, responseElements: null,
+         eventID: "0d64fa6a-9eed-49b0-a6e2-d2dc7e1bfdec", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DeleteLogGroup, outcome: success, provider: logs.amazonaws.com},
+         user: {name: stacksets,
+         id: "arn:aws:sts::111122223333:assumed-role/AWSServiceRoleForCloudFormationStackSetsOrgMember/stacksets"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

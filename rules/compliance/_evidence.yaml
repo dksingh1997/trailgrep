@@ -1,0 +1,609 @@
+# Evidence items shared by the compliance packs in this folder. A pack names one with
+# `use: <name>`; a pack may also write an item inline.
+#
+# Two kinds:
+#   query     A query over your logs, written against the normalized `ecs.*` fields, so
+#             one item covers every source that maps to them. The event names in
+#             `ecs.event.action` are the ones each source uses (CloudTrail event names,
+#             Okta event types, Entra ID activity names, Google Workspace event names,
+#             GitHub audit actions).
+#             `sources` lists the source types the query can find events in. When an
+#             item returns nothing, the report uses it to say whether one of them is
+#             connected at all, so "no events" is not mistaken for "no logs". An item
+#             without `sources` reads whatever is connected.
+#   platform  Evidence computed from Trailgrep itself. `source` picks what is collected.
+#
+# This file is not a detection rule and not a rule pack: its name starts with `_`.
+
+items:
+  # ---------------------------------------------------------------- sign-ins and identity
+  admin-console-signins:
+    title: Sign-ins to administrative consoles
+    type: query
+    sources: [aws:cloudtrail, okta:system]
+    why: >
+      Who entered the AWS console or the Okta admin console, from how many addresses, and
+      whether the sign-in worked.
+    query: |
+      ecs.event.action=(ConsoleLogin user.session.access_admin_app)
+      | stats count() as sign_ins, dc(ecs.source.ip) as source_addresses, latest() as last_seen
+          by ecs.user.name, ecs.event.outcome
+      | sort -sign_ins
+
+  root-account-use:
+    title: Use of the AWS root account
+    type: query
+    sources: [aws:cloudtrail]
+    why: The root account bypasses every permission boundary, so each use should be explainable.
+    query: |
+      ecs.cloud.provider=aws ecs.user.name=root
+      | stats count() as events, latest() as last_seen
+          by ecs.cloud.account.id, ecs.event.action, ecs.source.ip, ecs.event.outcome
+      | sort -events
+
+  signins-by-source:
+    title: Sign-ins by log source and outcome
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:signin, google:workspace]
+    why: The volume of sign-ins that was recorded, per source, with how many accounts took part.
+    query: |
+      ecs.event.action=(ConsoleLogin user.session.start sign-in login_success login_failure)
+      | stats count() as sign_ins, dc(ecs.user.name) as accounts by _type, ecs.event.outcome
+      | sort _type
+
+  failed-signins:
+    title: Failed sign-in attempts by account
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:signin, google:workspace]
+    why: Rejected attempts to get in, with how many addresses each account was tried from.
+    query: |
+      ecs.event.outcome=failure
+      ecs.event.action=(ConsoleLogin user.session.start sign-in login_failure user.authentication.auth_via_mfa)
+      | stats count() as failures, dc(ecs.source.ip) as source_addresses, latest() as last_seen
+          by ecs.user.name
+      | sort -failures
+
+  console-signin-without-mfa:
+    title: AWS console sign-ins without a second factor
+    type: query
+    sources: [aws:cloudtrail]
+    why: >
+      Successful console sign-ins where CloudTrail recorded that no second factor was used.
+      The second factor has no normalized field, so this item also reads the CloudTrail
+      field additionalEventData.MFAUsed. Sign-ins through single sign-on show "No" here
+      even when the identity provider asked for a second factor.
+    query: |
+      ecs.event.action=ConsoleLogin ecs.event.outcome=success additionalEventData.MFAUsed=No
+      | stats count() as sign_ins, latest() as last_seen by ecs.user.name, ecs.cloud.account.id
+      | sort -sign_ins
+
+  mfa-changes:
+    title: Second factors removed or reset
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace, github:audit]
+    why: Each removal or reset of a second factor, with who did it and for whom.
+    query: |
+      ecs.event.action=(DeactivateMFADevice DeleteVirtualMFADevice user.mfa.factor.deactivate
+        user.mfa.factor.reset_all "Disable Strong Authentication" "User deleted security info"
+        "Admin deleted security info" 2sv_disable org.disable_two_factor_requirement)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome
+      | sort _time
+
+  password-changes:
+    title: Passwords and sign-in profiles changed
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace]
+    why: Changes to the secrets people sign in with, including resets made by someone else.
+    query: |
+      ecs.event.action=(ChangePassword CreateLoginProfile UpdateLoginProfile DeleteLoginProfile
+        user.account.update_password user.account.reset_password "Reset user password"
+        "Change user password" CHANGE_PASSWORD password_edit)
+      | stats count() as changes, latest() as last_seen
+          by ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.event.outcome
+      | sort -changes
+
+  credentials-created:
+    title: Long-lived credentials created
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, github:audit]
+    why: New access keys, API tokens and application secrets, which work without a sign-in.
+    query: |
+      ecs.event.action=(CreateAccessKey CreateServiceSpecificCredential UploadSSHPublicKey
+        system.api_token.create "Add service principal credentials" personal_access_token.create
+        org.oauth_app_access_approved)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome
+      | sort _time
+
+  accounts-created:
+    title: Accounts created or invited
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace, github:audit]
+    why: Every new identity in the period, with who created it.
+    query: |
+      ecs.event.action=(CreateUser user.lifecycle.create "Add user" "Invite external user"
+        CREATE_USER org.add_member org.invite_member)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.event.outcome
+      | sort _time
+
+  accounts-removed:
+    title: Accounts removed, suspended or deactivated
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace, github:audit]
+    why: Evidence that access is taken away, to compare with your list of leavers.
+    query: |
+      ecs.event.action=(DeleteUser user.lifecycle.deactivate user.lifecycle.suspend
+        user.lifecycle.delete.initiated "Delete user" "Disable account" DELETE_USER SUSPEND_USER
+        org.remove_member)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.event.outcome
+      | sort _time
+
+  privilege-grants:
+    title: Privileges granted
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace, github:audit]
+    why: Each grant of a role, policy or group membership that widens what an identity can do.
+    query: |
+      ecs.event.action=(AttachUserPolicy AttachRolePolicy AttachGroupPolicy PutUserPolicy
+        PutRolePolicy PutGroupPolicy AddUserToGroup user.account.privilege.grant
+        group.privilege.grant "Add member to role" "Add eligible member to role" ASSIGN_ROLE
+        org.update_member team.add_member)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  iam-policy-changes:
+    title: AWS IAM policies changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: Created, deleted, attached and detached IAM policies and their versions.
+    query: |
+      ecs.event.provider=iam.amazonaws.com
+      ecs.event.action=(CreatePolicy DeletePolicy CreatePolicyVersion DeletePolicyVersion
+        SetDefaultPolicyVersion PutUserPolicy PutRolePolicy PutGroupPolicy DeleteUserPolicy
+        DeleteRolePolicy DeleteGroupPolicy AttachUserPolicy AttachRolePolicy AttachGroupPolicy
+        DetachUserPolicy DetachRolePolicy DetachGroupPolicy)
+      | stats count() as changes, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort -changes
+
+  denied-api-calls:
+    title: AWS API calls that were denied
+    type: query
+    sources: [aws:cloudtrail]
+    why: Calls refused for lack of permission, per identity, with how many operations were tried.
+    query: |
+      ecs.cloud.provider=aws ecs.error.code:(AccessDenied* UnauthorizedOperation)
+      | stats count() as denied, dc(ecs.event.action) as operations, latest() as last_seen by ecs.user.name
+      | sort -denied
+
+  # ------------------------------------------------------------------ logging and its guards
+  events-by-source:
+    title: Events recorded, by log source
+    type: query
+    why: >
+      What was being recorded in the period: every source type that sent events with a
+      normalized action, with its first and last event.
+    query: |
+      ecs.event.action:*
+      | stats count() as events, earliest() as first_event, latest() as last_event by _type
+      | sort -events
+
+  logging-switched-off:
+    title: Logging stopped, deleted or narrowed
+    type: query
+    sources: [aws:cloudtrail, okta:system, azure:activity]
+    why: Changes that stop a log from being written or shrink what it records.
+    query: |
+      (ecs.event.action=(StopLogging DeleteTrail UpdateTrail PutEventSelectors DeleteFlowLogs
+          DeleteLogGroup DeleteLogStream StopConfigurationRecorder DeleteConfigurationRecorder
+          DeleteDeliveryChannel StopEventDataStoreIngestion DeleteEventDataStore
+          system.log_stream.lifecycle.deactivate system.log_stream.lifecycle.delete)
+        or ecs.event.action:"diagnosticSettings/delete")
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.source.ip, ecs.event.outcome
+      | sort _time
+
+  trail-changes:
+    title: CloudTrail configuration changes
+    type: query
+    sources: [aws:cloudtrail]
+    why: Every change to a trail, including what it selects and whether it is logging.
+    query: |
+      ecs.event.provider=cloudtrail.amazonaws.com
+      ecs.event.action=(CreateTrail UpdateTrail DeleteTrail StartLogging StopLogging
+        PutEventSelectors PutInsightSelectors)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  config-recorder-changes:
+    title: AWS Config recorder and delivery changes
+    type: query
+    sources: [aws:cloudtrail]
+    why: Changes to whether and where AWS Config records resource configuration.
+    query: |
+      ecs.event.provider=config.amazonaws.com
+      ecs.event.action=(PutConfigurationRecorder StartConfigurationRecorder
+        StopConfigurationRecorder DeleteConfigurationRecorder PutDeliveryChannel DeleteDeliveryChannel)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  flow-log-changes:
+    title: VPC flow logs created or deleted
+    type: query
+    sources: [aws:cloudtrail]
+    why: Where network flow logging was switched on or off.
+    query: |
+      ecs.event.action=(CreateFlowLogs DeleteFlowLogs)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  audit-log-reads:
+    title: Reads of AWS audit logs through the API
+    type: query
+    sources: [aws:cloudtrail]
+    why: >
+      Who looked up CloudTrail events or queried log groups through the AWS API. Reads of
+      the product's own audit log are in the item about access changes in Trailgrep.
+    query: |
+      ecs.event.action=(LookupEvents StartQuery GetQueryResults FilterLogEvents GetLogEvents)
+      | stats count() as reads, latest() as last_seen by ecs.user.name, ecs.event.action
+      | sort -reads
+
+  storage-policy-changes:
+    title: S3 bucket policies, access lists and logging changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: Changes to who can reach a bucket and to its access logging.
+    query: |
+      ecs.event.provider=s3.amazonaws.com
+      ecs.event.action=(PutBucketPolicy DeleteBucketPolicy PutBucketAcl PutBucketCors
+        DeleteBucketCors PutBucketLifecycle DeleteBucketLifecycle PutBucketReplication
+        DeleteBucketReplication PutBucketLogging PutBucketPublicAccessBlock
+        DeleteBucketPublicAccessBlock PutAccountPublicAccessBlock DeleteAccountPublicAccessBlock)
+      | fields _time, ecs.cloud.account.id, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  shared-outside:
+    title: Snapshots and images shared with other accounts
+    type: query
+    sources: [aws:cloudtrail]
+    why: Changes that let another account, or anyone, read a disk snapshot, a database snapshot or an image.
+    query: |
+      ecs.event.action=(ModifySnapshotAttribute ModifyDBSnapshotAttribute
+        ModifyDBClusterSnapshotAttribute ModifyImageAttribute)
+      | fields _time, ecs.cloud.account.id, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  key-disabled:
+    title: Encryption keys disabled or scheduled for deletion
+    type: query
+    sources: [aws:cloudtrail]
+    why: Disabling a key or scheduling its deletion makes the data under it unreadable.
+    query: |
+      ecs.event.provider=kms.amazonaws.com ecs.event.action=(DisableKey ScheduleKeyDeletion)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  key-rotation-changes:
+    title: Encryption keys created and their rotation changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: New customer-managed keys and each time automatic rotation was switched on or off.
+    query: |
+      ecs.event.provider=kms.amazonaws.com ecs.event.action=(CreateKey EnableKeyRotation DisableKeyRotation)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  # ---------------------------------------------------------------------- network and objects
+  network-rule-changes:
+    title: Security groups and network access lists changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: Changes to the rules that decide which traffic may reach your instances.
+    query: |
+      ecs.event.action=(AuthorizeSecurityGroupIngress AuthorizeSecurityGroupEgress
+        RevokeSecurityGroupIngress RevokeSecurityGroupEgress CreateSecurityGroup DeleteSecurityGroup
+        ModifySecurityGroupRules CreateNetworkAcl CreateNetworkAclEntry DeleteNetworkAcl
+        DeleteNetworkAclEntry ReplaceNetworkAclEntry ReplaceNetworkAclAssociation)
+      | stats count() as changes, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort -changes
+
+  gateway-changes:
+    title: Network gateways changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: Gateways are the doors between a network and the outside.
+    query: |
+      ecs.event.action=(CreateCustomerGateway DeleteCustomerGateway AttachInternetGateway
+        CreateInternetGateway DeleteInternetGateway DetachInternetGateway)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  route-table-changes:
+    title: Route tables changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: A changed route can send traffic through a path nobody reviews.
+    query: |
+      ecs.event.action=(CreateRoute CreateRouteTable ReplaceRoute ReplaceRouteTableAssociation
+        DeleteRouteTable DeleteRoute DisassociateRouteTable)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  vpc-changes:
+    title: Virtual networks and peerings changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: New, deleted and re-configured virtual networks, and peerings with other networks.
+    query: |
+      ecs.event.action=(CreateVpc DeleteVpc ModifyVpcAttribute AcceptVpcPeeringConnection
+        CreateVpcPeeringConnection DeleteVpcPeeringConnection RejectVpcPeeringConnection)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  organization-changes:
+    title: AWS Organizations changes
+    type: query
+    sources: [aws:cloudtrail]
+    why: Changes to accounts, organizational units and organization-wide policies.
+    query: |
+      ecs.event.provider=organizations.amazonaws.com
+      ecs.event.action=(AcceptHandshake AttachPolicy CreateAccount CreateOrganizationalUnit
+        CreatePolicy DeclineHandshake DeleteOrganization DeleteOrganizationalUnit DeletePolicy
+        DetachPolicy DisablePolicyType EnablePolicyType InviteAccountToOrganization
+        LeaveOrganization MoveAccount RemoveAccountFromOrganization UpdatePolicy
+        UpdateOrganizationalUnit)
+      | fields _time, ecs.cloud.account.id, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  security-hub-changes:
+    title: AWS Security Hub switched on or off
+    type: query
+    sources: [aws:cloudtrail]
+    why: Whether the findings hub and its standards stayed enabled.
+    query: |
+      ecs.event.provider=securityhub.amazonaws.com
+      ecs.event.action=(EnableSecurityHub DisableSecurityHub BatchEnableStandards
+        BatchDisableStandards DisableImportFindingsForProduct)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort _time
+
+  system-objects:
+    title: System-level objects created and deleted
+    type: query
+    sources: [aws:cloudtrail]
+    why: Instances, functions, databases, buckets, roles and stacks that appeared or went away.
+    query: |
+      ecs.event.action=(RunInstances TerminateInstances CreateFunction20150331
+        DeleteFunction20150331 CreateDBInstance DeleteDBInstance CreateDBCluster DeleteDBCluster
+        CreateBucket DeleteBucket CreateRole DeleteRole CreateStack DeleteStack)
+      | stats count() as events, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort -events
+
+  # ------------------------------------------------------------ evidence from Trailgrep itself
+  retention:
+    title: Retention per index
+    type: platform
+    source: retention
+    why: How long each index keeps its events, and whether a legal hold stops deletion.
+
+  role-assignments:
+    title: Who holds which role in Trailgrep
+    type: platform
+    source: roles
+    why: Every user of the product with their roles, including roles that come from groups.
+
+  role-definitions:
+    title: What each role in Trailgrep allows
+    type: platform
+    source: role_definitions
+    why: The permissions and the data scope of every role, including who may read the audit log.
+
+  rule-changes:
+    title: Changes to detection rules
+    type: platform
+    source: rule_changes
+    why: The audit trail of every rule, exception and rule pack change in the period, with who made it.
+
+  access-changes:
+    title: Changes to users, roles and keys in Trailgrep
+    type: platform
+    source: access_changes
+    why: The audit trail of changes to who can use the product and what they can read.
+
+  rule-coverage:
+    title: Enabled detection rules for this control
+    type: platform
+    source: rule_coverage
+    why: >
+      The active rules whose tags or ids the pack links to this control. A rule in this
+      list watches for the behavior; it does not show that the behavior never happened.
+
+  source-health:
+    title: Gaps in log collection
+    type: platform
+    source: source_health
+    why: Times in the period when a connected source went quiet or its credentials were rejected.
+
+  alert-handling:
+    title: Alerts raised and how they were handled
+    type: platform
+    source: alert_handling
+    why: Alerts opened in the period by severity, how many were closed, and how long closing took.
+
+  case-handling:
+    title: Cases opened and closed
+    type: platform
+    source: cases
+    why: Investigations opened in the period with their severity, state and time to close.
+
+  # ------------------------------------- added with the NIST and CIS Kubernetes packs
+  sign-in-policy-changes:
+    title: Sign-in and authentication policies changed
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit]
+    why: >
+      Changes to the rules that decide how people must sign in: the AWS password policy,
+      Okta policies with their rules and network zones, and Entra ID conditional access,
+      authentication methods and named locations.
+    query: |
+      ecs.event.action=(UpdateAccountPasswordPolicy DeleteAccountPasswordPolicy
+        policy.lifecycle.update policy.lifecycle.delete policy.lifecycle.deactivate policy.rule.add
+        policy.rule.update policy.rule.delete policy.rule.deactivate
+        application.policy.sign_on.update application.policy.sign_on.rule.create
+        application.policy.sign_on.rule.delete zone.update zone.delete zone.deactivate
+        "Add conditional access policy" "Update conditional access policy"
+        "Delete conditional access policy" "Authentication Methods Policy Update"
+        "Authentication Methods Policy Reset" "Add named location" "Update named location"
+        "Delete named location")
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.source.ip, ecs.event.outcome
+      | sort _time
+
+  federation-changes:
+    title: Single sign-on and identity provider settings changed
+    type: query
+    sources: [aws:cloudtrail, okta:system, entra:audit, google:workspace, github:audit]
+    why: >
+      Changes to the trust that sign-in rests on: identity providers added, changed or
+      removed, federation settings of a domain, and single sign-on switched off.
+    query: |
+      ecs.event.action=(CreateSAMLProvider UpdateSAMLProvider DeleteSAMLProvider
+        CreateOpenIDConnectProvider AddClientIDToOpenIDConnectProvider
+        UpdateOpenIDConnectProviderThumbprint DeleteOpenIDConnectProvider
+        system.idp.lifecycle.create system.idp.lifecycle.update system.idp.lifecycle.activate
+        system.idp.key.create system.idp.key.update system.idp.key.delete
+        "Set federation settings on domain" "Set domain authentication" CHANGE_SSO_SETTINGS
+        TOGGLE_SSO_ENABLED org.disable_saml org.update_saml_provider_settings business.disable_saml
+        business.update_saml_provider_settings business.disable_oidc)
+      | fields _time, _type, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.source.ip, ecs.event.outcome
+      | sort _time
+
+  remote-sessions:
+    title: Remote sessions opened on hosts and in containers
+    type: query
+    sources: [aws:cloudtrail, teleport:audit, "k8s:audit", aws:eksaudit]
+    why: >
+      Who opened a shell or a tunnel from outside: Systems Manager sessions, temporary SSH
+      keys pushed to an instance, Teleport sessions, and exec, attach or port forwarding
+      into a Kubernetes pod (those three show as the action "create").
+    query: |
+      (ecs.event.action=(StartSession SendSSHPublicKey SendSerialConsoleSSHPublicKey session.start)
+        or (_type=(k8s:audit aws:eksaudit) ecs.event.action=create
+            ecs.resource.type=(pods/exec pods/attach pods/portforward)))
+      | stats count() as sessions, dc(ecs.source.ip) as source_addresses, latest() as last_seen
+          by _type, ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort -sessions
+
+  code-protection-changes:
+    title: Branch protection and repository rules changed
+    type: query
+    sources: [github:audit, gitlab:audit]
+    why: >
+      Each time a branch protection rule, a repository ruleset or a merge approval rule
+      was created, relaxed, overridden or deleted, with who did it. These rules decide who
+      can change the main line of the code without a review.
+    query: |
+      ecs.event.action=(protected_branch.create protected_branch.destroy
+        protected_branch.policy_override protected_branch.update_admin_enforced
+        protected_branch.update_allow_force_pushes_enforcement_level
+        protected_branch.update_required_approving_review_count
+        protected_branch.update_pull_request_reviews_enforcement_level
+        protected_branch.update_require_code_owner_review
+        protected_branch.update_required_status_checks_enforcement_level
+        protected_branch.update_signature_requirement_enforcement_level
+        protected_branch.dismiss_stale_reviews repository_ruleset.create repository_ruleset.update
+        repository_ruleset.destroy protected_branch_removed
+        protected_branch_allow_force_push_updated
+        protected_branch_code_owner_approval_required_updated approval_rule_deleted)
+      | stats count() as changes, latest() as last_seen by _type, ecs.event.action, ecs.user.name
+      | sort -changes
+
+  deployments-by-identity:
+    title: Code and infrastructure deployed in AWS, by identity
+    type: query
+    sources: [aws:cloudtrail]
+    why: >
+      Who changed running code and infrastructure: function code, container images,
+      stacks and task definitions. Set it beside your list of pipelines to find changes
+      made by hand.
+    query: |
+      ecs.event.action=(UpdateFunctionCode* PutImage CreateStack UpdateStack CreateChangeSet
+        ExecuteChangeSet RegisterTaskDefinition)
+      | stats count() as changes, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome
+      | sort -changes
+
+  user-reports:
+    title: Suspicious activity and phishing reported by users
+    type: query
+    sources: [okta:system, google:alerts, sublime:messages]
+    why: >
+      Reports that people made themselves: a sign-in they did not recognize, or a message
+      they flagged as phishing.
+    query: |
+      ecs.event.action=(user.account.report_suspicious_activity_by_enduser
+        "User reported phishing" "Suspicious message reported" message_group.reported)
+      | stats count() as reports, latest() as last_seen by _type, ecs.event.action
+      | sort -reports
+
+  malware-detections:
+    title: Detections reported by endpoint and workload protection
+    type: query
+    sources: [crowdstrike:events, sentinelone:threats, sophos:alerts, windows:defender,
+              falco:alerts, m365:audit]
+    why: >
+      What the protection tools on hosts, in containers and on file stores reported in the
+      period, per product and kind of detection. Rows here show that a tool was running
+      and reporting; no rows for a product you run is worth a look.
+    query: |
+      (_type=(sentinelone:threats sophos:alerts falco:alerts)
+        or (_type=crowdstrike:events metadata.eventType=DetectionSummaryEvent)
+        or (_type=windows:defender
+            ecs.event.action=(MALWAREPROTECTION_STATE_MALWARE_DETECTED
+              MALWAREPROTECTION_MALWARE_DETECTED MALWAREPROTECTION_BEHAVIOR_DETECTED
+              MALWAREPROTECTION_STATE_MALWARE_ACTION_FAILED
+              MALWAREPROTECTION_MALWARE_ACTION_FAILED))
+        or (_type=m365:audit ecs.event.action=FileMalwareDetected))
+      ecs.event.action:*
+      | stats count() as detections, dc(ecs.resource.name) as hosts_or_files, latest() as last_seen
+          by _type, ecs.event.action
+      | sort -detections
+
+  network-traffic-by-source:
+    title: Network traffic recorded, by log source
+    type: query
+    sources: [aws:vpcflow, gcp:vpcflow, aws:tgwflow, zeek:conn, zeek:dns, suricata:eve,
+              aws:route53resolver, cloudflare:dns, aws:waf, cloudflare:http]
+    why: >
+      Which flow, DNS, intrusion detection and web firewall logs arrived in the period,
+      with the first and last event of each. Traffic whose source is not in this table
+      was not recorded here.
+    query: |
+      _type=(aws:vpcflow gcp:vpcflow aws:tgwflow zeek:conn zeek:dns suricata:eve
+        aws:route53resolver cloudflare:dns aws:waf cloudflare:http)
+      | stats count() as events, dc(ecs.source.ip) as source_addresses, earliest() as first_event,
+          latest() as last_event by _type
+      | sort -events
+
+  encryption-setting-changes:
+    title: Default encryption of disks and buckets changed
+    type: query
+    sources: [aws:cloudtrail]
+    why: >
+      Each time default encryption of new disks was switched on or off for an account,
+      and each time the default encryption of a bucket was set or removed.
+    query: |
+      ecs.event.action=(EnableEbsEncryptionByDefault DisableEbsEncryptionByDefault
+        PutBucketEncryption DeleteBucketEncryption)
+      | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+      | sort _time
+
+  k8s-rbac-changes:
+    title: Kubernetes roles and role bindings created, changed or deleted
+    type: query
+    sources: ["k8s:audit", aws:eksaudit]
+    why: >
+      Every change to what an identity may do in a cluster, with who made it. Changes
+      made by the control plane itself are included.
+    query: |
+      _type=(k8s:audit aws:eksaudit) ecs.event.action=(create update patch delete deletecollection)
+      ecs.resource.type=(clusterroles clusterrolebindings roles rolebindings)
+      | stats count() as changes, latest() as last_seen
+          by ecs.user.name, ecs.event.action, ecs.resource.type, ecs.event.outcome
+      | sort -changes

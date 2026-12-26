@@ -1,0 +1,141 @@
+id: aws.signin.console-logins-from-multiple-countries
+name: Console sign-ins for one identity from two countries in an hour
+description: >
+  The same identity signed in to the console from addresses in two or more countries within one
+  hour. People do not move that fast; a second country usually means a second person. This rule
+  needs GeoIP enrichment, which adds the country to each event.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin
+    responseElements.ConsoleLogin=Success ecs.source.geo.country_iso_code:*
+  | stats dc(ecs.source.geo.country_iso_code) as countries,
+      values(ecs.source.geo.country_iso_code) as country_codes, values(sourceIPAddress) as source_ips
+      by userIdentity.arn
+  | where countries >= 2
+window: 1h
+every: 10m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} signed in from {{ countries }} countries: {{ country_codes }}"
+  fields:
+    - {label: Identity, value: "{{ userIdentity.arn }}"}
+    - {label: Countries, value: "{{ country_codes }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - VPN users whose exit country changes, and mobile carriers that route through another country.
+investigation:
+  - |-
+    What did each session do?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" readOnly=false | stats count() as calls, values(eventName) as actions by sourceIPAddress
+  - |-
+    How does this compare with the user's earlier sign-ins?
+    _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin userIdentity.arn="{{ userIdentity.arn }}" | stats count() as logins, latest() as last_seen by sourceIPAddress, additionalEventData.MFAUsed, responseElements.ConsoleLogin
+  - |-
+    Was the principal probing permissions before or after this?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by eventSource, eventName, errorCode | sort -failures
+references:
+  - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for sign-ins from DE and BR
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:10:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:10:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: af8f98e2-fd94-4303-ad66-a2303cc4ce1d,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {source: {ip: "198.51.100.24", geo: {country_iso_code: DE}}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: "13abf71c-7125-4004-a6de-ec6abf72f7da",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {source: {ip: "203.0.113.80", geo: {country_iso_code: BR}}}}
+    expect: {alerts: 1}
+  - name: quiet for two sign-ins from one country
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:10:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:10:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: af8f98e2-fd94-4303-ad66-a2303cc4ce1d,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {source: {ip: "198.51.100.24", geo: {country_iso_code: DE}}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.77",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "Yes"}, eventID: "08d0aa6d-20da-46ec-a2f2-10fa9fbf2e57",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {source: {ip: "198.51.100.77", geo: {country_iso_code: DE}}}}
+    expect: {alerts: 0}
+  - name: quiet when enrichment is off
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:10:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:10:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: af8f98e2-fd94-4303-ad66-a2303cc4ce1d,
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: signin.amazonaws.com,
+         eventName: ConsoleLogin, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice}, requestParameters: null,
+         responseElements: {ConsoleLogin: Success},
+         additionalEventData: {LoginTo: "https://console.aws.amazon.com/console/home?hashArgs=%23&isauthcode=true",
+         MobileVersion: "No", MFAUsed: "No"}, eventID: "13abf71c-7125-4004-a6de-ec6abf72f7da",
+         readOnly: false, eventType: AwsConsoleSignIn, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

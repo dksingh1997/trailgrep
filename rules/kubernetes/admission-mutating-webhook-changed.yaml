@@ -1,0 +1,79 @@
+id: k8s.admission.mutating-webhook-changed
+name: "Mutating admission webhook created, changed or deleted"
+description: >
+  A MutatingWebhookConfiguration was created or deleted, or changed by something other than a
+  service account. A mutating webhook sees and can rewrite every object sent to the API server, so a
+  rogue one injects sidecars into new pods, copies secrets as they are created, or strips security
+  settings.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) objectRef.resource=mutatingwebhookconfigurations responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  (verb=(create delete deletecollection)
+   or (verb=(update patch) not user.username=system:serviceaccount:*))
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.persistence, attack.t1546, attack.credential-access, attack.defense-evasion]
+alert:
+  title: "{{ user.username }} ran {{ verb }} on mutating webhook {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Installing or upgrading a service mesh, policy engine or secrets injector."
+  - "Certificate injectors are excluded only when they run as a service account."
+investigation:
+  - "All admission configuration changes around the alert: _type=(k8s:audit aws:eksaudit)
+    objectRef.apiGroup=admissionregistration.k8s.io verb=(create update patch delete) | table _time,
+    user.username, verb, objectRef.resource, objectRef.name, responseStatus.code"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/"
+  - "https://attack.mitre.org/techniques/T1546/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user creates a mutating webhook"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations/pod-defaults",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "mutatingwebhookconfigurations", "name": "pod-defaults",
+         "apiGroup": "admissionregistration.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com"]}
+  - name: "quiet when an injector service account refreshes the CA bundle"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/admissionregistration.k8s.io/v1/mutatingwebhookconfigurations/istio-sidecar-injector",
+         "verb": "patch",
+         "user": {"username": "system:serviceaccount:cert-manager:cert-manager-cainjector",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:cert-manager",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "mutatingwebhookconfigurations",
+         "name": "istio-sidecar-injector", "apiGroup": "admissionregistration.k8s.io",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

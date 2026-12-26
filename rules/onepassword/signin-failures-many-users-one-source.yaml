@@ -1,0 +1,84 @@
+id: onepassword.signin-failures-many-users-one-source
+name: One address failed 1Password sign-in for several users
+description: >
+  One address had failed sign-ins for five or more 1Password accounts in fifteen minutes. A
+  sign-in needs the account password and the Secret Key, so guesses across many accounts mean
+  someone holds material from several users' devices or emergency kits.
+severity: medium
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events category=credentials_failed
+  | stats dc(target_user.email) as users, count() as failures, values(client.app_name) as clients by client.ip_address
+  | where users >= 5
+window: 15m
+every: 1m
+group_by: [client.ip_address]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.004, attack.t1555.005, account-takeover]
+alert:
+  title: "1Password sign-in failures for {{ users }} users from {{ client.ip_address }}"
+  fields:
+    - {label: Source IP, value: "{{ client.ip_address }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Clients, value: "{{ clients }}"}
+false_positives:
+  - "A shared office address after a forced password change."
+investigation:
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+  - "Successes from the address: _type=1password:events category=success client.ip_address=\"<ip>\"
+    | stats count() by target_user.email, client.app_name"
+  - "Items opened from the address: _type=1password:events item_uuid:* client.ip_address=\"<ip>\" |
+    stats count() by user.email, action, vault_uuid"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five accounts from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: NL, target_user: {uuid: EXAMPLEUSERUSER00,
+         name: User00 Example, email: user00@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: NL, target_user: {uuid: EXAMPLEUSERUSER01,
+         name: User01 Example, email: user01@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: NL, target_user: {uuid: EXAMPLEUSERUSER02,
+         name: User02 Example, email: user02@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: NL, target_user: {uuid: EXAMPLEUSERUSER03,
+         name: User03 Example, email: user03@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: NL, target_user: {uuid: EXAMPLEUSERUSER04,
+         name: User04 Example, email: user04@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: one user mistyping
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: IE, target_user: {uuid: EXAMPLEUSERBOB,
+         name: Bob Example, email: bob@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: IE, target_user: {uuid: EXAMPLEUSERBOB,
+         name: Bob Example, email: bob@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: IE, target_user: {uuid: EXAMPLEUSERBOB,
+         name: Bob Example, email: bob@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "1password:events", category: credentials_failed,
+         type: password_secret_bad, country: IE, target_user: {uuid: EXAMPLEUSERBOB,
+         name: Bob Example, email: bob@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+    expect: {alerts: 0}

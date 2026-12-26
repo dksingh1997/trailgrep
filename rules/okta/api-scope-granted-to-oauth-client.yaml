@@ -1,0 +1,59 @@
+id: okta.api-scope-granted-to-oauth-client
+name: Admin granted an Okta API scope to an OAuth client
+description: >
+  An administrator consented to an OAuth client requesting an Okta API scope. Scopes such as
+  okta.users.manage or okta.apps.manage let the client act on the directory with its own key, a
+  durable route to the management API.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=app.oauth2.admin.consent.grant outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001, oauth-abuse]
+alert:
+  title: "{{ actor.alternateId }} granted an Okta API scope to {{ target.displayName }}"
+  fields:
+    - {label: Granted by, value: "{{ actor.alternateId }}"}
+    - {label: Client and scope, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Setting up a new API integration that follows the OAuth for Okta guide."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/guides/implement-oauth-for-okta/main/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: scope granted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: app.oauth2.admin.consent.grant, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: PublicClientApp, displayName: backup-sync},
+         {type: Scope, displayName: okta.users.manage}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: scope revoked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: app.oauth2.admin.consent.revoke, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: PublicClientApp, displayName: backup-sync}]}
+    expect: {alerts: 0}

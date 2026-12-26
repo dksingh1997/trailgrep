@@ -1,0 +1,90 @@
+id: aws.sts.role-assumed-from-external-account
+name: Role assumed by a principal from another account
+description: >
+  A principal that belongs to a different AWS account assumed a role in this one. That is how
+  vendors and sibling accounts work, and also how an intruder returns through a trust
+  relationship. One alert per external account and role per day keeps a baseline you can turn
+  into exceptions.
+severity: low
+query: |
+  _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole userIdentity.type=AWSAccount
+    not errorCode:*
+  | where `userIdentity.accountId` != recipientAccountId
+  | stats count() as sessions, values(sourceIPAddress) as source_ips,
+      values(requestParameters.roleSessionName) as session_names by userIdentity.accountId,
+      requestParameters.roleArn
+window: 15m
+every: 5m
+group_by: [userIdentity.accountId, requestParameters.roleArn]
+dedup: 24h
+tags: [attack.initial-access, attack.lateral-movement, attack.t1199, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Account {{ userIdentity.accountId }} assumed {{ requestParameters.roleArn }}"
+  fields:
+    - {label: "External account", value: "{{ userIdentity.accountId }}"}
+    - {label: Role, value: "{{ requestParameters.roleArn }}"}
+    - {label: Sessions, value: "{{ sessions }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Your own organization's accounts and known vendors. Add each as an exception once verified.
+investigation:
+  - |-
+    What did sessions of this role do?
+    _type=aws:cloudtrail userIdentity.sessionContext.sessionIssuer.arn="{{ requestParameters.roleArn }}" | stats count() as calls, values(sourceIPAddress) as addresses by eventSource, eventName | sort -calls
+  - |-
+    When was the trust policy of the role last changed?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(CreateRole UpdateAssumeRolePolicy) | table _time, userIdentity.arn, requestParameters.roleName, requestParameters.policyDocument
+  - |-
+    Is this account new here?
+    _type=aws:cloudtrail userIdentity.accountId="{{ userIdentity.accountId }}" | stats count() as calls, earliest() as first_seen by eventName
+references:
+  - https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_aws-accounts.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when account 444455556666 assumes a role here
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AWSAccount, principalId: "AROAWYLXJPF7A3EXAMPLE:session",
+         accountId: "444455556666"},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/data-export",
+         roleSessionName: sync},
+         responseElements: {credentials: {accessKeyId: ASIAI44QH8DHBEXAMPLE}},
+         resources: [{accountId: "111122223333", type: "AWS::IAM::Role",
+         ARN: "arn:aws:iam::111122223333:role/data-export"}],
+         eventID: f26b5b0b-39e4-43b3-a6ed-f98e966761b6, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: "AROAWYLXJPF7A3EXAMPLE:session", id: "AROAWYLXJPF7A3EXAMPLE:session"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/data-export", type: "AWS::IAM::Role"}}}
+    expect: {alerts: 1, groups: ["444455556666|arn:aws:iam::111122223333:role/data-export"]}
+  - name: quiet for a role assumed inside the account
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sts.amazonaws.com, eventName: AssumeRole,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: {roleArn: "arn:aws:iam::111122223333:role/Developer",
+         roleSessionName: alice}, responseElements: null,
+         eventID: "8e8bce95-4e98-41e6-a658-f3ec9bb406c0", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AssumeRole, outcome: success, provider: sts.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:iam::111122223333:role/Developer", type: "AWS::IAM::Role"}}}
+    expect: {alerts: 0}

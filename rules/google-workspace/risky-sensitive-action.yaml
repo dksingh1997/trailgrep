@@ -1,0 +1,53 @@
+id: google-workspace.risky-sensitive-action
+name: Sensitive account action taken or blocked in a risky session
+description: >
+  Google judged a session risky when the user tried a sensitive action such as changing recovery
+  details or forwarding, and either blocked it or let it through. Either way someone attempted
+  an account-control change from a session Google did not trust.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=(risky_sensitive_action_blocked risky_sensitive_action_allowed)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, account-takeover]
+alert:
+  title: "Risky sensitive action for {{ actor.email }} ({{ events.name }})"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Users changing settings shortly after signing in on a new device."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+  - "Everything the account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: blocked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: login,
+         name: risky_sensitive_action_blocked, parameters: [{name: sensitive_action_name,
+         value: Change recovery email}]}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: ordinary login
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: dave@example.com}, events: [{type: login,
+         name: login_success, parameters: [{name: login_type, value: google_password}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

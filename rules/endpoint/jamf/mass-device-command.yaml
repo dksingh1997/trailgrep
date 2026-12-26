@@ -1,0 +1,89 @@
+id: endpoint.jamf.erase-or-lock-command-burst
+name: Burst of erase or lock commands through the Jamf API
+description: >
+  One actor sent erase or lock commands for three or more devices in ten minutes. A management
+  console in the wrong hands is a wiper: the same call that helps with a lost laptop destroys a
+  fleet.
+severity: critical
+status: active
+data_sources: ["jamf:audit"]
+query: |
+  _type=jamf:audit requestContext.method=POST requestContext.path:(erase "erase-device" wipe "device-lock" lock)
+  | stats count() as commands, dc(requestContext.path) as devices by actor.id
+  | where devices >= 3
+window: 10m
+every: 1m
+group_by: [actor.id]
+dedup: 1h
+tags: [attack.impact, attack.t1561, attack.t1485, attack.t1072]
+alert:
+  title: "{{ devices }} erase or lock commands sent by {{ actor.id }}"
+  fields:
+    - {label: "Actor", value: "{{ actor.id }}"}
+    - {label: "Devices", value: "{{ devices }}"}
+    - {label: "Commands", value: "{{ commands }}"}
+false_positives:
+  - "Bulk decommissioning of retired devices."
+investigation:
+  - "The commands that were sent: _type=jamf:audit requestContext.method=POST actor.id=\"{{ actor.id
+    }}\" | table _time, requestContext.path, requestContext.remoteIp, requestContext.userAgent"
+  - "Where the actor connected from: _type=jamf:audit actor.id=\"{{ actor.id }}\" | stats count() as
+    requests by requestContext.remoteIp"
+  - "Identity provider sign-ins for the actor: ecs.user.email={{ actor.id }}
+    ecs.event.action=*login* | table _time, _type, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://developer.jamf.com/jamf-pro/docs"
+  - "https://attack.mitre.org/techniques/T1561/"
+  - "https://attack.mitre.org/techniques/T1485/"
+  - "https://attack.mitre.org/techniques/T1072/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on four erase commands"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000480", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:02:00Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "POST",
+         "path": "/api/v1/computer-inventory/100/erase",
+         "route": "/api/v1/computer-inventory/100/erase", "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000490", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:50Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "POST",
+         "path": "/api/v1/computer-inventory/101/erase",
+         "route": "/api/v1/computer-inventory/101/erase", "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000500", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:40Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "POST",
+         "path": "/api/v1/computer-inventory/102/erase",
+         "route": "/api/v1/computer-inventory/102/erase", "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000510", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:30Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "POST",
+         "path": "/api/v1/computer-inventory/103/erase",
+         "route": "/api/v1/computer-inventory/103/erase", "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+    expect: {alerts: 1}
+  - name: "quiet for one erase command"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000480", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:02:00Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "POST",
+         "path": "/api/v1/computer-inventory/101/erase",
+         "route": "/api/v1/computer-inventory/101/erase", "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+    expect: {alerts: 0}

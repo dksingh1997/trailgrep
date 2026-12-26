@@ -1,0 +1,109 @@
+{
+ "builtin": null,
+ "created_at": "2026-12-24T03:56:30.026205Z",
+ "description": "API calls in the production account.",
+ "id": "dash_01mak32yeact1meghkzv008fsp",
+ "name": "AWS activity",
+ "owner": "admin-user",
+ "panel_count": 6,
+ "panels": [
+  {
+   "chart": "timechart",
+   "description": "",
+   "h": 4,
+   "id": "pnl_01",
+   "options": {},
+   "query": "_type=aws:cloudtrail | timechart span=5m count() by eventSource",
+   "range": null,
+   "title": "API calls over time",
+   "w": 8,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "chart": "top",
+   "description": "",
+   "h": 4,
+   "id": "pnl_02",
+   "options": {},
+   "query": "_type=aws:cloudtrail ecs.user.name=$user | top 10 ecs.user.name",
+   "range": null,
+   "title": "Top callers",
+   "w": 4,
+   "x": 8,
+   "y": 0
+  },
+  {
+   "chart": "stat",
+   "description": "",
+   "h": 2,
+   "id": "pnl_03",
+   "options": {},
+   "query": "_type=aws:cloudtrail | count",
+   "range": null,
+   "title": "Calls",
+   "w": 3,
+   "x": 0,
+   "y": 4
+  },
+  {
+   "chart": "bar",
+   "description": "",
+   "h": 4,
+   "id": "pnl_04",
+   "options": {},
+   "query": "_type=aws:cloudtrail | stats count() as calls by eventSource",
+   "range": null,
+   "title": "Calls by service",
+   "w": 5,
+   "x": 3,
+   "y": 4
+  },
+  {
+   "chart": "table",
+   "description": "",
+   "h": 4,
+   "id": "pnl_05",
+   "options": {},
+   "query": "_type=aws:cloudtrail | table _time, ecs.user.name, eventSource | head 5",
+   "range": null,
+   "title": "Latest calls",
+   "w": 4,
+   "x": 8,
+   "y": 4
+  },
+  {
+   "chart": "table",
+   "description": "",
+   "h": 3,
+   "id": "pnl_06",
+   "options": {},
+   "query": "_type=aws:cloudtrail | stats count( by",
+   "range": null,
+   "title": "A panel whose query is wrong",
+   "w": 12,
+   "x": 0,
+   "y": 8
+  }
+ ],
+ "range": {
+  "end": "now",
+  "start": "-24h"
+ },
+ "refresh_seconds": null,
+ "tags": [
+  "aws"
+ ],
+ "updated_at": "2026-12-24T03:56:30.060226Z",
+ "variables": [
+  {
+   "all": true,
+   "default": null,
+   "label": "user",
+   "multi": false,
+   "name": "user",
+   "type": "text"
+  }
+ ],
+ "version": 3
+}

@@ -1,0 +1,72 @@
+id: okta.new-user-granted-admin
+name: Newly created user given an admin role within the hour
+description: >
+  An account was created and received an admin role within an hour. Real administrators are
+  existing staff; a brand-new account that is immediately privileged is a backdoor account.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system outcome.result=SUCCESS eventType=(user.lifecycle.create user.account.privilege.grant)
+  | eval user = target.alternateId
+  | stats min(if(eventType = "user.lifecycle.create", to_epoch(_time), null)) as created_at,
+          max(if(eventType = "user.account.privilege.grant", to_epoch(_time), null)) as granted_at,
+          values(actor.alternateId) as actors, values(debugContext.debugData.privilegeGranted) as roles by user
+  | where granted_at >= created_at
+window: 1h
+every: 5m
+group_by: [user]
+dedup: 6h
+tags: [attack.persistence, attack.t1136.003, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "New account {{ user }} was granted {{ roles }}"
+  fields:
+    - {label: User, value: "{{ user }}"}
+    - {label: Roles, value: "{{ roles }}"}
+    - {label: Actors, value: "{{ actors }}"}
+false_positives:
+  - "A new IT hire whose account and role are provisioned together."
+investigation:
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/administrators-admin-comparison.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "created, then made org admin"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "okta:system", eventType: user.lifecycle.create,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00uAjklmNOPQrstuv4m6", type: User, alternateId: svc-backup@example.com,
+         displayName: Backup Service}]}
+      - {_time: "2026-12-20T10:05:00Z", _type: "okta:system",
+         eventType: user.account.privilege.grant, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00uAjklmNOPQrstuv4m6", type: User,
+         alternateId: svc-backup@example.com, displayName: Backup Service}],
+         debugContext: {debugData: {privilegeGranted: Organization administrator}}}
+    expect: {alerts: 1, groups: [svc-backup@example.com]}
+  - name: existing user promoted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "okta:system",
+         eventType: user.account.privilege.grant, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example}],
+         debugContext: {debugData: {privilegeGranted: Organization administrator}}}
+    expect: {alerts: 0}

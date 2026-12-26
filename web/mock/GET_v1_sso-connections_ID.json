@@ -1,0 +1,38 @@
+{
+ "allowed_domains": [
+  "example.com"
+ ],
+ "client_id": "0oa1example",
+ "client_secret": {
+  "has_secret": true,
+  "redacted": "********",
+  "source": "inline"
+ },
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "default_roles": [
+  "reader"
+ ],
+ "enabled": true,
+ "group_role_map": {
+  "detection": [
+   "detection_engineer"
+  ],
+  "security": [
+   "analyst"
+  ]
+ },
+ "groups_claim": "groups",
+ "id": "sso_01makqwh80ej1g378zzhxycva3",
+ "issuer": "https://example.okta.com",
+ "jit": true,
+ "name": "Okta",
+ "scopes": [
+  "openid",
+  "email",
+  "profile",
+  "groups"
+ ],
+ "type": "oidc",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "version": 1
+}

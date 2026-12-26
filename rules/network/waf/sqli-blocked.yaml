@@ -1,0 +1,193 @@
+id: network.waf.sql-injection-attempts
+name: Repeated SQL injection attempts from one client
+description: >
+  AWS WAF matched SQL injection in five or more requests from one client within ten minutes.
+  Injection is still the shortest path from a web form to the database behind it, and repeated
+  attempts mean someone is tuning payloads against your application.
+severity: medium
+status: active
+data_sources: ["aws:waf"]
+query: |
+  _type=aws:waf (terminatingRuleId:(sqli "sql injection" sqlinjection) or terminatingRuleMatchDetails.conditionType=SQL_INJECTION or labels.name:sqli)
+  | stats count() as attempts, dc(httpRequest.uri) as uris, values(action) as actions by httpRequest.clientIp
+  | where attempts >= 5
+window: 10m
+every: 1m
+group_by: [httpRequest.clientIp]
+dedup: 1h
+tags: [attack.initial-access, attack.t1190]
+alert:
+  title: "{{ attempts }} SQL injection attempts from {{ httpRequest.clientIp }}"
+  fields:
+    - {label: "Client", value: "{{ httpRequest.clientIp }}"}
+    - {label: "Attempts", value: "{{ attempts }}"}
+    - {label: "Distinct URIs", value: "{{ uris }}"}
+    - {label: "Actions", value: "{{ actions }}"}
+false_positives:
+  - "Search boxes that receive quoted text; tune the rule for that field."
+investigation:
+  - "Requests from the client that were allowed: _type=aws:waf httpRequest.clientIp={{
+    httpRequest.clientIp }} action=ALLOW | table _time, httpRequest.httpMethod, httpRequest.uri,
+    httpRequest.args"
+  - "Everything the client sent: _type=aws:waf httpRequest.clientIp={{ httpRequest.clientIp }} |
+    stats count() as requests by action, terminatingRuleId, httpRequest.uri | sort -requests"
+  - "What the origin answered: _type=aws:alb client_ip={{ httpRequest.clientIp }} | stats count() as
+    requests by request_url, elb_status_code | sort -requests"
+references:
+  - "https://docs.aws.amazon.com/waf/latest/developerguide/logging-fields.html"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six SQL injection matches"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:waf", "timestamp": 1797760920000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=0%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000480"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "aws:waf", "timestamp": 1797760910000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=1%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000490"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "aws:waf", "timestamp": 1797760900000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=2%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000500"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "aws:waf", "timestamp": 1797760890000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=3%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000510"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "aws:waf", "timestamp": 1797760880000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=4%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000520"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "aws:waf", "timestamp": 1797760870000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "AWS-AWSManagedRulesSQLiRuleSet",
+         "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=5%27%20UNION%20SELECT", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000530"},
+         "terminatingRuleMatchDetails": [{"conditionType": "SQL_INJECTION",
+         "location": "QUERY_STRING"}], "responseCodeSent": 403}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for a block by another rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:waf", "timestamp": 1797760920000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000480"}, "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:59Z", "_type": "aws:waf", "timestamp": 1797760919000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000481"}, "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:58Z", "_type": "aws:waf", "timestamp": 1797760918000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000482"}, "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:57Z", "_type": "aws:waf", "timestamp": 1797760917000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000483"}, "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:56Z", "_type": "aws:waf", "timestamp": 1797760916000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000484"}, "responseCodeSent": 403}
+      - {"_time": "2026-12-20T10:01:55Z", "_type": "aws:waf", "timestamp": 1797760915000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "BlockedCountries", "terminatingRuleType": "REGULAR",
+         "action": "BLOCK", "httpSourceName": "ALB",
+         "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search", "args": "",
+         "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000485"}, "responseCodeSent": 403}
+    expect: {alerts: 0}

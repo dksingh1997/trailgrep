@@ -1,0 +1,73 @@
+id: google-workspace.oauth-app-first-seen
+name: OAuth app authorised for the first time in 30 days
+description: >
+  A user authorised an app that nobody in the organisation had authorised in the previous thirty
+  days. New third-party apps are how data leaves through a side door; each one should be known
+  to IT.
+severity: low
+status: active
+data_sources: ["google:workspace"]
+query: |
+  let known = {{ earliest=@start-30d latest=@start _type=google:workspace id.applicationName=token events.name=authorize
+                | stats count() by ecs.resource.name | fields ecs.resource.name }};
+  _type=google:workspace id.applicationName=token events.name=authorize ecs.resource.name:* not ecs.resource.name in $known
+window: 1h
+every: 5m
+group_by: [ecs.resource.name]
+dedup: 1d
+tags: [attack.persistence, attack.t1671, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "New OAuth app {{ ecs.resource.name }} authorised by {{ actor.email }}"
+  fields:
+    - {label: App, value: "{{ ecs.resource.name }}"}
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Scopes, value: "{{ events.parameters.multiValue }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Any newly adopted tool; expect a steady trickle in a growing organisation."
+investigation:
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Everything the account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token
+  - https://knowledge.workspace.google.com/admin/apps/control-which-apps-access-google-workspace-data
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: never seen before
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "google:workspace", id: {applicationName: token,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: auth,
+         name: authorize, parameters: [{name: app_name, value: Sheet Exporter}, {name: client_id,
+         value: "1234567890-abc.apps.googleusercontent.com"}, {name: client_type, value: WEB},
+         {name: scope, multiValue: ["https://www.googleapis.com/auth/drive"]}]}],
+         ipAddress: "198.51.100.24", ecs: {event: {action: authorize, outcome: success,
+         provider: token}, user: {name: bob@example.com, email: bob@example.com},
+         source: {ip: "198.51.100.24"}, resource: {name: Sheet Exporter, type: application}}}
+    expect: {alerts: 1, groups: [Sheet Exporter]}
+  - name: an app in use last week
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-14T09:00:00Z", _type: "google:workspace", id: {applicationName: token,
+         customerId: C01exmpl2}, actor: {email: alice@example.com}, events: [{type: auth,
+         name: authorize, parameters: [{name: app_name, value: Inbox Cleaner}, {name: client_id,
+         value: "1234567890-abc.apps.googleusercontent.com"}, {name: client_type, value: WEB},
+         {name: scope, multiValue: ["https://mail.google.com/"]}]}], ipAddress: "198.51.100.24",
+         ecs: {event: {action: authorize, outcome: success, provider: token},
+         user: {name: alice@example.com, email: alice@example.com}, source: {ip: "198.51.100.24"},
+         resource: {name: Inbox Cleaner, type: application}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "google:workspace", id: {applicationName: token,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: auth,
+         name: authorize, parameters: [{name: app_name, value: Inbox Cleaner}, {name: client_id,
+         value: "1234567890-abc.apps.googleusercontent.com"}, {name: client_type, value: WEB},
+         {name: scope, multiValue: ["https://mail.google.com/"]}]}], ipAddress: "198.51.100.24",
+         ecs: {event: {action: authorize, outcome: success, provider: token},
+         user: {name: bob@example.com, email: bob@example.com}, source: {ip: "198.51.100.24"},
+         resource: {name: Inbox Cleaner, type: application}}}
+    expect: {alerts: 0}

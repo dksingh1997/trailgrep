@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_resource",
+  "field": "status",
+  "message": "status must be one of: open, in_progress, resolved"
+ }
+}

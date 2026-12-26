@@ -1,0 +1,163 @@
+id: onepassword.item-reveal-burst
+name: Many 1Password items revealed or copied by one user
+description: >
+  One user revealed, copied or exported the secrets of 25 or more distinct items in ten minutes.
+  Normal use touches one item at a time; this is the vault being read out.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events item_uuid:* action=(reveal secure-copy export)
+  | stats dc(item_uuid) as items, dc(vault_uuid) as vaults, values(client.ip_address) as source_ips, values(client.app_name) as clients by user.email
+  | where items >= 25
+window: 10m
+every: 2m
+group_by: [user.email]
+dedup: 2h
+tags: [attack.credential-access, attack.t1555.005, attack.collection, credential-harvest]
+alert:
+  title: "{{ user.email }} revealed {{ items }} 1Password items in ten minutes"
+  fields:
+    - {label: User, value: "{{ user.email }}"}
+    - {label: Items, value: "{{ items }}"}
+    - {label: Vaults, value: "{{ vaults }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Clients, value: "{{ clients }}"}
+false_positives:
+  - "Credential rotation projects; migration to another vault."
+investigation:
+  - "Items the user opened: _type=1password:events item_uuid:* user.email=\"<user>\" | stats count()
+    by action, vault_uuid, item_uuid, client.app_name"
+  - "Sign-in attempts of the user: _type=1password:events category:* target_user.email=\"<user>\" |
+    table _time, category, type, client.ip_address, location.country, client.app_name"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "25 items in ten minutes"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000000,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000001,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000002,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000003,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000004,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000005,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000006,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000007,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000008,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000009,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000010,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000011,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000012,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000013,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000014,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000015,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000016,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000017,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000018,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000019,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000020,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000021,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000022,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000023,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000024,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password CLI", ip_address: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: three items
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000000,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000001,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT000000000000C3, item_uuid: EXAMPLEITEM000000000000002,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+    expect: {alerts: 0}

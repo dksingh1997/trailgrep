@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "name",
+   "message": "To delete this connection, send its name in the body: {\"name\": \"...\"}. This guards against deleting the wrong one."
+  }
+ },
+ "status": 400
+}

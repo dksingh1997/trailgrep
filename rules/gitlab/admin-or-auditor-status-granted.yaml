@@ -1,0 +1,57 @@
+id: gitlab.admin-or-auditor-status-granted
+name: GitLab administrator or auditor status granted
+description: >
+  A user was made instance administrator or auditor, or was assigned a custom admin role.
+  Administrators can read every project, impersonate users and change instance settings.
+severity: critical
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit (event_name=custom_admin_role_assigned_to_user
+    or (event_name=(user_admin_status_updated user_auditor_status_updated) details.to:true))
+window: 5m
+every: 1m
+group_by: [details.target_details]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "{{ details.target_details }} given GitLab administrative status by {{ details.author_name }}"
+  fields:
+    - {label: User, value: "{{ details.target_details }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: Granted by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "Planned changes to the administrator roster."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Sign-in events for the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(authenticated_with_password authenticated_with_two_factor
+    authenticated_with_group_saml login_failed_with_standard_authentication) | table _time,
+    event_name, details.ip_address"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user made administrator
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: user_admin_status_updated, details: {author_name: Erin Admin,
+         author_email: admin@example.com, target_type: User, target_details: Bob Example,
+         ip_address: "203.0.113.80", entity_path: bob, change: admin, from: "false", to: "true"}}
+    expect: {alerts: 1, groups: [Bob Example]}
+  - name: administrator status removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: user_admin_status_updated, details: {author_name: Erin Admin,
+         author_email: admin@example.com, target_type: User, target_details: Bob Example,
+         ip_address: "198.51.100.24", entity_path: bob, change: admin, from: "true", to: "false"}}
+    expect: {alerts: 0}

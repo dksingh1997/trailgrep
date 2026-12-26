@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "client_id",
+   "message": "client_id is required"
+  }
+ },
+ "status": 400
+}

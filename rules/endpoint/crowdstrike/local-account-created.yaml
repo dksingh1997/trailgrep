@@ -1,0 +1,88 @@
+id: endpoint.crowdstrike.local-account-or-admin-added
+name: Local account created or added to Administrators from the command line
+description: >
+  net user /add created a local account, or net localgroup added an account to the Administrators
+  group. A local administrator account keeps working when domain passwords are reset and is not
+  covered by identity provider controls.
+severity: medium
+status: active
+data_sources: ["crowdstrike:fdr"]
+query: |
+  _type=crowdstrike:fdr event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) event_platform=Win ImageFileName:("net.exe" "net1.exe") CommandLine:add
+  (CommandLine:user or (CommandLine:localgroup CommandLine:(administrators "remote desktop users")))
+window: 5m
+every: 1m
+group_by: [aid, UserName]
+dedup: 1h
+tags: [attack.persistence, attack.t1136.001, attack.t1098]
+alert:
+  title: "Local account or administrator added by {{ UserName }} on sensor {{ aid }}"
+  fields:
+    - {label: "Sensor ID", value: "{{ aid }}"}
+    - {label: "User", value: "{{ UserName }}"}
+    - {label: "Image", value: "{{ ImageFileName }}"}
+    - {label: "Command line", value: "{{ CommandLine }}"}
+    - {label: "Parent", value: "{{ ParentBaseFileName }}"}
+    - {label: "Sensor address", value: "{{ aip }}"}
+false_positives:
+  - "Help desk staff creating a temporary local account."
+  - "Build and imaging scripts."
+investigation:
+  - "The parent and the children of this process: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) aid={{ aid }} (TargetProcessId={{
+    ParentProcessId }} or ParentProcessId={{ TargetProcessId }}) | table _time, ImageFileName,
+    CommandLine, ParentBaseFileName, UserName"
+  - "Logons on the host before the command: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=(UserLogon UserLogonFailed2) | table _time, event_simpleName, UserName,
+    LogonType, RemoteAddressIP4"
+  - "Account changes the sensor recorded on the host: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=(UserAccountCreated UserAccountAddedToGroup) | table _time, event_simpleName,
+    UserName"
+references:
+  - "https://github.com/CrowdStrike/FDR"
+  - "https://attack.mitre.org/techniques/T1136/001/"
+  - "https://attack.mitre.org/techniques/T1098/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user is added to Administrators"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\net.exe",
+         "CommandLine": "net localgroup administrators support1 /add",
+         "ParentBaseFileName": "cmd.exe", "UserName": "administrator",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1}
+  - name: "fires when a local user is created"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\net1.exe",
+         "CommandLine": "net1 user support1 P@ssw0rd123 /add", "ParentBaseFileName": "net.exe",
+         "UserName": "administrator", "TargetProcessId": "880123456789",
+         "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1}
+  - name: "quiet for a listing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\net.exe",
+         "CommandLine": "net localgroup administrators", "ParentBaseFileName": "explorer.exe",
+         "UserName": "alice", "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 0}

@@ -1,0 +1,61 @@
+id: cloudsec.falco.log-or-history-tampering
+name: Falco saw logs or shell history being removed
+description: >
+  A Falco rule about clearing log files, deleting shell history or disabling security tools fired.
+  Cleaning up is what an intruder does on the way out, or just before the noisy part of the attack.
+severity: high
+status: active
+data_sources: ["falco:alerts"]
+query: |
+  _type=falco:alerts rule:("clear log" "log activities" "shell history" "bash history" "delete or rename shell history" "disable security tools" "remove bulk data")
+window: 5m
+every: 1m
+group_by: [hostname, rule]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1070.002, attack.t1070.003, attack.t1562.001]
+alert:
+  title: "Falco: {{ rule }} on {{ hostname }}"
+  fields:
+    - {label: "Rule", value: "{{ rule }}"}
+    - {label: "Priority", value: "{{ priority }}"}
+    - {label: "Host", value: "{{ hostname }}"}
+    - {label: "Output", value: "{{ output }}"}
+false_positives:
+  - "Log rotation jobs that truncate files in place."
+investigation:
+  - "Other Falco alerts on the host: _type=falco:alerts hostname=\"{{ hostname }}\" | stats count()
+    as alerts by rule, priority | sort -alerts"
+  - "The same rule elsewhere: _type=falco:alerts rule=\"{{ rule }}\" | stats count() as alerts by
+    hostname, ecs.resource.name"
+  - "Kubernetes API activity around the alert: _type=(k8s:audit aws:eksaudit) verb=(create patch
+    delete) objectRef.resource=(pods deployments daemonsets) | table _time, user.username, verb,
+    objectRef.namespace, objectRef.name, objectRef.subresource"
+references:
+  - "https://falco.org/docs/reference/rules/default-rules/"
+  - "https://attack.mitre.org/techniques/T1070/002/"
+  - "https://attack.mitre.org/techniques/T1070/003/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on log clearing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Clear Log Activities", "priority": "Warning",
+         "rule": "Clear Log Activities", "source": "syscall", "tags": ["host", "container",
+         "filesystem", "mitre_defense_evasion", "T1070"], "time": "2026-12-20T10:07:00Z",
+         "output_fields": {"k8s.ns.name": "default", "k8s.pod.name": "web-7d9c5b6f4-x2kqp",
+         "container.id": "ee97d9c4186f", "container.image.repository": "registry.example.com/web",
+         "user.name": "root", "fd.name": "/var/log/auth.log"}}
+    expect: {alerts: 1}
+  - name: "quiet for a shell rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:07:00Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"}}
+    expect: {alerts: 0}

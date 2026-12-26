@@ -1,0 +1,45 @@
+{
+ "bytes_ingested": 189552000000,
+ "bytes_per_gb": 1000000000,
+ "complete": true,
+ "currency": "USD",
+ "end": "2026-12-24",
+ "gb_ingested": 189.552,
+ "lines": [
+  {
+   "amount": 18.09,
+   "bytes_ingested": 45234000000,
+   "gb": 45.234,
+   "index": "aws-cloudtrail",
+   "profile": "full",
+   "rate_per_gb": 0.4,
+   "retention_days": 90,
+   "retention_tier": "90d"
+  },
+  {
+   "amount": 24.81,
+   "bytes_ingested": 137856000000,
+   "gb": 137.856,
+   "index": "aws-vpcflow",
+   "profile": "lean",
+   "rate_per_gb": 0.18,
+   "retention_days": 30,
+   "retention_tier": "30d"
+  },
+  {
+   "amount": 3.88,
+   "bytes_ingested": 6462000000,
+   "gb": 6.462,
+   "index": "okta-system",
+   "profile": "full",
+   "rate_per_gb": 0.6,
+   "retention_days": 365,
+   "retention_tier": "1y"
+  }
+ ],
+ "priced": true,
+ "rounding": "1 GB is 1,000,000,000 bytes. The amount of each index is bytes_ingested x rate_per_gb / 1,000,000,000, rounded to 2 decimal places, half away from zero. The total is the sum of the rounded amounts.",
+ "start": "2026-12-01",
+ "total": 46.78,
+ "unpriced": []
+}

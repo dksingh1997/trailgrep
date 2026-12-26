@@ -1,0 +1,81 @@
+{
+ "user": {
+  "id": "usr_0004",
+  "username": "demo-reader",
+  "email": "demo-reader@example.com",
+  "display_name": "Demo reader",
+  "type": "human",
+  "source": "local",
+  "name": "Demo reader",
+  "auth": "password"
+ },
+ "auth": {
+  "kind": "user",
+  "via": "password",
+  "key_id": null,
+  "session_id": "ses_0004"
+ },
+ "roles": [
+  {
+   "id": "reader",
+   "name": "reader"
+  }
+ ],
+ "permissions": [
+  "alerts:read",
+  "cases:read",
+  "connections:read",
+  "dashboards:read",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "lookups:read",
+  "query:run",
+  "rules:read",
+  "sinks:read"
+ ],
+ "data_scope": {
+  "indexes": [
+   "*",
+   "_detections"
+  ],
+  "restriction_filters": [],
+  "masked_fields": [],
+  "uniform": true,
+  "grants": [
+   {
+    "role": "reader",
+    "indexes": [
+     "*",
+     "_detections"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   }
+  ],
+  "restriction_filter": null
+ },
+ "workspace": {
+  "id": "ws_main",
+  "name": "Example Corp",
+  "deployment": "self-hosted",
+  "version": "0.1.0"
+ },
+ "csrf_token": "token_0004",
+ "session": {
+  "id": "ses_0004",
+  "expires_at": "2026-12-25T00:06:51.000000Z"
+ },
+ "recovery_codes": [
+  "abcd-efgh-jkmn-pq22",
+  "abcd-efgh-jkmn-pq23",
+  "abcd-efgh-jkmn-pq24",
+  "abcd-efgh-jkmn-pq25",
+  "abcd-efgh-jkmn-pq26",
+  "abcd-efgh-jkmn-pq27",
+  "abcd-efgh-jkmn-pq28",
+  "abcd-efgh-jkmn-pq29",
+  "abcd-efgh-jkmn-pq30",
+  "abcd-efgh-jkmn-pq31"
+ ]
+}

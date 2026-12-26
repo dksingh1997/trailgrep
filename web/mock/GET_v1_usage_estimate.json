@@ -1,0 +1,73 @@
+{
+ "currency": "USD",
+ "bytes_per_gb": 1000000000,
+ "lines": [
+  {
+   "index": "demo-cloud",
+   "profile": "full",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 1119468,
+   "gb": 0.001119,
+   "free_bytes": 0,
+   "billable_bytes": 1119468,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-endpoint",
+   "profile": "lean",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 41004,
+   "gb": 4.1e-05,
+   "free_bytes": 0,
+   "billable_bytes": 41004,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-identity",
+   "profile": "full",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 573959,
+   "gb": 0.000574,
+   "free_bytes": 0,
+   "billable_bytes": 573959,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-network",
+   "profile": "lean",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 416966,
+   "gb": 0.000417,
+   "free_bytes": 0,
+   "billable_bytes": 416966,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  }
+ ],
+ "bytes_ingested": 2151397,
+ "gb_ingested": 0.002151,
+ "free_bytes": 0,
+ "free_bytes_used": 0,
+ "base_per_month": 20.0,
+ "base_months": 1,
+ "base_amount": 20.0,
+ "usage_amount": 0.0,
+ "total": 20.0,
+ "complete": true,
+ "unpriced": [],
+ "rounding": "1 GB is 1,000,000,000 bytes. The amount of each index is its billable bytes x rate_per_gb / 1,000,000,000, rounded to 2 decimal places, half away from zero. The total is the sum of the rounded amounts plus the base fee, which counts once for each calendar month billed. When the price table has a free allowance, the allowance of a month is taken from the indexes with the highest rate first.",
+ "notes": [],
+ "start": "2026-12-01",
+ "end": "2026-12-24",
+ "priced": true,
+ "basis": "hosted_price",
+ "free_gb_per_month": 0.0,
+ "note": "Amounts use the list price of the hosted Startup plan: 20 USD a month for the workspace, counted once for each calendar month in the range, plus 0.10 USD per GB ingested with the index in your own bucket. Nothing else is charged. A self-hosted deployment pays only its own cloud bill. Save your own table in the `pricing` setting to use other rates, for example for internal chargeback."
+}

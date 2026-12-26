@@ -1,0 +1,55 @@
+id: google-workspace.oauth-app-controls-relaxed
+name: OAuth app access controls relaxed
+description: >
+  An app was added to the trusted list, a blocked app was unblocked, or API access to a Google
+  service was opened to all apps. Each change lets third-party apps obtain user data that app
+  access control had kept from them.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(ADD_TO_TRUSTED_OAUTH2_APPS TRUST_DOMAIN_OWNED_OAUTH2_APPS ALLOW_SERVICE_FOR_OAUTH2_ACCESS REMOVE_FROM_BLOCKED_OAUTH2_APPS TOGGLE_OAUTH_ACCESS_TO_ALL_APIS)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "{{ actor.email }} relaxed OAuth app controls ({{ events.name }})"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Approved apps added after a vendor review."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-security-settings
+  - https://knowledge.workspace.google.com/admin/apps/control-which-apps-access-google-workspace-data
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app trusted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: ADD_TO_TRUSTED_OAUTH2_APPS,
+         parameters: [{name: OAUTH2_APP_NAME, value: Inbox Cleaner}, {name: OAUTH2_APP_ID,
+         value: "1234567890-abc.apps.googleusercontent.com"}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: app blocked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: ADD_TO_BLOCKED_OAUTH2_APPS,
+         parameters: [{name: OAUTH2_APP_NAME, value: Inbox Cleaner}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

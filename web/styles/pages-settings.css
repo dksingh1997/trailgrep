@@ -1,0 +1,407 @@
+/* Settings: the section list on the left and each section on the right.
+   Colours and spacing come from tokens.css only. */
+
+.settings-page {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+
+/* The overview: groups of cards, two or three across as the page allows. */
+.settings-home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.settings-group-title {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.settings-home .settings-cards {
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+}
+
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.settings-nav ul,
+.settings-list,
+.settings-roles,
+.settings-cards,
+.settings-gallery,
+.settings-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-link {
+  display: block;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+.settings-nav-link:hover,
+.settings-nav-link:focus-visible {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.settings-nav-link.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-loader.is-stale {
+  opacity: 0.6;
+}
+
+.settings-h2 {
+  font-size: var(--fs-lg);
+  margin: 0;
+}
+
+.settings-cards,
+.settings-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--s-3);
+}
+
+.settings-card,
+.settings-type {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  color: var(--text);
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-card:hover,
+.settings-type:hover,
+.settings-card:focus-visible,
+.settings-type:focus-visible {
+  border-color: var(--accent);
+}
+
+.settings-list,
+.settings-roles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.settings-list h3,
+.settings-role-name {
+  font-size: var(--fs-md);
+  margin: 0;
+}
+
+.settings-role-about,
+.settings-role-summary {
+  margin: var(--s-1) 0 0;
+}
+
+.settings-roles-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings-roles-pick legend {
+  padding: 0 var(--s-1);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+
+/* --- the role editor ---------------------------------------------------------------- */
+
+.settings-role-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+
+.settings-words {
+  position: sticky;
+  top: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.settings-words h3 {
+  font-size: var(--fs-sm);
+  margin: 0 0 var(--s-1);
+  color: var(--text-2);
+}
+
+.settings-words ul {
+  margin: 0;
+  padding-left: var(--s-4);
+  font-size: var(--fs-sm);
+}
+
+.settings-matrix-wrap {
+  overflow-x: auto;
+}
+
+.settings-matrix,
+.settings-prices {
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.settings-matrix th,
+.settings-matrix td,
+.settings-prices th,
+.settings-prices td {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+
+.settings-matrix th[scope="row"],
+.settings-prices th[scope="row"] {
+  text-align: left;
+  font-weight: 500;
+}
+
+.settings-matrix thead th,
+.settings-prices thead th {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.settings-matrix-none {
+  background: var(--surface-2);
+}
+
+.settings-prices input {
+  width: 6rem;
+}
+
+/* --- other sections ----------------------------------------------------------------- */
+
+.settings-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.settings-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.settings-linkbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-linkbtn:hover,
+.settings-linkbtn:focus-visible {
+  text-decoration: underline;
+}
+
+.settings-preview-message {
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.settings-steps {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.settings-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+@media (max-width: 900px) {
+  .settings-page,
+  .settings-role-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav ul {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-words {
+    position: static;
+  }
+}
+
+/* --- usage: what the amount is based on, base fee and allowance, the calculator ------ */
+
+.settings-basis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.settings-allowance-bar {
+  width: 100%;
+  max-width: 28rem;
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+
+.quote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.quote.is-compact {
+  padding: var(--s-3);
+  background: var(--surface-2);
+}
+
+.quote-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.quote-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--border);
+}
+
+.quote-assumptions {
+  margin: 0;
+  padding-left: var(--s-4);
+}
+
+/* --- data lifecycle: retention, legal hold, deleting events --------------------------- */
+
+.lifecycle-warning,
+.lifecycle-refusal {
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.lifecycle-lines {
+  margin: 0;
+  padding-left: var(--s-4);
+}
+
+.lifecycle-count {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.lifecycle-query {
+  overflow-wrap: anywhere;
+}
+
+.lifecycle-preview:empty {
+  display: none;
+}
+
+/* --- forms of many small numbers: response times, risk score --------------------------- */
+
+.form.targets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+  max-width: 48rem;
+}
+
+.form.targets-grid > :not(.field) {
+  grid-column: 1 / -1;
+}
+
+/* Two boxes per severity (acknowledge, resolve): one severity per row. */
+.form.targets-grid.targets-pairs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 36rem;
+}
+
+/* --- single sign-on: one claim mapping per row ------------------------------------------ */
+
+.mapping-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: var(--s-2);
+  align-items: start;
+}
+
+.settings-steps {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}

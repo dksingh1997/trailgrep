@@ -1,0 +1,121 @@
+id: k8s.pod.privileged-container-created
+name: Workload created with a privileged container
+description: >
+  A pod or pod template was submitted with securityContext.privileged set. A privileged container
+  has every capability and direct access to the node's devices, which is enough to mount the host
+  disk and take over the node and everything scheduled on it. Needs an audit policy that records
+  request bodies (level Request or RequestResponse) for workload resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers)
+  requestObject.**.securityContext.privileged=true responseStatus.code<400
+  not user.username=(system:serviceaccount:kube-system:* system:node:* system:kube-*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1611, attack.execution, attack.t1610]
+alert:
+  title: "{{ user.username }} created a privileged {{ objectRef.resource }} in {{ objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Name", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Image", value: "{{ requestObject.spec.containers.image }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+false_positives:
+  - "Node agents that legitimately need privilege: CNI plugins, CSI drivers, eBPF security agents
+    and log collectors."
+  - "Cluster add-on installation by platform engineers."
+investigation:
+  - "Other workloads submitted with the same setting: _type=(k8s:audit aws:eksaudit) verb=(create
+    update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs
+    cronjobs replicationcontrollers) requestObject.**.securityContext.privileged=true | stats
+    count() as objects by user.username, objectRef.namespace, objectRef.resource"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://attack.mitre.org/techniques/T1611/"
+  - "https://attack.mitre.org/techniques/T1610/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a privileged pod"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "docker.io/library/alpine:3.20",
+         "securityContext": {"privileged": true}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|default"]}
+  - name: "fires on a deployment whose template is privileged"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:eksaudit", "owner": "111122223333",
+         "logGroup": "/aws/eks/prod-cluster/cluster",
+         "logStream": "kube-apiserver-audit-0a1b2c3d4e5f60718293a4b5c6d7e8f9", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/default/deployments", "verb": "create",
+         "user": {"username": "system:serviceaccount:ci:deployer",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:ci", "system:authenticated"]},
+         "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "deployments", "namespace": "default", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestObject": {"kind": "Deployment", "apiVersion": "apps/v1",
+         "metadata": {"name": "agent", "namespace": "default"},
+         "spec": {"template": {"spec": {"containers": [{"name": "debug",
+         "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"privileged": true}}]}}}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for an unprivileged pod and for kube-system controllers"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"privileged": false}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/pods", "verb": "create",
+         "user": {"username": "system:serviceaccount:kube-system:replicaset-controller",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:kube-system",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "kube-system", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"privileged": true}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

@@ -1,0 +1,53 @@
+# An ingest node of the chunk engine on a plain Linux host: a writer that ingests the
+# files of one source together with every other machine that runs this unit with the
+# same settings (`trailgrep node ingest`). No file is read by two of them.
+#
+# Install to /etc/systemd/system/trailgrep-ingest-node.service. See README.md in this folder.
+# Status on 25 December 2026: checked structurally (tests/deploy), not run under systemd.
+
+[Unit]
+Description=Trailgrep ingest node (ingests the files of a source with the other nodes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trailgrep
+Group=trailgrep
+
+# Where the index is, what to ingest and the number of processes. Mode 0600, owner root.
+EnvironmentFile=/etc/trailgrep/node.env
+Environment=TRAILGREP_ENGINE=chunk
+Environment=TRAILGREP_DATA_DIR=/var/lib/trailgrep
+Environment=TRAILGREP_CHUNK_CACHE_DIR=/var/lib/trailgrep/cache
+Environment=PYTHONUNBUFFERED=1
+
+StateDirectory=trailgrep
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/trailgrep
+
+ExecStart=/opt/trailgrep/venv/bin/trailgrep node ingest ${INGEST_PATH} --source ${INGEST_SOURCE_TYPE} --index ${INGEST_INDEX} --workers ${INGEST_WORKERS} --lease-seconds ${INGEST_LEASE_SECONDS} --watch
+Restart=on-failure
+RestartSec=5
+# A node that is stopped writes down how far it got and lets go of its files.
+# The stop signal goes to the main process, which ends its worker processes itself.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=150
+LimitNOFILE=65536
+
+# Hardening: no new privileges, read-only system, private /tmp, no access to /home.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/trailgrep
+
+[Install]
+WantedBy=multi-user.target

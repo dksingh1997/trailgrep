@@ -1,0 +1,359 @@
+id: aws.s3.bucket-enumeration
+name: One principal inspected the configuration of many buckets
+description: >
+  One principal read the policy, ACL, encryption or contents listing of 15 or more buckets in 10
+  minutes. This is how an intruder ranks buckets by how open and how interesting they are before
+  taking data.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=s3.amazonaws.com not userIdentity.invokedBy:*
+    not userIdentity.sessionContext.sessionIssuer.userName=AWSServiceRoleFor* eventName:(GetBucketAcl
+    GetBucketPolicy GetBucketPolicyStatus GetBucketPublicAccessBlock GetBucketVersioning
+    GetBucketEncryption GetBucketLocation GetBucketLogging ListObjects ListObjectsV2)
+  | stats dc(requestParameters.bucketName) as buckets, count() as calls, count(errorCode) as failures,
+      values(sourceIPAddress) as source_ips, values(userAgent) as user_agents by userIdentity.arn
+  | where buckets >= 15
+window: 10m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.discovery, attack.t1619, attack.t1580]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} inspected {{ buckets }} buckets in {{ window }}"
+  fields:
+    - {label: Principal, value: "{{ userIdentity.arn }}"}
+    - {label: Buckets, value: "{{ buckets }}"}
+    - {label: Calls, value: "{{ calls }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+    - {label: "User agents", value: "{{ user_agents }}"}
+false_positives:
+  - Posture scanners and the S3 console's bucket list, which reads several settings per bucket.
+investigation:
+  - |-
+    Did the principal go on to read objects?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=GetObject userIdentity.arn="{{ userIdentity.arn }}" | stats count() as reads, sum(additionalEventData.bytesTransferredOut) as bytes_out by requestParameters.bucketName | sort -bytes_out
+  - |-
+    Was the principal probing permissions before or after this?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by eventSource, eventName, errorCode | sort -failures
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketPolicy.html
+  - https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetBucketAcl.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when fifteen buckets are inspected
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-00, acl: ""}, responseElements: null,
+         eventID: "29cb2ce1-f9eb-4902-a699-b0723fbd8eac", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-00, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:51:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-01, acl: ""}, responseElements: null,
+         eventID: eaebdcfa-0aa3-4a2a-a702-1e74bdb57694, readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-01, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-02, acl: ""}, responseElements: null,
+         eventID: "2c0a5003-8942-4a6c-a719-33c3fb6e1cae", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-02, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:52:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-03, acl: ""}, responseElements: null,
+         eventID: "0129b385-7fff-4f99-ae56-5b339ba91d77", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-03, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-04, acl: ""}, responseElements: null,
+         eventID: "06218850-452c-4c29-a016-26b9d0ec7b80", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-04, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:53:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-05, acl: ""}, responseElements: null,
+         eventID: d13e542f-55a6-4413-a129-b6e451fa8f67, readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-05, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-06, acl: ""}, responseElements: null,
+         eventID: "4ce21200-4469-44ac-aa8e-467679586e39", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-06, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:54:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-07, acl: ""}, responseElements: null,
+         eventID: "444fa2b9-f0d8-4452-aad2-19e5306068f9", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-07, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-08, acl: ""}, responseElements: null,
+         eventID: "2377a8b5-7f14-4021-aa4e-09cf40fd176e", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-08, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:55:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-09, acl: ""}, responseElements: null,
+         eventID: d2c81576-315d-4e98-adfc-233ba565e36b, readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-09, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:56:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-10, acl: ""}, responseElements: null,
+         eventID: "9811dfef-dbbe-469a-ad73-05f5f3f794c8", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-10, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:56:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-11, acl: ""}, responseElements: null,
+         eventID: "4901ad69-0374-4091-a870-603a6f7b0265", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-11, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:57:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:57:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-12, acl: ""}, responseElements: null,
+         eventID: "9bd48803-e907-4e50-ad2f-74b42218c827", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-12, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:57:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:57:30Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-13, acl: ""}, responseElements: null,
+         eventID: "5a14c236-38bd-4f25-ab71-ae14817d21ae", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-13, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: GetBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {bucketName: example-bucket-14, acl: ""}, responseElements: null,
+         eventID: ff551de6-bc98-448a-a4b9-81c1f595a987, readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: deploy-bot, id: "arn:aws:iam::111122223333:user/deploy-bot"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-14, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 1, groups: ["arn:aws:iam::111122223333:user/deploy-bot"]}
+  - name: quiet for a few buckets
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:00Z", eventSource: s3.amazonaws.com,
+         eventName: GetBucketPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-bucket-00,
+         policy: ""}, responseElements: null, eventID: "1d9627e0-fa14-4074-a17f-dcbafa14c817",
+         readOnly: true, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketPolicy, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-00, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:56:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:00Z", eventSource: s3.amazonaws.com,
+         eventName: GetBucketPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-bucket-01,
+         policy: ""}, responseElements: null, eventID: "8b0fa169-8d43-4839-a198-cd9bf3312342",
+         readOnly: true, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketPolicy, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-01, type: "AWS::S3::Bucket"}}}
+      - {_time: "2026-12-20T11:57:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:57:00Z", eventSource: s3.amazonaws.com,
+         eventName: GetBucketPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-bucket-02,
+         policy: ""}, responseElements: null, eventID: "197b6b21-fc7e-4d11-a32a-2fcd9f62c7ca",
+         readOnly: true, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetBucketPolicy, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-bucket-02, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 0}

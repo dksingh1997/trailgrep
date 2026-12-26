@@ -1,0 +1,60 @@
+id: slack.anomaly-data-harvesting
+name: "Slack flagged scraping, excessive downloads or unusual API volume"
+description: >
+  Slack raised an anomaly for excessive downloads, scraping, heavy search or unusual API call
+  volume. Someone is pulling messages and files out in bulk, with a token or a session.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=anomaly details.reason=(excessive_downloads unexpected_scraping search_volume unexpected_api_call_volume excessive_file_shares)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 2h
+tags: [attack.collection, attack.t1213, attack.t1530, attack.exfiltration, data-exposure]
+alert:
+  title: "Slack data harvesting anomaly for {{ actor.user.email }} ({{ details.reason }})"
+  fields:
+    - {label: User, value: "{{ actor.user.email }}"}
+    - {label: Reasons, value: "{{ details.reason }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: User agent, value: "{{ context.ua }}"}
+false_positives:
+  - "Compliance exports and backup integrations running as a user."
+investigation:
+  - "Anomaly events for the account: _type=slack:audit action=anomaly actor.user.email=\"<user>\" |
+    table _time, details.reason, context.ip_address, context.ua"
+  - "Files the account downloaded or shared: _type=slack:audit action=(file_downloaded file_shared
+    file_public_link_created) actor.user.email=\"<user>\" | stats count() by action,
+    context.location.name"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/anomalous-events-reference
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: excessive downloads
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: anomaly, actor: {type: user,
+         user: {id: W0EXAMPLE05, name: Carol Example, email: carol@example.com}},
+         entity: {type: user, user: {id: W0EXAMPLE05, name: Carol Example,
+         email: carol@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "203.0.113.80",
+         ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         details: {reason: [excessive_downloads], previous_ip_address: "198.51.100.24"}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: user agent changed only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: anomaly, actor: {type: user,
+         user: {id: W0EXAMPLE05, name: Carol Example, email: carol@example.com}},
+         entity: {type: user, user: {id: W0EXAMPLE05, name: Carol Example,
+         email: carol@example.com}}, context: {location: {type: workspace,
+         name: Example Engineering}, ip_address: "198.51.100.24",
+         ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         details: {reason: [user_agent], previous_ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

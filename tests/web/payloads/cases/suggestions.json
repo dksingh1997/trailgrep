@@ -1,0 +1,17 @@
+{
+ "entities": [
+  {
+   "kind": "user",
+   "value": "arn:aws:iam::111122223333:user/alice"
+  },
+  {
+   "kind": "user",
+   "value": "arn:aws:iam::111122223333:user/bob"
+  }
+ ],
+ "items": [],
+ "window": {
+  "end": "2026-12-21T10:12:00Z",
+  "start": "2026-12-19T10:10:50Z"
+ }
+}

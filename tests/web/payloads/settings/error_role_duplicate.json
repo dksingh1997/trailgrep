@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "duplicate",
+   "field": "id",
+   "message": "a role with id 'contractor' already exists"
+  }
+ },
+ "status": 409
+}

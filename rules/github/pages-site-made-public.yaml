@@ -1,0 +1,50 @@
+id: github.pages-site-made-public
+name: GitHub Pages site of a private repository made public
+description: >
+  A Pages site was switched to public. The built site of a private repository, often internal
+  documentation or a staging front end, becomes reachable from the internet without sign-in.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=repo.pages_public
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1d
+tags: [attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor }} made the Pages site of {{ repo }} public"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Public documentation sites published on purpose."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: pages public
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.pages_public,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/handbook}
+    expect: {alerts: 1, groups: [example-org/handbook]}
+  - name: pages private
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.pages_private,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/handbook}
+    expect: {alerts: 0}

@@ -1,0 +1,805 @@
+"""The delivery engine: routing, digests, rate limits, retries, circuit breaker, log.
+
+    result = deliver(detection, sink, transport=None, sleep=None, now=None)
+
+`deliver` never raises for a delivery problem; read `result.status`:
+
+    delivered     the destination accepted the message
+    failed        it did not, after any retries (`result.error`, `result.reason`)
+    skipped       routing, a disabled sink or an unsupported action (`result.reason`)
+    queued        held for a digest; `flush_due` sends it
+    rate_limited  over the sink's per-minute limit; a summary follows
+    circuit_open  the sink failed repeatedly and is resting
+    duplicate     this alert was already delivered to this sink
+
+Every attempt, and every decision not to send, produces one log record. Records and
+results never contain a secret.
+"""
+
+import hashlib
+import random
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .base import SinkType, get_sink_type, matches_any
+from .errors import (PermanentTransportError, SinkConfigError, SinkError, TransportError,
+                     UrlNotAllowed)
+from .model import (Outcome, Request, Response, as_dict, normal_detection, normal_severity,
+                    sample_detection, severity_rank, SEVERITIES)
+from .redact import Redactor
+from .render import alert_url, highest_severity, render_alert
+from .tmpl_filters import parse_time
+from .types_webhook import event_name
+from .urlcheck import check_url, resolve_checked
+
+IDEMPOTENCY_TTL = 24 * 3600.0
+RATE_WINDOW = 60.0
+MAX_HELD = 200          # alerts remembered for a rate-limit summary (the count is exact)
+NOT_SINK_FAULT = (400, 413, 422)  # the payload was refused; the sink itself is healthy
+
+
+@dataclass
+class DeliveryResult(object):
+    status: str
+    sink_id: str = ""
+    sink_name: str = ""
+    sink_type: str = ""
+    detection_id: str = ""
+    action: str = "trigger"
+    reason: Optional[str] = None
+    error: Optional[str] = None
+    http_status: Optional[int] = None
+    attempts: List[Dict[str, Any]] = field(default_factory=list)
+    idempotency_key: Optional[str] = None
+    retry_after: Optional[float] = None
+    template_errors: List[str] = field(default_factory=list)
+    flushed: List["DeliveryResult"] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """True only when the destination accepted the message."""
+        return self.status == "delivered"
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = {key: getattr(self, key) for key in (
+            "status", "sink_id", "sink_name", "sink_type", "detection_id", "action", "reason",
+            "error", "http_status", "attempts", "idempotency_key", "retry_after",
+            "template_errors")}
+        out["flushed"] = [item.to_dict() for item in self.flushed]
+        return out
+
+
+class DeliveryState(object):
+    """What the engine remembers between calls, per sink: breaker, rate window, open
+    digest, and the keys of alerts already delivered. In memory and per process."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.breakers = {}   # type: Dict[str, Dict[str, Any]]
+        self.rates = {}      # type: Dict[str, Dict[str, Any]]
+        self.digests = {}    # type: Dict[str, Dict[str, Any]]
+        self.delivered = {}  # type: Dict[str, float]
+
+    def breaker_status(self, sink_id: str) -> str:
+        """closed | open | half_open, for the status page."""
+        breaker = self.breakers.get(sink_id)
+        if not breaker or breaker.get("opened_at") is None:
+            return "closed"
+        return "half_open" if breaker.get("half_open") else "open"
+
+    def reset(self, sink_id: Optional[str] = None) -> None:
+        with self.lock:
+            for table in (self.breakers, self.rates, self.digests):
+                if sink_id is None:
+                    table.clear()
+                else:
+                    table.pop(sink_id, None)
+            if sink_id is None:
+                self.delivered.clear()
+
+
+DEFAULT_STATE = DeliveryState()
+_DEFAULT_TRANSPORT = None  # type: Any
+
+
+def _default_transport() -> Any:
+    global _DEFAULT_TRANSPORT
+    if _DEFAULT_TRANSPORT is None:
+        from .transport import DefaultTransport
+        _DEFAULT_TRANSPORT = DefaultTransport()
+    return _DEFAULT_TRANSPORT
+
+
+def _epoch(value: Any) -> float:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.timestamp()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return parse_time(value).timestamp()
+
+
+def _iso(seconds: float) -> str:
+    moment = datetime.fromtimestamp(seconds, timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (moment.microsecond // 1000)
+
+
+class _Clock(object):
+    """`now` may be a callable, a fixed time (number, datetime or RFC 3339 text) or None.
+    With a fixed time, sleeping moves the clock forward, so a test needs no real waits."""
+
+    def __init__(self, now: Any, sleep: Optional[Callable[[float], Any]]):
+        self._offset = 0.0
+        self._fixed = None  # type: Optional[float]
+        self._callable = now if callable(now) else None
+        if now is not None and not callable(now):
+            self._fixed = _epoch(now)
+        self._sleep = sleep if sleep is not None else (time.sleep if self._fixed is None
+                                                       else (lambda seconds: None))
+
+    def now(self) -> float:
+        if self._callable is not None:
+            return _epoch(self._callable())
+        if self._fixed is not None:
+            return self._fixed + self._offset
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        if seconds > 0:
+            self._sleep(seconds)
+            self._offset += seconds
+
+
+def _number(value: Any, default: float, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return max(low, min(high, float(value)))
+
+
+def _strings(value: Any) -> List[str]:
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item).strip()]
+    return []
+
+
+class SinkView(object):
+    """A sink with every option read, defaulted and clamped to a sane range."""
+
+    def __init__(self, sink: Any):
+        raw = as_dict(sink)
+        self.raw = raw
+        self.type = str(raw.get("type") or "").strip().lower()
+        self.name = str(raw.get("name") or raw.get("id") or self.type)
+        self.id = str(raw.get("id") or raw.get("name") or self.type)
+        self.config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
+        self.enabled = raw.get("enabled", True) is not False
+        self.allow_private = raw.get("allow_private") is True
+        self.allow_http = raw.get("allow_http") is True
+        self.min_severity = raw.get("min_severity")
+        self.include_tags = _strings(raw.get("include_tags"))
+        self.exclude_tags = _strings(raw.get("exclude_tags"))
+        self.rule_ids = _strings(raw.get("rule_ids"))
+        self.exclude_rule_ids = _strings(raw.get("exclude_rule_ids"))
+        self.digest_seconds = _number(raw.get("digest_seconds"), 0, 0, 24 * 3600)
+        self.digest_max = int(_number(raw.get("digest_max"), 100, 2, 500))
+        self.digest_bypass_severity = raw.get("digest_bypass_severity")
+        self.rate_limit_per_minute = int(_number(raw.get("rate_limit_per_minute"), 0, 0, 100000))
+        self.max_retries = int(_number(raw.get("max_retries"), 3, 0, 10))
+        self.timeout = _number(raw.get("timeout_seconds"), 10, 1, 120)
+        self.backoff_base = _number(raw.get("backoff_seconds"), 1.0, 0.0, 60)
+        self.backoff_max = _number(raw.get("backoff_max_seconds"), 30.0, 0.0, 600)
+        self.max_retry_after = _number(raw.get("max_retry_after_seconds"), 120, 0, 3600)
+        self.breaker_threshold = int(_number(raw.get("breaker_threshold"), 5, 1, 1000))
+        self.breaker_cooldown = _number(raw.get("breaker_cooldown_seconds"), 60, 1, 24 * 3600)
+        self.send_resolved = raw.get("send_resolved", True) is not False
+        self.app_url = raw.get("app_url") if isinstance(raw.get("app_url"), str) else None
+
+    def public(self) -> Dict[str, str]:
+        return {"sink_id": self.id, "sink_name": self.name, "sink_type": self.type}
+
+
+SINK_OPTIONS = ("id", "name", "type", "config", "enabled", "allow_private", "allow_http",
+                "min_severity", "include_tags", "exclude_tags", "rule_ids", "exclude_rule_ids",
+                "digest_seconds", "digest_max", "digest_bypass_severity",
+                "rate_limit_per_minute", "max_retries", "timeout_seconds", "backoff_seconds",
+                "backoff_max_seconds", "max_retry_after_seconds", "breaker_threshold",
+                "breaker_cooldown_seconds", "send_resolved", "app_url", "description",
+                "created_at", "updated_at")
+
+
+def validate_sink(sink: Any) -> Dict[str, Any]:
+    """Check a whole sink (type, config and options). Returns the config with defaults
+    filled in. Raises SinkConfigError naming the field; the message holds no value."""
+    try:
+        raw = as_dict(sink)
+    except TypeError:
+        raise SinkConfigError("a sink must be an object with a type and a config", "sink")
+    for key in raw:
+        if key not in SINK_OPTIONS:
+            raise SinkConfigError("unknown sink option %r" % key, str(key))
+    view = SinkView(raw)
+    sink_type = get_sink_type(view.type)
+    for key in ("min_severity", "digest_bypass_severity"):
+        if raw.get(key) is not None and raw[key] not in SEVERITIES:
+            raise SinkConfigError("%s must be one of: %s" % (key, ", ".join(SEVERITIES)), key)
+    for key in ("include_tags", "exclude_tags", "rule_ids", "exclude_rule_ids"):
+        value = raw.get(key)
+        if value is not None and not (isinstance(value, list)
+                                      and all(isinstance(item, str) for item in value)):
+            raise SinkConfigError("%s must be a list of text values" % key, key)
+    for key in ("digest_seconds", "rate_limit_per_minute", "max_retries", "timeout_seconds",
+                "digest_max", "breaker_threshold"):
+        value = raw.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                  or value < 0):
+            raise SinkConfigError("%s must be a number that is not negative" % key, key)
+    for key in ("enabled", "allow_private", "allow_http", "send_resolved"):
+        if raw.get(key) is not None and not isinstance(raw[key], bool):
+            raise SinkConfigError("%s must be true or false" % key, key)
+    if view.app_url:
+        check_url(view.app_url, allow_private=True, allow_http=True, what="app_url")
+    return sink_type.validate(view.config, view.allow_private, view.allow_http)
+
+
+def routing_reason(detection: Dict[str, Any], sink: SinkView) -> Optional[str]:
+    """Why this sink does not want this detection, or None when it does."""
+    if sink.min_severity and severity_rank(detection.get("severity")) < \
+            severity_rank(sink.min_severity):
+        return "below_min_severity"
+    tags = [str(tag) for tag in detection.get("tags") or []]
+    if sink.include_tags and not any(matches_any(tag, sink.include_tags) for tag in tags):
+        return "no_included_tag"
+    if any(matches_any(tag, sink.exclude_tags) for tag in tags):
+        return "excluded_tag"
+    rule_id = str(detection.get("rule_id") or "")
+    if sink.rule_ids and not matches_any(rule_id, sink.rule_ids):
+        return "rule_not_included"
+    if matches_any(rule_id, sink.exclude_rule_ids):
+        return "rule_excluded"
+    return None
+
+
+def idempotency_key(sink_id: str, detection: Dict[str, Any], action: str) -> str:
+    identity = detection.get("detection_id")
+    if not identity:
+        from .model import compact_json
+        identity = hashlib.sha256(compact_json(detection)).hexdigest()
+    text = "%s|%s|%s" % (sink_id, identity, action)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def parse_retry_after(value: Optional[str], now: float) -> Optional[float]:
+    """Seconds to wait, from a `Retry-After` header holding seconds or an HTTP date."""
+    if not value:
+        return None
+    text = str(value).strip()
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    try:
+        moment = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return max(0.0, moment.timestamp() - now)
+
+
+def _emit(log: Any, record: Dict[str, Any]) -> None:
+    if log is None:
+        return
+    try:
+        if callable(log):
+            log(record)
+        else:
+            log.append(record)
+    except Exception:  # a broken log must not lose the alert
+        pass
+
+
+class _Run(object):
+    """Everything one `deliver` call needs, gathered once."""
+
+    def __init__(self, sink: Any, transport: Any, sleep: Any, now: Any, state: Any, log: Any,
+                 rng: Any, resolver: Any, rule: Any, base_url: Optional[str]):
+        self.sink = sink if isinstance(sink, SinkView) else SinkView(sink)
+        self.transport = transport
+        self.clock = _Clock(now, sleep)
+        self.state = state if state is not None else DEFAULT_STATE
+        self.log = log
+        self.rng = rng if rng is not None else random.random
+        self.resolver = resolver
+        self.rule = rule
+        self.base_url = base_url or self.sink.app_url
+        self.sink_type = None  # type: Optional[SinkType]
+        self.config = {}  # type: Dict[str, Any]
+
+    def result(self, status: str, detection: Dict[str, Any], action: str, **extra: Any) \
+            -> DeliveryResult:
+        return DeliveryResult(status=status, detection_id=str(detection.get("detection_id") or ""),
+                              action=action, **dict(self.sink.public(), **extra))
+
+    def note(self, status: str, detection: Dict[str, Any], action: str, reason: str,
+             error: Optional[str] = None, **extra: Any) -> DeliveryResult:
+        """A result for a message that was not attempted, with its log record."""
+        record = dict(self.sink.public(), time=_iso(self.clock.now()), attempt=0, status=status,
+                      reason=reason, action=action,
+                      detection_id=str(detection.get("detection_id") or ""),
+                      rule_id=str(detection.get("rule_id") or ""))
+        if error:
+            record["error"] = error
+        _emit(self.log, record)
+        return self.result(status, detection, action, reason=reason, error=error,
+                           attempts=[record], **extra)
+
+
+def _breaker_blocks(run: _Run) -> bool:
+    """True while the sink's circuit is open. After the cool-down one trial is let through."""
+    with run.state.lock:
+        breaker = run.state.breakers.get(run.sink.id)
+        if not breaker or breaker.get("opened_at") is None:
+            return False
+        if run.clock.now() - breaker["opened_at"] >= run.sink.breaker_cooldown:
+            breaker["half_open"] = True
+            return False
+        return True
+
+
+def _breaker_record(run: _Run, ok: bool, counts: bool) -> None:
+    with run.state.lock:
+        breaker = run.state.breakers.setdefault(
+            run.sink.id, {"failures": 0, "opened_at": None, "half_open": False})
+        if ok:
+            breaker.update(failures=0, opened_at=None, half_open=False)
+        elif counts:
+            breaker["failures"] += 1
+            if breaker["half_open"] or breaker["failures"] >= run.sink.breaker_threshold:
+                breaker.update(opened_at=run.clock.now(), half_open=False)
+
+
+def _is_half_open(run: _Run) -> bool:
+    breaker = run.state.breakers.get(run.sink.id)
+    return bool(breaker and breaker.get("half_open"))
+
+
+def _send(run: _Run, detection: Dict[str, Any], action: str, key: str,
+          max_retries: Optional[int] = None) -> DeliveryResult:
+    """Render, build and send one message, with retries. Updates the breaker."""
+    sink, sink_type, config = run.sink, run.sink_type, run.config
+    assert sink_type is not None
+    redactor = Redactor(sink_type.secrets(config))
+    try:
+        template = config.get(sink_type.payload_field) if sink_type.payload_field else None
+        rendered = render_alert(detection, sink.type, rule=run.rule, sink=sink.raw,
+                                action=action, base_url=run.base_url,
+                                default_title=sink_type.default_title,
+                                default_body=sink_type.default_body, payload_template=template)
+        request = sink_type.build_request(detection, config, rendered)
+        request.timeout = sink.timeout
+        request.meta["allow_private"] = sink.allow_private
+        if sink_type.idempotency_header:
+            request.headers[sink_type.idempotency_header] = key
+        if request.kind == "http":
+            _scheme, host, port = check_url(request.url, sink.allow_private, sink.allow_http)
+            if run.resolver is not None:
+                resolve_checked(host, port, sink.allow_private, run.resolver)
+    except UrlNotAllowed as err:
+        return run.note("failed", detection, action, "url_not_allowed", redactor.text(str(err)),
+                        idempotency_key=key)
+    except Exception as err:  # a template, a config value or odd event data
+        message = redactor.text("%s: %s" % (type(err).__name__, err))
+        return run.note("failed", detection, action, "build_error", message,
+                        idempotency_key=key)
+    if sink_type.secret_url:
+        redactor.add(request.url)
+    shown_url = redactor.url(request.url, secret=sink_type.secret_url)
+    transport = run.transport if run.transport is not None else _default_transport()
+    retries = sink.max_retries if max_retries is None else max_retries
+    attempts_allowed = 1 if _is_half_open(run) else retries + 1
+    attempts = []  # type: List[Dict[str, Any]]
+    outcome = Outcome(False, False, "not attempted")
+    status_code = None  # type: Optional[int]
+    retry_after = None  # type: Optional[float]
+    reason = None  # type: Optional[str]
+
+    for attempt in range(1, attempts_allowed + 1):
+        started = run.clock.now()
+        response = None  # type: Optional[Response]
+        signed = request
+        try:
+            signed = sink_type.sign(request, config, started)
+            response = transport(signed)
+            if not isinstance(response, Response):
+                response = Response(int(getattr(response, "status", 0)),
+                                    dict(getattr(response, "headers", {}) or {}),
+                                    getattr(response, "body", b"") or b"")
+            outcome = sink_type.interpret(response)
+            reason = None if outcome.ok else "http_%d" % response.status
+        except UrlNotAllowed as err:
+            outcome, reason = Outcome(False, False, str(err)), "url_not_allowed"
+        except PermanentTransportError as err:
+            outcome, reason = Outcome(False, False, str(err)), "transport_refused"
+        except (TransportError, OSError) as err:
+            text = str(err) if isinstance(err, SinkError) else \
+                ("timed out" if "timed out" in str(err).lower() or
+                 type(err).__name__.lower().endswith("timeout") else type(err).__name__)
+            outcome, reason = Outcome(False, True, text), "transport_error"
+        except Exception as err:  # a bug in a transport must not escape or loop
+            outcome, reason = Outcome(False, False, type(err).__name__), "internal_error"
+        finished = run.clock.now()
+        status_code = response.status if response is not None else None
+        last = attempt == attempts_allowed
+        delay = None  # type: Optional[float]
+        if not outcome.ok and outcome.retryable and not last:
+            delay = min(sink.backoff_max, sink.backoff_base * (2 ** (attempt - 1)))
+            delay *= 0.5 + 0.5 * float(run.rng())
+            # 429 and 503 carry Retry-After by the HTTP standard. A sink may also call a
+            # 403 retryable (GitHub's secondary rate limit), and then the header counts.
+            wanted = parse_retry_after(response.header("retry-after"), finished) \
+                if response is not None and response.status in (403, 429, 503) else None
+            if wanted is not None:
+                retry_after = wanted
+                if wanted > sink.max_retry_after:
+                    delay, reason = None, "retry_after_too_long"
+                else:
+                    delay = wanted
+        record = dict(
+            sink.public(), delivery_id=key, time=_iso(started), attempt=attempt,
+            max_attempts=attempts_allowed, action=action,
+            event=event_name(detection, rendered),
+            detection_id=str(detection.get("detection_id") or ""),
+            rule_id=str(detection.get("rule_id") or ""),
+            status="delivered" if outcome.ok else "failed",
+            will_retry=delay is not None,
+            http_status=status_code,
+            latency_ms=int(round(max(0.0, finished - started) * 1000)),
+            error=None if outcome.ok else redactor.text(outcome.error or "failed"),
+            response_snippet=redactor.snippet(response.body) if response is not None else "",
+            request={"method": request.method, "url": shown_url, "bytes": len(signed.body)},
+        )
+        if delay is not None:
+            record["retry_in_seconds"] = round(delay, 3)
+        if rendered.template_errors:
+            record["template_errors"] = [redactor.text(item) for item in rendered.template_errors]
+        attempts.append(record)
+        _emit(run.log, record)
+        if outcome.ok or delay is None:
+            break
+        run.clock.sleep(delay)
+
+    counts = status_code not in NOT_SINK_FAULT and reason not in ("url_not_allowed",
+                                                                 "internal_error")
+    _breaker_record(run, outcome.ok, counts)
+    if outcome.ok:
+        with run.state.lock:
+            run.state.delivered[key] = run.clock.now()
+            if len(run.state.delivered) > 50000:
+                cutoff = run.clock.now() - IDEMPOTENCY_TTL
+                for old in [k for k, t in run.state.delivered.items() if t < cutoff]:
+                    del run.state.delivered[old]
+    return run.result(
+        "delivered" if outcome.ok else "failed", detection, action,
+        reason=None if outcome.ok else reason,
+        error=None if outcome.ok else redactor.text(outcome.error or "failed"),
+        http_status=status_code, attempts=attempts, idempotency_key=key,
+        retry_after=None if outcome.ok else retry_after,
+        template_errors=[redactor.text(item) for item in rendered.template_errors])
+
+
+def _compact(detection: Dict[str, Any], base_url: Optional[str]) -> Dict[str, Any]:
+    """The few facts of an alert that a digest or summary lists."""
+    return {"detection_id": detection.get("detection_id") or "",
+            "rule_id": detection.get("rule_id") or "",
+            "rule_name": detection.get("rule_name") or "",
+            "severity": normal_severity(detection.get("severity")),
+            "title": detection.get("title") or detection.get("rule_name") or "",
+            "count": detection.get("count", 1), "time": detection.get("_time") or "",
+            "url": alert_url(detection, base_url) or ""}
+
+
+def _bundle(run: _Run, items: List[Dict[str, Any]], kind: str, total: int,
+            full: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """A synthetic detection standing for several alerts (`kind` is digest or summary)."""
+    by_severity = {}  # type: Dict[str, int]
+    by_rule = {}  # type: Dict[str, int]
+    tags = []  # type: List[str]
+    for item in items:
+        by_severity[item["severity"]] = by_severity.get(item["severity"], 0) + 1
+        by_rule[item["rule_id"]] = by_rule.get(item["rule_id"], 0) + 1
+    for record in full or []:
+        for tag in record.get("tags") or []:
+            if tag not in tags and len(tags) < 20:
+                tags.append(str(tag))
+    identity = hashlib.sha256(("%s|%s|%s" % (run.sink.id, kind, "|".join(
+        str(item["detection_id"]) for item in items))).encode("utf-8")).hexdigest()[:20]
+    severity_text = ", ".join("%s %d" % (name, by_severity[name])
+                              for name in reversed(SEVERITIES) if name in by_severity)
+    top_rules = sorted(by_rule.items(), key=lambda pair: (-pair[1], pair[0]))[:10]
+    now = run.clock.now()
+    bundle = {
+        "_time": _iso(now), "_type": "trailgrep:detection",
+        "detection_id": "%s_%s" % (kind, identity),
+        "rule_id": "trailgrep.%s" % ("digest" if kind == "digest" else "rate-limit"),
+        "rule_name": "Alert digest" if kind == "digest" else "Rate limit summary",
+        "severity": highest_severity(items), "status": "active", "tags": tags,
+        "count": total, "window_start": items[0]["time"] if items else _iso(now),
+        "window_end": items[-1]["time"] if items else _iso(now),
+        "fields": [{"label": "By severity", "value": severity_text},
+                   {"label": "Rules", "value": ", ".join("%s (%d)" % pair for pair in top_rules)}],
+        "alerts": items, "digest": True,
+    }  # type: Dict[str, Any]
+    if kind == "digest":
+        bundle["detections"] = list(full or [])
+    else:
+        bundle["rate_limit_summary"] = True
+        bundle["suppressed_count"] = total
+    return bundle
+
+
+def _flush_summary(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
+    """Send the rate-limit summary once its minute is over (or now, with `force`)."""
+    with run.state.lock:
+        rate = run.state.rates.get(run.sink.id)
+        if not rate or not rate["held_count"]:
+            return None
+        if not force and run.clock.now() - rate["start"] < RATE_WINDOW:
+            return None
+        held, total = rate["held"], rate["held_count"]
+        run.state.rates[run.sink.id] = {"start": run.clock.now(), "sent": 1, "held": [],
+                                        "held_count": 0}
+    bundle = _bundle(run, held, "summary", total)
+    return _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
+
+
+def _rate_limited(run: _Run, detection: Dict[str, Any]) -> bool:
+    """Count this message against the sink's minute. True when it must be held back."""
+    limit = run.sink.rate_limit_per_minute
+    if not limit:
+        return False
+    with run.state.lock:
+        now = run.clock.now()
+        rate = run.state.rates.get(run.sink.id)
+        if rate is None or (now - rate["start"] >= RATE_WINDOW and not rate["held_count"]):
+            rate = {"start": now, "sent": 0, "held": [], "held_count": 0}
+            run.state.rates[run.sink.id] = rate
+        if rate["sent"] < limit:
+            rate["sent"] += 1
+            return False
+        rate["held_count"] += 1
+        if len(rate["held"]) < MAX_HELD:
+            rate["held"].append(_compact(detection, run.base_url))
+        return True
+
+
+def _flush_digest(run: _Run, force: bool = False) -> Optional[DeliveryResult]:
+    """Send the open digest once its window is over (or now, with `force`)."""
+    with run.state.lock:
+        digest = run.state.digests.get(run.sink.id)
+        if not digest or not digest["items"]:
+            return None
+        if not force and run.clock.now() - digest["opened_at"] < run.sink.digest_seconds:
+            return None
+        items = digest["items"]
+        del run.state.digests[run.sink.id]
+    if len(items) == 1:  # one alert needs no digest wrapper
+        return _send(run, items[0], "trigger", idempotency_key(run.sink.id, items[0], "trigger"))
+    bundle = _bundle(run, [_compact(item, run.base_url) for item in items], "digest",
+                     len(items), items)
+    result = _send(run, bundle, "trigger", idempotency_key(run.sink.id, bundle, "trigger"))
+    if result.ok:
+        with run.state.lock:
+            for item in items:
+                run.state.delivered[idempotency_key(run.sink.id, item, "trigger")] = \
+                    run.clock.now()
+    return result
+
+
+def _prepare(run: _Run, detection: Dict[str, Any], action: str) -> Optional[DeliveryResult]:
+    """Resolve the sink type and validate the config. Returns a failure result, or None."""
+    try:
+        run.sink_type = get_sink_type(run.sink.type)
+        run.config = run.sink_type.validate(run.sink.config, run.sink.allow_private,
+                                            run.sink.allow_http)
+    except SinkConfigError as err:
+        return run.note("failed", detection, action, err.code, str(err))
+    return None
+
+
+def _deliver(run: _Run, detection: Dict[str, Any], action: str, force: bool) -> DeliveryResult:
+    sink = run.sink
+    if action not in ("trigger", "resolve"):
+        return run.note("failed", detection, action, "invalid_action",
+                        "action must be trigger or resolve")
+    if not sink.enabled and not force:
+        return run.note("skipped", detection, action, "sink_disabled")
+    failure = _prepare(run, detection, action)
+    if failure is not None:
+        return failure
+    assert run.sink_type is not None
+    if not force:
+        if detection.get("suppressed"):
+            return run.note("skipped", detection, action, "suppressed")
+        if detection.get("status") == "staging":
+            return run.note("skipped", detection, action, "staging_rule")
+        reason = routing_reason(detection, sink)
+        if reason:
+            return run.note("skipped", detection, action, reason)
+    if action == "resolve" and not (run.sink_type.supports_resolve and sink.send_resolved):
+        return run.note("skipped", detection, action, "resolve_not_supported")
+    key = idempotency_key(sink.id, detection, action)
+    flushed = []  # type: List[DeliveryResult]
+    if not force:
+        with run.state.lock:
+            seen = run.state.delivered.get(key)
+        if seen is not None and run.clock.now() - seen < IDEMPOTENCY_TTL:
+            return run.note("duplicate", detection, action, "already_delivered",
+                            idempotency_key=key)
+        if _breaker_blocks(run):
+            return run.note("circuit_open", detection, action, "circuit_open",
+                            idempotency_key=key)
+        for flush in (_flush_summary, _flush_digest):
+            done = flush(run)
+            if done is not None:
+                flushed.append(done)
+        if flushed and _breaker_blocks(run):
+            return run.note("circuit_open", detection, action, "circuit_open",
+                            idempotency_key=key, flushed=flushed)
+        bypass = sink.digest_bypass_severity and severity_rank(detection.get("severity")) >= \
+            severity_rank(sink.digest_bypass_severity)
+        if action == "trigger" and sink.digest_seconds > 0 and not bypass:
+            with run.state.lock:
+                digest = run.state.digests.setdefault(
+                    sink.id, {"opened_at": run.clock.now(), "items": []})
+                digest["items"].append(detection)
+                full = len(digest["items"]) >= sink.digest_max
+            if full:
+                done = _flush_digest(run, force=True)
+                if done is not None:
+                    flushed.append(done)
+            return run.note("queued", detection, action, "digest", idempotency_key=key,
+                            flushed=flushed)
+        if _rate_limited(run, detection):
+            return run.note("rate_limited", detection, action, "rate_limit",
+                            idempotency_key=key, flushed=flushed)
+    result = _send(run, detection, action, key, max_retries=min(1, sink.max_retries)
+                   if detection.get("test") else None)
+    result.flushed = flushed
+    return result
+
+
+def _checked(detection: Any, sink: Any) -> Tuple[Dict[str, Any], SinkView,
+                                                 Optional[Tuple[str, str]]]:
+    """Read the two records a delivery needs. A value that is not a record at all is
+    reported as a failed delivery, because `deliver` must not raise."""
+    wrong = None  # type: Optional[Tuple[str, str]]
+    try:
+        record = normal_detection(detection)
+    except TypeError:
+        record, wrong = {}, ("invalid_detection", "the detection must be an object")
+    try:
+        view = sink if isinstance(sink, SinkView) else SinkView(sink)
+    except TypeError:
+        view, wrong = SinkView({}), ("invalid_sink_config",
+                                     "a sink must be an object with a type and a config")
+    return record, view, wrong
+
+
+def deliver(detection: Any, sink: Any, transport: Any = None,
+            sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
+            action: str = "trigger", rule: Any = None, state: Optional[DeliveryState] = None,
+            log: Any = None, rng: Optional[Callable[[], float]] = None, resolver: Any = None,
+            base_url: Optional[str] = None, force: bool = False) -> DeliveryResult:
+    """Deliver one detection to one sink. Never raises for a delivery problem.
+
+    transport  callable(Request) -> Response. Default: real network, SMTP and sockets.
+    sleep      callable(seconds) used between retries. Default: time.sleep.
+    now        a callable returning the time, or a fixed time. Default: the wall clock.
+    action     "trigger" or "resolve".
+    rule       the rule (dict or object), for its `alert` templates. Optional when the
+               detection carries the same block under `alert`.
+    state      a DeliveryState. Default: one shared per process.
+    log        callable(record) or a list; receives one record per attempt.
+    rng        callable() -> float in [0, 1) for retry jitter.
+    resolver   callable(host, port) -> [addresses], for the DNS part of the URL check.
+    base_url   the Trailgrep app URL, for the link back to the alert.
+    force      skip routing, digest, rate limit, breaker and duplicate checks.
+    """
+    record, view, wrong = _checked(detection, sink)
+    run = _Run(view, transport, sleep, now, state, log, rng, resolver, rule, base_url)
+    if wrong:
+        return run.note("failed", record, action, wrong[0], wrong[1])
+    try:
+        return _deliver(run, record, action, force)
+    except Exception as err:  # last line of defence: evaluation must never be blocked
+        return run.note("failed", record, action, "internal_error", type(err).__name__)
+
+
+def resolve(detection: Any, sink: Any, transport: Any = None,
+            sleep: Optional[Callable[[float], Any]] = None, now: Any = None,
+            **options: Any) -> DeliveryResult:
+    """Tell the destination that the alert is closed, where it has such a notion."""
+    return deliver(detection, sink, transport, sleep, now, action="resolve", **options)
+
+
+def deliver_all(detection: Any, sinks: Any, transport: Any = None,
+                sleep: Optional[Callable[[float], Any]] = None, now: Any = None,
+                **options: Any) -> List[DeliveryResult]:
+    """Deliver one detection to several sinks. One sink failing does not stop the rest."""
+    return [deliver(detection, sink, transport, sleep, now, **options) for sink in sinks]
+
+
+def flush_due(sinks: Any, transport: Any = None,
+              sleep: Optional[Callable[[float], Any]] = None, now: Any = None, *,
+              state: Optional[DeliveryState] = None, log: Any = None,
+              rng: Optional[Callable[[], float]] = None, resolver: Any = None,
+              base_url: Optional[str] = None, force: bool = False) -> List[DeliveryResult]:
+    """Send every digest whose window has closed and every rate-limit summary whose
+    minute is over. Call it on a timer (every few seconds is enough). With `force`,
+    everything pending is sent now, which is what a shutdown wants."""
+    if isinstance(sinks, dict) or not isinstance(sinks, (list, tuple)):
+        sinks = [sinks]
+    results = []  # type: List[DeliveryResult]
+    for sink in sinks:
+        _record, view, wrong = _checked({}, sink)
+        if wrong:
+            continue
+        run = _Run(view, transport, sleep, now, state, log, rng, resolver, None, base_url)
+        try:
+            if _prepare(run, {}, "trigger") is not None or _breaker_blocks(run):
+                continue
+            for flush in (_flush_summary, _flush_digest):
+                done = flush(run, force)
+                if done is not None:
+                    results.append(done)
+        except Exception as err:
+            results.append(run.note("failed", {}, "trigger", "internal_error",
+                                    type(err).__name__))
+    return results
+
+
+def test_detection(sink_name: str, now: float) -> Dict[str, Any]:
+    """The detection `send_test` delivers. Every part of it says that it is a test."""
+    record = sample_detection()
+    record.update({
+        "_time": _iso(now),
+        "detection_id": "d_test_%d" % int(now * 1000),
+        "rule_id": "trailgrep.test",
+        "rule_name": "Trailgrep test alert",
+        "description": "This is a test alert sent from the sink settings in Trailgrep. "
+                       "No action is needed.",
+        "severity": "info",
+        "tags": ["trailgrep.test"],
+        "group": {},
+        "window_start": _iso(now - 300),
+        "window_end": _iso(now),
+        "count": 1,
+        "title": "Test alert from Trailgrep",
+        "fields": [{"label": "Sink", "value": sink_name}],
+        "samples": [{"_time": _iso(now - 60), "_type": "trailgrep:test",
+                     "message": "This event is synthetic."}],
+        "test": True,
+    })
+    return record
+
+
+test_detection.__test__ = False  # type: ignore  # not a pytest test
+
+
+def send_test(sink: Any, transport: Any = None, sleep: Optional[Callable[[float], Any]] = None,
+              now: Any = None, **options: Any) -> DeliveryResult:
+    """Send a clearly marked test alert to `sink`, ignoring routing, digest and rate
+    limit. The title starts with [TEST] and machine payloads carry `"test": true`."""
+    view = _checked({}, sink)[1]
+    moment = _Clock(now, sleep).now()
+    options.pop("force", None)
+    options.pop("action", None)
+    return deliver(test_detection(view.name, moment), sink, transport, sleep, now, force=True,
+                   **options)

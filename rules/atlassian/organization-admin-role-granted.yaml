@@ -1,0 +1,61 @@
+id: atlassian.organization-admin-role-granted
+name: Atlassian organisation or product admin role granted
+description: >
+  A user was granted an administrator role for the organisation or a product. Organisation
+  admins control authentication policy, domains, API keys and every site.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit attributes.action:(admin role) attributes.action:(granted assigned added)
+window: 5m
+every: 1m
+group_by: [attributes.context.attributes.email]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "Atlassian admin role granted to {{ attributes.context.attributes.email }} by {{ attributes.actor.email }}"
+  fields:
+    - {label: User, value: "{{ attributes.context.attributes.email }}"}
+    - {label: Action, value: "{{ attributes.action }}"}
+    - {label: Objects, value: "{{ attributes.context.attributes.name }}"}
+    - {label: Granted by, value: "{{ attributes.actor.email }}"}
+    - {label: Source IP, value: "{{ attributes.location.ip }}"}
+false_positives:
+  - "Planned changes to the administrator roster."
+investigation:
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Other administrative changes in the organisation: _type=atlassian:audit not
+    attributes.action=(user_login user_login_failed) | stats count() by attributes.action,
+    attributes.actor.email"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: organisation admin role granted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: user_granted_role,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: users,
+         attributes: {name: Bob Example, email: bob@example.com}}, {type: roles,
+         attributes: {name: org-admin}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: role revoked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: user_revoked_role,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: users,
+         attributes: {name: Bob Example, email: bob@example.com}}, {type: roles,
+         attributes: {name: org-admin}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

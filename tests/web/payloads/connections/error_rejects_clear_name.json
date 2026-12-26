@@ -1,0 +1,14 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "expected": {
+    "name": "App logs"
+   },
+   "field": "name",
+   "message": "Nothing was cleared. Clearing the rejected records of a connection needs its name as a confirmation: send DELETE /v1/connections/con_01mam13shmwdw9tjqr7t90tgyd/rejects with the JSON body {\"name\": \"App logs\"}.",
+   "reason": "confirmation_required"
+  }
+ },
+ "status": 400
+}

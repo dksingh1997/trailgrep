@@ -1,0 +1,1251 @@
+"""A writer: one of any number of processes that ingest the objects of one source into
+one index.
+
+    trailgrep node ingest s3://raw-logs/AWSLogs --source aws:cloudtrail --index trail
+
+Every process started with the same command works on the same job. They need no
+address of each other and no service between them: what they share is kept in a few
+small objects next to the index (or in the store `--state` names):
+
+    _ingest/<job>/job.json                          the settings every process must agree
+                                                    on, and the index the job writes into
+    _ingest/<job>/parts/p0007.lease.<number>        who works on part 7 (`lease.py`)
+    _ingest/<job>/parts/p0007.g<number>.state.json  which objects of part 7 are done, as
+                                                    the holder of lease <number> wrote it
+
+The objects of the source are spread over `partitions` parts by a hash of their keys.
+A process (a claimer; a node runs `workers` of them) looks for a part that has
+objects left and no holder, takes its lease, ingests the objects with the ordinary
+ingest pipeline (`ingest.IngestRunner`), writes down what is done and gives the lease
+up. Then it looks again.
+
+What happens when a claimer stops:
+
+- Asked to stop (Ctrl-C, SIGTERM): it sends no further request, writes down how far
+  the object it is reading has got and gives the lease up. Another claimer goes on
+  with the part at once, after those events.
+- When the engine says that a request may have been stored, its resolution token
+  and the offsets of every affected file are written together before the first
+  attempt to resolve it. Later holders resolve it before retrying those events.
+- Killed, or its machine is gone: after the lease expires another claimer takes the
+  part. A chunk index with receipts checkpoints the pending segment before it is
+  published. The next holder verifies its receipt and resumes each affected file.
+  A holder whose lease expires during that checkpoint cannot publish the segment.
+  Engines without this capability can repeat one request per interrupted worker.
+
+What the holder of a part writes down is not taken back by a holder before it.
+Each holder writes a state object of its own, named with the number of its lease,
+and no other. What the part has got to is what all of its state objects say
+together: for each file the furthest that any holder wrote down
+(`_PartState.load`). A write of a former holder that arrives late, after the next
+holder has written, therefore changes nothing a reader sees: it can add what the
+engine accepted, and cannot remove what the next holder added. A holder removes the
+state objects it read once its own holds all they said. What a former holder writes
+after the next holder has read its object and before that holder has written its
+own goes with the object. A saved receipt lets the new holder resolve the request
+even when the final progress write was never seen.
+
+What is written down is true of one index. `job.json` holds what the engine says
+the index is (`Engine.index_uid`: another text for every creation of the name) and
+where the node was told to write. A node compares them when it starts, and looks at
+the job and the index again each time it takes a part. When the index is gone
+although files are written down as done, or is not the index they were written
+down for (it was deleted and created again, or this node writes to another
+engine), the node ingests nothing and says so (`StaleJob`): going on would leave
+the files that are written down out of the new index. `forget_job`
+(`trailgrep node ingest ... --forget`) is the way to start over: it removes what
+the job wrote down, and the nodes started next read every file again. An engine
+that cannot tell one creation of a name from another is trusted for as long as an
+index of that name exists.
+
+The engine is whatever the deployment uses. With the chunk engine each claimer
+writes segments straight into the index; with another engine it sends the events to
+that engine, and `--state` says where the job is kept.
+"""
+
+from __future__ import annotations
+
+import json
+import multiprocessing
+import os
+import random
+import re
+import resource
+import signal
+import sys
+import threading
+import time
+import zlib
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
+                      compile_rule)
+from ..objstore import ObjectInfo, open_listed, put_if_absent
+from ..objstore.lease import _PART as _LEASE_PART
+from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
+
+__all__ = ["NodeSettings", "Claimer", "StaleJob", "run_node", "job_status", "forget_job",
+           "partition_of", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
+           "DEFAULT_BATCH_BYTES", "JOB_NAME"]
+
+#: Parts the objects of a source are spread over. More parts than claimers, so that
+#: the last ones are not left to a few; few enough that looking at all of them is cheap.
+DEFAULT_PARTITIONS = 64
+#: Events and bytes of input in one request to the engine. Two chunks of the chunk
+#: engine: its segments then need no rewriting when they are merged.
+DEFAULT_BATCH_EVENTS = 16000
+DEFAULT_BATCH_BYTES = 64 * 1024 * 1024
+#: How old the listing of the source may be before it is made again.
+DEFAULT_LIST_SECONDS = 30.0
+MAX_ATTEMPTS = 3
+#: Seconds a part that someone else holds is left alone before it is looked at again.
+#: It is looked at sooner when its lease changes: the holder let go of it, or wrote it again.
+BUSY_SECONDS = 5.0
+#: Seconds between two looks when every part that is left is someone else's.
+WAIT_SECONDS = 1.0
+#: After this many failed passes in a row a claimer gives up.
+MAX_FAILURES = 5
+RETRY_SECONDS = 5.0
+#: Seconds the claimers of a node get to finish their object when the node stops.
+STOP_SECONDS = 120.0
+#: 2: a job knows the index it writes into, and every holder of a part writes a state
+#: object of its own. A release that wrote 1 does not read those, and refuses a job
+#: of 2; this release goes on with a job of 1 and makes it one of 2.
+STATE_VERSION = 2
+_KNOWN_VERSIONS = (1, 2)
+#: How the name of a state object ends. `p0007.state.json` is what version 1 wrote.
+_STATE = ".state.json"
+JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
+
+_WORKED, _BUSY, _IDLE, _FAILED = "worked", "busy", "idle", "failed"
+
+
+@dataclass
+class NodeSettings:
+    """What one node is started with. Everything but `workers` has to be the same on
+    every node of a job, and `partitions`, `source`, `prefix`, `rule` and the engine
+    the events go to are checked.
+
+    source: the URL of the store the raw objects are in (`objstore.open_store`).
+    prefix: only objects whose keys start with it.
+    rule: the fields of the `ingest.IndexRule` the objects are read with.
+    engine, engine_url: the search engine; None: what the environment says.
+    state: the URL of the store the job is kept in; None: where the chunk engine
+        keeps the index.
+    job: the name of the job; the default is made from the source and the index.
+    """
+
+    source: str
+    rule: Dict[str, Any]
+    job: str
+    prefix: str = ""
+    engine: Optional[str] = None
+    engine_url: Optional[str] = None
+    state: Optional[str] = None
+    profile: Optional[str] = None
+    partitions: int = DEFAULT_PARTITIONS
+    workers: int = 1
+    batch_events: int = DEFAULT_BATCH_EVENTS
+    batch_bytes: int = DEFAULT_BATCH_BYTES
+    lease_seconds: float = LEASE_SECONDS
+    list_seconds: float = DEFAULT_LIST_SECONDS
+    interval: float = 30.0
+    once: bool = True
+    options: Dict[str, Any] = field(default_factory=dict)
+
+    def check(self) -> None:
+        if not JOB_NAME.match(self.job or ""):
+            raise ValueError("a job name is made of a-z, 0-9, dots, dashes and underscores, "
+                             "starts with a letter or a digit and has at most 63 "
+                             "characters: %r" % (self.job,))
+        if not 1 <= int(self.partitions) <= 4096:
+            raise ValueError("partitions must be between 1 and 4096")
+        if int(self.workers) < 1:
+            raise ValueError("workers must be 1 or more")
+        if int(self.batch_events) < 1 or int(self.batch_bytes) < 1:
+            raise ValueError("a batch holds at least one event and one byte")
+        if float(self.lease_seconds) < 3:
+            raise ValueError("a lease lasts 3 seconds or more")
+
+
+def partition_of(key: str, partitions: int) -> int:
+    """The part an object belongs to: the same on every machine."""
+    return zlib.crc32(key.encode("utf-8", "surrogatepass")) % partitions
+
+
+def _state_store(settings: NodeSettings, engine: Any) -> Tuple[Any, str]:
+    """The store the job is kept in and the prefix of its keys there."""
+    from ..objstore import LocalStore, open_store
+
+    if settings.state:
+        return open_store(settings.state), "ingest/%s/" % settings.job
+    bucket = getattr(engine, "bucket", None)
+    if bucket is not None:
+        return bucket.store, "_ingest/%s/" % settings.job
+    root = getattr(engine, "root", None)
+    if getattr(engine, "name", None) == "chunk" and root:
+        os.makedirs(root, exist_ok=True)
+        return LocalStore(root), "_ingest/%s/" % settings.job
+    raise ValueError("this search engine keeps no files the job could be kept with: "
+                     "name a bucket or a folder every node sees with --state")
+
+
+def _open_engine(settings: NodeSettings) -> Any:
+    from ..engine import open_engine
+    from ..engine.registry import resolve_provider
+
+    options = dict(settings.options or {})
+    if resolve_provider(settings.engine) == "chunk":
+        options.setdefault("search_nodes", ())      # a writer asks no reader
+    return open_engine(settings.engine, settings.engine_url, **options)
+
+
+def _destination(settings: NodeSettings) -> str:
+    """Where a node was told to write: the engine and its address, as `_open_engine`
+    finds them, without the parts of a URL that can hold a secret."""
+    from ..engine.registry import URL_VARIABLE, default_url, resolve_provider
+
+    try:
+        provider = resolve_provider(settings.engine)
+    except ValueError:
+        provider = str(settings.engine or "")
+    address = str(settings.engine_url or os.environ.get(URL_VARIABLE) or "").strip()
+    if not address:
+        try:
+            address = default_url(provider)
+        except ValueError:
+            address = ""
+    if "://" in address:
+        parts = urlsplit(address)
+        host = parts.netloc.rpartition("@")[2]
+        if parts.scheme.lower() in ("http", "https"):
+            host = host.lower()
+        address = "%s://%s%s" % (parts.scheme.lower(), host, parts.path.rstrip("/"))
+    elif address:
+        address = os.path.abspath(os.path.expanduser(address))
+    return "%s %s" % (provider, address)
+
+
+class StaleJob(ValueError):
+    """What a job wrote down is not true of the index the node would write into: the
+    index is gone, or is another one. The node ingests nothing; see the top of this
+    file."""
+
+
+def _states(keys: Iterable[str], prefix: str) -> Dict[str, List[str]]:
+    """The state objects among the keys of a job, by the part they belong to
+    (`Claimer._part`)."""
+    found: Dict[str, List[str]] = {}
+    for key in keys:
+        if key.endswith(_STATE):
+            found.setdefault(key[:key.index(".", len(prefix))], []).append(key)
+    return found
+
+
+def _further(one: FileRecord, other: FileRecord) -> FileRecord:
+    """Of what two holders wrote down about one object, the one that got further.
+
+    Both are true: the engine has the events either of them counted. Done is the end.
+    Before it, more events are further; of equal ones, more failed attempts; then the
+    attempt that is under way and not the failure it follows. Records of two versions
+    of the object (the etag differs) cannot be compared: the later one is kept."""
+    if one.etag != other.etag:
+        return one if one.updated_at >= other.updated_at else other
+
+    def rank(record: FileRecord) -> Tuple[int, int, int, int, float]:
+        return (1 if record.status == DONE else 0, record.events, record.attempts,
+                1 if record.status == PARTIAL else 0, record.updated_at)
+
+    return one if rank(one) >= rank(other) else other
+
+
+class _PartState(object):
+    """Which objects of one part are done: the `ingest.FileState` of its holder.
+
+    key: the name of the part's state as version 1 wrote it (`.../p0007.state.json`).
+    generation: the number of the lease the holder has. Its state is kept in an object
+    of its own (`.../p0007.g0000000003.state.json`), which no other holder writes.
+    Without a generation the state is only read, as the status does; when it is
+    written all the same it gets a name no one else has.
+    epoch: the mark of the job (`job.json`). State with another mark was written for
+    a job that was forgotten since, and is not read.
+    """
+
+    def __init__(self, store: Any, key: str, rule_id: str,
+                 clock: Callable[[], float] = time.time, generation: int = 0,
+                 epoch: str = "") -> None:
+        self.store = store
+        self.key = key
+        self.rule_id = rule_id
+        self.clock = clock
+        self.epoch = epoch
+        self.base = key[:-len(_STATE)] if key.endswith(_STATE) else key
+        #: The object this holder writes; named at the first write when it has no lease.
+        self.own: Optional[str] = \
+            "%s.g%010d%s" % (self.base, generation, _STATE) if generation else None
+        self.files: Dict[str, FileRecord] = {}
+        #: False once the lease is lost: nothing is written any more.
+        self.writable: Callable[[], bool] = lambda: True
+        self._dirty = False
+        #: The state objects of other holders that `load` read: removed once the own
+        #: object holds what they said.
+        self._others: List[str] = []
+
+    def names(self) -> List[str]:
+        """The state objects of the part that are in the store now."""
+        return sorted(info.key for info in self.store.list(self.base + ".")
+                      if info.key.endswith(_STATE))
+
+    def load(self, names: Optional[Iterable[str]] = None) -> "_PartState":
+        """Read what every holder of the part wrote down, and keep for each object
+        the furthest of it (`_further`).
+
+        names: the state objects of the part as a listing the caller has says; None
+        lists them now. An object of the listing that is gone when it is read was
+        removed by a holder whose own object holds what it said: with `names` it is
+        left out (the caller looks again later), without them the part is listed
+        again."""
+        for _ in range(4):
+            listed = self.names() if names is None else sorted(names)
+            self.files, self._others, gone = {}, [], False
+            for name in listed:
+                found = self._read(name)
+                if found is None:
+                    gone = True
+                    continue
+                if name != self.own:
+                    self._others.append(name)
+                if str(found.get("epoch") or "") != self.epoch:
+                    continue        # of a job that was forgotten since
+                pending = found.get("pending", {})
+                if not isinstance(pending, dict):
+                    raise ValueError("cannot read pending ingest receipts in %s" % name)
+                for key, item in found["files"].items():
+                    try:
+                        etag, status, events, raw, bad, rejected, error, attempts, updated = item
+                        record = FileRecord(
+                            rule_id=self.rule_id, key=key, etag=str(etag), status=str(status),
+                            events=int(events), raw_bytes=int(raw), bad_records=int(bad),
+                            rejected=int(rejected), error=error, attempts=int(attempts),
+                            updated_at=float(updated), pending=pending.get(key))
+                    except (TypeError, ValueError):
+                        if key in pending:
+                            raise ValueError("cannot read pending ingest receipt in %s" % name)
+                        continue    # an entry that cannot be read: the object is read again
+                    before = self.files.get(key)
+                    self.files[key] = record if before is None else _further(before, record)
+            if not gone or names is not None:
+                break
+        return self
+
+    def _read(self, name: str) -> Optional[Dict[str, Any]]:
+        """What one state object says; None when it is not there."""
+        try:
+            with self.store.open(name) as stream:
+                found = json.loads(stream.read().decode("utf-8"))
+        except FileNotFoundError:
+            return None
+        except ValueError:
+            found = None
+        if not isinstance(found, dict) or not isinstance(found.get("files"), dict):
+            raise ValueError("the state of an ingest job cannot be read: %s" % (name,))
+        return found
+
+    # -- ingest.FileState ----------------------------------------------------------
+
+    def get(self, rule_id: str, key: str, etag: str) -> Optional[FileRecord]:
+        found = self.files.get(key)
+        if found is None or found.etag != etag or rule_id != self.rule_id:
+            return None
+        return found
+
+    def put(self, record: FileRecord) -> None:
+        # Written with the next `progress`: once for each request, not for each object.
+        record.updated_at = self.clock()
+        self.files[record.key] = record
+        self._dirty = True
+
+    def checkpoint(self, records: List[FileRecord]) -> None:
+        """One state write for the whole unresolved request, before polling it."""
+        pending = any(record.pending is not None for record in records)
+        if pending and not self.writable():
+            raise _Halted("the lease ended before the publication checkpoint")
+        for record in records:
+            self.put(record)
+        if pending:
+            self.flush()
+            if not self.writable():
+                raise _Halted("the lease ended while saving the publication checkpoint")
+        # After a verdict, progress or the end of this pass flushes the resolved
+        # offsets together. A takeover in between can still check the old token.
+
+    # -- what the runner does not know of ------------------------------------------
+
+    def progress(self, items: List[Tuple[str, str, int]]) -> None:
+        """The engine accepted a request, and the objects it completed are settled.
+        `items` are still being read: write down how many of their events the engine
+        has, with what was settled, so that another holder goes on there."""
+        for key, etag, events in items:
+            before = self.get(self.rule_id, key, etag)
+            if before is not None and before.status == DONE:
+                continue
+            self.files[key] = FileRecord(
+                rule_id=self.rule_id, key=key, etag=etag, status=PARTIAL, events=events,
+                attempts=before.attempts if before else 0,
+                rejected=before.rejected if before else 0, updated_at=self.clock())
+            self._dirty = True
+        self.flush()
+
+    def flush(self) -> None:
+        """Write what this holder knows into its own object, and then remove the
+        objects of the holders before it that `load` read: all they said is in the
+        one that was just written. One of them that is written again later (by a
+        holder that was held up) is read with the others again and removed by the
+        next holder."""
+        if not self._dirty or not self.writable():
+            return
+        if self.own is None:
+            self.own = "%s.w%s%s" % (self.base, os.urandom(6).hex(), _STATE)
+        now = self.clock()
+        files = dict(
+            (key, [r.etag, r.status, r.events, r.raw_bytes, r.bad_records, r.rejected,
+                   r.error, r.attempts, r.updated_at]) for key, r in self.files.items())
+        data = {"v": STATE_VERSION, "written": now, "epoch": self.epoch, "files": files}
+        pending = {key: r.pending for key, r in self.files.items() if r.pending is not None}
+        if pending:
+            data["pending"] = pending
+        self.store.put(self.own, json.dumps(
+            data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        self._dirty = False
+        others, self._others = self._others, []
+        for name in others:
+            if name == self.own:
+                continue
+            try:
+                self.store.delete(name)
+            except Exception:  # noqa: BLE001 - it says nothing the own object does not
+                pass
+
+    def pending(self, infos: List[ObjectInfo]) -> List[ObjectInfo]:
+        """The objects that still have to be read, as `IngestRunner` sees it."""
+        out = []
+        for info in infos:
+            seen = self.get(self.rule_id, info.key, info.etag)
+            if seen is None or seen.status == PARTIAL or (
+                    seen.status == FAILED and seen.attempts < MAX_ATTEMPTS):
+                out.append(info)
+        return out
+
+
+class _Subset(object):
+    """The source store as the runner of one part sees it: only the objects of the
+    part, from the listing the claimer has, and none after `halt` says to stop."""
+
+    def __init__(self, store: Any, infos: List[ObjectInfo],
+                 halt: Callable[[], bool]) -> None:
+        self.store = store
+        self.infos = infos
+        self.halt = halt
+
+    def list(self, prefix: str = "") -> Iterator[ObjectInfo]:
+        for info in self.infos:
+            if self.halt():
+                return
+            if info.key.startswith(prefix):
+                yield info
+
+    def open(self, key: str) -> Any:
+        return self.store.open(key)
+
+    def open_listed(self, info: ObjectInfo) -> Any:
+        # Read as the object the listing described: the source store does that, or
+        # is asked afterwards, and not this listing, which is the old one.
+        return open_listed(self.store, info)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.store, name)
+
+
+class _Halted(Exception):
+    """No further request is sent: the claimer was told to stop, or lost its lease."""
+
+
+class _Guarded(object):
+    """The engine as the runner of one part sees it: a request is only sent while
+    `go` says so. The runner takes the refusal for an engine that failed, and writes
+    down how far each object has got."""
+
+    def __init__(self, engine: Any, go: Callable[[], bool]) -> None:
+        self.engine = engine
+        self.go = go
+        self.halted = False
+
+    def ingest(self, index: str, events: Any) -> Any:
+        if not self.go():
+            self.halted = True
+            raise _Halted("stopped before the request was sent")
+        return self.engine.ingest(index, events)
+
+    def resolve(self, index: str, pending: Any) -> Any:
+        """What became of a request the engine could not tell of: asked only while
+        `go` says so, as a request is sent only then."""
+        if not self.go():
+            self.halted = True
+            raise _Halted("stopped before the engine said what became of the request")
+        return self.engine.resolve(index, pending)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.engine, name)
+
+
+class _Halt(object):
+    """What stops a claimer of a node: the node says so (`event`), the caller of the
+    node says so (`other`), or the node is gone (a process whose parent died works
+    for nobody)."""
+
+    def __init__(self, event: Any, parent: Optional[int] = None, other: Any = None) -> None:
+        self.event = event
+        self.parent = parent
+        self.other = other
+
+    def is_set(self) -> bool:
+        if self.event.is_set() or (self.other is not None and self.other.is_set()):
+            return True
+        return self.parent is not None and os.getppid() != self.parent
+
+    def wait(self, seconds: float) -> bool:
+        until = time.monotonic() + max(0.0, seconds)
+        while not self.is_set():
+            left = until - time.monotonic()
+            if left <= 0:
+                return False
+            self.event.wait(min(left, 1.0))
+        return True
+
+
+def _new_report() -> Dict[str, Any]:
+    return {"objects": 0, "events": 0, "raw_bytes": 0, "failed": 0, "bad_records": 0,
+            "rejected": 0, "changed": 0, "parts": 0, "busy_seconds": 0.0, "errors": [],
+            "files_seen": 0, "files_matching": 0}
+
+
+def _to_stderr(text: str) -> None:
+    """A note of a node, as the command line writes its notes."""
+    try:
+        sys.stderr.write("note: %s\n" % (text,))
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass                        # nobody listens: the report says it as well
+
+
+class Claimer(object):
+    """One process's share of a job: takes parts, ingests them, until none is left
+    (`once`) or until it is told to stop.
+
+    stop: anything with `is_set()` and `wait(seconds)`.
+    engine, source, state: stand-ins for tests; they are opened from the settings
+    when left out.
+    notice: called with one line when files of the source are left alone because of
+    their names, once for each change of their number. A node that keeps running
+    (`--watch`) would say nothing of them otherwise. None: nothing is said.
+    """
+
+    def __init__(self, settings: NodeSettings, stop: Any, engine: Any = None,
+                 source: Any = None, state: Any = None,
+                 clock: Callable[[], float] = time.time, owner: Optional[str] = None,
+                 lease_options: Optional[Dict[str, Any]] = None,
+                 notice: Optional[Callable[[str], None]] = None) -> None:
+        settings.check()
+        self.settings = settings
+        self.stop = stop
+        self.clock = clock
+        self.owner = owner or new_owner()
+        self.engine = engine
+        self.source = source
+        self.state_store: Any = None
+        self.prefix = ""
+        if state is not None:
+            self.state_store, self.prefix = state
+        self.lease_options = dict(lease_options or {})
+        self.rule = IndexRule(**settings.rule)
+        self.plan = compile_rule(self.rule)
+        self._listed: Optional[Tuple[float, Dict[int, List[ObjectInfo]], Dict[int, int]]] = None
+        #: Per part, what it looked like when it had nothing left to do.
+        self._known: Dict[int, Tuple[Any, int]] = {}
+        self._busy: Dict[int, Tuple[float, Any]] = {}
+        #: The files of the last listing, and those of them whose names the rule takes.
+        self.files_seen = 0
+        self.files_matching = 0
+        self.notice = notice
+        self._said: Optional[Tuple[int, int]] = None
+        #: What the engine says the index is (`Engine.index_uid`), as it was when the
+        #: job was agreed on; None: the engine cannot tell.
+        self.uid: Optional[str] = None
+        #: The mark of the job, from `job.json`: state with another one is not read.
+        self.epoch = ""
+
+    # -- opening ---------------------------------------------------------------------
+
+    def open(self) -> None:
+        from ..objstore import open_store
+
+        settings = self.settings
+        if self.engine is None:
+            self.engine = _open_engine(settings)
+        if self.source is None:
+            self.source = open_store(settings.source)
+        if self.state_store is None:
+            self.state_store, self.prefix = _state_store(settings, self.engine)
+        # Before anything is made or written: a node with other settings than the job
+        # makes no index, and a job that has ingested into an index that is gone does
+        # not get a new, empty one to leave its files out of.
+        found = self._read_job()
+        if found is not None:
+            self._same_settings(found)
+        if not self.engine.index_exists(self.rule.index):
+            if found is not None and self._has_progress():
+                raise StaleJob(self._stale("does not exist"))
+            try:
+                if settings.profile:
+                    self.engine.create_index(self.rule.index, profile=settings.profile)
+                else:
+                    self.engine.create_index(self.rule.index)
+            except Exception:  # noqa: BLE001 - whatever the engine says of a second create
+                # Another node made it in the same moment: an engine such as Quickwit
+                # refuses the second create.
+                if not self.engine.index_exists(self.rule.index):
+                    raise
+        self.uid = self._index_uid()
+        self._agree(found)
+
+    def _job(self) -> Dict[str, Any]:
+        rule = self.settings.rule
+        return {"v": STATE_VERSION, "partitions": int(self.settings.partitions),
+                "source": self.settings.source.split("?", 1)[0],
+                "prefix": self.settings.prefix,
+                # Not the pattern of the file names: a node that takes more names
+                # works on the same job, and a file is still ingested once.
+                "rule": dict((name, rule.get(name)) for name in (
+                    "id", "index", "source_type", "prefix", "compression", "format")),
+                # Where the events go. Two nodes that reach one engine at two
+                # addresses are told apart from two engines by what the engine says
+                # the index is (`_agree`).
+                "destination": _destination(self.settings)}
+
+    def _read_job(self) -> Optional[Dict[str, Any]]:
+        """What `job.json` says; None when the job is new."""
+        try:
+            with self.state_store.open(self.prefix + "job.json") as stream:
+                found = json.loads(stream.read().decode("utf-8"))
+        except FileNotFoundError:
+            return None
+        except ValueError:
+            found = None
+        if not isinstance(found, dict):
+            raise ValueError("the settings of the ingest job %s cannot be read"
+                             % (self.settings.job,))
+        return found
+
+    def _has_progress(self) -> bool:
+        """Whether a node of the job has written down anything it ingested."""
+        for info in self.state_store.list(self.prefix + "parts/"):
+            if info.key.endswith(_STATE):
+                return True
+        return False
+
+    def _index_uid(self) -> Optional[str]:
+        """What the engine says the index is: another text for every creation of the
+        name. None when the engine cannot tell. An EngineError with status 404 when
+        the index does not exist."""
+        asked = getattr(self.engine, "index_uid", None)
+        found = asked(self.rule.index) if asked is not None else None
+        return None if found is None else str(found)
+
+    def _stale(self, what: str) -> str:
+        return ("the index %s %s, and the ingest job %s has written down files as "
+                "ingested into it: the index was deleted (and created again), or this "
+                "node writes to another engine than the job did. Nothing is ingested, "
+                "because the files that are written down would be left out. To ingest "
+                "every file again, stop the nodes of the job, forget what it wrote down "
+                "(`trailgrep node ingest` with the same arguments and --forget) and "
+                "start them again; to go on with the job as it is, start this node "
+                "with the engine address the job was started with"
+                % (self.rule.index, what, self.settings.job))
+
+    def _check_job(self) -> None:
+        """With a part held, before any of it is sent: the job is still the one this
+        node agreed on, and the index the one the job ingests into. Raises StaleJob
+        when the job was forgotten since, or the index is gone or is another one."""
+        found = self._read_job()
+        if found is None or str(found.get("epoch") or "") != self.epoch:
+            raise StaleJob(
+                "the ingest job %s was forgotten (--forget) while this node ran, and "
+                "what this node knows of it is not true any more: it ingests nothing "
+                "more. Start the node again to work on the job as it is now"
+                % (self.settings.job,))
+        try:
+            uid = self._index_uid()
+            gone = uid is None and not self.engine.index_exists(self.rule.index)
+        except Exception as err:  # noqa: BLE001 - only "there is no such index" is told
+            if getattr(err, "status", None) != 404:
+                raise
+            gone = True
+        if gone:
+            raise StaleJob(self._stale("does not exist any more"))
+        recorded = found.get("index_uid")
+        if recorded is not None and uid is not None and uid != str(recorded):
+            raise StaleJob(self._stale("is not the one the job has ingested into"))
+
+    def _same(self, found: Dict[str, Any], name: str, value: Any) -> None:
+        if found.get(name) != value:
+            raise ValueError(
+                "an ingest job named %s exists with another %s (%r, not %r): start "
+                "every node of a job with the same settings, or give this one "
+                "another name with --job" % (self.settings.job, name,
+                                             found.get(name), value))
+
+    def _same_settings(self, found: Dict[str, Any]) -> None:
+        """Refuse a job that was started with other settings than this node has, or
+        by a release this one does not know. Where the events go is looked at once
+        the index is known (`_agree`)."""
+        if isinstance(found.get("rule"), dict):
+            # Written by a release that kept the pattern of the names there.
+            found["rule"] = dict((name, value) for name, value in found["rule"].items()
+                                 if name != "key_regex")
+        if found.get("v") not in _KNOWN_VERSIONS:
+            raise ValueError(
+                "the ingest job %s was written by another release of Trailgrep (its "
+                "version is %r, and this release knows %s): run every node of a job "
+                "with the same release" % (self.settings.job, found.get("v"), " and ".join(
+                    str(number) for number in _KNOWN_VERSIONS)))
+        for name, value in self._job().items():
+            if name not in ("v", "destination"):
+                self._same(found, name, value)
+
+    def _agree(self, found: Optional[Dict[str, Any]] = None) -> None:
+        """Write the settings of the job when it is new, and refuse to work on a job
+        that was started with other ones, or whose index is not the one it has
+        ingested into. `found` is what `job.json` said before the index was looked at;
+        None: there was no job."""
+        key = self.prefix + "job.json"
+        mine = self._job()
+        if found is None:
+            body = json.dumps(dict(mine, created=self.clock(), index_uid=self.uid,
+                                   epoch=os.urandom(8).hex()), sort_keys=True).encode("utf-8")
+            made = put_if_absent(self.state_store, key, body)
+            if made is None and not self.state_store.exists(key):
+                self.state_store.put(key, body)
+            found = self._read_job()
+            if found is None:
+                raise ValueError("the settings of the ingest job %s cannot be read"
+                                 % (self.settings.job,))
+        self._same_settings(found)
+        recorded = None if found.get("index_uid") is None else str(found["index_uid"])
+        # The engine says it is the very index the job has ingested into: then the
+        # address this node reaches it at does not matter.
+        same = recorded is not None and recorded == self.uid
+        if not same and found.get("destination") is not None:
+            self._same(found, "destination", mine["destination"])
+        if recorded is not None and self.uid is not None and not same \
+                and self._has_progress():
+            raise StaleJob(self._stale("is not the one the job has ingested into"))
+        self.epoch = str(found.get("epoch") or "")
+        # What a job of version 1 did not know, and the index of a job that has
+        # ingested nothing yet, are written down now.
+        known = dict(found, v=STATE_VERSION)
+        if known.get("destination") is None:
+            known["destination"] = mine["destination"]
+        if self.uid is not None:
+            known["index_uid"] = self.uid
+        if known != found:
+            self.state_store.put(key, json.dumps(known, sort_keys=True).encode("utf-8"))
+
+    # -- looking ---------------------------------------------------------------------
+
+    def _part(self, number: int) -> str:
+        return "%sparts/p%04d" % (self.prefix, number)
+
+    def _parts(self) -> Tuple[Dict[int, List[ObjectInfo]], Dict[int, int]]:
+        """The objects of the source by part, and a mark of each part's objects that
+        changes when one of them does. Listed again when the listing is old."""
+        now = self.clock()
+        kept = self._listed
+        if kept is not None and now - kept[0] < self.settings.list_seconds:
+            return kept[1], kept[2]
+        parts: Dict[int, List[ObjectInfo]] = {}
+        marks: Dict[int, int] = {}
+        count = int(self.settings.partitions)
+        seen = matching = 0
+        for info in self.source.list(self.rule.prefix):
+            seen += 1
+            if not self.plan.matches(info.key):
+                continue
+            matching += 1
+            number = partition_of(info.key, count)
+            parts.setdefault(number, []).append(info)
+            marks[number] = zlib.crc32(("%s\n%s\n" % (info.key, info.etag)).encode(
+                "utf-8", "surrogatepass"), marks.get(number, 0))
+        self._listed = (now, parts, marks)
+        self.files_seen, self.files_matching = seen, matching
+        self._say_left_alone()
+        return parts, marks
+
+    def _say_left_alone(self) -> None:
+        """One line about the files whose names the source type does not expect."""
+        pair = (self.files_seen, self.files_matching)
+        if self.notice is None or pair == self._said:
+            return
+        self._said = pair
+        left = self.files_seen - self.files_matching
+        if not left:
+            return
+        self.notice("%d of the %d file%s under %s %s a name the source type %s does "
+                    "not expect and %s left alone. Start the nodes of the job with "
+                    "--all-files (TRAILGREP_INGEST_ALL_FILES=1) to ingest them too."
+                    % (left, self.files_seen, "" if self.files_seen == 1 else "s",
+                       self.settings.source.split("?", 1)[0],
+                       "has" if left == 1 else "have", self.rule.source_type,
+                       "is" if left == 1 else "are"))
+
+    def _pass(self, report: Dict[str, Any]) -> str:
+        """Look at every part once and work on the first that can be taken."""
+        parts, marks = self._parts()
+        listing = dict((info.key, info.etag) for info in
+                       self.state_store.list(self.prefix + "parts/"))
+        leases: Dict[str, List[Tuple[str, str]]] = {}
+        for key in sorted(listing):
+            part, found, _ = key.partition(_LEASE_PART)
+            if found:
+                leases.setdefault(part, []).append((key, listing[key]))
+        states = _states(sorted(listing), self.prefix)
+        order = []
+        for number in parts:
+            # The state objects of the part and what each holds, as the listing has it.
+            written = tuple((key, listing[key]) for key in states.get(self._part(number), ()))
+            sign = (written or None, marks[number])
+            if self._known.get(number) != sign:
+                order.append((number, sign))
+        random.shuffle(order)
+        # Resolve an interrupted publication before starting another untouched
+        # part. Otherwise an orphaned segment can keep searches partial for the
+        # entire backfill, long after its lease expired. Keep the random order
+        # within each group. After an error let other parts make progress too.
+        if not report["errors"]:
+            order.sort(key=lambda item: item[1][0] is None)
+        busy = False
+        for number, sign in order:
+            if self.stop.is_set():
+                return _BUSY
+            # What the listing says of the lease of the part. A part that was held is
+            # left alone for a while, unless that changed: then its holder may be done.
+            held = leases.get(self._part(number))
+            left = self._busy.get(number)
+            if left is not None and left[0] > self.clock() and left[1] == held:
+                busy = True
+                continue
+            state = _PartState(self.state_store, self._part(number) + _STATE,
+                               self.rule.id, self.clock, epoch=self.epoch)
+            if sign[0] is not None:
+                state.load([key for key, _ in sign[0]])
+            if not state.pending(parts[number]):
+                self._known[number] = sign
+                continue
+            lease = Lease(self.state_store, self._part(number), self.owner,
+                          seconds=self.settings.lease_seconds, clock=self.clock,
+                          **self.lease_options)
+            if not lease.take():
+                self._busy[number] = (self.clock() + min(BUSY_SECONDS,
+                                                         self.settings.lease_seconds / 4.0),
+                                      held)
+                busy = True
+                continue
+            try:
+                return self._work(number, parts[number], lease, report)
+            finally:
+                try:
+                    lease.release()
+                except Exception:  # noqa: BLE001 - it runs out by itself
+                    pass
+        return _BUSY if busy else _IDLE
+
+    # -- working ---------------------------------------------------------------------
+
+    def _work(self, number: int, infos: List[ObjectInfo], lease: Lease,
+              report: Dict[str, Any]) -> str:
+        """Ingest what is left of one part, with its lease held."""
+        settings = self.settings
+        started = self.clock()
+        # The number of the lease, which names the state object this holder writes.
+        # Taken before the lease is renewed: one that is lost has no number any more.
+        generation = lease.generation
+        with Renewer(lease) as kept:
+            # Read again with the lease held: what was looked at before may be old.
+            state = _PartState(self.state_store, self._part(number) + _STATE,
+                               self.rule.id, self.clock, generation=generation,
+                               epoch=self.epoch).load()
+            todo = state.pending(infos)
+            if not todo:
+                return _WORKED
+            self._check_job()
+            state.writable = lambda: kept.held
+            subset = _Subset(self.source, todo,
+                             lambda: bool(not kept.held or self.stop.is_set()))
+            guarded = _Guarded(self.engine,
+                               lambda: bool(kept.held and not self.stop.is_set()))
+            runner = IngestRunner(subset, guarded, [self.rule], state,
+                                  batch_events=int(settings.batch_events),
+                                  batch_bytes=int(settings.batch_bytes),
+                                  max_attempts=MAX_ATTEMPTS)
+            runner.on_progress = state.progress
+            changed: List[Tuple[str, str]] = []
+            runner.on_changed = lambda result: changed.append((result.key, result.etag))
+            failure = None
+            try:
+                totals = runner.run_once()
+            except RunAborted as err:
+                totals = err.totals
+                if not guarded.halted:
+                    failure = str(err)
+            finally:
+                state.flush()
+            if not kept.held:
+                failure = failure or "the lease of part %d was lost" % (number,)
+        if totals is not None:
+            for name in ("objects", "events", "raw_bytes", "failed", "bad_records",
+                         "rejected", "changed"):
+                report[name] += getattr(totals, name)
+        if changed:
+            self._leave_out(infos, changed)
+        report["parts"] += 1
+        report["busy_seconds"] += self.clock() - started
+        if failure is not None:
+            report["errors"].append(failure)
+            return _FAILED
+        return _WORKED
+
+    def _leave_out(self, infos: List[ObjectInfo], changed: List[Tuple[str, str]]) -> None:
+        """Files that were replaced or written to after they were listed: nothing is
+        written down for them, and they are taken out of the listing this node has, so
+        that it does not try them again as what they were. The next listing shows
+        them as what they are then."""
+        gone = set(changed)
+        infos[:] = [info for info in infos if (info.key, info.etag) not in gone]
+        if self.notice is not None:
+            one = len(gone) == 1
+            self.notice("%d file%s under %s %s replaced or written to after the source "
+                        "was listed, and %s left out: nothing is written down for %s. %s"
+                        % (len(gone), "" if one else "s",
+                           self.settings.source.split("?", 1)[0],
+                           "was" if one else "were", "was" if one else "were",
+                           "it" if one else "them",
+                           "Start the node again to ingest what is there now."
+                           if self.settings.once else
+                           "The next look at the source ingests what is there then."))
+
+    # -- the loop ----------------------------------------------------------------------
+
+    def run(self) -> Dict[str, Any]:
+        """Work until nothing is left (`once`) or `stop` is set. Returns what was done:
+        objects, events, raw_bytes, failed, bad_records, rejected, changed, parts,
+        busy_seconds, errors, and `ok`."""
+        report = _new_report()
+        report["owner"] = self.owner
+        failures = 0
+        gave_up = False
+        try:
+            self.open()
+        except Exception as err:  # noqa: BLE001 - said in the report, as every failure
+            report["errors"].append("%s: %s" % (type(err).__name__, err))
+            report["ok"] = False
+            return report
+        while not self.stop.is_set():
+            try:
+                outcome = self._pass(report)
+            except StaleJob as err:
+                # Not a failure that passes: trying again would find the same.
+                report["errors"].append("%s: %s" % (type(err).__name__, err))
+                gave_up = True
+                break
+            except Exception as err:  # noqa: BLE001 - a store or an engine that failed
+                report["errors"].append("%s: %s" % (type(err).__name__, err))
+                outcome = _FAILED
+            if outcome == _WORKED:
+                failures = 0
+            elif outcome == _FAILED:
+                failures += 1
+                if failures >= MAX_FAILURES:
+                    gave_up = True
+                    break
+                self.stop.wait(RETRY_SECONDS)
+            elif outcome == _BUSY:
+                self.stop.wait(WAIT_SECONDS)
+            elif self.settings.once:
+                break
+            else:
+                failures = 0
+                self.stop.wait(self.settings.interval)
+        del report["errors"][20:]
+        report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
+        # Not ok: it gave up, or it was sent away with a failure it had not got past.
+        report["ok"] = not gave_up and failures == 0
+        report["busy_seconds"] = round(report["busy_seconds"], 3)
+        return report
+
+
+def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
+                  speaks: bool = False) -> None:
+    """Runs in a process of its own: one claimer. One claimer of a node `speaks`: it
+    says on the standard error which files are left alone because of their names."""
+    # The node tells it to stop. A signal that went to the whole process group (Ctrl-C
+    # in a terminal, `systemctl stop`) must not end it in the middle of a request.
+    for name in ("SIGINT", "SIGTERM"):
+        try:
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        except (AttributeError, ValueError, OSError):
+            pass
+    try:
+        report = Claimer(settings, _Halt(stop, os.getppid()),
+                         notice=_to_stderr if speaks else None).run()
+    except Exception as err:  # noqa: BLE001
+        report = _new_report()
+        report["errors"].append("%s: %s" % (type(err).__name__, err))
+        report["ok"] = False
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    report["cpu_seconds"] = round(usage.ru_utime + usage.ru_stime, 3)
+    results.put(report)
+
+
+def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int) -> Dict[str, Any]:
+    out = _new_report()
+    out["cpu_seconds"] = 0.0
+    for report in reports:
+        for name in ("objects", "events", "raw_bytes", "failed", "bad_records", "rejected",
+                     "changed", "parts", "busy_seconds", "cpu_seconds"):
+            out[name] += report.get(name, 0)
+        out["errors"].extend(report.get("errors") or [])
+        # Every claimer lists the same source: the largest listing is the latest one.
+        if report.get("files_seen", 0) >= out["files_seen"]:
+            out["files_seen"] = report.get("files_seen", 0)
+            out["files_matching"] = report.get("files_matching", 0)
+    del out["errors"][20:]
+    out["busy_seconds"] = round(out["busy_seconds"], 3)
+    out["cpu_seconds"] = round(out["cpu_seconds"], 3)
+    out["seconds"] = round(seconds, 3)
+    out["workers"] = workers
+    out["ok"] = len(reports) == workers and all(report.get("ok") for report in reports)
+    return out
+
+
+def _run_here(settings: NodeSettings, stop: Any, engine: Any,
+              notice: Optional[Callable[[str], None]] = _to_stderr) -> Dict[str, Any]:
+    """One claimer in a thread of this process. Ctrl-C tells it to stop, and it is
+    waited for: it sends no further request and writes down how far it got."""
+    started = time.monotonic()
+    halt = threading.Event()
+    reports: List[Dict[str, Any]] = []
+
+    def work() -> None:
+        reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
+                               notice=notice).run())
+
+    thread = threading.Thread(target=work, name="trailgrep-ingest", daemon=True)
+    thread.start()
+    try:
+        while thread.is_alive():
+            thread.join(0.5)
+    except KeyboardInterrupt:
+        halt.set()
+        deadline = time.monotonic() + STOP_SECONDS
+        while thread.is_alive() and time.monotonic() < deadline:
+            try:
+                thread.join(0.5)
+            except KeyboardInterrupt:
+                break               # asked twice: do not wait
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    for report in reports:
+        report["cpu_seconds"] = round(usage.ru_utime + usage.ru_stime, 3)
+    return _summed(reports, time.monotonic() - started, 1)
+
+
+def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
+             notice: Optional[Callable[[str], None]] = _to_stderr) -> Dict[str, Any]:
+    """Run a node: `settings.workers` claimers, each a process (one claimer runs in
+    this process). `stop` (anything with `is_set`) ends it early; so does Ctrl-C.
+    Returns the sum of what the claimers did, with `seconds`, `cpu_seconds`,
+    `workers`, `ok`, and `files_seen` and `files_matching`: the files of the source
+    and those of them whose names the source type takes.
+
+    engine: a stand-in for tests; the node then has one claimer, in this process.
+    notice: told once which files are left alone because of their names. A node with
+    several processes says it on its standard error, whatever is given here."""
+    settings.check()
+    started = time.monotonic()
+    if settings.workers <= 1 or engine is not None:
+        return _run_here(settings, stop, engine, notice)
+    context = multiprocessing.get_context("spawn")
+    halt = context.Event()
+    results = context.Queue()
+    crew = [context.Process(target=_claimer_main,
+                            args=(settings, halt, results, number == 0),
+                            name="trailgrep-ingest-%d" % (number,))
+            for number in range(settings.workers)]
+    for process in crew:
+        process.start()
+    reports: List[Dict[str, Any]] = []
+    deadline: Optional[float] = None
+
+    def drain() -> None:
+        while True:
+            try:
+                reports.append(results.get_nowait())
+            except Exception:  # noqa: BLE001 - empty
+                return
+
+    try:
+        while any(process.is_alive() for process in crew):
+            try:
+                reports.append(results.get(timeout=0.5))
+            except Exception:  # noqa: BLE001 - nothing yet
+                pass
+            if deadline is None and stop is not None and stop.is_set():
+                halt.set()
+                deadline = time.monotonic() + STOP_SECONDS
+            if deadline is not None and time.monotonic() > deadline:
+                break
+    except KeyboardInterrupt:
+        halt.set()
+        deadline = time.monotonic() + STOP_SECONDS
+        while any(process.is_alive() for process in crew) and time.monotonic() < deadline:
+            try:
+                reports.append(results.get(timeout=0.5))
+            except KeyboardInterrupt:
+                break               # asked twice: do not wait for the objects
+            except Exception:  # noqa: BLE001
+                pass
+    finally:
+        drain()
+        for process in crew:
+            if process.is_alive():
+                process.kill()      # it does not listen to SIGTERM (`_claimer_main`)
+        for process in crew:
+            process.join(5.0)
+        drain()
+    return _summed(reports, time.monotonic() - started, settings.workers)
+
+
+def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
+               state: Any = None, clock: Callable[[], float] = time.time) -> Dict[str, Any]:
+    """Where a job stands, read from the store it is kept in: nothing is taken or
+    written. `objects` are those of the source now; `done`, `failed` and `partial`
+    count them by what the state says, `left` is what a claimer would still read,
+    `held` the parts someone works on right now and `holders` who."""
+    from ..objstore import open_store
+
+    settings.check()
+    claimer = Claimer(settings, threading.Event(), engine=engine, source=source, state=state,
+                      clock=clock)
+    if claimer.engine is None:
+        claimer.engine = _open_engine(settings)
+    if claimer.source is None:
+        claimer.source = open_store(settings.source)
+    if claimer.state_store is None:
+        claimer.state_store, claimer.prefix = _state_store(settings, claimer.engine)
+    try:
+        # The parts are those the job was started with, whatever was asked for here.
+        with claimer.state_store.open(claimer.prefix + "job.json") as stream:
+            started = json.loads(stream.read().decode("utf-8"))
+        claimer.epoch = str(started.get("epoch") or "")
+        if 1 <= int(started.get("partitions") or 0) <= 4096:
+            settings = replace(settings, partitions=int(started["partitions"]))
+            claimer.settings = settings
+    except (FileNotFoundError, ValueError, TypeError, AttributeError):
+        pass
+    parts, _ = claimer._parts()
+    states = _states(sorted(info.key for info in
+                            claimer.state_store.list(claimer.prefix + "parts/")),
+                     claimer.prefix)
+    out = {"job": settings.job, "partitions": int(settings.partitions), "objects": 0,
+           "done": 0, "failed": 0, "partial": 0, "left": 0, "events": 0, "raw_bytes": 0,
+           "held": 0, "holders": []}
+    holders: Dict[str, int] = {}
+    for number in sorted(parts):
+        infos = parts[number]
+        key = claimer._part(number)
+        state_of = _PartState(claimer.state_store, key + _STATE, claimer.rule.id,
+                              epoch=claimer.epoch)
+        if key in states:
+            state_of.load(states[key])
+        out["objects"] += len(infos)
+        out["left"] += len(state_of.pending(infos))
+        for info in infos:
+            seen = state_of.get(claimer.rule.id, info.key, info.etag)
+            if seen is None:
+                continue
+            out["events"] += seen.events
+            out["raw_bytes"] += seen.raw_bytes
+            if seen.status == DONE:
+                out["done"] += 1
+            elif seen.status == FAILED:
+                out["failed"] += 1
+            else:
+                out["partial"] += 1
+        held = Lease(claimer.state_store, key, "status", seconds=settings.lease_seconds,
+                     clock=clock).holder()
+        if held is not None:
+            out["held"] += 1
+            name = str(held.get("owner") or "?")
+            holders[name] = holders.get(name, 0) + 1
+    out["holders"] = [{"owner": name, "parts": count} for name, count in sorted(holders.items())]
+    return out
+
+
+def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
+               clock: Callable[[], float] = time.time) -> Dict[str, Any]:
+    """Forget what a job wrote down, so that the nodes started next read every object
+    of the source again: the way to start over after the index was deleted, or when
+    its events are to be ingested once more. The index is not touched.
+
+    Every node of the job has to be stopped first. A part that is held (a node still
+    runs, or was killed less than `lease_seconds` ago) is a ValueError, and nothing is
+    removed. What a node that was held up writes after this is not read by the new
+    job: `job.json` goes first, and the one the next node writes has another mark
+    (`epoch`) than the state that node wrote down.
+
+    Returns `{"job", "states"}`: the name and how many state objects were removed.
+    """
+    settings.check()
+    claimer = Claimer(settings, threading.Event(), engine=engine, state=state, clock=clock)
+    if claimer.state_store is None:
+        if claimer.engine is None:
+            claimer.engine = _open_engine(settings)
+        claimer.state_store, claimer.prefix = _state_store(settings, claimer.engine)
+    store, prefix = claimer.state_store, claimer.prefix
+    listing = sorted(info.key for info in store.list(prefix + "parts/"))
+    held = []
+    for part in sorted(set(key.partition(_LEASE_PART)[0] for key in listing
+                           if _LEASE_PART in key)):
+        holder = Lease(store, part, "forget", seconds=settings.lease_seconds,
+                       clock=clock).holder()
+        if holder is not None:
+            held.append(str(holder.get("owner") or "?"))
+    if held:
+        raise ValueError(
+            "%d part%s of the ingest job %s %s held (by %s): stop every node of the job "
+            "first; a node that was killed holds its parts for up to %d seconds more"
+            % (len(held), "" if len(held) == 1 else "s", settings.job,
+               "is" if len(held) == 1 else "are", ", ".join(sorted(set(held))[:5]),
+               int(settings.lease_seconds + MARGIN_SECONDS)))
+    store.delete(prefix + "job.json")
+    removed = 0
+    for key in listing:
+        if key.endswith(_STATE):
+            store.delete(key)
+            removed += 1
+    return {"job": settings.job, "states": removed}
+
+
+def settings_dict(settings: NodeSettings) -> Dict[str, Any]:
+    """The settings as plain values, for a report."""
+    return asdict(settings)

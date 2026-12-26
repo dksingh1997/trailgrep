@@ -1,0 +1,69 @@
+id: onepassword.signin-from-distant-locations
+name: "1Password sign-ins from two countries too far apart to travel between"
+description: >
+  One account signed in successfully from two countries within an hour, at coordinates more than
+  about 900 km apart. A password manager session in the wrong hands exposes every credential the
+  user can see.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events category=success location.latitude:*
+  | stats dc(location.country) as countries, min(location.latitude) as lat_min, max(location.latitude) as lat_max,
+          min(location.longitude) as lon_min, max(location.longitude) as lon_max,
+          values(location.country) as seen_in, values(client.ip_address) as source_ips by target_user.email
+  | where countries >= 2 and (lat_max - lat_min > 8 or lon_max - lon_min > 12)
+window: 1h
+every: 5m
+group_by: [target_user.email]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078, attack.credential-access, attack.t1555.005, account-takeover]
+alert:
+  title: "{{ target_user.email }} signed in to 1Password from {{ seen_in }} within an hour"
+  fields:
+    - {label: User, value: "{{ target_user.email }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "VPN egress in another country."
+investigation:
+  - "Sign-in attempts of the user: _type=1password:events category:* target_user.email=\"<user>\" |
+    table _time, category, type, client.ip_address, location.country, client.app_name"
+  - "Items the user opened: _type=1password:events item_uuid:* user.email=\"<user>\" | stats count()
+    by action, vault_uuid, item_uuid, client.app_name"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Dublin, then Singapore"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "1password:events", category: success,
+         type: credentials_ok, country: IE, target_user: {uuid: EXAMPLEUSERALICE,
+         name: Alice Example, email: alice@example.com},
+         client: {app_name: "1Password Browser Extension", ip_address: "198.51.100.24"},
+         location: {country: IE, latitude: 53.33, longitude: -6.25}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "1password:events", category: success,
+         type: credentials_ok, country: SG, target_user: {uuid: EXAMPLEUSERALICE,
+         name: Alice Example, email: alice@example.com},
+         client: {app_name: "1Password Browser Extension", ip_address: "203.0.113.44"},
+         location: {country: SG, latitude: 1.35, longitude: 103.82}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: "Brussels, then Rotterdam"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "1password:events", category: success,
+         type: credentials_ok, country: BE, target_user: {uuid: EXAMPLEUSERALICE,
+         name: Alice Example, email: alice@example.com},
+         client: {app_name: "1Password Browser Extension", ip_address: "198.51.100.24"},
+         location: {country: BE, latitude: 50.85, longitude: 4.35}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "1password:events", category: success,
+         type: credentials_ok, country: NL, target_user: {uuid: EXAMPLEUSERALICE,
+         name: Alice Example, email: alice@example.com},
+         client: {app_name: "1Password Browser Extension", ip_address: "198.51.100.90"},
+         location: {country: NL, latitude: 51.92, longitude: 4.48}}
+    expect: {alerts: 0}

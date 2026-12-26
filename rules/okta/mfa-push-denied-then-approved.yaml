@@ -1,0 +1,73 @@
+id: okta.mfa-push-denied-then-approved
+name: "Okta Verify push denied, then MFA approved"
+description: >
+  A user denied a push prompt and an MFA challenge for the same account succeeded minutes later.
+  This is what a successful MFA fatigue attack looks like: the first prompts are refused and a
+  later one is accepted.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(user.mfa.okta_verify.deny_push user.authentication.auth_via_mfa)
+  | stats min(if(eventType = "user.mfa.okta_verify.deny_push", to_epoch(_time), null)) as first_denial,
+          max(if(eventType = "user.authentication.auth_via_mfa" and outcome.result = "SUCCESS", to_epoch(_time), null)) as last_approval,
+          values(client.ipAddress) as source_ips by actor.alternateId
+  | where last_approval > first_denial
+window: 15m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 2h
+tags: [attack.credential-access, attack.t1621, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} approved MFA after denying a push"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user who denies a prompt by mistake and then signs in properly from the same device."
+investigation:
+  - "What the new session opened: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Factor changes after the approval: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.mfa.factor.* | table _time, eventType, client.ipAddress, outcome.reason"
+  - "Which other accounts the address touched: _type=okta:system client.ipAddress=\"<ip>\" | stats
+    count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/mfa/about-mfa.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "denied twice, approved the third time"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system",
+         eventType: user.authentication.auth_via_mfa, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}, debugContext: {debugData: {factor: OKTA_VERIFY_PUSH}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: approval came before the denial
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: user.authentication.auth_via_mfa, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, debugContext: {debugData: {factor: OKTA_VERIFY_PUSH}}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

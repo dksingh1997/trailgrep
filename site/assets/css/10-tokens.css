@@ -1,0 +1,153 @@
+/* Design tokens. Light is the default; dark follows the system setting unless the
+   reader picks a theme with the toggle (data-theme on <html>). The dark block appears
+   twice because there is no build step to share it. */
+
+:root {
+  color-scheme: light;
+
+  --bg: #f6f5f0;
+  --surface: #ffffff;
+  --sunken: #eeece4;
+  --ink: #121917;
+  --ink-2: #3d4946;
+  --muted: #56615e;
+  --line: #d8d5ca;
+  --line-strong: #b4b0a2;
+  --field-border: #6b7673;
+  --accent: #0a6657;
+  --accent-hover: #084f44;
+  --accent-ink: #ffffff;
+  --accent-soft: #dcefe9;
+  --signal: #a2450a;
+  --signal-soft: #f9ead9;
+  --focus: #0a6657;
+  --rule: rgba(18, 25, 23, 0.055);
+  --shadow: 0 1px 2px rgba(18, 25, 23, 0.06), 0 8px 24px rgba(18, 25, 23, 0.06);
+
+  --code-bg: #eceae2;
+  --code-bar: #e3e0d6;
+  --code-ink: #1a2321;
+  --code-line: #d3cfc2;
+  --tok-kw: #7a3e9d;
+  --tok-str: #0a6657;
+  --tok-num: #a2450a;
+  --tok-com: #5a6562;
+  --tok-fn: #1f5fa8;
+  --tok-field: #7d5200;
+  --tok-op: #3d4946;
+  --tok-var: #b0305c;
+
+  /* The code window on marketing pages is dark in both themes. */
+  --win-bg: #0d1513;
+  --win-bar: #141e1b;
+  --win-ink: #dbe4e1;
+  --win-muted: #93a19c;
+  --win-line: #26322f;
+  --win-accent: #49d8b3;
+
+  --logo-tile: #0f211d;
+  --logo-line: #6f8a83;
+  --logo-hit: #45d6b0;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    "Noto Sans", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
+    monospace;
+
+  /* Type scale, ratio about 1.2 */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: clamp(1.9rem, 1.3rem + 2.2vw, 2.6rem);
+  --text-hero: clamp(2.2rem, 1.2rem + 4.2vw, 3.6rem);
+
+  /* Spacing, 4px base */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+  --s-9: 6rem;
+
+  --radius-sm: 4px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --wrap: 72.5rem;
+  --header-h: 3.75rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b1110;
+    --surface: #111917;
+    --sunken: #141d1b;
+    --ink: #e8edeb;
+    --ink-2: #c0cbc7;
+    --muted: #94a29d;
+    --line: #24302d;
+    --line-strong: #3d4c48;
+    --field-border: #7d8b86;
+    --accent: #49d8b3;
+    --accent-hover: #74e4c6;
+    --accent-ink: #05231d;
+    --accent-soft: #10302a;
+    --signal: #f2a95b;
+    --signal-soft: #33240f;
+    --focus: #74e4c6;
+    --rule: rgba(232, 237, 235, 0.045);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --code-bg: #0f1716;
+    --code-bar: #141e1b;
+    --code-ink: #dbe4e1;
+    --code-line: #26322f;
+    --tok-kw: #d6a4f0;
+    --tok-str: #7fe0c3;
+    --tok-num: #f2b470;
+    --tok-com: #8c9a96;
+    --tok-fn: #8cbcf5;
+    --tok-field: #e6cf8a;
+    --tok-op: #b3c0bc;
+    --tok-var: #f59ab5;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1110;
+  --surface: #111917;
+  --sunken: #141d1b;
+  --ink: #e8edeb;
+  --ink-2: #c0cbc7;
+  --muted: #94a29d;
+  --line: #24302d;
+  --line-strong: #3d4c48;
+  --field-border: #7d8b86;
+  --accent: #49d8b3;
+  --accent-hover: #74e4c6;
+  --accent-ink: #05231d;
+  --accent-soft: #10302a;
+  --signal: #f2a95b;
+  --signal-soft: #33240f;
+  --focus: #74e4c6;
+  --rule: rgba(232, 237, 235, 0.045);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --code-bg: #0f1716;
+  --code-bar: #141e1b;
+  --code-ink: #dbe4e1;
+  --code-line: #26322f;
+  --tok-kw: #d6a4f0;
+  --tok-str: #7fe0c3;
+  --tok-num: #f2b470;
+  --tok-com: #8c9a96;
+  --tok-fn: #8cbcf5;
+  --tok-field: #e6cf8a;
+  --tok-op: #b3c0bc;
+  --tok-var: #f59ab5;
+}

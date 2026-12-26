@@ -1,0 +1,131 @@
+id: okta.distributed-failures-one-account
+name: One account failing sign-in from many addresses
+description: >
+  Sign-in for one account failed from eight or more addresses in thirty minutes. A botnet
+  rotates addresses to dodge per-address rate limits while it works through a password list for
+  a single, usually privileged, user.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(user.session.start user.authentication.auth_via_mfa) outcome.result=FAILURE
+  | stats dc(client.ipAddress) as sources, count() as failures, values(client.geographicalContext.country) as countries by actor.alternateId
+  | where sources >= 8
+window: 30m
+every: 5m
+group_by: [actor.alternateId]
+dedup: 2h
+tags: [attack.credential-access, attack.t1110.001, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} failed sign-in from {{ sources }} addresses"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Addresses, value: "{{ sources }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Countries, value: "{{ countries }}"}
+false_positives:
+  - "A mobile client with a stale saved password that roams between carrier addresses."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Networks the attempts came from: _type=okta:system actor.alternateId=\"<user>\"
+    outcome.result=FAILURE | stats count() by securityContext.asOrg, securityContext.isProxy,
+    client.userAgent.rawUserAgent"
+  - "Lockouts and resets on the account: _type=okta:system target.alternateId=\"<user>\"
+    eventType=(user.account.lock user.account.unlock user.account.reset_password) | table _time,
+    eventType, actor.alternateId"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/threat-insight/about-threatinsight.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: eight addresses
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.10",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.11",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.12",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.13",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.14",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.15",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.16",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:12:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "203.0.113.17",
+         geographicalContext: {country: Brazil}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: many failures from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+      - {_time: "2026-12-20T10:12:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE,
+         reason: INVALID_CREDENTIALS}}
+    expect: {alerts: 0}

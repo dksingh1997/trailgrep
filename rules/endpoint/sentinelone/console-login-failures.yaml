@@ -1,0 +1,101 @@
+id: endpoint.sentinelone.console-login-failures
+name: Repeated failed logins to the SentinelOne console
+description: >
+  One address failed to log in to the management console five or more times in ten minutes. The
+  console can disable agents and run remote shell on every endpoint, so password guessing against it
+  deserves attention.
+severity: medium
+status: active
+data_sources: ["sentinelone:activities"]
+query: |
+  _type=sentinelone:activities activityType=133
+  | stats count() as failures, dc(data.username) as users by data.ipAddress
+  | where failures >= 5
+window: 10m
+every: 1m
+group_by: [data.ipAddress]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110]
+alert:
+  title: "{{ failures }} failed SentinelOne console logins from {{ data.ipAddress }}"
+  fields:
+    - {label: "Source address", value: "{{ data.ipAddress }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Users tried", value: "{{ users }}"}
+false_positives:
+  - "An administrator with a stale password manager entry."
+investigation:
+  - "Users the address tried: _type=sentinelone:activities activityType=133 data.ipAddress={{
+    data.ipAddress }} | stats count() as failures by data.username, data.reason"
+  - "Successful console logins from the address: _type=sentinelone:activities activityType=27
+    data.ipAddress={{ data.ipAddress }} | table _time, data.username, data.role"
+  - "The same address in other sources: ecs.source.ip={{ data.ipAddress }} | stats count() as events
+    by _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1110/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000480", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:02:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000500", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:01:40Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000520", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:01:20Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000540", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:01:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000560", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:00:40Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000580", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 203.0.113.80.",
+         "createdAt": "2026-12-20T10:00:20Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "203.0.113.80",
+         "reason": "Invalid credentials"}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for two failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000480", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 198.51.100.24.",
+         "createdAt": "2026-12-20T10:02:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "198.51.100.24"}}
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000420", "activityType": 133,
+         "primaryDescription": "A user failed to log in to the management console from 198.51.100.24.",
+         "createdAt": "2026-12-20T10:03:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "userId": "1800000000000000009",
+         "data": {"username": "bob@example.com", "ipAddress": "198.51.100.24"}}
+    expect: {alerts: 0}

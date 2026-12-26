@@ -1,0 +1,98 @@
+{
+ "compression": "none",
+ "events": [
+  {
+   "dropped": false,
+   "file": "preview/samples.ndjson",
+   "normalised": {},
+   "parsed": {
+    "n": 1,
+    "timestamp": "2026-12-20T11:00:01Z",
+    "user": "alice@example.com"
+   },
+   "raw": "{\"timestamp\":\"2026-12-20T11:00:01Z\",\"user\":\"alice@example.com\",\"n\":1}",
+   "time": "2026-12-20T11:00:01.000Z",
+   "time_source": "timestamp",
+   "timestamp": {
+    "explanation": "Read from the field `timestamp`.",
+    "field": "timestamp",
+    "source": "field",
+    "value": "2026-12-20T11:00:01.000Z"
+   },
+   "warnings": []
+  },
+  {
+   "dropped": false,
+   "file": "preview/samples.ndjson",
+   "normalised": {},
+   "parsed": {
+    "message": "{\"timestamp\": \"2026-12-20T11:00:02Z\", \"user\": \"carol@example.com\", \"n\": 2"
+   },
+   "raw": "{\"timestamp\": \"2026-12-20T11:00:02Z\", \"user\": \"carol@example.com\", \"n\": 2",
+   "time": "2026-12-20T11:00:01.000Z",
+   "time_source": "previous_event",
+   "timestamp": {
+    "explanation": "No time in this event; it gets the time of the event before it.",
+    "field": null,
+    "source": "previous_event",
+    "value": "2026-12-20T11:00:01.000Z"
+   },
+   "warnings": [
+    "No timestamp was found in this event. Add an extract_timestamp step that names the field holding the time, or searches by time will be imprecise.",
+    "This line was not split into fields; it is kept whole in `message`. Choose another format, or add a parse step (parse_kv, parse_regex, parse_grok, parse_json_fields)."
+   ]
+  },
+  {
+   "dropped": false,
+   "file": "preview/samples.ndjson",
+   "normalised": {},
+   "parsed": {
+    "message": "[1, 2]"
+   },
+   "raw": "[1, 2]",
+   "time": "2026-12-20T11:00:01.000Z",
+   "time_source": "previous_event",
+   "timestamp": {
+    "explanation": "No time in this event; it gets the time of the event before it.",
+    "field": null,
+    "source": "previous_event",
+    "value": "2026-12-20T11:00:01.000Z"
+   },
+   "warnings": [
+    "No timestamp was found in this event. Add an extract_timestamp step that names the field holding the time, or searches by time will be imprecise.",
+    "This line was not split into fields; it is kept whole in `message`. Choose another format, or add a parse step (parse_kv, parse_regex, parse_grok, parse_json_fields)."
+   ]
+  }
+ ],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 3,
+   "key": "preview/samples.ndjson",
+   "last_modified": "2026-12-24T12:41:15Z",
+   "modified_at": "2026-12-24T12:41:15Z",
+   "size": 189
+  }
+ ],
+ "format": "jsonl",
+ "index": "custom-json",
+ "method": "push",
+ "origin": "samples",
+ "source_type": "custom:json",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 3,
+  "missing_time": 2,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 2
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": []
+}

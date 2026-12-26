@@ -1,0 +1,111 @@
+id: network.web.large-response-volume-to-client
+name: One client downloaded an unusual volume through the load balancer
+description: >
+  A load balancer sent more than five gigabytes to one client address within an hour. For an
+  application that serves pages and API responses, that volume means bulk scraping or an export
+  feature being abused to take data in quantity.
+severity: medium
+status: active
+data_sources: ["aws:alb"]
+query: |
+  _type=aws:alb elb_status_code<400
+  | stats sum(sent_bytes) as bytes_out, count() as requests, dc(request_url) as urls by client_ip, elb
+  | where bytes_out >= 5000000000
+window: 1h
+every: 10m
+group_by: [client_ip, elb]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567, attack.collection, attack.t1213]
+alert:
+  title: "{{ bytes_out }} bytes sent to {{ client_ip }} through {{ elb }}"
+  fields:
+    - {label: "Client", value: "{{ client_ip }}"}
+    - {label: "Load balancer", value: "{{ elb }}"}
+    - {label: "Bytes", value: "{{ bytes_out }}"}
+    - {label: "Requests", value: "{{ requests }}"}
+    - {label: "Distinct URLs", value: "{{ urls }}"}
+false_positives:
+  - "Software downloads and media served through the same load balancer."
+  - "Partners pulling a scheduled bulk export."
+investigation:
+  - "What the client downloaded: _type=aws:alb client_ip={{ client_ip }} elb_status_code<400 | stats
+    sum(sent_bytes) as bytes, count() as requests by request_url | sort -bytes"
+  - "Volume for the client over time: _type=aws:alb client_ip={{ client_ip }} | timechart span=5m
+    sum(sent_bytes) as bytes"
+  - "Sign-ins from the address: ecs.source.ip={{ client_ip }} ecs.event.action=*login* | table
+    _time, _type, ecs.user.name, ecs.event.outcome"
+references:
+  - "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html"
+  - "https://attack.mitre.org/techniques/T1567/"
+  - "https://attack.mitre.org/techniques/T1213/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six gigabytes"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:30:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 2000000000,
+         "request": "GET https://app.example.com:443/api/export?page=0 HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "203.0.113.80", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/api/export?page=0",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:40:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 2000000000,
+         "request": "GET https://app.example.com:443/api/export?page=1 HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "203.0.113.80", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/api/export?page=1",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:50:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 2000000000,
+         "request": "GET https://app.example.com:443/api/export?page=2 HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "203.0.113.80", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/api/export?page=2",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+    expect: {alerts: 1, groups: ["203.0.113.80|app/example-alb/50dc6c495c0c9188"]}
+  - name: "quiet for ordinary pages"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:30:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 1843,
+         "request": "GET https://app.example.com:443/ HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "198.51.100.24", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:40:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 1843,
+         "request": "GET https://app.example.com:443/ HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "198.51.100.24", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T09:50:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 1843,
+         "request": "GET https://app.example.com:443/ HTTP/1.1",
+         "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "198.51.100.24", "client_port": 44321,
+         "request_method": "GET", "request_url": "https://app.example.com:443/",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080}
+    expect: {alerts: 0}

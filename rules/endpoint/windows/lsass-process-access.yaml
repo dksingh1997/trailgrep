@@ -1,0 +1,80 @@
+id: endpoint.windows.lsass-memory-access
+name: Process opened LSASS with memory-read access
+description: >
+  Sysmon recorded a process opening lsass.exe with access rights that allow reading its memory.
+  LSASS holds the credentials of logged-on users; reading it is how Mimikatz and its descendants
+  work.
+severity: high
+status: active
+data_sources: ["windows:sysmon"]
+query: |
+  _type=windows:sysmon ecs.event.action=ProcessAccess (TargetImage:"lsass.exe" or **.TargetImage:"lsass.exe")
+  (GrantedAccess=(0x1010 0x1410 0x1438 0x143a 0x1fffff 0x1f1fff 0x1f3fff 0x40) or **.GrantedAccess=(0x1010 0x1410 0x1438 0x143a 0x1fffff 0x1f1fff 0x1f3fff 0x40))
+  not (SourceImage:("msmpeng.exe" "csrss.exe" "wininit.exe" "services.exe" "lsm.exe" "wmiprvse.exe" "svchost.exe" "mssense.exe") or **.SourceImage:("msmpeng.exe" "csrss.exe" "wininit.exe" "services.exe" "lsm.exe" "wmiprvse.exe" "svchost.exe" "mssense.exe"))
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.credential-access, attack.t1003.001]
+alert:
+  title: "{{ ecs.resource.name }} read LSASS memory on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Image", value: "{{ ecs.resource.name }}"}
+false_positives:
+  - "Endpoint protection and monitoring agents; exclude each by image path."
+investigation:
+  - "Process creation for the source image: _type=windows:sysmon ecs.event.action=ProcessCreate
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name"
+  - "Files created on the computer afterwards: _type=windows:sysmon ecs.event.action=FileCreate
+    ecs.resource.name:(dmp tmp) | table _time, ecs.resource.name, ecs.user.name"
+  - "Logons by the user beforehand: _type=windows:security ecs.event.action=logon ecs.user.name=\"{{
+    ecs.user.name }}\" | table _time, ecs.resource.name, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon"
+  - "https://attack.mitre.org/techniques/T1003/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a tool in Public opens LSASS"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "10",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"SourceImage": "C:\\Users\\Public\\p.exe",
+         "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1010",
+         "SourceUser": "EXAMPLE\\bob", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "ProcessAccess", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Users\\Public\\p.exe",
+         "type": "process"}}}
+    expect: {alerts: 1, groups: ["ws-0142.example.com"]}
+  - name: "quiet for a limited query handle and for Defender"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "10",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"SourceImage": "C:\\Users\\Public\\p.exe",
+         "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1000",
+         "User": "EXAMPLE\\bob"}}, "ecs": {"event": {"action": "ProcessAccess",
+         "provider": "Microsoft-Windows-Sysmon"}, "user": {"name": "bob"},
+         "resource": {"name": "C:\\Users\\Public\\p.exe", "type": "process"}}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:08:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "10",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310120,
+         "event_data": {"SourceImage": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\MsMpEng.exe",
+         "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1010",
+         "User": "EXAMPLE\\bob"}}, "ecs": {"event": {"action": "ProcessAccess",
+         "provider": "Microsoft-Windows-Sysmon"}, "user": {"name": "bob"},
+         "resource": {"name": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.24090.11-0\\MsMpEng.exe",
+         "type": "process"}}}
+    expect: {alerts: 0}

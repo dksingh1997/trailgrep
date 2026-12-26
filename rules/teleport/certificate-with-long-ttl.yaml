@@ -1,0 +1,76 @@
+id: teleport.certificate-with-long-ttl
+name: Teleport user certificate issued for longer than 36 hours
+description: >
+  The cluster issued a user certificate that stays valid for more than 36 hours. Teleport's safety
+  rests on short-lived certificates: the preset roles cap a session at 30 hours and most teams use
+  less. A certificate that lasts weeks, usually made with `tctl auth sign --ttl`, keeps working
+  after the user is locked or removed and is the standard way to keep access to a cluster.
+severity: medium
+status: active
+data_sources: ["teleport:audit"]
+query: |
+  _type=teleport:audit event=cert.create cert_type=user identity.expires:*
+  | eval ttl_hours = round((to_epoch(identity.expires) - to_epoch(_time)) / 3600, 1)
+  | where ttl_hours > 36
+window: 5m
+every: 1m
+group_by: [identity.user]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, attack.credential-access, attack.t1649]
+alert:
+  title: "Teleport certificate for {{ identity.user }} is valid for {{ ttl_hours }} hours"
+  fields:
+    - {label: "Certificate for", value: "{{ identity.user }}"}
+    - {label: "Valid for (hours)", value: "{{ ttl_hours }}"}
+    - {label: "Expires", value: "{{ identity.expires }}"}
+    - {label: "Roles", value: "{{ identity.roles }}"}
+    - {label: "Logins", value: "{{ identity.logins }}"}
+    - {label: "Client address", value: "{{ identity.client_ip }}"}
+false_positives:
+  - "Certificates signed on purpose for automation that cannot use Machine ID. Add an exception for
+    those identities and review the list every quarter."
+investigation:
+  - "Who asked for certificates around that time: _type=teleport:audit event=(cert.create
+    user.login) | table _time, event, user, identity.user, identity.expires, method, addr.remote"
+  - "What the identity has done since: _type=teleport:audit user={{ identity.user }} | stats count()
+    as events by event, server_hostname, addr.remote"
+  - "Roles that allow a long session: _type=teleport:audit event=(role.created role.updated)
+    | table _time, event, name, user"
+references:
+  - "https://goteleport.com/docs/reference/cli/tctl/"
+  - "https://attack.mitre.org/techniques/T1649/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a certificate valid for thirty days"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit", "event": "cert.create",
+         "code": "TC000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-12-20T11:57:00Z", "cluster_name": "teleport.example.com",
+         "cert_type": "user", "identity": {"user": "svc-backup", "roles": ["access", "editor"],
+         "logins": ["root", "ubuntu"], "expires": "2027-01-19T11:57:00Z",
+         "route_to_cluster": "teleport.example.com", "teleport_cluster": "teleport.example.com",
+         "client_ip": "198.51.100.24", "prev_identity_expires": "0001-01-01T00:00:00Z"},
+         "ecs": {"event": {"action": "cert.create", "outcome": "success", "provider": "teleport"}}}
+    expect: {alerts: 1, groups: ["svc-backup"]}
+  - name: "quiet for a twelve-hour login certificate and for a host certificate"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-12-20T11:57:00Z", "_type": "teleport:audit", "event": "cert.create",
+         "code": "TC000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002",
+         "time": "2026-12-20T11:57:00Z", "cluster_name": "teleport.example.com",
+         "cert_type": "user", "identity": {"user": "alice@example.com", "roles": ["access"],
+         "logins": ["root", "ubuntu"], "expires": "2026-12-20T23:57:00Z",
+         "route_to_cluster": "teleport.example.com", "teleport_cluster": "teleport.example.com",
+         "client_ip": "198.51.100.24", "prev_identity_expires": "0001-01-01T00:00:00Z"},
+         "ecs": {"event": {"action": "cert.create", "outcome": "success", "provider": "teleport"}}}
+      - {"_time": "2026-12-20T11:58:00Z", "_type": "teleport:audit", "event": "cert.create",
+         "code": "TC000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:58:00Z", "cluster_name": "teleport.example.com",
+         "cert_type": "host", "identity": {"user": "node-17", "roles": ["access"],
+         "logins": ["root", "ubuntu"], "expires": "2036-12-17T11:58:00Z",
+         "route_to_cluster": "teleport.example.com", "teleport_cluster": "teleport.example.com",
+         "client_ip": "198.51.100.24", "prev_identity_expires": "0001-01-01T00:00:00Z"},
+         "ecs": {"event": {"action": "cert.create", "outcome": "success", "provider": "teleport"}}}
+    expect: {alerts: 0}

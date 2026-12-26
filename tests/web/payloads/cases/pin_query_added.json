@@ -1,0 +1,12 @@
+{
+ "at": "2026-12-20T10:23:20.000000Z",
+ "end": "now",
+ "event_id": null,
+ "id": "pin_01ma9fmce06jvdvd3r9953baxy",
+ "index": null,
+ "kind": "query",
+ "note": "Every key made for the deploy user.",
+ "pinned_by": "analyst-user",
+ "query": "eventName=CreateAccessKey requestParameters.userName=deploy-bot",
+ "start": "-24h"
+}

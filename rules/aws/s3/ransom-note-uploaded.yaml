@@ -1,0 +1,102 @@
+id: aws.s3.ransom-note-uploaded
+name: Object that looks like a ransom note written to S3
+description: >
+  An object was uploaded whose name follows the pattern of ransom notes, such as
+  HOW_TO_RECOVER.txt or README_TO_RESTORE.html. Attackers leave these after deleting or
+  encrypting a bucket's contents. Needs S3 data events for write operations.
+severity: critical
+query: |
+  _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=PutObject not errorCode:*
+  | where match(`requestParameters.key`,
+      /(?i)(ransom|how[-_ ]?to[-_ ]?(recover|restore|decrypt)|read[-_ ]?me[-_ ]?(to|for)[-_ ]?(restore|decrypt|recover)|files?[-_ ]?(deleted|encrypted)|decrypt[-_ ]?instructions?)[^\/]*\.(txt|html?)$/)
+window: 5m
+every: 1m
+group_by: [requestParameters.bucketName]
+dedup: 1h
+tags: [attack.impact, attack.t1486, attack.t1485]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Possible ransom note {{ requestParameters.key }} written to {{ requestParameters.bucketName }}"
+  fields:
+    - {label: Bucket, value: "{{ requestParameters.bucketName }}"}
+    - {label: "Object key", value: "{{ requestParameters.key }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Documentation or test fixtures with similar file names.
+investigation:
+  - |-
+    What did the principal delete or overwrite in the bucket?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com requestParameters.bucketName="{{ requestParameters.bucketName }}" eventName:(DeleteObject DeleteObjects PutObject CopyObject) | stats count() as calls by userIdentity.arn, eventName, sourceIPAddress
+  - |-
+    Was the data copied out first?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=GetObject requestParameters.bucketName="{{ requestParameters.bucketName }}" | stats count() as reads, sum(additionalEventData.bytesTransferredOut) as bytes_out by userIdentity.arn, sourceIPAddress
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on HOW_TO_RECOVER.txt
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: PutObject,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake,
+         Host: example-data-lake.s3.us-east-1.amazonaws.com, key: HOW_TO_RECOVER.txt},
+         responseElements: null, resources: [{type: "AWS::S3::Object",
+         ARN: "arn:aws:s3:::example-data-lake/HOW_TO_RECOVER.txt"}, {accountId: "111122223333",
+         type: "AWS::S3::Bucket", ARN: "arn:aws:s3:::example-data-lake"}],
+         eventID: daec135f-4bae-4104-a0a7-c7e61b997d9f, readOnly: false, eventType: AwsApiCall,
+         managementEvent: false, recipientAccountId: "111122223333", eventCategory: Data,
+         ecs: {event: {action: PutObject, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:s3:::example-data-lake/HOW_TO_RECOVER.txt",
+         type: "AWS::S3::Object"}}}
+    expect: {alerts: 1}
+  - name: quiet for an ordinary readme
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: PutObject,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake,
+         Host: example-data-lake.s3.us-east-1.amazonaws.com, key: "docs/readme.txt"},
+         responseElements: null, resources: [{type: "AWS::S3::Object",
+         ARN: "arn:aws:s3:::example-data-lake/docs/readme.txt"}, {accountId: "111122223333",
+         type: "AWS::S3::Bucket", ARN: "arn:aws:s3:::example-data-lake"}],
+         eventID: "570b15e7-c811-40f8-a884-6a51f5159786", readOnly: false, eventType: AwsApiCall,
+         managementEvent: false, recipientAccountId: "111122223333", eventCategory: Data,
+         ecs: {event: {action: PutObject, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: "arn:aws:s3:::example-data-lake/docs/readme.txt",
+         type: "AWS::S3::Object"}}}
+    expect: {alerts: 0}

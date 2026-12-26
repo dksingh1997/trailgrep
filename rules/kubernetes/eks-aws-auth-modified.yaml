@@ -1,0 +1,88 @@
+id: k8s.eks.aws-auth-configmap-modified
+name: EKS aws-auth ConfigMap modified
+description: >
+  The aws-auth ConfigMap in kube-system was created, changed or deleted. It maps IAM roles and users
+  to Kubernetes groups, so one added line gives an outside IAM principal system:masters, and it is
+  not visible in IAM or in RBAC bindings.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch delete) objectRef.resource=configmaps
+  objectRef.namespace=kube-system objectRef.name=aws-auth responseStatus.code<400
+  not user.username=(eks:* system:serviceaccount:kube-system:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.persistence, attack.t1098, attack.privilege-escalation]
+alert:
+  title: "{{ user.username }} modified the aws-auth ConfigMap"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+false_positives:
+  - "Infrastructure-as-code runs (eksctl, Terraform) adding node groups or admin roles."
+investigation:
+  - "Earlier changes to aws-auth and who made them: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=configmaps objectRef.namespace=kube-system objectRef.name=aws-auth
+    verb=(create update patch delete) | table _time, user.username, verb, sourceIPs, userAgent"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://docs.aws.amazon.com/eks/latest/userguide/auth-configmap.html"
+  - "https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html"
+  - "https://attack.mitre.org/techniques/T1098/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a patch of aws-auth"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:eksaudit", "owner": "111122223333",
+         "logGroup": "/aws/eks/prod-cluster/cluster",
+         "logStream": "kube-apiserver-audit-0a1b2c3d4e5f60718293a4b5c6d7e8f9", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/aws-auth", "verb": "patch",
+         "user": {"username": "kubernetes-admin", "groups": ["system:masters",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "aws-auth",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["kubernetes-admin"]}
+  - name: "quiet for reads and for other ConfigMaps"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:eksaudit", "owner": "111122223333",
+         "logGroup": "/aws/eks/prod-cluster/cluster",
+         "logStream": "kube-apiserver-audit-0a1b2c3d4e5f60718293a4b5c6d7e8f9", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/aws-auth", "verb": "get",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "aws-auth",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "aws:eksaudit", "owner": "111122223333",
+         "logGroup": "/aws/eks/prod-cluster/cluster",
+         "logStream": "kube-apiserver-audit-0a1b2c3d4e5f60718293a4b5c6d7e8f9", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/coredns", "verb": "patch",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "coredns",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

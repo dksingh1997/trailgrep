@@ -1,0 +1,1063 @@
+{
+ "items": [
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.account-recovery-started-or-completed",
+   "name": "1Password account recovery started or completed",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.credential-access",
+    "attack.t1098",
+    "attack.t1555.005",
+    "account-takeover"
+   ],
+   "techniques": [
+    "T1098",
+    "T1555.005"
+   ],
+   "tactics": [
+    "Persistence",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.firewall-rules-updated",
+   "name": "1Password firewall rules updated",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.t1562.007",
+    "policy-weakened"
+   ],
+   "techniques": [
+    "T1562.007"
+   ],
+   "tactics": [
+    "Defense Evasion"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.service-account-or-token-created",
+   "name": "1Password service account or token created",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.t1136.003",
+    "attack.credential-access",
+    "attack.t1528",
+    "privilege-change"
+   ],
+   "techniques": [
+    "T1136.003",
+    "T1528"
+   ],
+   "tactics": [
+    "Persistence",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.signin-matched-firewall-rule",
+   "name": "1Password sign-in blocked or flagged by a firewall rule",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.command-and-control",
+    "attack.t1090.003",
+    "account-takeover"
+   ],
+   "techniques": [
+    "T1078",
+    "T1090.003"
+   ],
+   "tactics": [
+    "Initial Access",
+    "Command and Control"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.signin-from-distant-locations",
+   "name": "1Password sign-ins from two countries too far apart to travel between",
+   "severity": "high",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.credential-access",
+    "attack.t1555.005",
+    "account-takeover"
+   ],
+   "techniques": [
+    "T1078",
+    "T1555.005"
+   ],
+   "tactics": [
+    "Initial Access",
+    "Credential Access"
+   ],
+   "hits_7d": 1,
+   "last_fired_at": "2026-12-24T08:35:00.000Z",
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.14,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.sso-disabled-or-policy-changed",
+   "name": "1Password unlock with SSO disabled or its policy changed",
+   "severity": "high",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.persistence",
+    "attack.credential-access",
+    "attack.t1556.007",
+    "idp-tampering"
+   ],
+   "techniques": [
+    "T1556.007"
+   ],
+   "tactics": [
+    "Defense Evasion",
+    "Persistence",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.vault-exported",
+   "name": "1Password vault exported",
+   "severity": "high",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.credential-access",
+    "attack.t1555.005",
+    "attack.collection",
+    "attack.exfiltration",
+    "data-exposure"
+   ],
+   "techniques": [
+    "T1555.005"
+   ],
+   "tactics": [
+    "Credential Access",
+    "Collection",
+    "Exfiltration"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "google-workspace.two-step-verification-enforcement-disabled",
+   "name": "2-step verification enforcement turned off",
+   "severity": "high",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "google:workspace"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.persistence",
+    "attack.t1556.006",
+    "idp-tampering"
+   ],
+   "techniques": [
+    "T1556.006"
+   ],
+   "tactics": [
+    "Defense Evasion",
+    "Persistence"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "google-workspace",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.secretsmanager.secret-read-denied-for-many-secrets",
+   "name": "Access denied on many secrets for one principal",
+   "severity": "medium",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.credential-access",
+    "attack.discovery",
+    "attack.t1555.006",
+    "attack.t1580"
+   ],
+   "techniques": [
+    "T1555.006",
+    "T1580"
+   ],
+   "tactics": [
+    "Credential Access",
+    "Discovery"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "critical",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.iam.root-access-key-created",
+   "name": "Access key created for the root user",
+   "severity": "critical",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001",
+    "attack.t1078.004"
+   ],
+   "techniques": [
+    "T1098.001",
+    "T1078.004"
+   ],
+   "tactics": [
+    "Persistence"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.bedrock.model-access-requested",
+   "name": "Access to a Bedrock foundation model requested",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.impact",
+    "attack.t1496.004"
+   ],
+   "techniques": [
+    "T1496.004"
+   ],
+   "tactics": [
+    "Impact"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "onepassword.vault-access-granted-in-bulk",
+   "name": "Access to many 1Password vaults granted by one actor",
+   "severity": "high",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "1password:events"
+   ],
+   "tags": [
+    "attack.privilege-escalation",
+    "attack.t1098",
+    "attack.credential-access",
+    "attack.t1555.005",
+    "privilege-change"
+   ],
+   "techniques": [
+    "T1098",
+    "T1555.005"
+   ],
+   "tactics": [
+    "Privilege Escalation",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "onepassword",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "low",
+   "muted": false,
+   "muted_until": null,
+   "id": "github.activity-from-new-country",
+   "name": "Account active from a country that is new for it",
+   "severity": "low",
+   "status": "active",
+   "type": "new_value",
+   "source_types": [
+    "github:audit"
+   ],
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004",
+    "account-takeover"
+   ],
+   "techniques": [
+    "T1078.004"
+   ],
+   "tactics": [
+    "Initial Access"
+   ],
+   "hits_7d": 1,
+   "last_fired_at": "2026-12-18T07:05:00.000Z",
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.14,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "github",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "github.interactive-activity-from-three-countries",
+   "name": "Account active from three countries within an hour",
+   "severity": "medium",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "github:audit"
+   ],
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078.004",
+    "attack.credential-access",
+    "attack.t1539",
+    "account-takeover"
+   ],
+   "techniques": [
+    "T1078.004",
+    "T1539"
+   ],
+   "tactics": [
+    "Initial Access",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "github",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.account.contact-information-changed",
+   "name": "Account contact or alternate contact changed",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.defense-evasion",
+    "attack.t1098",
+    "attack.t1562"
+   ],
+   "techniques": [
+    "T1098",
+    "T1562"
+   ],
+   "tactics": [
+    "Persistence",
+    "Defense Evasion"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.guardduty.member-account-detached",
+   "name": "Account detached from GuardDuty central administration",
+   "severity": "high",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.t1562.001"
+   ],
+   "techniques": [
+    "T1562.001"
+   ],
+   "tactics": [
+    "Defense Evasion"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "critical",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.organizations.account-left-organization",
+   "name": "Account left or was removed from the organization",
+   "severity": "critical",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.impact",
+    "attack.t1666",
+    "attack.t1562.001"
+   ],
+   "techniques": [
+    "T1666",
+    "T1562.001"
+   ],
+   "tactics": [
+    "Defense Evasion",
+    "Impact"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.iam.password-policy-weakened",
+   "name": "Account password policy weakened or deleted",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.credential-access",
+    "attack.t1556"
+   ],
+   "techniques": [
+    "T1556"
+   ],
+   "tactics": [
+    "Defense Evasion",
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "github.removed-member-still-active",
+   "name": "Account removed from the organisation is still active in it",
+   "severity": "high",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "github:audit"
+   ],
+   "tags": [
+    "attack.persistence",
+    "attack.t1078.004",
+    "offboarding-gap"
+   ],
+   "techniques": [
+    "T1078.004"
+   ],
+   "tactics": [
+    "Persistence"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "github",
+   "exceptions_count": 0,
+   "mode": "scheduled",
+   "mode_reason": "the stage `eval` runs in the engine",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "cross.auth.sign-in-from-multiple-countries",
+   "name": "Account signed in from two or more countries within an hour",
+   "severity": "medium",
+   "status": "active",
+   "type": "threshold",
+   "source_types": [
+    "entra:signin",
+    "azure:signin",
+    "auth0:logs",
+    "1password:events",
+    "openai:audit"
+   ],
+   "tags": [
+    "attack.initial-access",
+    "attack.t1078",
+    "attack.t1078.004"
+   ],
+   "techniques": [
+    "T1078",
+    "T1078.004"
+   ],
+   "tactics": [
+    "Initial Access"
+   ],
+   "hits_7d": 1,
+   "last_fired_at": "2026-12-24T08:30:00.000Z",
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.14,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "cross-source",
+   "exceptions_count": 0,
+   "mode": "scheduled",
+   "mode_reason": "the stage `eval` runs in the engine",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "low",
+   "muted": false,
+   "muted_until": null,
+   "id": "github.programmatic-access-first-used",
+   "name": "Account used a kind of token it had not used in 30 days",
+   "severity": "low",
+   "status": "active",
+   "type": "new_value",
+   "source_types": [
+    "github:audit"
+   ],
+   "tags": [
+    "attack.credential-access",
+    "attack.t1528",
+    "attack.persistence",
+    "oauth-abuse"
+   ],
+   "techniques": [
+    "T1528"
+   ],
+   "tactics": [
+    "Credential Access",
+    "Persistence"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "github",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "critical",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.s3.account-public-access-block-removed",
+   "name": "Account-wide S3 Block Public Access removed",
+   "severity": "critical",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.defense-evasion",
+    "attack.exfiltration",
+    "attack.t1562.007",
+    "attack.t1530"
+   ],
+   "techniques": [
+    "T1562.007",
+    "T1530"
+   ],
+   "tactics": [
+    "Defense Evasion",
+    "Exfiltration"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "medium",
+   "muted": false,
+   "muted_until": null,
+   "id": "aws.acm.certificate-exported",
+   "name": "ACM certificate exported with its private key",
+   "severity": "medium",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "tags": [
+    "attack.credential-access",
+    "attack.t1552.004",
+    "attack.t1649"
+   ],
+   "techniques": [
+    "T1552.004",
+    "T1649"
+   ],
+   "tactics": [
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "aws",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "critical",
+   "muted": false,
+   "muted_until": null,
+   "id": "endpoint.crowdstrike.ntds-extraction",
+   "name": "Active Directory database extraction",
+   "severity": "critical",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "crowdstrike:fdr"
+   ],
+   "tags": [
+    "attack.credential-access",
+    "attack.t1003.003"
+   ],
+   "techniques": [
+    "T1003.003"
+   ],
+   "tactics": [
+    "Credential Access"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "endpoint",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  },
+  {
+   "effective_severity": "high",
+   "muted": false,
+   "muted_until": null,
+   "id": "endpoint.crowdstrike.active-directory-recon",
+   "name": "Active Directory reconnaissance tool or command",
+   "severity": "high",
+   "status": "active",
+   "type": "event",
+   "source_types": [
+    "crowdstrike:fdr"
+   ],
+   "tags": [
+    "attack.discovery",
+    "attack.t1482",
+    "attack.t1069.002",
+    "attack.t1087.002"
+   ],
+   "techniques": [
+    "T1482",
+    "T1069.002",
+    "T1087.002"
+   ],
+   "tactics": [
+    "Discovery"
+   ],
+   "hits_7d": 0,
+   "last_fired_at": null,
+   "errors_24h": 0,
+   "last_error": null,
+   "last_run_at": "2026-12-24T12:00:00.000Z",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": "endpoint",
+   "exceptions_count": 0,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter",
+   "managed_by": null,
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "updated_by": "demo"
+  }
+ ],
+ "total": 698,
+ "next": "o25",
+ "broken": []
+}

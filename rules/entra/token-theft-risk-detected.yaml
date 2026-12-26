@@ -1,0 +1,61 @@
+id: entra.token-theft-risk-detected
+name: Token theft or adversary-in-the-middle risk detected on a sign-in
+description: >
+  Identity Protection raised an anomalous token, token issuer anomaly or attacker-in-the-middle
+  detection. These fire when a session token is replayed from another machine or was minted
+  through a phishing proxy, both of which defeat MFA.
+severity: high
+status: active
+data_sources: ["entra:signin"]
+query: |
+  _type=entra:signin (riskEventTypes=(anomalousToken tokenIssuerAnomaly attackerinTheMiddle)
+                      or riskEventTypes_v2=(anomalousToken tokenIssuerAnomaly attackerinTheMiddle))
+window: 5m
+every: 1m
+group_by: [userPrincipalName]
+dedup: 6h
+tags: [attack.credential-access, attack.t1539, attack.t1557, attack.defense-evasion, attack.t1550.004, account-takeover]
+alert:
+  title: "Token theft risk for {{ userPrincipalName }} ({{ riskEventTypes }})"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: Risk detections, value: "{{ riskEventTypes }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+    - {label: Country, value: "{{ location.countryOrRegion }}"}
+    - {label: App, value: "{{ appDisplayName }}"}
+false_positives:
+  - "Token lifetime anomalies from non-standard clients."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/id-protection/concept-identity-protection-risks
+  - https://learn.microsoft.com/en-us/graph/api/resources/signin
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: anomalous token
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: high, riskLevelAggregated: high,
+         riskState: atRisk, riskEventTypes: [anomalousToken], status: {errorCode: 0},
+         location: {countryOrRegion: NL}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: unfamiliar sign-in properties only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: medium, riskLevelAggregated: medium,
+         riskState: atRisk, riskEventTypes: [unfamiliarFeatures], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+    expect: {alerts: 0}

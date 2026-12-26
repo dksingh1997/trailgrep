@@ -1,0 +1,106 @@
+id: gcp.bigquery.table-exported-to-storage
+name: BigQuery table exported to Cloud Storage
+description: >
+  An extract job finished that wrote a BigQuery table to a Cloud Storage location. From the
+  bucket the data can be copied anywhere without touching BigQuery again. The job entry names
+  the source table and the destination.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=bigquery.googleapis.com
+    protoPayload.metadata.jobChange.job.jobConfig.type=EXPORT
+    protoPayload.metadata.jobChange.job.jobStatus.jobState=DONE
+    not protoPayload.metadata.jobChange.job.jobStatus.errorResult.code:*
+window: 5m
+every: 1m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 6h
+tags: [attack.exfiltration, attack.collection, attack.t1567.002, attack.t1530]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} exported {{ protoPayload.metadata.jobChange.job.jobConfig.extractConfig.sourceTable }} to Cloud Storage"
+  fields:
+    - {label: "Source table", value: "{{ protoPayload.metadata.jobChange.job.jobConfig.extractConfig.sourceTable }}"}
+    - {label: Destination, value: "{{ protoPayload.metadata.jobChange.job.jobConfig.extractConfig.destinationUris }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Scheduled exports for partners and downstream systems; exclude their service accounts.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/bigquery/docs/reference/auditlogs
+  - https://docs.cloud.google.com/bigquery/docs/exporting-data
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an extract job completes
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "mallory@example.com",
+         principalSubject: "user:mallory@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: bigquery.googleapis.com,
+         methodName: google.cloud.bigquery.v2.JobService.InsertJob,
+         authorizationInfo: [{resource: "projects/example-project/jobs/bqjob_r1a2b3c4d_0000019",
+         permission: bigquery.insertJob, granted: true}],
+         resourceName: "projects/example-project/jobs/bqjob_r1a2b3c4d_0000019",
+         metadata: {"@type": "type.googleapis.com/google.cloud.audit.BigQueryAuditMetadata",
+         jobChange: {after: DONE,
+         job: {jobName: "projects/example-project/jobs/bqjob_r1a2b3c4d_0000019",
+         jobConfig: {type: EXPORT,
+         extractConfig: {sourceTable: "projects/example-project/datasets/crm/tables/customers",
+         destinationUris: ["gs://tmp-export-7f3a/customers-*.csv"]}},
+         jobStatus: {jobState: DONE}}}}}, insertId: "5aa075600e1d8d37",
+         resource: {type: bigquery_project, labels: {project_id: example-project}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.bigquery.v2.JobService.InsertJob, outcome: success,
+         provider: bigquery.googleapis.com}, user: {name: "mallory@example.com",
+         id: "user:mallory@example.com", email: "mallory@example.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/jobs/bqjob_r1a2b3c4d_0000019",
+         type: bigquery_project}}}
+    expect: {alerts: 1}
+  - name: quiet for a query job
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: bigquery.googleapis.com,
+         methodName: google.cloud.bigquery.v2.JobService.InsertJob,
+         authorizationInfo: [{resource: "projects/example-project/jobs/bqjob_r5e6f7a8b_0000020",
+         permission: bigquery.insertJob, granted: true}],
+         resourceName: "projects/example-project/jobs/bqjob_r5e6f7a8b_0000020",
+         metadata: {"@type": "type.googleapis.com/google.cloud.audit.BigQueryAuditMetadata",
+         jobChange: {after: DONE, job: {jobConfig: {type: QUERY}, jobStatus: {jobState: DONE}}}}},
+         insertId: "4961c2b64a4445da", resource: {type: bigquery_project,
+         labels: {project_id: example-project}}, timestamp: "2026-12-20T11:58:00.000Z",
+         severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.bigquery.v2.JobService.InsertJob, outcome: success,
+         provider: bigquery.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project/jobs/bqjob_r5e6f7a8b_0000020",
+         type: bigquery_project}}}
+    expect: {alerts: 0}

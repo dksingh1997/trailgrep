@@ -1,0 +1,61 @@
+id: duo.administrator-created
+name: Duo administrator created
+description: >
+  A new administrator was added to the Duo account. Duo administrators can put users in bypass,
+  add authentication devices for them and read application secret keys.
+severity: high
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=admin_create
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1d
+tags: [attack.persistence, attack.t1136.003, attack.privilege-escalation, attack.t1098, privilege-change]
+alert:
+  title: "Duo administrator {{ ecs.resource.name }} created by {{ ecs.user.name }}"
+  fields:
+    - {label: New administrator, value: "{{ ecs.resource.name }}"}
+    - {label: Created by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Details, value: "{{ target.details }}"}
+false_positives:
+  - "Onboarding of identity team members."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Administrator actions around the alert: _type=duo:admin | table _time, ecs.event.action,
+    ecs.user.name, ecs.resource.name, ecs.source.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-admins
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: administrator added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: admin_create,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: admin, name: Mallory Example,
+         details: "{\"role\": \"Owner\", \"email\": \"mallory@example.com\"}"},
+         ecs: {event: {action: admin_create, outcome: success, provider: duo},
+         user: {name: Erin Admin}, source: {ip: "203.0.113.80"}, resource: {name: Mallory Example,
+         type: admin}}}
+    expect: {alerts: 1, groups: [Mallory Example]}
+  - name: user added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: user_create,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: {type: user, name: grace},
+         ecs: {event: {action: user_create, outcome: success, provider: duo},
+         user: {name: Erin Admin, target: {name: grace}}, source: {ip: "198.51.100.77"},
+         resource: {name: grace, type: user}}}
+    expect: {alerts: 0}

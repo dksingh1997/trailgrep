@@ -1,0 +1,103 @@
+id: network.tailscale.denied-configuration-changes
+name: Repeated refused Tailscale configuration changes by one user
+description: >
+  One user had three or more configuration changes refused within fifteen minutes. A member without
+  administrator rights who keeps trying to edit the policy, keys or devices is either confused or
+  testing what a stolen session can do.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit error:*
+  | stats count() as refused, values(ecs.event.action) as actions by actor.loginName
+  | where refused >= 3
+window: 15m
+every: 5m
+group_by: [actor.loginName]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1078.004, attack.discovery, attack.t1069.003]
+alert:
+  title: "{{ refused }} Tailscale changes by {{ actor.loginName }} were refused"
+  fields:
+    - {label: "Actor", value: "{{ actor.loginName }}"}
+    - {label: "Refused changes", value: "{{ refused }}"}
+    - {label: "Actions", value: "{{ actions }}"}
+false_positives:
+  - "A newly demoted administrator following an old runbook."
+investigation:
+  - "Other configuration changes by the actor: _type=tailscale:audit actor.loginName=\"{{
+    actor.loginName }}\" | table _time, ecs.event.action, target.name, origin, error"
+  - "Identity provider sign-ins for the actor: ecs.user.email={{ actor.loginName }}
+    ecs.event.action=*login* | table _time, _type, ecs.source.ip, ecs.event.outcome"
+  - "All tailnet configuration changes today: _type=tailscale:audit | stats count() as changes by
+    actor.loginName, ecs.event.action"
+references:
+  - "https://tailscale.com/kb/1203/audit-logging"
+  - "https://attack.mitre.org/techniques/T1078/004/"
+  - "https://attack.mitre.org/techniques/T1069/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on four refused changes"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Carol", "id": "uZKk3KSfrH11DEVEL",
+         "loginName": "carol@example.com", "type": "USER"},
+         "eventGroupID": "0378d8f57300d172ef7ae3826e000258", "eventTime": "2026-12-20T10:00:00Z",
+         "origin": "CONFIG_API", "target": {"id": "T9xL4pQ2Zs11DEVEL", "name": "example.com",
+         "type": "TAILNET", "property": "ACL"}, "type": "CONFIG",
+         "error": "user does not have permission to edit the tailnet policy file",
+         "ecs": {"event": {"action": "TAILNET.UPDATE.ACL", "outcome": "failure",
+         "provider": "tailscale"}, "user": {"name": "carol@example.com", "id": "uZKk3KSfrH11DEVEL",
+         "email": "carol@example.com"}, "resource": {"name": "example.com", "type": "TAILNET"},
+         "error": {"message": "user does not have permission to edit the tailnet policy file"}}}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Carol", "id": "uZKk3KSfrH11DEVEL",
+         "loginName": "carol@example.com", "type": "USER"},
+         "eventGroupID": "0378d8f57300d172ef7ae3826e0001e0", "eventTime": "2026-12-20T10:02:00Z",
+         "origin": "CONFIG_API", "target": {"id": "T9xL4pQ2Zs11DEVEL", "name": "example.com",
+         "type": "TAILNET", "property": "ACL"}, "type": "CONFIG",
+         "error": "user does not have permission to edit the tailnet policy file",
+         "ecs": {"event": {"action": "TAILNET.UPDATE.ACL", "outcome": "failure",
+         "provider": "tailscale"}, "user": {"name": "carol@example.com", "id": "uZKk3KSfrH11DEVEL",
+         "email": "carol@example.com"}, "resource": {"name": "example.com", "type": "TAILNET"},
+         "error": {"message": "user does not have permission to edit the tailnet policy file"}}}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Carol", "id": "uZKk3KSfrH11DEVEL",
+         "loginName": "carol@example.com", "type": "USER"},
+         "eventGroupID": "0378d8f57300d172ef7ae3826e000168", "eventTime": "2026-12-20T10:04:00Z",
+         "origin": "CONFIG_API", "target": {"id": "T9xL4pQ2Zs11DEVEL", "name": "example.com",
+         "type": "TAILNET", "property": "ACL"}, "type": "CONFIG",
+         "error": "user does not have permission to edit the tailnet policy file",
+         "ecs": {"event": {"action": "TAILNET.UPDATE.ACL", "outcome": "failure",
+         "provider": "tailscale"}, "user": {"name": "carol@example.com", "id": "uZKk3KSfrH11DEVEL",
+         "email": "carol@example.com"}, "resource": {"name": "example.com", "type": "TAILNET"},
+         "error": {"message": "user does not have permission to edit the tailnet policy file"}}}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Carol", "id": "uZKk3KSfrH11DEVEL",
+         "loginName": "carol@example.com", "type": "USER"},
+         "eventGroupID": "0378d8f57300d172ef7ae3826e0000f0", "eventTime": "2026-12-20T10:06:00Z",
+         "origin": "CONFIG_API", "target": {"id": "T9xL4pQ2Zs11DEVEL", "name": "example.com",
+         "type": "TAILNET", "property": "ACL"}, "type": "CONFIG",
+         "error": "user does not have permission to edit the tailnet policy file",
+         "ecs": {"event": {"action": "TAILNET.UPDATE.ACL", "outcome": "failure",
+         "provider": "tailscale"}, "user": {"name": "carol@example.com", "id": "uZKk3KSfrH11DEVEL",
+         "email": "carol@example.com"}, "resource": {"name": "example.com", "type": "TAILNET"},
+         "error": {"message": "user does not have permission to edit the tailnet policy file"}}}
+    expect: {alerts: 1, groups: ["carol@example.com"]}
+  - name: "quiet for one refused change"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "tailscale:audit", "action": "UPDATE",
+         "actor": {"displayName": "Carol Contractor", "id": "uR5nW8yB3d11DEVEL",
+         "loginName": "carol@example.com", "type": "USER"}, "deferredAt": "0001-01-01T00:00:00Z",
+         "eventGroupID": "9a8b7c6d5e4f30211203f4e5d6c7b8a9", "eventTime": "2026-12-20T10:07:00Z",
+         "origin": "CONFIG_API", "target": {"id": "T9xL4pQ2Zs11DEVEL", "name": "example.com",
+         "property": "ACL", "type": "TAILNET"},
+         "error": "user does not have permission to edit the tailnet policy file", "type": "CONFIG",
+         "ecs": {"event": {"action": "TAILNET.UPDATE.ACL", "outcome": "failure",
+         "provider": "tailscale"}, "user": {"name": "carol@example.com", "id": "uR5nW8yB3d11DEVEL",
+         "email": "carol@example.com"}, "resource": {"name": "example.com", "type": "TAILNET"},
+         "error": {"message": "user does not have permission to edit the tailnet policy file"}}}
+    expect: {alerts: 0}

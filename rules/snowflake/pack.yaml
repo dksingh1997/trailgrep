@@ -1,0 +1,13 @@
+id: snowflake
+name: "Snowflake"
+description: >
+  Detections over Snowflake login history, query history and access history. Covers login failure
+  bursts, password-only and blocked logins, admin role grants, network and authentication policy
+  changes, credentials set by statement, unloading to stages and external locations, shares and
+  integrations, and unusually wide or large reads.
+version: 1
+source_types:
+  - "snowflake:login"
+  - "snowflake:query"
+  - "snowflake:access"
+maintainer: Trailgrep

@@ -1,0 +1,57 @@
+id: m365.sharing-policy-changed
+name: SharePoint or OneDrive sharing policy changed
+description: >
+  An administrator changed a tenant or site sharing policy. Loosening it (anyone links, external
+  sharing for more sites or domains) widens what every user can expose from then on.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=(SharePoint OneDrive) Operation=SharingPolicyChanged
+window: 5m
+every: 1m
+group_by: [UserId]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567.002, policy-weakened]
+alert:
+  title: "Sharing policy changed by {{ UserId }} on {{ ObjectId }}"
+  fields:
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Site, value: "{{ ObjectId }}"}
+    - {label: Setting, value: "{{ ModifiedProperties.Name }}"}
+    - {label: New value, value: "{{ ModifiedProperties.NewValue }}"}
+false_positives:
+  - "Planned changes by the collaboration team."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+references:
+  - https://learn.microsoft.com/en-us/sharepoint/turn-external-sharing-on-or-off
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: sharing capability widened
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: SharingPolicyChanged,
+         Workload: SharePoint, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 4, ObjectId: "https://sharepoint.example.com/sites/finance/",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/",
+         ModifiedProperties: [{Name: ShareWithGuests, OldValue: "False", NewValue: "True"}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: site created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: SiteCollectionCreated,
+         Workload: SharePoint, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 4, ObjectId: "https://sharepoint.example.com/sites/finance/",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/"}
+    expect: {alerts: 0}

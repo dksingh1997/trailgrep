@@ -1,0 +1,79 @@
+id: okta.session-used-from-two-countries
+name: One Okta session used from two countries and two browsers
+description: >
+  Events carrying the same session id arrived from two countries with two different user agents
+  inside an hour. A session cookie does not change machines on its own; this is what a stolen
+  cookie replayed by an attacker looks like.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system actor.type=User authenticationContext.externalSessionId:* not authenticationContext.externalSessionId=unknown
+    client.userAgent.rawUserAgent:* client.geographicalContext.country:*
+  | stats dc(client.geographicalContext.country) as countries, dc(client.userAgent.rawUserAgent) as agents,
+          values(client.ipAddress) as source_ips, values(client.geographicalContext.country) as seen_in
+          by authenticationContext.externalSessionId, actor.alternateId
+  | where countries >= 2 and agents >= 2
+window: 1h
+every: 5m
+group_by: [authenticationContext.externalSessionId, actor.alternateId]
+dedup: 6h
+tags: [attack.credential-access, attack.t1539, attack.defense-evasion, attack.t1550.004, account-takeover]
+alert:
+  title: "Session of {{ actor.alternateId }} used from {{ seen_in }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Session, value: "{{ authenticationContext.externalSessionId }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A VPN that reconnects through another country while a second browser profile shares the
+    session."
+investigation:
+  - "Every event in the session, in order: _type=okta:system
+    authenticationContext.externalSessionId=\"<session>\" | table _time, eventType,
+    client.ipAddress, client.userAgent.rawUserAgent, target.displayName"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: cookie replayed from another country with a script
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         userAgent: {rawUserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         authenticationContext: {externalSessionId: "102exampleSessionId0001"}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "203.0.113.80",
+         userAgent: {rawUserAgent: python-requests/2.31.0},
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example Payroll}],
+         authenticationContext: {externalSessionId: "102exampleSessionId0001"}}
+    expect: {alerts: 1, groups: ["102exampleSessionId0001|alice@example.com"]}
+  - name: same browser moving between networks in one country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         userAgent: {rawUserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         authenticationContext: {externalSessionId: "102exampleSessionId0001"}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.authentication.sso,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.200",
+         userAgent: {rawUserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: AppInstance, displayName: Example Payroll}],
+         authenticationContext: {externalSessionId: "102exampleSessionId0001"}}
+    expect: {alerts: 0}

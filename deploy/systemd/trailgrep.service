@@ -1,0 +1,52 @@
+# Trailgrep server on a plain Linux host: API, web app, ingest workers and the detection
+# scheduler in one process (`trailgrep serve`).
+#
+# Install to /etc/systemd/system/trailgrep.service. See README.md in this folder.
+# Status on 24 December 2026: checked structurally (tests/deploy), not run under systemd.
+
+[Unit]
+Description=Trailgrep server (API, web app, ingest workers, detections)
+After=network-online.target trailgrep-quickwit.service
+Wants=network-online.target
+# Start and stop together with the engine.
+Requires=trailgrep-quickwit.service
+
+[Service]
+Type=simple
+User=trailgrep
+Group=trailgrep
+
+# TRAILGREP_SECRET_KEY, TRAILGREP_ADMIN_API_KEY and the other settings. Mode 0600, owner root.
+EnvironmentFile=/etc/trailgrep/trailgrep.env
+Environment=TRAILGREP_DATA_DIR=/var/lib/trailgrep
+Environment=TRAILGREP_ENGINE=quickwit
+Environment=TRAILGREP_ENGINE_URL=http://127.0.0.1:7280
+Environment=PYTHONUNBUFFERED=1
+
+StateDirectory=trailgrep
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/trailgrep
+
+ExecStart=/opt/trailgrep/venv/bin/trailgrep serve
+Restart=on-failure
+RestartSec=5
+# The stop signal goes to the main process, which ends its worker processes itself.
+KillMode=mixed
+TimeoutStopSec=60
+LimitNOFILE=65536
+
+# Hardening: no new privileges, read-only system, private /tmp, no access to /home.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/trailgrep
+
+[Install]
+WantedBy=multi-user.target

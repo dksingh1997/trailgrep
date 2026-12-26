@@ -1,0 +1,62 @@
+id: entra.admin-tool-signin-without-conditional-access
+name: Command-line admin tool signed in with no Conditional Access policy applied
+description: >
+  A sign-in to Azure PowerShell, Azure CLI or the Graph command line tools succeeded and no
+  Conditional Access policy applied to it. These tools can read and change the whole directory,
+  and a gap in policy coverage is exactly what an attacker with a password looks for.
+severity: medium
+status: active
+data_sources: ["entra:signin"]
+query: |
+  _type=entra:signin status.errorCode=0 conditionalAccessStatus=notApplied
+    appDisplayName=("Microsoft Azure PowerShell" "Azure Active Directory PowerShell" "Microsoft Graph Command Line Tools"
+                    "Microsoft Azure CLI" "Microsoft Graph PowerShell")
+window: 5m
+every: 1m
+group_by: [userPrincipalName]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, attack.discovery, attack.t1087.004, account-takeover]
+alert:
+  title: "{{ userPrincipalName }} used {{ appDisplayName }} with no Conditional Access policy applied"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: Tool, value: "{{ appDisplayName }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+    - {label: Country, value: "{{ location.countryOrRegion }}"}
+false_positives:
+  - "Break-glass accounts that are excluded from policies on purpose."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+references:
+  - https://learn.microsoft.com/en-us/graph/api/resources/signin
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Azure CLI, no policy"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:signin", userPrincipalName: admin@example.com,
+         userDisplayName: Erin Admin, appDisplayName: Microsoft Azure CLI,
+         ipAddress: "203.0.113.80", clientAppUsed: Mobile Apps and Desktop clients,
+         conditionalAccessStatus: notApplied, isInteractive: true, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: NL}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: "Azure CLI, policy satisfied"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:signin", userPrincipalName: admin@example.com,
+         userDisplayName: Erin Admin, appDisplayName: Microsoft Azure CLI,
+         ipAddress: "198.51.100.24", clientAppUsed: Mobile Apps and Desktop clients,
+         conditionalAccessStatus: success, isInteractive: true, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+    expect: {alerts: 0}

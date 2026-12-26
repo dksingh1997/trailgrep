@@ -1,0 +1,53 @@
+id: github.sso-recovery-code-used
+name: Single sign-on bypassed with a recovery code
+description: >
+  An owner used an SSO recovery code to reach the organisation or enterprise without the
+  identity provider. Recovery codes exist for IdP outages; outside one, their use is a sign-on
+  bypass by someone who obtained the codes.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(org.recovery_code_used business.recovery_code_used)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.initial-access, attack.t1078.004, idp-tampering]
+alert:
+  title: "{{ actor }} bypassed SSO with a recovery code"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "A real identity provider outage."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-saml-single-sign-on-for-your-organization/accessing-your-organization-if-your-identity-provider-is-unavailable
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: recovery code used
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: org.recovery_code_used,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: recovery code rejected
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: org.recovery_code_failed,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org}
+    expect: {alerts: 0}

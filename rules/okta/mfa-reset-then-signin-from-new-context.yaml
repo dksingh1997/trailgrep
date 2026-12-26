@@ -1,0 +1,73 @@
+id: okta.mfa-reset-then-signin-from-new-context
+name: MFA reset followed by sign-in from a new device or country
+description: >
+  All factors of a user were reset and the account then signed in from a device or country Okta
+  has not seen for it. Attackers talk a help desk into resetting MFA, then enrol their own
+  factor.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system outcome.result=SUCCESS
+    (eventType=user.mfa.factor.reset_all
+     or (eventType=user.session.start debugContext.debugData.behaviors:("New Device=POSITIVE" "New Country=POSITIVE")))
+  | eval user = if(eventType = "user.session.start", actor.alternateId, target.alternateId)
+  | stats min(if(eventType = "user.mfa.factor.reset_all", to_epoch(_time), null)) as reset_at,
+          max(if(eventType = "user.session.start", to_epoch(_time), null)) as signin_at,
+          values(client.ipAddress) as source_ips by user
+  | where signin_at > reset_at
+window: 1h
+every: 5m
+group_by: [user]
+dedup: 6h
+tags: [attack.persistence, attack.t1556.006, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ user }} signed in from a new device or country after an MFA reset"
+  fields:
+    - {label: User, value: "{{ user }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user who lost a phone, had factors reset and signs in on its replacement."
+investigation:
+  - "Who reset the factors and from where: _type=okta:system eventType=user.mfa.factor.reset_all
+    target.alternateId=\"<user>\" | table _time, actor.alternateId, client.ipAddress"
+  - "Factors enrolled after the reset: _type=okta:system eventType=user.mfa.factor.activate
+    target.alternateId=\"<user>\" | table _time, client.ipAddress, outcome.reason"
+  - "What else the account did around the alert: _type=okta:system actor.alternateId=\"<user>\" |
+    stats count() by eventType, client.ipAddress, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/behavior-detection/about-behavior-detection.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "help desk reset, then a new device signs in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:40:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u6fghiJKLMnopqr0i2", type: User, alternateId: dave@example.com,
+         displayName: Dave Example}]}
+      - {_time: "2026-12-20T09:55:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u6fghiJKLMnopqr0i2", type: User, alternateId: dave@example.com,
+         displayName: Dave Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=POSITIVE, New Device=POSITIVE, New IP=POSITIVE, New Country=POSITIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: "reset, then sign-in from the usual laptop"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:40:00Z", _type: "okta:system", eventType: user.mfa.factor.reset_all,
+         actor: {id: "00uBklmnOPQRstuvw5n7", type: User, alternateId: helpdesk@example.com,
+         displayName: Hana Helpdesk}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u6fghiJKLMnopqr0i2", type: User, alternateId: dave@example.com,
+         displayName: Dave Example}]}
+      - {_time: "2026-12-20T09:55:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u6fghiJKLMnopqr0i2", type: User, alternateId: dave@example.com,
+         displayName: Dave Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=NEGATIVE, New Device=NEGATIVE, New IP=NEGATIVE, New Country=NEGATIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 0}

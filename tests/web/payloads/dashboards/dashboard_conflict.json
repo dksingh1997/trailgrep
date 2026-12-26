@@ -1,0 +1,8 @@
+{
+ "error": {
+  "actual": 3,
+  "code": "version_conflict",
+  "expected": 1,
+  "message": "dashboard dash_01mak32yeact1meghkzv008fsp was changed by someone else: you sent version 1, the current version is 3; read it again and retry"
+ }
+}

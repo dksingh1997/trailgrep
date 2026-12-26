@@ -1,0 +1,94 @@
+id: atlassian.login-failures-then-success
+name: "Repeated failed Atlassian sign-ins for one user, then a success"
+description: >
+  An account had six or more failed sign-ins in fifteen minutes and then signed in. Check
+  whether the success came from the address that was failing.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit attributes.action=(user_login_failed user_login)
+  | stats count(attributes.action = "user_login_failed") as failures,
+          max(if(attributes.action = "user_login_failed", to_epoch(_time), null)) as last_failure,
+          max(if(attributes.action = "user_login", to_epoch(_time), null)) as success_at,
+          values(attributes.location.ip) as source_ips, values(attributes.location.countryName) as countries by attributes.actor.email
+  | where failures >= 6 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [attributes.actor.email]
+dedup: 2h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ attributes.actor.email }} signed in to Atlassian after {{ failures }} failures"
+  fields:
+    - {label: User, value: "{{ attributes.actor.email }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Countries, value: "{{ countries }}"}
+false_positives:
+  - "A user trying old passwords after a change."
+investigation:
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Other accounts active from the address: _type=atlassian:audit attributes.location.ip=\"<ip>\" |
+    stats count() by attributes.actor.email, attributes.action"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "six failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:16:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:17:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:18:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:19:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:20:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:21:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:24:00Z", action: user_login, actor: {name: Bob Example,
+         email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: "one failure, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:20:00Z", action: user_login_failed,
+         actor: {name: Bob Example, email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.24", countryName: Ireland}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:21:00Z", action: user_login, actor: {name: Bob Example,
+         email: bob@example.com}, container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "198.51.100.24", countryName: Ireland}}}
+    expect: {alerts: 0}

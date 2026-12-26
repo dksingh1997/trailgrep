@@ -1,0 +1,33 @@
+{
+ "id": "rrun_0001",
+ "report_id": "rep_0002",
+ "report_name": "Weekly sign-in review",
+ "trigger": "manual",
+ "scheduled_for": null,
+ "started_at": "2026-12-24T12:00:39Z",
+ "finished_at": "2026-12-24T12:00:39Z",
+ "status": "succeeded",
+ "error": null,
+ "ran_as": "admin@example.com",
+ "period": {
+  "start": "2026-12-17T12:00:39Z",
+  "end": "2026-12-24T12:00:39Z"
+ },
+ "range": null,
+ "format": "html",
+ "errors": 0,
+ "files": [
+  {
+   "name": "weekly-sign-in-review-20261224-1200.html",
+   "content_type": "text/html; charset=utf-8",
+   "bytes": 8292,
+   "sha256": "token_0012"
+  }
+ ],
+ "bytes": 8292,
+ "delivery": null,
+ "skipped": [],
+ "run_id": "rrun_0001",
+ "readable": true,
+ "download": "/v1/reports/rep_0002/runs/rrun_0001/download"
+}

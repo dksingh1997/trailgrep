@@ -1,0 +1,242 @@
+id: gcp.vertexai.model-calls-across-regions-or-denied
+name: Vertex AI model calls spread over regions or denied in a burst
+description: >
+  One principal called Vertex AI prediction methods in three or more locations within an hour,
+  or was denied ten or more times. This needs data access audit logs for Vertex AI. Stolen keys
+  are tested region by region to find where generative models can be used on the project's bill.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=aiplatform.googleapis.com
+    protoPayload.methodName=(*.PredictionService.GenerateContent
+    *.PredictionService.StreamGenerateContent *.PredictionService.Predict
+    *.PredictionService.RawPredict *.PredictionService.StreamRawPredict)
+  | stats dc(resource.labels.location) as locations, count() as calls,
+      count(`ecs.event.outcome` == "failure") as denied,
+      values(protoPayload.requestMetadata.callerIp) as source_ips
+      by protoPayload.authenticationInfo.principalEmail
+  | where locations >= 3 or denied >= 10
+window: 1h
+every: 10m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 12h
+tags: [attack.impact, attack.discovery, attack.t1496.004, attack.t1526]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} called Vertex AI in {{ locations }} locations ({{ denied }} denied)"
+  fields:
+    - {label: Principal, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: Locations, value: "{{ locations }}"}
+    - {label: Calls, value: "{{ calls }}"}
+    - {label: Denied, value: "{{ denied }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Applications that fail over between regions themselves.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/gemini/platform/machine-learning/general/audit-logging
+  - https://docs.cloud.google.com/logging/docs/audit/configure-data-access
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on calls in three locations
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:10:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         serviceAccountKeyName: "//iam.googleapis.com/projects/example-project/serviceAccounts/web-frontend@example-project.iam.gserviceaccount.com/keys/0a1b2c3d4e5f"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"},
+         insertId: "33b298dd5de1391a", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: us-central1}}, timestamp: "2026-12-20T11:10:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:10:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+      - {_time: "2026-12-20T11:22:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         serviceAccountKeyName: "//iam.googleapis.com/projects/example-project/serviceAccounts/web-frontend@example-project.iam.gserviceaccount.com/keys/0a1b2c3d4e5f"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/europe-west4/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/europe-west4/publishers/google/models/gemini-2.0-flash"},
+         insertId: "57420636b6e62dc0", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: europe-west4}}, timestamp: "2026-12-20T11:22:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:22:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: europe-west4},
+         resource: {name: "projects/example-project/locations/europe-west4/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+      - {_time: "2026-12-20T11:34:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         serviceAccountKeyName: "//iam.googleapis.com/projects/example-project/serviceAccounts/web-frontend@example-project.iam.gserviceaccount.com/keys/0a1b2c3d4e5f"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/asia-northeast1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/asia-northeast1/publishers/google/models/gemini-2.0-flash"},
+         insertId: "56c19a23ce431330", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: asia-northeast1}}, timestamp: "2026-12-20T11:34:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:34:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: asia-northeast1},
+         resource: {name: "projects/example-project/locations/asia-northeast1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+    expect: {alerts: 1}
+  - name: quiet for calls in one location
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:10:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "orders-api@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"},
+         insertId: "33b298dd5de1391a", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: us-central1}}, timestamp: "2026-12-20T11:10:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:10:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "orders-api@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com",
+         email: "orders-api@example-project.iam.gserviceaccount.com"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+      - {_time: "2026-12-20T11:22:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "orders-api@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"},
+         insertId: ae0e4af9c5200244, resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: us-central1}}, timestamp: "2026-12-20T11:22:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:22:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "orders-api@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com",
+         email: "orders-api@example-project.iam.gserviceaccount.com"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+      - {_time: "2026-12-20T11:34:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "orders-api@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"},
+         insertId: "325e0991ebeb3ae6", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: us-central1}}, timestamp: "2026-12-20T11:34:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:34:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "orders-api@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com",
+         email: "orders-api@example-project.iam.gserviceaccount.com"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+      - {_time: "2026-12-20T11:46:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "orders-api@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: aiplatform.googleapis.com,
+         methodName: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         permission: aiplatform.generateContent, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash"},
+         insertId: "81af49cccbdfa136", resource: {type: audited_resource,
+         labels: {project_id: example-project, service: aiplatform.googleapis.com,
+         location: us-central1}}, timestamp: "2026-12-20T11:46:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:46:01.000Z",
+         ecs: {event: {action: google.cloud.aiplatform.v1.PredictionService.GenerateContent,
+         outcome: success, provider: aiplatform.googleapis.com},
+         user: {name: "orders-api@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:orders-api@example-project.iam.gserviceaccount.com",
+         email: "orders-api@example-project.iam.gserviceaccount.com"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/publishers/google/models/gemini-2.0-flash",
+         type: audited_resource}}}
+    expect: {alerts: 0}

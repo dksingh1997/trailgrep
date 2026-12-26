@@ -1,0 +1,573 @@
+{
+ "id": "soc2",
+ "status": "ok",
+ "reason": null,
+ "file": "pack.soc2.yaml",
+ "title": "SOC 2, common criteria CC6 and CC7",
+ "framework": "SOC 2 (Trust Services Criteria 2017, with the 2022 points of focus)",
+ "version": "2017",
+ "summary": "Evidence for the criteria on logical access (CC6) and system operations (CC7). Left out because logs do not show them: physical access (CC6.4), disposal of equipment (CC6.5) and recovery from incidents (CC7.5).",
+ "evidence_items": 37,
+ "query_items": 19,
+ "platform_items": 18,
+ "control_count": 10,
+ "controls": [
+  {
+   "id": "CC6.1",
+   "title": "Logical access to systems and data is restricted",
+   "description": "Only known identities reach your systems, they prove who they are before they get in, and the settings that guard access are protected themselves.",
+   "rule_tags": [
+    "attack.initial-access",
+    "attack.credential-access",
+    "account-takeover",
+    "attack.t1078*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "admin-console-signins",
+     "title": "Sign-ins to administrative consoles",
+     "type": "query",
+     "why": "Who entered the AWS console or the Okta admin console, from how many addresses, and whether the sign-in worked.",
+     "query": "ecs.event.action=(ConsoleLogin user.session.access_admin_app)\n| stats count() as sign_ins, dc(ecs.source.ip) as source_addresses, latest() as last_seen\n    by ecs.user.name, ecs.event.outcome\n| sort -sign_ins",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system"
+     ],
+     "needs": null
+    },
+    {
+     "id": "root-account-use",
+     "title": "Use of the AWS root account",
+     "type": "query",
+     "why": "The root account bypasses every permission boundary, so each use should be explainable.",
+     "query": "ecs.cloud.provider=aws ecs.user.name=root\n| stats count() as events, latest() as last_seen\n    by ecs.cloud.account.id, ecs.event.action, ecs.source.ip, ecs.event.outcome\n| sort -events",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "mfa-changes",
+     "title": "Second factors removed or reset",
+     "type": "query",
+     "why": "Each removal or reset of a second factor, with who did it and for whom.",
+     "query": "ecs.event.action=(DeactivateMFADevice DeleteVirtualMFADevice user.mfa.factor.deactivate\n  user.mfa.factor.reset_all \"Disable Strong Authentication\" \"User deleted security info\"\n  \"Admin deleted security info\" 2sv_disable org.disable_two_factor_requirement)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:audit",
+      "google:workspace",
+      "github:audit"
+     ],
+     "needs": null
+    },
+    {
+     "id": "credentials-created",
+     "title": "Long-lived credentials created",
+     "type": "query",
+     "why": "New access keys, API tokens and application secrets, which work without a sign-in.",
+     "query": "ecs.event.action=(CreateAccessKey CreateServiceSpecificCredential UploadSSHPublicKey\n  system.api_token.create \"Add service principal credentials\" personal_access_token.create\n  org.oauth_app_access_approved)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:audit",
+      "github:audit"
+     ],
+     "needs": null
+    },
+    {
+     "id": "role-definitions",
+     "title": "What each role in Trailgrep allows",
+     "type": "platform",
+     "why": "The permissions and the data scope of every role, including who may read the audit log.",
+     "query": null,
+     "source": "role_definitions",
+     "sources": [],
+     "needs": "users:read"
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC6.2",
+   "title": "Accounts are authorized before they get access and removed when it ends",
+   "description": "A new account exists because someone approved it, and an account whose owner left or changed jobs loses its access.",
+   "rule_tags": [
+    "offboarding-gap",
+    "account-removal",
+    "attack.t1136*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "accounts-created",
+     "title": "Accounts created or invited",
+     "type": "query",
+     "why": "Every new identity in the period, with who created it.",
+     "query": "ecs.event.action=(CreateUser user.lifecycle.create \"Add user\" \"Invite external user\"\n  CREATE_USER org.add_member org.invite_member)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:audit",
+      "google:workspace",
+      "github:audit"
+     ],
+     "needs": null
+    },
+    {
+     "id": "accounts-removed",
+     "title": "Accounts removed, suspended or deactivated",
+     "type": "query",
+     "why": "Evidence that access is taken away, to compare with your list of leavers.",
+     "query": "ecs.event.action=(DeleteUser user.lifecycle.deactivate user.lifecycle.suspend\n  user.lifecycle.delete.initiated \"Delete user\" \"Disable account\" DELETE_USER SUSPEND_USER\n  org.remove_member)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:audit",
+      "google:workspace",
+      "github:audit"
+     ],
+     "needs": null
+    },
+    {
+     "id": "role-assignments",
+     "title": "Who holds which role in Trailgrep",
+     "type": "platform",
+     "why": "Every user of the product with their roles, including roles that come from groups.",
+     "query": null,
+     "source": "roles",
+     "sources": [],
+     "needs": "users:read"
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC6.3",
+   "title": "Access follows roles and least privilege, and changes with duties",
+   "description": "People hold the access their job needs and no more. Grants, changes and removals of privileges are deliberate and can be traced to a person.",
+   "rule_tags": [
+    "privilege-change",
+    "attack.privilege-escalation",
+    "attack.t1098*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "privilege-grants",
+     "title": "Privileges granted",
+     "type": "query",
+     "why": "Each grant of a role, policy or group membership that widens what an identity can do.",
+     "query": "ecs.event.action=(AttachUserPolicy AttachRolePolicy AttachGroupPolicy PutUserPolicy\n  PutRolePolicy PutGroupPolicy AddUserToGroup user.account.privilege.grant\n  group.privilege.grant \"Add member to role\" \"Add eligible member to role\" ASSIGN_ROLE\n  org.update_member team.add_member)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.resource.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:audit",
+      "google:workspace",
+      "github:audit"
+     ],
+     "needs": null
+    },
+    {
+     "id": "iam-policy-changes",
+     "title": "AWS IAM policies changed",
+     "type": "query",
+     "why": "Created, deleted, attached and detached IAM policies and their versions.",
+     "query": "ecs.event.provider=iam.amazonaws.com\necs.event.action=(CreatePolicy DeletePolicy CreatePolicyVersion DeletePolicyVersion\n  SetDefaultPolicyVersion PutUserPolicy PutRolePolicy PutGroupPolicy DeleteUserPolicy\n  DeleteRolePolicy DeleteGroupPolicy AttachUserPolicy AttachRolePolicy AttachGroupPolicy\n  DetachUserPolicy DetachRolePolicy DetachGroupPolicy)\n| stats count() as changes, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome\n| sort -changes",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "role-assignments",
+     "title": "Who holds which role in Trailgrep",
+     "type": "platform",
+     "why": "Every user of the product with their roles, including roles that come from groups.",
+     "query": null,
+     "source": "roles",
+     "sources": [],
+     "needs": "users:read"
+    },
+    {
+     "id": "access-changes",
+     "title": "Changes to users, roles and keys in Trailgrep",
+     "type": "platform",
+     "why": "The audit trail of changes to who can use the product and what they can read.",
+     "query": null,
+     "source": "access_changes",
+     "sources": [],
+     "needs": "audit:read"
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC6.6",
+   "title": "Threats from outside the system boundary are kept out",
+   "description": "Entry points that face the outside are protected: sign-ins resist guessing, and the network rules that expose services are controlled.",
+   "rule_tags": [
+    "attack.t1110*",
+    "attack.t1190",
+    "attack.t1133",
+    "attack.t1621"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "failed-signins",
+     "title": "Failed sign-in attempts by account",
+     "type": "query",
+     "why": "Rejected attempts to get in, with how many addresses each account was tried from.",
+     "query": "ecs.event.outcome=failure\necs.event.action=(ConsoleLogin user.session.start sign-in login_failure user.authentication.auth_via_mfa)\n| stats count() as failures, dc(ecs.source.ip) as source_addresses, latest() as last_seen\n    by ecs.user.name\n| sort -failures",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "entra:signin",
+      "google:workspace"
+     ],
+     "needs": null
+    },
+    {
+     "id": "console-signin-without-mfa",
+     "title": "AWS console sign-ins without a second factor",
+     "type": "query",
+     "why": "Successful console sign-ins where CloudTrail recorded that no second factor was used. The second factor has no normalized field, so this item also reads the CloudTrail field additionalEventData.MFAUsed. Sign-ins through single sign-on show \"No\" here even when the identity provider asked for a second factor.",
+     "query": "ecs.event.action=ConsoleLogin ecs.event.outcome=success additionalEventData.MFAUsed=No\n| stats count() as sign_ins, latest() as last_seen by ecs.user.name, ecs.cloud.account.id\n| sort -sign_ins",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "network-rule-changes",
+     "title": "Security groups and network access lists changed",
+     "type": "query",
+     "why": "Changes to the rules that decide which traffic may reach your instances.",
+     "query": "ecs.event.action=(AuthorizeSecurityGroupIngress AuthorizeSecurityGroupEgress\n  RevokeSecurityGroupIngress RevokeSecurityGroupEgress CreateSecurityGroup DeleteSecurityGroup\n  ModifySecurityGroupRules CreateNetworkAcl CreateNetworkAclEntry DeleteNetworkAcl\n  DeleteNetworkAclEntry ReplaceNetworkAclEntry ReplaceNetworkAclAssociation)\n| stats count() as changes, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome\n| sort -changes",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC6.7",
+   "title": "Movement of information is restricted",
+   "description": "Data leaves the environment only through approved paths, and changes that open storage or copies of data to other parties are controlled.",
+   "rule_tags": [
+    "attack.exfiltration",
+    "data-exposure",
+    "attack.t1537",
+    "attack.t1567*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "storage-policy-changes",
+     "title": "S3 bucket policies, access lists and logging changed",
+     "type": "query",
+     "why": "Changes to who can reach a bucket and to its access logging.",
+     "query": "ecs.event.provider=s3.amazonaws.com\necs.event.action=(PutBucketPolicy DeleteBucketPolicy PutBucketAcl PutBucketCors\n  DeleteBucketCors PutBucketLifecycle DeleteBucketLifecycle PutBucketReplication\n  DeleteBucketReplication PutBucketLogging PutBucketPublicAccessBlock\n  DeleteBucketPublicAccessBlock PutAccountPublicAccessBlock DeleteAccountPublicAccessBlock)\n| fields _time, ecs.cloud.account.id, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "shared-outside",
+     "title": "Snapshots and images shared with other accounts",
+     "type": "query",
+     "why": "Changes that let another account, or anyone, read a disk snapshot, a database snapshot or an image.",
+     "query": "ecs.event.action=(ModifySnapshotAttribute ModifyDBSnapshotAttribute\n  ModifyDBClusterSnapshotAttribute ModifyImageAttribute)\n| fields _time, ecs.cloud.account.id, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC6.8",
+   "title": "Unauthorized or malicious software is prevented or detected",
+   "description": "Software that should not run is kept off your systems, and when it appears it is noticed.",
+   "rule_tags": [
+    "attack.execution",
+    "malware",
+    "attack.t1204*",
+    "attack.t1059*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "system-objects",
+     "title": "System-level objects created and deleted",
+     "type": "query",
+     "why": "Instances, functions, databases, buckets, roles and stacks that appeared or went away.",
+     "query": "ecs.event.action=(RunInstances TerminateInstances CreateFunction20150331\n  DeleteFunction20150331 CreateDBInstance DeleteDBInstance CreateDBCluster DeleteDBCluster\n  CreateBucket DeleteBucket CreateRole DeleteRole CreateStack DeleteStack)\n| stats count() as events, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome\n| sort -events",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC7.1",
+   "title": "Changes to configuration and new weaknesses are detected",
+   "description": "You notice when the configuration of your systems drifts, in particular when someone weakens a safeguard or the logging that would show it.",
+   "rule_tags": [
+    "attack.defense-evasion",
+    "policy-weakened",
+    "security-setting",
+    "audit-tampering"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "logging-switched-off",
+     "title": "Logging stopped, deleted or narrowed",
+     "type": "query",
+     "why": "Changes that stop a log from being written or shrink what it records.",
+     "query": "(ecs.event.action=(StopLogging DeleteTrail UpdateTrail PutEventSelectors DeleteFlowLogs\n    DeleteLogGroup DeleteLogStream StopConfigurationRecorder DeleteConfigurationRecorder\n    DeleteDeliveryChannel StopEventDataStoreIngestion DeleteEventDataStore\n    system.log_stream.lifecycle.deactivate system.log_stream.lifecycle.delete)\n  or ecs.event.action:\"diagnosticSettings/delete\")\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.source.ip, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail",
+      "okta:system",
+      "azure:activity"
+     ],
+     "needs": null
+    },
+    {
+     "id": "trail-changes",
+     "title": "CloudTrail configuration changes",
+     "type": "query",
+     "why": "Every change to a trail, including what it selects and whether it is logging.",
+     "query": "ecs.event.provider=cloudtrail.amazonaws.com\necs.event.action=(CreateTrail UpdateTrail DeleteTrail StartLogging StopLogging\n  PutEventSelectors PutInsightSelectors)\n| fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "config-recorder-changes",
+     "title": "AWS Config recorder and delivery changes",
+     "type": "query",
+     "why": "Changes to whether and where AWS Config records resource configuration.",
+     "query": "ecs.event.provider=config.amazonaws.com\necs.event.action=(PutConfigurationRecorder StartConfigurationRecorder\n  StopConfigurationRecorder DeleteConfigurationRecorder PutDeliveryChannel DeleteDeliveryChannel)\n| fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    },
+    {
+     "id": "rule-changes",
+     "title": "Changes to detection rules",
+     "type": "platform",
+     "why": "The audit trail of every rule, exception and rule pack change in the period, with who made it.",
+     "query": null,
+     "source": "rule_changes",
+     "sources": [],
+     "needs": "audit:read"
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC7.2",
+   "title": "Systems are monitored for anomalies that may be security events",
+   "description": "Activity is collected continuously and examined for signs of attack, failure or misuse, and gaps in that collection are known.",
+   "rule_tags": [
+    "attack.*"
+   ],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "events-by-source",
+     "title": "Events recorded, by log source",
+     "type": "query",
+     "why": "What was being recorded in the period: every source type that sent events with a normalized action, with its first and last event.",
+     "query": "ecs.event.action:*\n| stats count() as events, earliest() as first_event, latest() as last_event by _type\n| sort -events",
+     "source": null,
+     "sources": [],
+     "needs": null
+    },
+    {
+     "id": "source-health",
+     "title": "Gaps in log collection",
+     "type": "platform",
+     "why": "Times in the period when a connected source went quiet or its credentials were rejected.",
+     "query": null,
+     "source": "source_health",
+     "sources": [],
+     "needs": "alerts:read"
+    },
+    {
+     "id": "retention",
+     "title": "Retention per index",
+     "type": "platform",
+     "why": "How long each index keeps its events, and whether a legal hold stops deletion.",
+     "query": null,
+     "source": "retention",
+     "sources": [],
+     "needs": "indexes:read"
+    },
+    {
+     "id": "rule-coverage",
+     "title": "All enabled detection rules mapped to an attack technique",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "sources": [],
+     "needs": "rules:read"
+    }
+   ]
+  },
+  {
+   "id": "CC7.3",
+   "title": "Security events are evaluated",
+   "description": "What monitoring raises is looked at by a person or a defined process, which decides whether it is an incident.",
+   "rule_tags": [],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "alert-handling",
+     "title": "Alerts raised and how they were handled",
+     "type": "platform",
+     "why": "Alerts opened in the period by severity, how many were closed, and how long closing took.",
+     "query": null,
+     "source": "alert_handling",
+     "sources": [],
+     "needs": "alerts:read"
+    },
+    {
+     "id": "denied-api-calls",
+     "title": "AWS API calls that were denied",
+     "type": "query",
+     "why": "Calls refused for lack of permission, per identity, with how many operations were tried.",
+     "query": "ecs.cloud.provider=aws ecs.error.code:(AccessDenied* UnauthorizedOperation)\n| stats count() as denied, dc(ecs.event.action) as operations, latest() as last_seen by ecs.user.name\n| sort -denied",
+     "source": null,
+     "sources": [
+      "aws:cloudtrail"
+     ],
+     "needs": null
+    }
+   ]
+  },
+  {
+   "id": "CC7.4",
+   "title": "Incidents are responded to",
+   "description": "An incident is contained, investigated and closed by people with defined responsibilities, and the work is recorded.",
+   "rule_tags": [],
+   "rule_ids": [],
+   "evidence": [
+    {
+     "id": "case-handling",
+     "title": "Cases opened and closed",
+     "type": "platform",
+     "why": "Investigations opened in the period with their severity, state and time to close.",
+     "query": null,
+     "source": "cases",
+     "sources": [],
+     "needs": "cases:read"
+    },
+    {
+     "id": "alert-handling",
+     "title": "Alerts raised and how they were handled",
+     "type": "platform",
+     "why": "Alerts opened in the period by severity, how many were closed, and how long closing took.",
+     "query": null,
+     "source": "alert_handling",
+     "sources": [],
+     "needs": "alerts:read"
+    }
+   ]
+  }
+ ],
+ "statement": "This pack collects evidence that can support an audit against SOC 2 (Trust Services Criteria 2017, with the 2022 points of focus). It is not an audit opinion, not a certification, and not a statement that your organization meets any control. Whether a control is met is for your auditor to decide. The evidence comes only from the logs and settings Trailgrep holds and that the account building it may read."
+}

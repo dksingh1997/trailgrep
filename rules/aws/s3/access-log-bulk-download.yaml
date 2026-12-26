@@ -1,0 +1,165 @@
+id: aws.s3.access-log-bulk-download
+name: Large download from an S3 bucket by one address
+description: >
+  One client address downloaded 5 GiB or more from a single bucket within an hour, according to
+  server access logs. Use this where CloudTrail data events are not enabled. Access logs are
+  delivered late, so the alert can trail the download by hours.
+severity: medium
+query: |
+  _type=aws:s3access operation=REST.GET.OBJECT http_status=(200 206)
+  | stats sum(bytes_sent) as bytes_sent, count() as downloads, dc(key) as objects,
+      values(requester) as requesters by bucket, remote_ip
+  | where bytes_sent >= 5368709120
+window: 1h
+every: 15m
+group_by: [bucket, remote_ip]
+dedup: 12h
+tags: [attack.exfiltration, attack.collection, attack.t1530]
+data_sources: ["aws:s3access"]
+alert:
+  title: "{{ remote_ip }} downloaded {{ bytes_sent }} bytes from {{ bucket }}"
+  fields:
+    - {label: Bucket, value: "{{ bucket }}"}
+    - {label: "Client address", value: "{{ remote_ip }}"}
+    - {label: "Bytes sent", value: "{{ bytes_sent }}"}
+    - {label: Objects, value: "{{ objects }}"}
+    - {label: Requesters, value: "{{ requesters }}"}
+false_positives:
+  - Analytics clusters and backup jobs. Exclude their NAT addresses or the bucket.
+investigation:
+  - |-
+    Which identities did the address use?
+    _type=aws:s3access remote_ip="{{ remote_ip }}" | stats count() as requests, sum(bytes_sent) as bytes_sent by requester, bucket, operation | sort -bytes_sent
+  - |-
+    Which prefixes were taken?
+    _type=aws:s3access bucket="{{ bucket }}" remote_ip="{{ remote_ip }}" operation=REST.GET.OBJECT | rex key "^(?P<prefix>[^/]+)/" | stats count() as objects, sum(bytes_sent) as bytes_sent by prefix | sort -bytes_sent
+  - |-
+    Is this volume normal for the bucket?
+    _type=aws:s3access bucket="{{ bucket }}" operation=REST.GET.OBJECT | timechart span=1h sum(bytes_sent) as bytes_sent
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/userguide/LogFormat.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on 6 GiB from one address
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:20:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:20:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: DC2DD6A1F8A52F6D,
+         operation: REST.GET.OBJECT, key: "exports/customers-0.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-0.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 2147483648, object_size: 2147483648, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:20:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-0.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-0.parquet",
+         type: "AWS::S3::Object"}}}
+      - {_time: "2026-12-20T11:30:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:30:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: A0969FEEF0EC495D,
+         operation: REST.GET.OBJECT, key: "exports/customers-1.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-1.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 2147483648, object_size: 2147483648, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:30:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-1.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-1.parquet",
+         type: "AWS::S3::Object"}}}
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:40:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: BBE4E4B04260D761,
+         operation: REST.GET.OBJECT, key: "exports/customers-2.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-2.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 2147483648, object_size: 2147483648, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:40:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-2.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-2.parquet",
+         type: "AWS::S3::Object"}}}
+    expect: {alerts: 1, groups: ["example-data-lake|203.0.113.80"]}
+  - name: quiet for small downloads
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:20:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:20:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: DC2DD6A1F8A52F6D,
+         operation: REST.GET.OBJECT, key: "exports/customers-0.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-0.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 1048576, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:20:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-0.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-0.parquet",
+         type: "AWS::S3::Object"}}}
+      - {_time: "2026-12-20T11:30:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:30:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: A0969FEEF0EC495D,
+         operation: REST.GET.OBJECT, key: "exports/customers-1.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-1.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 1048576, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:30:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-1.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-1.parquet",
+         type: "AWS::S3::Object"}}}
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:40:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:iam::111122223333:user/deploy-bot", request_id: BBE4E4B04260D761,
+         operation: REST.GET.OBJECT, key: "exports/customers-2.parquet",
+         request_uri: "GET /example-data-lake/exports/customers-2.parquet HTTP/1.1",
+         http_status: 200, bytes_sent: 1048576, total_time: 41,
+         user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:40:00Z", ecs: {event: {action: REST.GET.OBJECT, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com,
+         path: "/example-data-lake/exports/customers-2.parquet"}, http: {request: {method: GET},
+         response: {status_code: 200}}, cloud: {provider: aws, region: us-east-1},
+         resource: {name: "example-data-lake/exports/customers-2.parquet",
+         type: "AWS::S3::Object"}}}
+    expect: {alerts: 0}

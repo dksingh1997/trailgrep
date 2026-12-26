@@ -1,0 +1,62 @@
+id: auth0.attack-protection-blocked-source
+name: Auth0 attack protection blocked an address or account
+description: >
+  Auth0 blocked an address for attempting too many accounts, or blocked an account after
+  repeated failures. Auth0 has already judged the traffic to be an attack; the question is which
+  accounts it reached before the block.
+severity: medium
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=(limit_mu limit_wc limit_sul)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110, account-takeover]
+alert:
+  title: "Auth0 attack protection blocked {{ ecs.source.ip }} ({{ ecs.event.action }})"
+  fields:
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Type, value: "{{ ecs.event.action }}"}
+    - {label: Country, value: "{{ ecs.source.geo.country_iso_code }}"}
+    - {label: Detail, value: "{{ data.description }}"}
+false_positives:
+  - "Load tests and monitoring probes from a fixed address."
+investigation:
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+  - "Event types from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.event.action, data.client_name, data.connection"
+  - "Successes from the address before the block: _type=auth0:logs ecs.event.action=s
+    ecs.source.ip=\"<ip>\" | stats count() by ecs.user.name, data.client_name"
+references:
+  - https://auth0.com/docs/secure/attack-protection
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: address blocked for trying many accounts
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: limit_mu,
+         description: An IP address is blocked because it attempted too many logins on different accounts.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", location_info: {country_code: NL}}, ecs: {event: {action: limit_mu,
+         outcome: failure, provider: auth0}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal, type: application},
+         error: {message: An IP address is blocked because it attempted too many logins on different accounts.}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: a single failed login
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: fp, description: Wrong email or password.,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "198.51.100.24", user_name: bob@example.com, location_info: {country_code: IE}},
+         ecs: {event: {action: fp, outcome: failure, provider: auth0}, user: {name: bob@example.com,
+         email: bob@example.com}, source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application},
+         error: {message: Wrong email or password.}}}
+    expect: {alerts: 0}

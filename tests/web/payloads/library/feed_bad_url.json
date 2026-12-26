@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_lookup_table",
+  "field": "refresh.url",
+  "message": "Only https:// URLs are fetched for a lookup table. 'http://feeds.example.com/indicators.csv' is not one."
+ }
+}

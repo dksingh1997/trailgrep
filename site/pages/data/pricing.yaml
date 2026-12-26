@@ -1,0 +1,172 @@
+# The price, as the site states it.
+#
+# The one definition is docs/spec/pricing.md. This file is the site's only copy of its
+# numbers: the plan cards, the price tables, the examples, the calculator, the cost
+# summary and every price written in a sentence (through `{{ price ... }}`) read it.
+# Nothing under site/ states a price anywhere else. tests/site/test_site_pricing.py fails
+# when this file and the spec differ, when the cost figures differ from
+# bench/results/costmodel.json, and when the calculator and the product's own function
+# give different cents.
+#
+# Prices are written as text ("0.10") so that they are read as exact decimals. Amounts
+# for the examples are not stored here: they are worked out from the price with the
+# formula of section 3 of the spec (sitegen/pricing.py, assets/js/pricing.js).
+
+spec: docs/spec/pricing.md
+currency: USD
+bytes_per_gb: 1000000000        # 1 GB is 1,000,000,000 bytes
+
+# Spec section 2: the Startup plan.
+base_per_month: "20"            # for each calendar month of a workspace, also one with no ingest
+rate: "0.10"                    # per GB ingested, index in your own bucket, every index profile
+retention_rate: "0.005"         # added per GB for each month of retention when we keep the index
+free_gb_per_month: "0"          # the list price has no free allowance
+
+# Spec section 2: months of retention are counted by tier. The rule for longer periods
+# (12 months for each further year or part of one) is in sitegen/pricing.py.
+retention_tiers:
+  - {days: 30, label: 30 days, months: 1}
+  - {days: 90, label: 90 days, months: 3}
+  - {days: 365, label: 1 year, months: 12}
+
+calculator:
+  gb_per_day: "250"
+  retention_days: 365
+  retention_choices: [30, 90, 365, 730, 1095, 1825, 2555]
+
+# Spec section 5. One index, 365 days a year in 12 equal months, list price, the base fee
+# included. Our amounts are computed; the competitor's are the examples on their public
+# pricing page on the date below, and their price also leaves the index in the
+# customer's bucket. The plan each example belongs to is recorded in
+# bench/results/costmodel.json.
+examples:
+  rows:
+    - gb_per_day: 250
+      competitor_usd: 50000
+      competitor_plan: multi-tenant plan
+    - gb_per_day: 500
+      competitor_usd: 95000
+      competitor_plan: multi-tenant plan
+    - gb_per_day: 2000
+      competitor_usd: 275000
+      competitor_plan: single-tenant plan
+  kept_retention_days: 365
+  small: [1, 10, 50]             # GB a day: the volumes of a small team
+  month: {gb_per_day: 250}
+
+competitor:
+  name: Scanner
+  source_label: scanner.dev/pricing
+  source_url: https://scanner.dev/pricing
+  checked: "2026-12-24"
+
+# Spec section 6: what a GB costs us, and what the list price leaves. Every figure is
+# copied from bench/results/costmodel.json (`builtin_engine` and `base_fee`), which
+# `python3 -m bench.costmodel --json` writes; a test fails when one differs. Costs are
+# dollars per GB ingested, margins are shares of the price, `break_even_gb_per_month` is
+# the GB a month from which a dedicated deployment pays for itself (null: never).
+costs:
+  model: bench/results/costmodel.json
+  engine: the built-in engine, which is the default
+  machine: one Apple M4 Pro laptop
+  measured: 25 December 2026
+  cloud_prices: the AWS us-east-1 on-demand list prices of 24 December 2026
+  fixed_monthly: "98.11"
+  not_covered: "78.11"
+  workspaces_to_cover_fixed: 5
+  datasets:
+    - source_type: aws:cloudtrail
+      name: flaws.cloud CloudTrail
+      bytes_per_event: "1232"
+      own_bucket: "0.02866"
+      kept: {"30d": "0.03081", "90d": "0.03512", "1y": "0.05485"}
+      margin: {own_bucket: "0.71", "30d": "0.71", "90d": "0.69", "1y": "0.66"}
+      break_even_gb_per_month: "1095"
+    - source_type: k8s:audit
+      name: Kubernetes audit log
+      bytes_per_event: "984"
+      own_bucket: "0.03276"
+      kept: {"30d": "0.03377", "90d": "0.03580", "1y": "0.04510"}
+      margin: {own_bucket: "0.67", "30d": "0.68", "90d": "0.69", "1y": "0.72"}
+      break_even_gb_per_month: "1162"
+    - source_type: zeek:dns
+      name: Zeek DNS, MACCDC 2012
+      bytes_per_event: "145"
+      own_bucket: "0.10189"
+      kept: {"30d": "0.10435", "90d": "0.10927", "1y": "0.13183"}
+      margin: {own_bucket: "-0.02", "30d": "0.01", "90d": "0.05", "1y": "0.18"}
+      break_even_gb_per_month: null
+    - source_type: zeek:http
+      name: Zeek HTTP, MACCDC 2012
+      bytes_per_event: "673"
+      own_bucket: "0.04419"
+      kept: {"30d": "0.04496", "90d": "0.04652", "1y": "0.05363"}
+      margin: {own_bucket: "0.56", "30d": "0.57", "90d": "0.60", "1y": "0.66"}
+      break_even_gb_per_month: "1400"
+  measured_parts:
+    - The size of the index and the CPU time of ingest, for each data set.
+    - >-
+      The requests made to the bucket by one ingest of the CloudTrail set. The same
+      count is used for every data set.
+  assumed:
+    - One laptop core does the work of 2.5 cloud vCPUs.
+    - Searches and detections use as much CPU as ingest.
+    - Half of the compute capacity is headroom.
+    - 2,000 object reads per GB.
+    - On-demand prices with no discount.
+  not_included: staff, support, egress to the customer and payment fees
+  not_done: A run on cloud hardware has not been done.
+
+plans:
+  - id: self-hosted
+    name: Open source, self-hosted
+    status: Available now
+    price_label: Free
+    unit_label: open source, Apache-2.0
+    summary: >-
+      Run the whole platform on your own machines or in your own cloud account. You pay
+      your own cloud bill and nothing to us.
+    features:
+      - Every feature in the open-source repository
+      - Logs and index stay in your storage
+      - No charge for queries, users, rules or agents
+      - Docker Compose and Terraform files are written; neither has been deployed yet
+    cta:
+      label: Read the quick start
+      target: "doc:getting-started/index.md"
+
+  - id: startup
+    name: Startup
+    featured: true
+    status: Planned, price proposed
+    price_value: base            # the amount on the card is `{{ price base }}`
+    unit_label: "a month for a workspace, plus {{ price rate }} per GB ingested"
+    summary: >-
+      We run it, on infrastructure shared with other workspaces. A flat fee each month
+      and one rate per GB.
+    features:
+      - "{{ price base }} for each calendar month, also a month with no ingest"
+      - "{{ price rate }} per GB ingested with the index in your own bucket"
+      - "Index kept by us: add {{ price retention_rate }} per GB for each month of retention"
+      - One rate for every index, and no free allowance
+      - No charge for queries, scanned bytes, users, rules, alerts or agents
+      - Not open for sign-up yet
+    cta:
+      label: Ask about the hosted service
+      target: about/#contact
+
+  - id: enterprise
+    name: Enterprise
+    status: Planned
+    price_label: Talk to us
+    unit_label: terms by agreement
+    summary: For larger volumes and stricter requirements. There is no list price.
+    features:
+      - Volume pricing
+      - A dedicated deployment
+      - Single sign-on
+      - Support terms
+      - Not available yet
+    cta:
+      label: Talk to us
+      target: about/#contact

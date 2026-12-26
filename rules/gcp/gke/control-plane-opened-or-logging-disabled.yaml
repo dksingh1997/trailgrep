@@ -1,0 +1,103 @@
+id: gcp.gke.control-plane-opened-or-logging-disabled
+name: GKE control plane opened to the internet or cluster logging disabled
+description: >
+  A cluster update switched authorized networks off, added 0.0.0.0/0 to them, or set the logging
+  service to none. The first two expose the Kubernetes API to every address; the last stops the
+  audit and workload logs of the cluster.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=container.googleapis.com ecs.event.outcome=success
+    protoPayload.methodName=(*.ClusterManager.UpdateCluster *.ClusterManager.SetLoggingService
+    *.ClusterManager.SetMasterAuthorizedNetworksConfig)
+    (protoPayload.request.update.desiredMasterAuthorizedNetworksConfig.enabled=false
+    or protoPayload.request.update.desiredMasterAuthorizedNetworksConfig.cidrBlocks.cidrBlock=0.0.0.0/?
+    or protoPayload.request.update.desiredLoggingService=none
+    or protoPayload.request.loggingService=none)
+window: 5m
+every: 1m
+group_by: [resource.labels.cluster_name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.initial-access, attack.t1562.007, attack.t1562.008]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Cluster {{ resource.labels.cluster_name }} exposed or its logging disabled by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Cluster, value: "{{ resource.labels.cluster_name }}"}
+    - {label: Method, value: "{{ protoPayload.methodName }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Temporary access during an incident when no authorized network is reachable.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/kubernetes-engine/docs/concepts/network-isolation
+  - https://docs.cloud.google.com/kubernetes-engine/docs/how-to/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when authorized networks are disabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: container.googleapis.com,
+         methodName: google.container.v1.ClusterManager.UpdateCluster,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/clusters/prod",
+         permission: container.updateCluster, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/clusters/prod",
+         request: {name: "projects/example-project/locations/us-central1/clusters/prod",
+         update: {desiredMasterAuthorizedNetworksConfig: {enabled: false}}}},
+         insertId: "66aa5b7d5c6db3e6", resource: {type: gke_cluster,
+         labels: {project_id: example-project, cluster_name: prod, location: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.container.v1.ClusterManager.UpdateCluster, outcome: success,
+         provider: container.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/clusters/prod",
+         type: gke_cluster}}}
+    expect: {alerts: 1}
+  - name: quiet when a node pool version is updated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: container.googleapis.com,
+         methodName: google.container.v1.ClusterManager.UpdateCluster,
+         authorizationInfo: [{resource: "projects/example-project/locations/us-central1/clusters/prod",
+         permission: container.updateCluster, granted: true}],
+         resourceName: "projects/example-project/locations/us-central1/clusters/prod",
+         request: {update: {desiredNodeVersion: "1.31.4-gke.1183000"}}},
+         insertId: "66aa5b7d5c6db3e6", resource: {type: gke_cluster,
+         labels: {project_id: example-project, cluster_name: prod, location: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.container.v1.ClusterManager.UpdateCluster, outcome: success,
+         provider: container.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "projects/example-project/locations/us-central1/clusters/prod",
+         type: gke_cluster}}}
+    expect: {alerts: 0}

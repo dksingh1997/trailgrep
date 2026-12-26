@@ -1,0 +1,190 @@
+{
+ "items": [
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Root Example",
+   "effective_roles": [
+    "admin"
+   ],
+   "email": null,
+   "id": "usr_01makqwh80web2xg23y7ckr6ad",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Root Example",
+   "roles": [
+    "admin"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "root@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Ann Analyst",
+   "effective_roles": [
+    "analyst"
+   ],
+   "email": null,
+   "id": "usr_01makqwh80w27esxf8195j0gzk",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Ann Analyst",
+   "roles": [
+    "analyst"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "ann@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Dee Engineer",
+   "effective_roles": [
+    "detection_engineer"
+   ],
+   "email": null,
+   "id": "usr_01makqwh805mjkyzwjj6hgw0vp",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Dee Engineer",
+   "roles": [
+    "detection_engineer"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "dee@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Rae Reader",
+   "effective_roles": [
+    "reader"
+   ],
+   "email": null,
+   "id": "usr_01makqwh80ktxjb8fma5sb10fp",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Rae Reader",
+   "roles": [
+    "reader"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "rae@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Ingest Only",
+   "effective_roles": [
+    "ingest"
+   ],
+   "email": null,
+   "id": "usr_01makqwh804nww6dyq082t0zb5",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Ingest Only",
+   "roles": [
+    "ingest"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "ingest@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Triage Agent",
+   "effective_roles": [
+    "agent"
+   ],
+   "email": null,
+   "id": "usr_01makqwh80zmdgv0x8ahm8sbtz",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Triage Agent",
+   "roles": [
+    "agent"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "agent@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "password",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": "Con Tractor",
+   "effective_roles": [
+    "contractor"
+   ],
+   "email": null,
+   "id": "usr_01makqwh808a39dqsga95ads1c",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "locked": false,
+   "name": "Con Tractor",
+   "roles": [
+    "contractor"
+   ],
+   "source": "local",
+   "status": "active",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "con@example.com",
+   "version": 1
+  },
+  {
+   "active": true,
+   "auth": "none",
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "display_name": null,
+   "effective_roles": [
+    "reader"
+   ],
+   "email": "new@example.com",
+   "id": "usr_01makqwh80vcdbvqtmkwgpwj9a",
+   "last_seen_at": null,
+   "locked": false,
+   "name": "new@example.com",
+   "roles": [
+    "reader"
+   ],
+   "source": "local",
+   "status": "invited",
+   "type": "human",
+   "updated_at": "2026-12-24T10:00:00.000000Z",
+   "username": "new@example.com",
+   "version": 1
+  }
+ ],
+ "next": null,
+ "total": 8
+}

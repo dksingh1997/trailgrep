@@ -1,0 +1,64 @@
+id: okta.sign-on-policy-rule-removed
+name: Sign-on or authentication policy rule disabled or deleted
+description: >
+  A global session policy or app authentication policy, or one of its rules, was deactivated or
+  deleted. Removing the rule that demands MFA leaves the next matching rule, often a permissive
+  catch-all, in charge of sign-in.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(policy.rule.delete policy.rule.deactivate policy.lifecycle.delete policy.lifecycle.deactivate)
+    outcome.result=SUCCESS target.detailEntry.policyType=(OKTA_SIGN_ON ACCESS_POLICY)
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1556.006, attack.t1562.001, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} removed a sign-on policy rule ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Policy and rule, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Policy clean-up during a migration to Identity Engine."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Sign-ins without MFA since the change: _type=okta:system eventType=policy.evaluate_sign_on
+    outcome.result=ALLOW | stats count() by actor.alternateId, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/concepts/policies/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: MFA rule deactivated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: policy.rule.deactivate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: PolicyEntity, displayName: Default Policy,
+         detailEntry: {policyType: OKTA_SIGN_ON}}, {type: PolicyRule,
+         displayName: Require MFA everywhere}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: rule activated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: policy.rule.activate,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: PolicyEntity, displayName: Default Policy,
+         detailEntry: {policyType: OKTA_SIGN_ON}}, {type: PolicyRule,
+         displayName: Require MFA everywhere}]}
+    expect: {alerts: 0}

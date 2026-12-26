@@ -1,0 +1,18 @@
+{
+ "rules": [
+  {
+   "name": "AWS root account usage",
+   "severity": "high",
+   "yaml": "name: AWS root account usage\nseverity: high\nstatus: staging\nquery: |\n  _type=aws:cloudtrail userIdentity.type=Root\n",
+   "notes": [
+    "Sigma 'logsource: cloudtrail' became _type=aws:cloudtrail"
+   ]
+  }
+ ],
+ "skipped": [
+  {
+   "name": "Windows process creation",
+   "reason": "No connected source provides process creation events."
+  }
+ ]
+}

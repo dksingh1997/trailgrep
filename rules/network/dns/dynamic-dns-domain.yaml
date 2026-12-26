@@ -1,0 +1,68 @@
+id: network.dns.dynamic-dns-provider-lookup
+name: Lookup of a name under a dynamic DNS provider
+description: >
+  A client resolved a hostname under a free dynamic DNS provider. Anyone can point such a name at
+  any address in seconds without registering a domain, which makes these providers a staple of
+  commodity malware and phishing infrastructure.
+severity: low
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  ecs.event.action=dns.query ecs.dns.question.name=(*.duckdns.org *.ddns.net *.no-ip.com *.no-ip.org *.no-ip.biz *.hopto.org *.zapto.org *.sytes.net *.dynu.net *.freeddns.org *.myftp.org *.serveftp.com *.servebeer.com *.3utilities.com *.dyndns.org)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.command-and-control, attack.t1568, attack.t1583.001]
+alert:
+  title: "{{ ecs.source.ip }} looked up dynamic DNS name {{ ecs.dns.question.name }}"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Name", value: "{{ ecs.dns.question.name }}"}
+    - {label: "Query type", value: "{{ ecs.dns.question.type }}"}
+    - {label: "Response", value: "{{ ecs.dns.response_code }}"}
+false_positives:
+  - "Staff reaching home networks or hobby servers."
+  - "Small vendors that host on a dynamic DNS name."
+investigation:
+  - "Other clients that looked up the name: ecs.event.action=dns.query ecs.dns.question.name=\"{{
+    ecs.dns.question.name }}\" | stats count() as lookups by ecs.source.ip"
+  - "Connections from the client: ecs.source.ip={{ ecs.source.ip }} _type=(aws:vpcflow zeek:conn) |
+    stats count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+  - "The client in endpoint and identity logs: ecs.source.ip={{ ecs.source.ip }} not
+    ecs.event.action=dns.query | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://docs.zeek.org/en/master/logs/dns.html"
+  - "https://attack.mitre.org/techniques/T1568/"
+  - "https://attack.mitre.org/techniques/T1583/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a duckdns name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp",
+         "query": "updates-example.duckdns.org", "qclass": 1, "qclass_name": "C_INTERNET",
+         "qtype": 1, "qtype_name": "A", "rcode": 0, "rcode_name": "NOERROR",
+         "ecs": {"event": {"provider": "zeek", "action": "dns.query", "outcome": "success"},
+         "source": {"ip": "10.0.1.25", "port": 53211}, "destination": {"ip": "10.0.0.2",
+         "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "updates-example.duckdns.org", "type": "A"},
+         "response_code": "NOERROR"}, "resource": {"name": "updates-example.duckdns.org",
+         "type": "domain"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for an ordinary name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "www.example.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR", "ecs": {"event": {"provider": "zeek", "action": "dns.query",
+         "outcome": "success"}, "source": {"ip": "10.0.1.25", "port": 53211},
+         "destination": {"ip": "10.0.0.2", "port": 53}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "www.example.com", "type": "A"}, "response_code": "NOERROR"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+    expect: {alerts: 0}

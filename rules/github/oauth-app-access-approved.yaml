@@ -1,0 +1,52 @@
+id: github.oauth-app-access-approved
+name: OAuth app approved for organisation data
+description: >
+  An owner approved an OAuth app for access to the organisation. From then on any member who
+  authorises the app hands it their repositories, so one approval of a look-alike app exposes
+  code across the organisation.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=org.oauth_app_access_approved
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.persistence, attack.t1671, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "{{ actor }} approved an OAuth app for {{ org }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Vetted developer tools approved through the software request process."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app approved
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: org.oauth_app_access_approved, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org,
+         oauth_application_name: Repo Insights Pro}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: app denied
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: org.oauth_app_access_denied,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, oauth_application_name: Repo Insights Pro}
+    expect: {alerts: 0}

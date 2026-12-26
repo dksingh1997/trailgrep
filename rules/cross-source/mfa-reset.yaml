@@ -1,0 +1,144 @@
+id: cross.identity.mfa-reset-or-removed
+name: Multi-factor authentication reset or removed for an account
+description: >
+  An identity source recorded that a user's authentication factors were reset, deactivated or
+  bypassed. Help-desk social engineering ends with exactly this event, and whoever enrols the next
+  factor owns the account. The alert carries the affected account in `account` so that later rules
+  can be joined to it.
+severity: medium
+status: active
+data_sources: ["okta:system", "google:workspace", "entra:audit"]
+query: |
+  ecs.event.outcome=success ecs.event.action:("mfa factor reset" "mfa factor deactivate" "factor deactivate" "2sv disable" "turn off 2 step verification" "deleted security info" "disable strong authentication" "bypass create" "mfa disabled")
+  | eval account = coalesce(ecs.user.target.name, ecs.user.email, ecs.user.name)
+window: 5m
+every: 1m
+group_by: [account]
+dedup: 1h
+tags: [attack.persistence, attack.t1556.006, attack.defense-evasion, attack.t1098.005]
+alert:
+  title: "Authentication factors reset for {{ account }} by {{ ecs.user.name }}"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Changed by", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Log source", value: "{{ _type }}"}
+false_positives:
+  - "People replacing a phone, with a help-desk ticket to match."
+investigation:
+  - "Sign-ins for the account: ecs.event.action=(user.session.start user.authentication.*
+    ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure authentication user_login
+    user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad
+    UserLoggedIn UserLoginFailed login.succeeded login.failed \"PAM:authentication\"
+    userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu)
+    (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Everything the account did afterwards: (ecs.user.email={{ account }} or ecs.user.name={{
+    account }}) | stats count() as events by _type, ecs.event.action, ecs.source.ip | sort -events"
+  - "Other resets by the same administrator: ecs.user.name={{ ecs.user.name }}
+    ecs.event.action:(\"factor reset\" \"factor deactivate\") | stats count() as resets by
+    ecs.user.target.name"
+references:
+  - "https://www.elastic.co/guide/en/ecs/current/ecs-field-reference.html"
+  - "https://attack.mitre.org/techniques/T1556/006/"
+  - "https://attack.mitre.org/techniques/T1098/005/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an Okta factor reset by an administrator"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "okta:system",
+         "uuid": "1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e", "published": "2026-12-20T10:07:00Z",
+         "eventType": "user.mfa.factor.reset_all", "version": "0", "severity": "INFO",
+         "legacyEventType": "core.user_group_member.user_add",
+         "displayMessage": "Add user to group membership", "actor": {"id": "00u4defgHIJKlmnop8g0",
+         "type": "User", "alternateId": "admin@example.com", "displayName": "Erin Admin",
+         "detailEntry": null},
+         "client": {"userAgent": {"rawUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "os": "Mac OS X", "browser": "CHROME"}, "zone": "null", "device": "Computer", "id": null,
+         "ipAddress": "198.51.100.77", "geographicalContext": null},
+         "outcome": {"result": "SUCCESS", "reason": null}, "target": [{"id": "00u2bcdeFGHIjklmn6e8",
+         "type": "User", "alternateId": "bob@example.com", "displayName": "Bob Example",
+         "detailEntry": null}, {"id": "00g5efghIJKLmnopq9h1", "type": "UserGroup",
+         "alternateId": "unknown", "displayName": "Production Admins", "detailEntry": null}],
+         "transaction": {"type": "WEB", "id": "Zf3kq1example0003cccc", "detail": {}},
+         "debugContext": {"debugData": {"requestUri": "/api/v1/groups/00g5efghIJKLmnopq9h1/users/00u2bcdeFGHIjklmn6e8"}},
+         "authenticationContext": {"externalSessionId": "102exampleSessionId0003",
+         "authenticationStep": 0}, "securityContext": {"asNumber": 64496,
+         "asOrg": "example broadband", "isp": "example broadband", "domain": "example.net",
+         "isProxy": false}, "request": {"ipChain": [{"ip": "198.51.100.77", "version": "V4",
+         "source": null}]}, "ecs": {"event": {"action": "user.mfa.factor.reset_all",
+         "outcome": "success", "provider": "okta"}, "user": {"name": "admin@example.com",
+         "id": "00u4defgHIJKlmnop8g0", "email": "admin@example.com",
+         "target": {"name": "bob@example.com"}}, "source": {"ip": "198.51.100.77"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "resource": {"name": "Production Admins", "type": "UserGroup"}}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "fires when a Google user turns off 2-step verification"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "google:workspace",
+         "kind": "admin#reports#activity", "id": {"time": "2026-12-20T10:07:00Z",
+         "uniqueQualifier": "-7310198214585092512", "applicationName": "login",
+         "customerId": "C01exmpl2"}, "etag": "\"ExampleEtag0001/abcdefghijklmnopqrstuvwxyz0\"",
+         "actor": {"email": "carol@example.com", "profileId": "100000000000000000001"},
+         "ipAddress": "198.51.100.24", "events": [{"type": "2sv_change", "name": "2sv_disable"}],
+         "ecs": {"event": {"action": "2sv_disable", "outcome": "success", "provider": "login"},
+         "user": {"name": "carol@example.com", "id": "100000000000000000001",
+         "email": "carol@example.com"}, "source": {"ip": "198.51.100.24"}}}
+    expect: {alerts: 1, groups: ["carol@example.com"]}
+  - name: "fires when an Entra administrator deletes a user's security info"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "entra:audit",
+         "id": "Directory_504a302a-8f2d-418d-b7df-bf77de6ed831_M1N6X_27777783",
+         "category": "UserManagement", "correlationId": "504a302a-8f2d-418d-b7df-bf77de6ed831",
+         "result": "success", "resultReason": "",
+         "activityDisplayName": "Admin deleted security info",
+         "activityDateTime": "2026-12-20T10:07:00Z", "loggedByService": "Core Directory",
+         "operationType": "Update", "initiatedBy": {"app": null,
+         "user": {"id": "2c940657-1026-4386-bcfd-3176637ba5e7", "displayName": null,
+         "userPrincipalName": "admin@example.com", "ipAddress": "198.51.100.61", "userType": null,
+         "homeTenantId": null, "homeTenantName": null}},
+         "targetResources": [{"id": "2c940657-1026-4386-bcfd-3176637ba5e7", "displayName": null,
+         "type": "User", "userPrincipalName": "carol@example.com", "groupType": null,
+         "modifiedProperties": [{"displayName": "StrongAuthenticationMethod", "oldValue": "[]",
+         "newValue": "[{\"MethodType\":6}]"}]}], "additionalDetails": [{"key": "UserType",
+         "value": "Member"}], "ecs": {"event": {"action": "Admin deleted security info",
+         "outcome": "success", "provider": "entra"}, "user": {"name": "admin@example.com",
+         "id": "2c940657-1026-4386-bcfd-3176637ba5e7", "email": "admin@example.com",
+         "target": {"name": "carol@example.com"}}, "source": {"ip": "198.51.100.61"},
+         "resource": {"name": "carol@example.com", "type": "User"}}}
+    expect: {alerts: 1, groups: ["carol@example.com"]}
+  - name: "quiet for a group change"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "okta:system",
+         "uuid": "1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e", "published": "2026-12-20T10:07:00Z",
+         "eventType": "group.user_membership.add", "version": "0", "severity": "INFO",
+         "legacyEventType": "core.user_group_member.user_add",
+         "displayMessage": "Add user to group membership", "actor": {"id": "00u4defgHIJKlmnop8g0",
+         "type": "User", "alternateId": "admin@example.com", "displayName": "Erin Admin",
+         "detailEntry": null},
+         "client": {"userAgent": {"rawUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "os": "Mac OS X", "browser": "CHROME"}, "zone": "null", "device": "Computer", "id": null,
+         "ipAddress": "198.51.100.24", "geographicalContext": null},
+         "outcome": {"result": "SUCCESS", "reason": null}, "target": [{"id": "00u2bcdeFGHIjklmn6e8",
+         "type": "User", "alternateId": "bob@example.com", "displayName": "Bob Example",
+         "detailEntry": null}, {"id": "00g5efghIJKLmnopq9h1", "type": "UserGroup",
+         "alternateId": "unknown", "displayName": "Production Admins", "detailEntry": null}],
+         "transaction": {"type": "WEB", "id": "Zf3kq1example0003cccc", "detail": {}},
+         "debugContext": {"debugData": {"requestUri": "/api/v1/groups/00g5efghIJKLmnopq9h1/users/00u2bcdeFGHIjklmn6e8"}},
+         "authenticationContext": {"externalSessionId": "102exampleSessionId0003",
+         "authenticationStep": 0}, "securityContext": {"asNumber": 64496,
+         "asOrg": "example broadband", "isp": "example broadband", "domain": "example.net",
+         "isProxy": false}, "request": {"ipChain": [{"ip": "198.51.100.77", "version": "V4",
+         "source": null}]}, "ecs": {"event": {"action": "group.user_membership.add",
+         "outcome": "success", "provider": "okta"}, "user": {"name": "admin@example.com",
+         "id": "00u4defgHIJKlmnop8g0", "email": "admin@example.com",
+         "target": {"name": "bob@example.com"}}, "source": {"ip": "198.51.100.24"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "resource": {"name": "Production Admins", "type": "UserGroup"}}}
+    expect: {alerts: 0}

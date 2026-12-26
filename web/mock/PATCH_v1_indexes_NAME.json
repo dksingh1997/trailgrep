@@ -1,0 +1,13 @@
+{
+ "name": "app",
+ "retention_days": 90,
+ "legal_hold": false,
+ "size_bytes": 2900000000,
+ "events": 37400000,
+ "earliest_at": "2026-11-24T12:00:00Z",
+ "latest_at": "2026-12-24T11:59:00Z",
+ "sources": [
+  "custom:json"
+ ],
+ "builtin": false
+}

@@ -1,0 +1,53 @@
+id: github.enterprise-owner-added
+name: Enterprise owner added or invited
+description: >
+  An enterprise owner was added or invited. Enterprise owners control every organisation, the
+  identity provider link, audit log streaming and billing; one extra owner outlasts any clean-up
+  done at organisation level.
+severity: critical
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(business.add_admin business.invite_admin)
+window: 5m
+every: 1m
+group_by: [business]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor }} added {{ user }} as an owner of enterprise {{ business }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: New owner, value: "{{ user }}"}
+    - {label: Enterprise, value: "{{ business }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "Planned change of enterprise administrators."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/managing-accounts-and-repositories/managing-roles-in-your-enterprise/abilities-of-roles
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: owner invited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: business.invite_admin,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         business: example-enterprise, user: mallory-example}
+    expect: {alerts: 1, groups: [example-enterprise]}
+  - name: owner removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: business.remove_admin,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         business: example-enterprise, user: bob-example}
+    expect: {alerts: 0}

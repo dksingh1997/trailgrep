@@ -1,0 +1,50 @@
+{
+ "id": "blocklist",
+ "name": "blocklist",
+ "title": "Example blocklist",
+ "managed_by": "api",
+ "preset": false,
+ "type": "plain",
+ "format": "plain",
+ "url": "https://feeds.example.com/blocklist.txt",
+ "source": "blocklist",
+ "table": "blocklist",
+ "licence": null,
+ "terms_url": null,
+ "schedule": {
+  "interval_seconds": 3600,
+  "every": "1h",
+  "next_refresh_at": "2026-12-24T13:04:18Z"
+ },
+ "expire_after_seconds": 2592000,
+ "max_age_seconds": null,
+ "options": {},
+ "headers": {},
+ "username": null,
+ "has_password": false,
+ "has_bearer_token": false,
+ "url_has_credentials": false,
+ "allow_private": false,
+ "allow_http": false,
+ "status": "fresh",
+ "last_refresh": {
+  "at": "2026-12-24T12:04:18Z",
+  "wrote_table_at": "2026-12-24T12:04:18.000Z",
+  "changed": true
+ },
+ "indicators": {
+  "total": 4,
+  "by_kind": {
+   "domain": 1,
+   "ip": 3
+  }
+ },
+ "last_change": {
+  "added": 0,
+  "removed": 0,
+  "updated": 4,
+  "listed": 4,
+  "at": "2026-12-24T12:04:18.000Z"
+ },
+ "last_error": null
+}

@@ -1,0 +1,109 @@
+id: azure.authorization.classic-administrator-added
+name: Classic subscription administrator added
+description: >
+  A classic co-administrator was added to a subscription. Classic administrators have the same
+  access as Owner but live outside role-based access control, so they are missed by reviews of
+  role assignments.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Authorization/classicAdministrators/write"
+    ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.cloud.account.id]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} added a classic administrator to subscription {{ ecs.cloud.account.id }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - "None expected: classic administrators are retired."
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/classic-administrators
+  - https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log-schema
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a co-administrator is added
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/00030000A1B2C3D4",
+         operationName: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/WRITE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: d2595d43-8aa5-42dc-ab03-cb791ff15d04,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/classicAdministrators/00030000A1B2C3D4",
+         action: "Microsoft.Authorization/classicAdministrators/write",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/classicAdministrators/00030000A1B2C3D4",
+         message: "Microsoft.Authorization/classicAdministrators/write", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/WRITE",
+         outcome: success, provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/00030000A1B2C3D4",
+         type: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS"}}}
+    expect: {alerts: 1}
+  - name: quiet when classic administrators are removed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/00030000A1B2C3D4",
+         operationName: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/DELETE",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "198.51.100.24",
+         correlationId: "71cafb6c-4556-4fca-a266-ef808671395f",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/classicAdministrators/00030000A1B2C3D4",
+         action: "Microsoft.Authorization/classicAdministrators/delete",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/classicAdministrators/00030000A1B2C3D4",
+         message: "Microsoft.Authorization/classicAdministrators/delete", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/DELETE",
+         outcome: success, provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS/00030000A1B2C3D4",
+         type: "MICROSOFT.AUTHORIZATION/CLASSICADMINISTRATORS"}}}
+    expect: {alerts: 0}

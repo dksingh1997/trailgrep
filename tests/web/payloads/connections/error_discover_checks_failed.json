@@ -1,0 +1,20 @@
+{
+ "body": {
+  "error": {
+   "checks": [
+    {
+     "detail": "AWS refused to let Trailgrep assume arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id.",
+     "fix": "In the account that owns the bucket, open the role's trust policy and check that it names the Trailgrep service role and that sts:ExternalId is exactly 0123456789abcdef0123456789abcdef. Check that the role ARN is the RoleArn output of the stack. In the Trailgrep account, the service role must also be allowed to call sts:AssumeRole on this role.",
+     "id": "list_prefix",
+     "label": "List the prefix",
+     "name": "List the prefix",
+     "ok": false,
+     "status": "fail"
+    }
+   ],
+   "code": "checks_failed",
+   "message": "Trailgrep could not look into the bucket. AWS refused to let Trailgrep assume arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id. In the account that owns the bucket, open the role's trust policy and check that it names the Trailgrep service role and that sts:ExternalId is exactly 0123456789abcdef0123456789abcdef. Check that the role ARN is the RoleArn output of the stack. In the Trailgrep account, the service role must also be allowed to call sts:AssumeRole on this role."
+  }
+ },
+ "status": 422
+}

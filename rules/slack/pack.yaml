@@ -1,0 +1,11 @@
+id: slack
+name: "Slack"
+description: >
+  Detections over Slack Enterprise Grid audit logs. Covers the anomaly events Slack raises,
+  sign-on, two-factor and session setting changes, owner and admin grants, app installs and
+  approval controls, workspace and audit log exports, bulk file download and public links,
+  retention and DLP changes, channels made public, and activity by deactivated users.
+version: 1
+source_types:
+  - "slack:audit"
+maintainer: Trailgrep

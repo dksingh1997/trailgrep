@@ -1,0 +1,16 @@
+{
+ "name": "demo-cloud",
+ "legal_hold": {
+  "on": false,
+  "reason": null,
+  "reference": null,
+  "by": null,
+  "at": null,
+  "until": null
+ },
+ "retention": {
+  "days": null,
+  "engine_days": null,
+  "applied": true
+ }
+}

@@ -1,0 +1,73 @@
+id: k8s.audit.configuration-changed
+name: Audit configuration object changed
+description: >
+  An object that controls API auditing was changed: an AuditSink, the OpenShift APIServer
+  configuration, or a ConfigMap in a control plane namespace whose name mentions audit. Lowering the
+  audit level or dropping a sink is done just before actions the intruder does not want recorded.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch delete) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  (objectRef.resource=auditsinks
+   or (objectRef.resource=apiservers objectRef.apiGroup=config.openshift.io)
+   or (objectRef.resource=configmaps objectRef.name:audit
+       objectRef.namespace=(kube-system openshift-config openshift-kube-apiserver)))
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562]
+alert:
+  title: "{{ user.username }} changed audit configuration {{ objectRef.resource }} {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Verb", value: "{{ verb }}"}
+    - {label: "Object", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Planned changes to the audit policy by the platform team."
+investigation:
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Volume of audit events before and after the change: _type=(k8s:audit aws:eksaudit) | timechart
+    span=5m count() as events"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/"
+  - "https://attack.mitre.org/techniques/T1562/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when an audit policy ConfigMap is patched"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/audit-policy", "verb": "patch",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system", "name": "audit-policy",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for an unrelated ConfigMap"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/configmaps/kube-proxy-config",
+         "verb": "patch", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "configmaps", "namespace": "kube-system",
+         "name": "kube-proxy-config", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

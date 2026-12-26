@@ -1,0 +1,73 @@
+id: entra.mfa-method-replaced
+name: "A user's sign-in method was removed and a new one registered"
+description: >
+  Within an hour a sign-in method was deleted from an account and a different one registered. An
+  attacker in a stolen session swaps the owner's authenticator for their own so that later MFA
+  prompts come to them.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit result=success
+    activityDisplayName=("User deleted security info" "Admin deleted security info" "User registered security info" "Admin registered security info")
+  | stats min(if(contains(activityDisplayName, "deleted"), to_epoch(_time), null)) as removed_at,
+          max(if(contains(activityDisplayName, "registered"), to_epoch(_time), null)) as registered_at,
+          values(initiatedBy.user.userPrincipalName) as actors, values(initiatedBy.user.ipAddress) as source_ips
+      by targetResources.userPrincipalName
+  | where registered_at > removed_at
+window: 1h
+every: 5m
+group_by: [targetResources.userPrincipalName]
+dedup: 6h
+tags: [attack.persistence, attack.credential-access, attack.t1556.006, attack.t1098.005, account-takeover]
+alert:
+  title: "Sign-in method of {{ targetResources.userPrincipalName }} replaced"
+  fields:
+    - {label: User, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Actors, value: "{{ actors }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user moving to a new phone."
+investigation:
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "authenticator removed, another added"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "entra:audit",
+         activityDisplayName: User deleted security info, category: UserManagement, result: success,
+         loggedByService: Authentication Methods,
+         resultReason: User deleted Authenticator App with Notification and Code,
+         initiatedBy: {user: {userPrincipalName: carol@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example}]}
+      - {_time: "2026-12-20T10:06:00Z", _type: "entra:audit",
+         activityDisplayName: User registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: User registered Authenticator App with Notification and Code,
+         initiatedBy: {user: {userPrincipalName: carol@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example}]}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: "a second method added, nothing removed"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:06:00Z", _type: "entra:audit",
+         activityDisplayName: User registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: User registered Fido2 security key,
+         initiatedBy: {user: {userPrincipalName: carol@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example}]}
+    expect: {alerts: 0}

@@ -1,0 +1,419 @@
+/* Charts. A colour class sets --c; marks consume it. Text never takes a series colour. */
+
+.c-series-1 { --c: var(--series-1); }
+.c-series-2 { --c: var(--series-2); }
+.c-series-3 { --c: var(--series-3); }
+.c-series-4 { --c: var(--series-4); }
+.c-series-5 { --c: var(--series-5); }
+.c-series-6 { --c: var(--series-6); }
+.c-series-7 { --c: var(--series-7); }
+.c-series-8 { --c: var(--series-8); }
+.c-series-other { --c: var(--series-other); }
+.c-ramp-1 { --c: var(--ramp-1); }
+.c-ramp-2 { --c: var(--ramp-2); }
+.c-ramp-3 { --c: var(--ramp-3); }
+.c-ramp-4 { --c: var(--ramp-4); }
+.c-ramp-5 { --c: var(--ramp-5); }
+
+.mark-fill {
+  fill: var(--c);
+}
+
+.mark-stroke {
+  stroke: var(--c);
+  fill: none;
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.chart-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.chart-title {
+  font-size: var(--fs-md);
+}
+
+.chart-subtitle {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.chart-host {
+  position: relative;
+  min-width: 0;
+}
+
+.chart-plot {
+  position: relative;
+  border-radius: var(--radius-sm);
+  touch-action: pan-y;
+}
+
+.chart-svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.chart-axis {
+  stroke: var(--chart-axis);
+  stroke-width: 1;
+}
+
+.chart-tick {
+  fill: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.line {
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.area {
+  opacity: 0.12;
+  stroke: none;
+}
+
+/* A marker carries a 2px ring in the surface colour so it stays legible on a line. */
+.dot {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.bar.is-active {
+  filter: brightness(1.15);
+}
+
+.bar.is-selected {
+  filter: brightness(0.85);
+}
+
+.chart-cursor {
+  fill: var(--text);
+  opacity: 0.06;
+  pointer-events: none;
+}
+
+.chart-crosshair {
+  stroke: var(--chart-axis);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.chart-brush {
+  fill: var(--chart-brush);
+  stroke: var(--accent);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.histogram {
+  cursor: crosshair;
+}
+
+.chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.chart-tip {
+  position: absolute;
+  z-index: 10;
+  min-width: 7rem;
+  max-width: 18rem;
+  padding: var(--s-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.chart-tip-head {
+  margin-bottom: var(--s-1);
+  color: var(--text-2);
+}
+
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  white-space: nowrap;
+}
+
+.chart-tip-row strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tip-label {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Tooltip rows key their series with a short stroke, not a box. */
+.chart-tip-key {
+  flex: 0 0 auto;
+  width: 0.75rem;
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--c);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.legend-swatch {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 2px;
+  background: var(--c);
+}
+
+.legend-swatch.is-line {
+  height: 3px;
+  width: 0.875rem;
+  border-radius: 1.5px;
+}
+
+.chart-table-wrap {
+  max-height: 16rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.chart-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.chart-table th,
+.chart-table td {
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.chart-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+
+.chart-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sparkline {
+  display: block;
+}
+
+.sparkline .line {
+  stroke-width: 1.5;
+}
+
+.sparkline .dot {
+  stroke-width: 1.5;
+}
+
+/* Top N */
+/* One grid for the whole list, so every bar starts at the same place: the name column
+   is as wide as the longest name (cut only when the card is too narrow for it), the bar
+   takes what is left and the value sits at the right. */
+.topn {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(2rem, 1fr) max-content;
+  column-gap: var(--s-3);
+  row-gap: var(--s-2);
+}
+
+.topn-full {
+  grid-template-columns: max-content minmax(1.5rem, 1fr) max-content;
+}
+
+.topn-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+
+.topn-label {
+  min-width: 0;
+  max-width: 26rem;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.topn-full .topn-label {
+  max-width: none;
+  overflow: visible;
+}
+
+.topn-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.topn-bar {
+  width: 100%;
+}
+
+.topn-track {
+  fill: var(--surface-3);
+}
+
+.topn-value {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.topn-hint {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+/* Heat grid: one hue, light to dark */
+.heat-0 { fill: var(--seq-0); }
+.heat-1 { fill: var(--seq-1); }
+.heat-2 { fill: var(--seq-2); }
+.heat-3 { fill: var(--seq-3); }
+.heat-4 { fill: var(--seq-4); }
+.heat-5 { fill: var(--seq-5); }
+.heat-6 { fill: var(--seq-6); }
+.heat-bg-0 { background: var(--seq-0); }
+.heat-bg-1 { background: var(--seq-1); }
+.heat-bg-2 { background: var(--seq-2); }
+.heat-bg-3 { background: var(--seq-3); }
+.heat-bg-4 { background: var(--seq-4); }
+.heat-bg-5 { background: var(--seq-5); }
+.heat-bg-6 { background: var(--seq-6); }
+
+.heat-cell.is-active {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.heat-plot {
+  overflow-x: auto;
+}
+
+.heat-scale {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: var(--s-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.heat-scale span:first-child {
+  margin-right: var(--s-1);
+}
+
+.heat-scale span:last-child {
+  margin-left: var(--s-1);
+}
+
+.heat-swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+}
+
+/* Stat tile */
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.stat-link:hover .stat-value {
+  color: var(--accent);
+}
+
+.stat-label {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.stat-value {
+  font-size: var(--fs-2xl);
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.stat-hint {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.stat-delta {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.stat-delta-good {
+  color: var(--ok-text);
+}
+
+.stat-delta-bad {
+  color: var(--danger-text);
+}
+
+.stat-spark {
+  margin-top: var(--s-1);
+}

@@ -1,0 +1,32 @@
+{
+ "converted": 1,
+ "refused": [],
+ "refused_count": 0,
+ "rules": [
+  {
+   "file": null,
+   "notes": [
+    "Comparisons in the `where` stage read the first value when a field holds several values."
+   ],
+   "rule": {
+    "description": "A console sign-in that did not use a second factor.\n\nConverted from Sigma rule 5c6a2f3e-1111-4222-8333-444455556666.",
+    "every": "1m",
+    "id": "sigma.console-login-without-mfa-5c6a2f3e",
+    "license": "DRL-1.1",
+    "name": "Console login without MFA",
+    "origin": "sigma",
+    "query": "_type=aws:cloudtrail eventName:\"ConsoleLogin\" additionalEventData.MFAUsed:\"No\"\n| where lower(eventName) == \"consolelogin\" and lower(additionalEventData.MFAUsed) == \"no\"\n",
+    "severity": "medium",
+    "status": "staging",
+    "tags": [
+     "attack.initial-access",
+     "attack.t1078"
+    ],
+    "window": "5m"
+   },
+   "sigma_id": "5c6a2f3e-1111-4222-8333-444455556666",
+   "title": "Console login without MFA",
+   "yaml": "# Converted from a Sigma rule by Trailgrep. Review it before promoting it from staging.\n# Sigma id: 5c6a2f3e-1111-4222-8333-444455556666\n# Notes:\n# - Comparisons in the `where` stage read the first value when a field holds several values.\nid: sigma.console-login-without-mfa-5c6a2f3e\nname: Console login without MFA\ndescription: |-\n  A console sign-in that did not use a second factor.\n\n  Converted from Sigma rule 5c6a2f3e-1111-4222-8333-444455556666.\nseverity: medium\nstatus: staging\nquery: |\n  _type=aws:cloudtrail eventName:\"ConsoleLogin\" additionalEventData.MFAUsed:\"No\"\n  | where lower(eventName) == \"consolelogin\" and lower(additionalEventData.MFAUsed) == \"no\"\nwindow: 5m\nevery: 1m\ntags:\n- attack.initial-access\n- attack.t1078\nlicense: DRL-1.1\norigin: sigma\n"
+  }
+ ]
+}

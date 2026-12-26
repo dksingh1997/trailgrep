@@ -1,0 +1,54 @@
+id: github.webhook-created
+name: Webhook created or its destination changed
+description: >
+  A webhook was added, or the configuration of an existing one changed. A webhook sends every
+  push, pull request and secret scanning event to a URL of the creator's choice, a standing feed
+  of code activity to an outside server.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(hook.create hook.config_changed)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.exfiltration, attack.t1567, attack.persistence, attack.t1546, data-exposure]
+alert:
+  title: "{{ actor }} set up a webhook to {{ config.url }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Destination, value: "{{ config.url }}"}
+    - {label: Events, value: "{{ events }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "CI systems and chat integrations configured by repository owners."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/webhooks/about-webhooks
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: hook created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: hook.create,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, hook_id: 4321, events: [push,
+         pull_request], config: {url: "https://hooks.example.net/in", content_type: json}}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: hook deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: hook.destroy,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, hook_id: 4321}
+    expect: {alerts: 0}

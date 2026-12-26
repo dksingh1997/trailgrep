@@ -1,0 +1,55 @@
+id: google-workspace.domain-wide-delegation-granted
+name: Domain-wide delegation granted to an API client
+description: >
+  An API client was authorised for domain-wide delegation. The client can then act as any user
+  for the listed scopes, with no consent screen and no sign-in event: reading all mail or all
+  Drive files needs only its key.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=AUTHORIZE_API_CLIENT_ACCESS
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.persistence, attack.t1098.001, attack.collection, attack.t1114.002, oauth-abuse]
+alert:
+  title: "{{ actor.email }} granted domain-wide delegation to client {{ events.parameters.value }}"
+  fields:
+    - {label: Granted by, value: "{{ actor.email }}"}
+    - {label: Client and scopes, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Backup, migration and e-discovery tools set up by IT."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-domain-settings
+  - https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: delegation with mail and Drive scopes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: AUTHORIZE_API_CLIENT_ACCESS, parameters: [{name: API_CLIENT_NAME,
+         value: "104857600000000000042"}, {name: API_SCOPES,
+         value: "https://mail.google.com/,https://www.googleapis.com/auth/drive"}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: delegation removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: DOMAIN_SETTINGS,
+         name: REMOVE_API_CLIENT_ACCESS, parameters: [{name: API_CLIENT_NAME,
+         value: "104857600000000000042"}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

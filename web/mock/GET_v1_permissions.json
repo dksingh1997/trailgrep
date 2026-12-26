@@ -1,0 +1,192 @@
+{
+ "items": [
+  {
+   "name": "query:run",
+   "resource": "query",
+   "action": "run",
+   "description": "Run searches, query jobs, histograms, exports and field listings on the indexes in the role's data scope"
+  },
+  {
+   "name": "indexes:read",
+   "resource": "indexes",
+   "action": "read",
+   "description": "List indexes with their size, time span and retention"
+  },
+  {
+   "name": "indexes:hold",
+   "resource": "indexes",
+   "action": "hold",
+   "description": "Place and release a legal hold on an index"
+  },
+  {
+   "name": "events:delete",
+   "resource": "events",
+   "action": "delete",
+   "description": "Delete the events of an index that match a filter"
+  },
+  {
+   "name": "alerts:read",
+   "resource": "alerts",
+   "action": "read",
+   "description": "Read alerts and detections, and query the _detections index"
+  },
+  {
+   "name": "alerts:write",
+   "resource": "alerts",
+   "action": "write",
+   "description": "Acknowledge, close, assign and annotate alerts; start a response playbook"
+  },
+  {
+   "name": "cases:read",
+   "resource": "cases",
+   "action": "read",
+   "description": "Read cases and notes on entities"
+  },
+  {
+   "name": "cases:write",
+   "resource": "cases",
+   "action": "write",
+   "description": "Create and change cases, their notes, tasks and pins, and notes on entities"
+  },
+  {
+   "name": "entities:read",
+   "resource": "entities",
+   "action": "read",
+   "description": "Open entity pages and timelines"
+  },
+  {
+   "name": "rules:read",
+   "resource": "rules",
+   "action": "read",
+   "description": "Read detection rules, exceptions, rule packs and coverage"
+  },
+  {
+   "name": "rules:write",
+   "resource": "rules",
+   "action": "write",
+   "description": "Create and change detection rules in staging, their tests and exceptions; import and backtest rules"
+  },
+  {
+   "name": "rules:promote",
+   "resource": "rules",
+   "action": "promote",
+   "description": "Make a rule active, change or delete a rule that is not in staging, install rule packs and configure rule sync"
+  },
+  {
+   "name": "connections:read",
+   "resource": "connections",
+   "action": "read",
+   "description": "Read connections, storage accounts, index rules, collect rules and backfills"
+  },
+  {
+   "name": "connections:write",
+   "resource": "connections",
+   "action": "write",
+   "description": "Create, change, pause and delete connections and the storage, collect and index rules behind them; start backfills"
+  },
+  {
+   "name": "sinks:read",
+   "resource": "sinks",
+   "action": "read",
+   "description": "Read alert destinations (secrets are never shown)"
+  },
+  {
+   "name": "sinks:write",
+   "resource": "sinks",
+   "action": "write",
+   "description": "Create, change, test and delete alert destinations"
+  },
+  {
+   "name": "lookups:read",
+   "resource": "lookups",
+   "action": "read",
+   "description": "Read lookup tables and threat intelligence feeds"
+  },
+  {
+   "name": "lookups:write",
+   "resource": "lookups",
+   "action": "write",
+   "description": "Create, replace and delete lookup tables and feeds"
+  },
+  {
+   "name": "dashboards:read",
+   "resource": "dashboards",
+   "action": "read",
+   "description": "Read dashboards, saved queries and reports"
+  },
+  {
+   "name": "dashboards:write",
+   "resource": "dashboards",
+   "action": "write",
+   "description": "Create, change and delete dashboards, saved queries and scheduled reports"
+  },
+  {
+   "name": "users:read",
+   "resource": "users",
+   "action": "read",
+   "description": "Read users, groups and roles"
+  },
+  {
+   "name": "users:manage",
+   "resource": "users",
+   "action": "manage",
+   "description": "Create, change, disable and delete users and groups; create and change roles; assign roles; end sessions"
+  },
+  {
+   "name": "keys:read",
+   "resource": "keys",
+   "action": "read",
+   "description": "See every API key's name, owner, prefix and last use"
+  },
+  {
+   "name": "keys:manage",
+   "resource": "keys",
+   "action": "manage",
+   "description": "Create and revoke API keys for any user"
+  },
+  {
+   "name": "settings:read",
+   "resource": "settings",
+   "action": "read",
+   "description": "Read workspace settings, single sign-on and SCIM setup, and playbook definitions"
+  },
+  {
+   "name": "settings:write",
+   "resource": "settings",
+   "action": "write",
+   "description": "Change workspace settings, single sign-on, SCIM, indexes and retention; define playbooks and approve their runs"
+  },
+  {
+   "name": "audit:read",
+   "resource": "audit",
+   "action": "read",
+   "description": "Read the audit log and query the _audit index"
+  },
+  {
+   "name": "usage:read",
+   "resource": "usage",
+   "action": "read",
+   "description": "Read usage and cost, and query the _usage index"
+  },
+  {
+   "name": "health:read",
+   "resource": "health",
+   "action": "read",
+   "description": "Read system health: sources, rules, sinks, lag"
+  },
+  {
+   "name": "agents:use",
+   "resource": "agents",
+   "action": "use",
+   "description": "Use the MCP server and the built-in AI agents"
+  },
+  {
+   "name": "ingest:write",
+   "resource": "ingest",
+   "action": "write",
+   "description": "Send events to push endpoints"
+  }
+ ],
+ "next": null,
+ "total": 31
+}

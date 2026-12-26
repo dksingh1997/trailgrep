@@ -1,0 +1,67 @@
+id: correlation.github.deploy-key-then-clone-volume
+type: correlation
+name: "New deploy key on a repository, then an unusual number of clones"
+description: >
+  A deploy key was added to a repository and within a day that repository was cloned or fetched far
+  more often than usual. A deploy key belongs to no person and passes no single sign-on, which makes
+  it the quiet way to take a copy of a repository and keep taking it.
+severity: high
+status: active
+entity: repo
+within: 24h
+sequence:
+  - github.deploy-key-added
+  - cross.code.repository-clone-burst
+dedup: 1d
+tags: [attack.persistence, attack.t1098.001, attack.collection, attack.t1213.003, attack.exfiltration, attack.t1567]
+alert:
+  title: "{{ repo }}: deploy key added and then cloned at unusual volume"
+  fields:
+    - {label: "Repository", value: "{{ repo }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "A new build pipeline whose first runs clone the repository many times."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(github.deploy-key-added
+    cross.code.repository-clone-burst) \"{{ repo }}\" | table _time, rule_id, severity, title"
+  - "Who added the key and from where: _type=github:audit action=public_key.create repo={{ repo }} |
+    table _time, actor, actor_ip, title, read_only"
+  - "Git traffic on the repository since: _type=github:audit action=(git.clone git.fetch git.push)
+    ecs.resource.name={{ repo }} | stats count() as operations by actor, actor_ip,
+    programmatic_access_type, user_agent"
+references:
+  - "https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys"
+  - "https://attack.mitre.org/techniques/T1098/001/"
+  - "https://attack.mitre.org/techniques/T1213/003/"
+  - "https://attack.mitre.org/techniques/T1567/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one repository"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.deploy-key-added", "group": {"repo": "example-org/payments-api"}}
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.code.repository-clone-burst",
+         "group": {"repo": "example-org/payments-api"}}
+    expect: {alerts: 1, groups: ["example-org/payments-api"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.deploy-key-added", "group": {"repo": "example-org/payments-api"}}
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.code.repository-clone-burst",
+         "group": {"repo": "example-org/payments-api"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T05:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "github.deploy-key-added", "group": {"repo": "example-org/payments-api"}}
+      - {"_time": "2026-12-20T07:10:00Z", "_type": "trailgrep:detection",
+         "rule_id": "cross.code.repository-clone-burst", "group": {"repo": "example-org/website"}}
+    expect: {alerts: 0}

@@ -1,0 +1,77 @@
+id: github.programmatic-access-first-used
+name: Account used a kind of token it had not used in 30 days
+description: >
+  An account acted through a kind of programmatic access (a personal access token, an OAuth app
+  token, a GitHub App token) that it had not used in the last thirty days, after at least a week
+  of activity. A person who only ever used the website and suddenly acts through a new token or
+  OAuth app has either started automating or authorised something they should not have.
+severity: low
+status: active
+data_sources: ["github:audit"]
+type: new_value
+query: |
+  _type=github:audit actor:* programmatic_access_type:*
+fields: [programmatic_access_type]
+scope: [actor]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [actor, programmatic_access_type]
+dedup: 1d
+tags: [attack.credential-access, attack.t1528, attack.persistence, oauth-abuse]
+alert:
+  title: "{{ actor }} acted through a {{ new_value }} for the first time"
+  fields:
+    - {label: "Actor", value: "{{ actor }}"}
+    - {label: "New kind of access", value: "{{ new_value }}"}
+    - {label: "Kinds used before", value: "{{ known_before }}"}
+    - {label: "Events", value: "{{ events }}"}
+false_positives:
+  - >-
+    A developer who made a first personal access token for a script or an editor plug-in.
+  - >-
+    A newly approved tool that members authorise one after another.
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count() by action, repo, actor_ip"
+  - "Where and how the actor has been active over the last month: _type=github:audit actor=\"<actor>\" | stats count() as events, earliest() as first_seen, latest() as last_seen by actor_location.country_code, programmatic_access_type, user_agent | sort first_seen"
+  - "Credentials and access the actor changed: _type=github:audit actor=\"<actor>\" action=(personal_access_token.* oauth_authorization.* public_key.* org.add_member repo.add_member) | table _time, action, repo, user"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a kind of token the account never used
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: OAuth access token}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: OAuth access token}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 203.0.113.80, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: Fine-grained personal access token,
+         hashed_token: ZXhhbXBsZS1oYXNoZWQtdG9rZW4tbm90LXJlYWw=}
+    expect: {alerts: 1, groups: [alice-example|Fine-grained personal access token]}
+  - name: quiet for the kind of token the account always uses
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: OAuth access token}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: OAuth access token}
+    expect: {alerts: 0}
+  - name: quiet for activity on the website
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'github:audit', action: git.clone, actor: alice-example,
+         actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org, repo:
+         example-org/payments-api, programmatic_access_type: OAuth access token}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'github:audit', action: repo.access, actor:
+         alice-example, actor_ip: 198.51.100.24, actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 0}

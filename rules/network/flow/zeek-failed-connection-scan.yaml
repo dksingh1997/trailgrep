@@ -1,0 +1,331 @@
+id: network.zeek.failed-connection-scan
+name: Many refused or unanswered connections from one host
+description: >
+  One originator had connections to thirty or more different ports or hosts end in state REJ or S0
+  (refused, or no reply) within five minutes. A machine that keeps knocking on closed doors is
+  scanning.
+severity: medium
+status: active
+data_sources: ["zeek:conn"]
+query: |
+  _type=zeek:conn conn_state=(REJ S0 RSTOS0) proto=tcp
+  | stats dc(id.resp_p) as ports, dc(id.resp_h) as hosts, count() as attempts by id.orig_h
+  | where ports >= 30 or hosts >= 30
+window: 5m
+every: 1m
+group_by: [id.orig_h]
+dedup: 1h
+tags: [attack.discovery, attack.t1046, attack.t1018]
+alert:
+  title: "{{ id.orig_h }} had {{ attempts }} failed connections to {{ hosts }} hosts and {{ ports }}
+    ports"
+  fields:
+    - {label: "Originator", value: "{{ id.orig_h }}"}
+    - {label: "Attempts", value: "{{ attempts }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+    - {label: "Ports", value: "{{ ports }}"}
+false_positives:
+  - "Vulnerability scanners and network monitoring."
+  - "A client retrying a service that is down (one port, one host)."
+investigation:
+  - "Connections that did succeed: _type=zeek:conn id.orig_h={{ id.orig_h }} conn_state=SF | stats
+    count() as connections by id.resp_h, id.resp_p, service"
+  - "Names the originator looked up: _type=zeek:dns id.orig_h={{ id.orig_h }} | stats count() as
+    lookups by query | sort -lookups"
+  - "Zeek notices for the originator: _type=zeek:notice src={{ id.orig_h }} | table _time, note,
+    msg"
+references:
+  - "https://docs.zeek.org/en/master/logs/conn.html"
+  - "https://attack.mitre.org/techniques/T1046/"
+  - "https://attack.mitre.org/techniques/T1018/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on thirty-five refused ports"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:conn", "ts": 1797761220.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1000, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:59Z", "_type": "zeek:conn", "ts": 1797761219.0,
+         "uid": "C5bLoe2Mvxqhawzq01", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1001, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:58Z", "_type": "zeek:conn", "ts": 1797761218.0,
+         "uid": "C5bLoe2Mvxqhawzq02", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1002, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:57Z", "_type": "zeek:conn", "ts": 1797761217.0,
+         "uid": "C5bLoe2Mvxqhawzq03", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1003, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:56Z", "_type": "zeek:conn", "ts": 1797761216.0,
+         "uid": "C5bLoe2Mvxqhawzq04", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1004, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:55Z", "_type": "zeek:conn", "ts": 1797761215.0,
+         "uid": "C5bLoe2Mvxqhawzq05", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1005, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:54Z", "_type": "zeek:conn", "ts": 1797761214.0,
+         "uid": "C5bLoe2Mvxqhawzq06", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1006, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:53Z", "_type": "zeek:conn", "ts": 1797761213.0,
+         "uid": "C5bLoe2Mvxqhawzq07", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1007, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:52Z", "_type": "zeek:conn", "ts": 1797761212.0,
+         "uid": "C5bLoe2Mvxqhawzq08", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1008, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:51Z", "_type": "zeek:conn", "ts": 1797761211.0,
+         "uid": "C5bLoe2Mvxqhawzq09", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1009, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "zeek:conn", "ts": 1797761210.0,
+         "uid": "C5bLoe2Mvxqhawzq10", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1010, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:49Z", "_type": "zeek:conn", "ts": 1797761209.0,
+         "uid": "C5bLoe2Mvxqhawzq11", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1011, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:48Z", "_type": "zeek:conn", "ts": 1797761208.0,
+         "uid": "C5bLoe2Mvxqhawzq12", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1012, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:47Z", "_type": "zeek:conn", "ts": 1797761207.0,
+         "uid": "C5bLoe2Mvxqhawzq13", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1013, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:46Z", "_type": "zeek:conn", "ts": 1797761206.0,
+         "uid": "C5bLoe2Mvxqhawzq14", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1014, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:45Z", "_type": "zeek:conn", "ts": 1797761205.0,
+         "uid": "C5bLoe2Mvxqhawzq15", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1015, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:44Z", "_type": "zeek:conn", "ts": 1797761204.0,
+         "uid": "C5bLoe2Mvxqhawzq16", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1016, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:43Z", "_type": "zeek:conn", "ts": 1797761203.0,
+         "uid": "C5bLoe2Mvxqhawzq17", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1017, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:42Z", "_type": "zeek:conn", "ts": 1797761202.0,
+         "uid": "C5bLoe2Mvxqhawzq18", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1018, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:41Z", "_type": "zeek:conn", "ts": 1797761201.0,
+         "uid": "C5bLoe2Mvxqhawzq19", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1019, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "zeek:conn", "ts": 1797761200.0,
+         "uid": "C5bLoe2Mvxqhawzq20", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1020, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:39Z", "_type": "zeek:conn", "ts": 1797761199.0,
+         "uid": "C5bLoe2Mvxqhawzq21", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1021, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:38Z", "_type": "zeek:conn", "ts": 1797761198.0,
+         "uid": "C5bLoe2Mvxqhawzq22", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1022, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:37Z", "_type": "zeek:conn", "ts": 1797761197.0,
+         "uid": "C5bLoe2Mvxqhawzq23", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1023, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:36Z", "_type": "zeek:conn", "ts": 1797761196.0,
+         "uid": "C5bLoe2Mvxqhawzq24", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1024, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:35Z", "_type": "zeek:conn", "ts": 1797761195.0,
+         "uid": "C5bLoe2Mvxqhawzq25", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1025, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:34Z", "_type": "zeek:conn", "ts": 1797761194.0,
+         "uid": "C5bLoe2Mvxqhawzq26", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1026, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:33Z", "_type": "zeek:conn", "ts": 1797761193.0,
+         "uid": "C5bLoe2Mvxqhawzq27", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1027, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:32Z", "_type": "zeek:conn", "ts": 1797761192.0,
+         "uid": "C5bLoe2Mvxqhawzq28", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1028, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:31Z", "_type": "zeek:conn", "ts": 1797761191.0,
+         "uid": "C5bLoe2Mvxqhawzq29", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1029, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:30Z", "_type": "zeek:conn", "ts": 1797761190.0,
+         "uid": "C5bLoe2Mvxqhawzq30", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1030, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:29Z", "_type": "zeek:conn", "ts": 1797761189.0,
+         "uid": "C5bLoe2Mvxqhawzq31", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1031, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:28Z", "_type": "zeek:conn", "ts": 1797761188.0,
+         "uid": "C5bLoe2Mvxqhawzq32", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1032, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:27Z", "_type": "zeek:conn", "ts": 1797761187.0,
+         "uid": "C5bLoe2Mvxqhawzq33", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1033, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+      - {"_time": "2026-12-20T10:06:26Z", "_type": "zeek:conn", "ts": 1797761186.0,
+         "uid": "C5bLoe2Mvxqhawzq34", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1034, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 0, "resp_bytes": 0, "conn_state": "REJ"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for successful connections"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:conn", "ts": 1797761220.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1000, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:59Z", "_type": "zeek:conn", "ts": 1797761219.0,
+         "uid": "C5bLoe2Mvxqhawzq01", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1001, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:58Z", "_type": "zeek:conn", "ts": 1797761218.0,
+         "uid": "C5bLoe2Mvxqhawzq02", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1002, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:57Z", "_type": "zeek:conn", "ts": 1797761217.0,
+         "uid": "C5bLoe2Mvxqhawzq03", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1003, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:56Z", "_type": "zeek:conn", "ts": 1797761216.0,
+         "uid": "C5bLoe2Mvxqhawzq04", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1004, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:55Z", "_type": "zeek:conn", "ts": 1797761215.0,
+         "uid": "C5bLoe2Mvxqhawzq05", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1005, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:54Z", "_type": "zeek:conn", "ts": 1797761214.0,
+         "uid": "C5bLoe2Mvxqhawzq06", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1006, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:53Z", "_type": "zeek:conn", "ts": 1797761213.0,
+         "uid": "C5bLoe2Mvxqhawzq07", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1007, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:52Z", "_type": "zeek:conn", "ts": 1797761212.0,
+         "uid": "C5bLoe2Mvxqhawzq08", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1008, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:51Z", "_type": "zeek:conn", "ts": 1797761211.0,
+         "uid": "C5bLoe2Mvxqhawzq09", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1009, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "zeek:conn", "ts": 1797761210.0,
+         "uid": "C5bLoe2Mvxqhawzq10", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1010, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:49Z", "_type": "zeek:conn", "ts": 1797761209.0,
+         "uid": "C5bLoe2Mvxqhawzq11", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1011, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:48Z", "_type": "zeek:conn", "ts": 1797761208.0,
+         "uid": "C5bLoe2Mvxqhawzq12", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1012, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:47Z", "_type": "zeek:conn", "ts": 1797761207.0,
+         "uid": "C5bLoe2Mvxqhawzq13", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1013, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:46Z", "_type": "zeek:conn", "ts": 1797761206.0,
+         "uid": "C5bLoe2Mvxqhawzq14", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1014, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:45Z", "_type": "zeek:conn", "ts": 1797761205.0,
+         "uid": "C5bLoe2Mvxqhawzq15", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1015, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:44Z", "_type": "zeek:conn", "ts": 1797761204.0,
+         "uid": "C5bLoe2Mvxqhawzq16", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1016, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:43Z", "_type": "zeek:conn", "ts": 1797761203.0,
+         "uid": "C5bLoe2Mvxqhawzq17", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1017, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:42Z", "_type": "zeek:conn", "ts": 1797761202.0,
+         "uid": "C5bLoe2Mvxqhawzq18", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1018, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:41Z", "_type": "zeek:conn", "ts": 1797761201.0,
+         "uid": "C5bLoe2Mvxqhawzq19", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1019, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "zeek:conn", "ts": 1797761200.0,
+         "uid": "C5bLoe2Mvxqhawzq20", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1020, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:39Z", "_type": "zeek:conn", "ts": 1797761199.0,
+         "uid": "C5bLoe2Mvxqhawzq21", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1021, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:38Z", "_type": "zeek:conn", "ts": 1797761198.0,
+         "uid": "C5bLoe2Mvxqhawzq22", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1022, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:37Z", "_type": "zeek:conn", "ts": 1797761197.0,
+         "uid": "C5bLoe2Mvxqhawzq23", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1023, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:36Z", "_type": "zeek:conn", "ts": 1797761196.0,
+         "uid": "C5bLoe2Mvxqhawzq24", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1024, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:35Z", "_type": "zeek:conn", "ts": 1797761195.0,
+         "uid": "C5bLoe2Mvxqhawzq25", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1025, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:34Z", "_type": "zeek:conn", "ts": 1797761194.0,
+         "uid": "C5bLoe2Mvxqhawzq26", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1026, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:33Z", "_type": "zeek:conn", "ts": 1797761193.0,
+         "uid": "C5bLoe2Mvxqhawzq27", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1027, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:32Z", "_type": "zeek:conn", "ts": 1797761192.0,
+         "uid": "C5bLoe2Mvxqhawzq28", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1028, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:31Z", "_type": "zeek:conn", "ts": 1797761191.0,
+         "uid": "C5bLoe2Mvxqhawzq29", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1029, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:30Z", "_type": "zeek:conn", "ts": 1797761190.0,
+         "uid": "C5bLoe2Mvxqhawzq30", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1030, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:29Z", "_type": "zeek:conn", "ts": 1797761189.0,
+         "uid": "C5bLoe2Mvxqhawzq31", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1031, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:28Z", "_type": "zeek:conn", "ts": 1797761188.0,
+         "uid": "C5bLoe2Mvxqhawzq32", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1032, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:27Z", "_type": "zeek:conn", "ts": 1797761187.0,
+         "uid": "C5bLoe2Mvxqhawzq33", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1033, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:06:26Z", "_type": "zeek:conn", "ts": 1797761186.0,
+         "uid": "C5bLoe2Mvxqhawzq34", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 1034, "proto": "tcp", "duration": 0.25,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+    expect: {alerts: 0}

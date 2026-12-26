@@ -1,0 +1,67 @@
+id: endpoint.windows.scheduled-task-created-suspicious
+name: Scheduled task created that runs a shell or a user-writable path
+description: >
+  Event 4698 shows a new scheduled task whose definition runs a shell or script host or a program
+  from a user-writable folder, or downloads from a URL. Scheduled tasks survive reboots and run
+  without the user, so they are a standard persistence mechanism.
+severity: medium
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=scheduled-task-created (TaskContent:(powershell pwsh cmd comspec mshta rundll32 regsvr32 temp appdata programdata public perflogs "admin$" http https) or **.TaskContent:(powershell pwsh cmd comspec mshta rundll32 regsvr32 temp appdata programdata public perflogs "admin$" http https))
+window: 5m
+every: 1m
+group_by: [ecs.resource.name, ecs.user.name]
+dedup: 1h
+tags: [attack.persistence, attack.t1053.005, attack.execution]
+alert:
+  title: "Suspicious scheduled task created on {{ ecs.resource.name }} by {{ ecs.user.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Software updaters that register a task running from AppData."
+investigation:
+  - "Logons to the computer beforehand: _type=windows:security ecs.event.action=logon
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name, ecs.source.ip,
+    ecs.event.outcome"
+  - "What the account did on other computers: _type=windows:security ecs.user.name=\"{{
+    ecs.user.name }}\" | stats count() as events by ecs.resource.name, ecs.event.action,
+    ecs.source.ip"
+  - "Tasks created across the fleet by the account: _type=windows:security
+    ecs.event.action=scheduled-task-created ecs.user.name=\"{{ ecs.user.name }}\" | stats count() as
+    tasks by ecs.resource.name"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1053/005/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a task that runs PowerShell from Public"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4698",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "bob", "TaskName": "\\Updater",
+         "TaskContent": "<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-w hidden -f C:\\Users\\Public\\u.ps1</Arguments></Exec></Actions></Task>"}},
+         "ecs": {"event": {"action": "scheduled-task-created",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a defragmentation task"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4698",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "SYSTEM",
+         "TaskName": "\\Microsoft\\Windows\\Defrag\\Run",
+         "TaskContent": "<Task><Actions><Exec><Command>%windir%\\system32\\defrag.exe</Command></Exec></Actions></Task>"}},
+         "ecs": {"event": {"action": "scheduled-task-created",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "SYSTEM"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 0}

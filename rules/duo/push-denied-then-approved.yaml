@@ -1,0 +1,70 @@
+id: duo.push-denied-then-approved
+name: Duo push approved after several were rejected
+description: >
+  Three or more pushes for a user were rejected or ignored and a push was then approved, all
+  within fifteen minutes. The approval may be the owner giving in to the prompts.
+severity: high
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth factor=duo_push
+  | stats count(in(result, "denied", "fraud")) as rejected,
+          max(if(in(result, "denied", "fraud"), to_epoch(_time), null)) as last_rejected,
+          max(if(result = "success", to_epoch(_time), null)) as approved_at,
+          values(access_device.ip) as source_ips, values(application.name) as applications by user.name
+  | where rejected >= 3 and approved_at > last_rejected
+window: 15m
+every: 1m
+group_by: [user.name]
+dedup: 2h
+tags: [attack.credential-access, attack.t1621, attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ user.name }} approved a Duo push after {{ rejected }} were rejected"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Rejected pushes, value: "{{ rejected }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Applications, value: "{{ applications }}"}
+false_positives:
+  - "A user who misses prompts and retries from the same device and address."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "three ignored, then approved"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [bob]}
+  - name: approved first time
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:25:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+    expect: {alerts: 0}

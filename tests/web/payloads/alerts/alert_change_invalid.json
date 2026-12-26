@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_alert_change",
+  "field": "verdict",
+  "message": "`verdict` must be one of: true_positive, false_positive, benign, duplicate."
+ }
+}

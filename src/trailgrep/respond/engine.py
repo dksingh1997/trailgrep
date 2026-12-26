@@ -1,0 +1,443 @@
+"""Running a playbook: the preview, the steps in order, the pause for approval.
+
+    engine = Engine(app, transport, sleep)
+    engine.preview(playbook, scope, nonce)     # what each step would send, masked
+    engine.advance(run_id, principal)          # run steps until done, failed or paused
+
+Rules the engine keeps:
+
+- Steps run in order. A failing step stops the run; the steps after it are skipped.
+- A step that requires approval is not started until the run carries an approval. The
+  run then has the status `pending_approval`.
+- Before every step the engine checks that response actions are still switched on and
+  that the playbook is still the version the run was requested for. If not, the run is
+  cancelled with the reason.
+- A failed request is tried again only when the action is idempotent and the failure
+  is one that can pass (a timeout, 408, 429, 5xx). At most three attempts.
+- A step found `running` with nobody running it (the server stopped in the middle) is
+  repeated only when its action is idempotent. Otherwise the step fails and says so.
+- Every change of state is written to the run record and to the audit trail.
+
+The run record never holds a secret: requests are stored as `Mask.request` shows them.
+"""
+
+import copy
+import hashlib
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from trailgrep.auth import Principal
+from trailgrep.store import StoreError, kind_spec, parse_timestamp
+from trailgrep.store.kinds import ValidationContext, is_secret_key
+from trailgrep.store.records import timestamp
+
+from .actions import (DEFAULT_TIMEOUT, ActionError, Env, ParamError, get_action, given,
+                      promised)
+from .model import step_view
+
+__all__ = ["Engine", "OPEN_STATUSES", "FINAL_STATUSES", "step_key", "secrets_of",
+           "store_takes", "DEFAULT_EXPIRY_HOURS", "MIN_EXPIRY_HOURS", "MAX_EXPIRY_HOURS"]
+
+OPEN_STATUSES = ("pending_approval", "approved", "running")
+#: `expired` is stored as such only when the store takes it; see `Engine.expire`.
+FINAL_STATUSES = ("succeeded", "failed", "rejected", "cancelled", "expired")
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = (1.0, 3.0)
+SWITCH = "respond"
+#: How long a run may wait for approval: 7 days unless the setting says otherwise.
+DEFAULT_EXPIRY_HOURS, MIN_EXPIRY_HOURS, MAX_EXPIRY_HOURS = 168, 1, 720
+INTERRUPTED = ("The server stopped while this step was running, so its outcome is unknown. "
+               "It is not repeated because the action is not idempotent. Check the target, "
+               "then request a new run if it is still needed.")
+
+
+class _Stop(Exception):
+    """The run is no longer in a state in which a step may start."""
+
+
+def store_takes(store: Any, body: Dict[str, Any], run_id: Optional[str] = None,
+                old: Optional[Dict[str, Any]] = None) -> bool:
+    """True when the store's own check of a run accepts `body` as it is.
+
+    This runs the hooks the store would run on a write, on a copy, and writes nothing.
+    It is how `Engine.expire` finds out whether this store knows the state `expired`:
+    by trying, not by reading the store's list of states."""
+    context = ValidationContext(store, "playbook_runs", run_id, old,
+                                "create" if old is None else "update")
+    trial = copy.deepcopy(body)
+    try:
+        for hook in list(kind_spec("playbook_runs").validators):
+            hook(trial, context)
+    except StoreError:
+        return False
+    return True
+
+
+def _span(hours: int) -> str:
+    if hours % 24 == 0:
+        return "%d day%s" % (hours // 24, "" if hours == 24 else "s")
+    return "%d hour%s" % (hours, "" if hours == 1 else "s")
+
+
+def step_key(nonce: str, step_id: str) -> str:
+    """The idempotency key of one step of one run: the same for every attempt."""
+    return hashlib.sha256(("%s/%s" % (nonce, step_id)).encode("utf-8")).hexdigest()[:32]
+
+
+def secrets_of(value: Any, secret: bool = False) -> List[str]:
+    """Every secret text inside a step's settings, found by name as the store finds it."""
+    if isinstance(value, dict):
+        found = []  # type: List[str]
+        for key, item in value.items():
+            found.extend(secrets_of(item, secret or is_secret_key(str(key))))
+        return found
+    if isinstance(value, list):
+        return [text for item in value for text in secrets_of(item, secret)]
+    return [value] if secret and isinstance(value, str) and value else []
+
+
+def actor_of(requester: Optional[Dict[str, Any]]) -> Principal:
+    """The principal a run's own changes (notes, cases, lookup rows) are recorded under."""
+    who = requester or {}
+    if who.get("kind") not in ("user", "api_key"):
+        return Principal.system()
+    return Principal(who["kind"], user_id=who.get("user_id"), username=who.get("name"),
+                     key_id=who.get("key_id"), via="playbook")
+
+
+class Engine(object):
+    def __init__(self, app: Any, transport: Any = None,
+                 sleep: Optional[Callable[[float], Any]] = None):
+        self.app = app
+        self._transport = transport
+        self.sleep = sleep or time.sleep
+        self._lock = threading.Lock()
+        self._active = set()  # type: set
+
+    # -- small helpers -----------------------------------------------------------
+
+    def transport(self) -> Any:
+        if self._transport is None:
+            from trailgrep.sinks import DefaultTransport
+            self._transport = DefaultTransport()
+        return self._transport
+
+    def switched_on(self) -> bool:
+        value = self.app.store.get_setting(SWITCH, None)
+        return not (isinstance(value, dict) and value.get("enabled") is False)
+
+    def stamp(self) -> str:
+        return timestamp(self.app.now())
+
+    def expiry_hours(self) -> int:
+        """How long a run may wait for approval, from the `respond` setting."""
+        value = self.app.store.get_setting(SWITCH, None)
+        hours = value.get("approval_expiry_hours") if isinstance(value, dict) else None
+        if isinstance(hours, bool) or not isinstance(hours, int) \
+                or not MIN_EXPIRY_HOURS <= hours <= MAX_EXPIRY_HOURS:
+            return DEFAULT_EXPIRY_HOURS
+        return hours
+
+    def expires_at(self, run: Dict[str, Any]) -> Optional[float]:
+        """When a waiting run stops waiting, in epoch seconds; None when it is not
+        waiting."""
+        if run.get("status") != "pending_approval":
+            return None
+        try:
+            since = parse_timestamp(str(run.get("waiting_since") or run.get("touched_at")
+                                        or run.get("requested_at")))
+        except (ValueError, TypeError):
+            return None
+        return since + self.expiry_hours() * 3600.0
+
+    def expire(self, run_id: str, principal: Any) -> Any:
+        """Close a run that waited too long.
+
+        It is stored with the status `expired` when the store's check of a run takes
+        that state (`store_takes`). A store whose list of run states has no `expired`
+        refuses it, and the run is then stored as `cancelled`. Either way it gets
+        `expired_at`, which is what marks an expired run, and it is shown and filtered
+        as `expired`; see `runs.shown_status` and `runs.run_filters`."""
+        hours = self.expiry_hours()
+        moment = self.stamp()
+        reason = ("Nobody approved this run within %s, so it expired and its remaining steps "
+                  "were skipped. Request a new run if it is still needed." % _span(hours))
+
+        def change(body: Dict[str, Any]) -> None:
+            if body.get("status") != "pending_approval":
+                raise _Stop()
+            old = copy.deepcopy(body)
+            body.update({"status": "expired", "expired_at": moment, "finished_at": moment,
+                         "touched_at": moment, "error": reason})
+            for step in body.get("results") or []:
+                if step.get("status") in ("pending", "awaiting_approval"):
+                    step["status"] = "skipped"
+            if not store_takes(self.app.store, body, run_id, old):
+                body["status"] = "cancelled"
+
+        try:
+            record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
+        except _Stop:
+            return self.app.store.get("playbook_runs", run_id)
+        self.audit(principal, "playbook_run.expire", run_id, record.body,
+                   {"status": "expired", "waiting_since": record.body.get("waiting_since"),
+                    "approval_expiry_hours": hours,
+                    "approvals": len(record.body.get("approvals") or [])})
+        return record
+
+    def audit(self, principal: Any, action: str, run_id: str, run: Dict[str, Any],
+              detail: Optional[Dict[str, Any]] = None, outcome: str = "success") -> None:
+        shown = {"playbook_id": run.get("playbook_id"), "status": run.get("status")}
+        shown.update(detail or {})
+        self.app.audit(principal, action, {"kind": "playbook_run", "id": run_id,
+                                           "name": run.get("playbook_name")}, shown, outcome)
+
+    def is_active(self, run_id: str) -> bool:
+        with self._lock:
+            return run_id in self._active
+
+    # -- one step ----------------------------------------------------------------
+
+    def attempt(self, step: Dict[str, Any], scope: Dict[str, Any], key: str, dry: bool,
+                actor: Any) -> Tuple[Dict[str, Any], Optional[ActionError]]:
+        """Run or preview one step once. Returns what is kept (masked) and the error."""
+        params = step.get("params") or {}
+        env = Env(self.app, params, scope, None if dry else self.transport(), dry,
+                  step.get("timeout_seconds") or DEFAULT_TIMEOUT, key, actor, self.app.now(),
+                  secrets_of(params), self.sleep)
+        error = None  # type: Optional[ActionError]
+        detail = {}  # type: Any
+        try:
+            detail = get_action(step.get("action")).run(env) or {}
+        except ActionError as err:
+            error = err
+        except ParamError as err:
+            error = ActionError(err.message)
+        except Exception as err:  # noqa: BLE001 - a fault in one action must not escape
+            error = ActionError("The step failed inside Trailgrep (%s)." % type(err).__name__)
+            self.app.log("respond: %s raised %s: %s" % (step.get("action"), type(err).__name__,
+                                                        env.mask.text(str(err))))
+        kept = {"summary": env.mask.known(env.summary), "requests": env.requests,
+                "detail": env.mask.value(detail) if isinstance(detail, dict) else {},
+                "error": env.mask.text(error.message) if error is not None else None}
+        return kept, error
+
+    def preview(self, playbook: Any, scope: Dict[str, Any], nonce: str) -> List[Dict[str, Any]]:
+        """Every step as it would run, built by the code that would run it. `playbook` is
+        the revealed record. Nothing is sent and nothing is changed.
+
+        A step that reads what an earlier step gives back (`steps.<id>.<name>`) is built
+        with what the dry run of that step knows and a stand-in for the rest."""
+        out = []
+        scope = dict(scope, steps={})
+        for step in playbook.body.get("steps") or []:
+            shown = step_view(step)
+            key = step_key(nonce, step.get("id") or "")
+            kept, _error = self.attempt(step, scope, key, True, None)
+            try:
+                scope["steps"][step.get("id") or ""] = promised(
+                    get_action(step.get("action")), step.get("id") or "", kept["detail"])
+            except ParamError:
+                pass  # an action that no longer exists gives nothing back
+            out.append({"step": shown.get("id"), "name": shown.get("name"),
+                        "action": shown.get("action"), "risk": shown.get("risk"),
+                        "requires_approval": shown.get("requires_approval"),
+                        "idempotent": shown.get("idempotent"),
+                        "idempotency_key": key, "status": "pending", "attempts": 0,
+                        "started_at": None, "finished_at": None, "summary": kept["summary"],
+                        "requests": kept["requests"], "detail": kept["detail"],
+                        "error": kept["error"]})
+        return out
+
+    # -- a run -------------------------------------------------------------------
+
+    def blocked(self, run: Dict[str, Any]) -> Optional[str]:
+        """Why the next step of this run may not start, or None."""
+        if not self.switched_on():
+            return "Response actions are switched off, so no further step was started."
+        record = self.app.store.find("playbooks", run.get("playbook_id") or "")
+        if record is None:
+            return "The playbook was deleted after this run was requested."
+        if record.version != run.get("playbook_version"):
+            return ("The playbook was changed after this run was requested. Request a new "
+                    "run to use the current version.")
+        return None
+
+    def finish(self, run_id: str, status: str, error: Optional[str], principal: Any,
+               action: str = "playbook_run.finish") -> Any:
+        """Close a run: set its final status, skip what did not start, audit."""
+        moment = self.stamp()
+
+        def change(body: Dict[str, Any]) -> None:
+            if body.get("status") in FINAL_STATUSES:
+                raise _Stop()
+            body["status"] = status
+            body["finished_at"] = body["touched_at"] = moment
+            if error:
+                body["error"] = error
+            for step in body.get("results") or []:
+                if step.get("status") in ("pending", "awaiting_approval"):
+                    step["status"] = "skipped"
+
+        try:
+            record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
+        except _Stop:
+            return self.app.store.get("playbook_runs", run_id)
+        self.audit(principal, action, run_id, record.body, {"error": error},
+                   "failure" if status == "failed" else "success")
+        return record
+
+    def _pause(self, run_id: str, index: int, principal: Any) -> Any:
+        def change(body: Dict[str, Any]) -> None:
+            if body.get("status") not in ("running", "approved"):
+                raise _Stop()
+            body["status"] = "pending_approval"
+            body["touched_at"] = body["waiting_since"] = self.stamp()
+            body["results"][index]["status"] = "awaiting_approval"
+
+        record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
+        step = record.body["results"][index]
+        self.audit(principal, "playbook_run.pending_approval", run_id, record.body,
+                   {"step": step.get("step"), "action": step.get("action")})
+        return record
+
+    def _step(self, run_id: str, index: int, principal: Any) -> bool:
+        """Run the step at `index`. True when it succeeded."""
+        store = self.app.store
+        moment = self.stamp()
+
+        def start(body: Dict[str, Any]) -> None:
+            if body.get("status") not in ("running", "approved"):
+                raise _Stop()
+            body["status"] = "running"
+            body["touched_at"] = moment
+            if not body.get("started_at"):
+                body["started_at"] = moment
+            body["results"][index].update({"status": "running", "started_at": moment,
+                                           "finished_at": None, "error": None})
+
+        run = store.mutate("playbook_runs", run_id, start, actor=principal).body
+        planned = run["results"][index]
+        self.audit(principal, "playbook_run.step", run_id, run, {
+            "step": planned.get("step"), "action": planned.get("action"),
+            "step_status": "running", "idempotency_key": planned.get("idempotency_key")})
+        attempts, kept = 0, {}  # type: Tuple[int, Dict[str, Any]]
+        error = None  # type: Optional[ActionError]
+        try:
+            playbook = store.reveal("playbooks", run["playbook_id"])
+            if playbook.version != run.get("playbook_version"):
+                raise ActionError("The playbook was changed while this run was in progress.")
+            step = playbook.body["steps"][index]
+            scope = {"alert": run.get("alert") or {}, "input": run.get("input") or {},
+                     "run": {"id": run_id, "requested_by": run.get("requested_by"),
+                             "requested_at": run.get("requested_at"),
+                             "trigger": run.get("trigger")},
+                     "playbook": {"id": playbook.id, "name": playbook.body.get("name")},
+                     # what the steps before this one gave back, as it is kept on the run
+                     "steps": {str(done.get("step")): given(done.get("detail"))
+                               for done in run["results"][:index]
+                               if done.get("status") == "succeeded"}}
+            idempotent = get_action(step["action"]).is_idempotent(step.get("params") or {})
+            actor = actor_of(run.get("requester"))
+            while True:
+                attempts += 1
+                kept, error = self.attempt(step, scope, planned["idempotency_key"], False, actor)
+                if error is None or not (error.retryable and idempotent
+                                         and attempts < MAX_ATTEMPTS):
+                    break
+                self.sleep(BACKOFF_SECONDS[attempts - 1])
+            if error is not None and error.retryable and not idempotent:
+                kept["error"] = "%s It was not tried again because this action is not " \
+                                "idempotent; check the target before running it again." \
+                                % kept["error"]
+        except (StoreError, ActionError, ParamError, LookupError) as err:
+            error = err if isinstance(err, ActionError) else ActionError(
+                "The step could not be prepared: %s" % (getattr(err, "message", None) or err))
+            kept = {"error": error.message, "requests": []}
+        done = self.stamp()
+
+        def finish(body: Dict[str, Any]) -> None:
+            body["touched_at"] = done
+            result = body["results"][index]
+            result.update({key: value for key, value in kept.items()
+                           if key != "summary" or value})
+            result.update({"status": "failed" if error is not None else "succeeded",
+                           "attempts": attempts, "finished_at": done})
+
+        run = store.mutate("playbook_runs", run_id, finish, actor=principal).body
+        self.audit(principal, "playbook_run.step", run_id, run, {
+            "step": planned.get("step"), "action": planned.get("action"),
+            "step_status": run["results"][index]["status"], "attempts": attempts,
+            "error": run["results"][index].get("error")},
+            "failure" if error is not None else "success")
+        return error is None
+
+    def advance(self, run_id: str, principal: Any) -> Any:
+        """Run the steps of a run until it finishes, fails, or reaches a step that waits
+        for approval. Returns the run record. Safe to call again: a run that is being
+        advanced by another call, or that is not in progress, is returned as it is."""
+        store = self.app.store
+        with self._lock:
+            if run_id in self._active:
+                return store.get("playbook_runs", run_id)
+            self._active.add(run_id)
+        try:
+            while True:
+                record = store.get("playbook_runs", run_id)
+                run = record.body
+                if run.get("status") not in ("running", "approved"):
+                    return record
+                reason = self.blocked(run)
+                if reason:
+                    return self.finish(run_id, "cancelled", reason, principal,
+                                       "playbook_run.cancel")
+                steps = run.get("results") or []
+                index = next((i for i, step in enumerate(steps)
+                              if step.get("status") == "pending"), None)
+                if index is None:
+                    return self.finish(run_id, "succeeded", None, principal)
+                if steps[index].get("requires_approval") and not run.get("approved_by"):
+                    return self._pause(run_id, index, principal)
+                if not self._step(run_id, index, principal):
+                    failed = store.get("playbook_runs", run_id).body["results"][index]
+                    return self.finish(run_id, "failed", "Step %s (%s) failed: %s" % (
+                        failed.get("step"), failed.get("action"), failed.get("error")),
+                        principal)
+        except _Stop:
+            return store.get("playbook_runs", run_id)
+        finally:
+            with self._lock:
+                self._active.discard(run_id)
+
+    def recover(self, run_id: str, principal: Any) -> Any:
+        """Pick up a run that was left in progress by a server that stopped."""
+        if self.is_active(run_id):
+            return self.app.store.get("playbook_runs", run_id)
+        interrupted = []  # type: List[int]
+
+        def change(body: Dict[str, Any]) -> None:
+            if body.get("status") not in ("running", "approved"):
+                raise _Stop()
+            body["touched_at"] = self.stamp()
+            for index, step in enumerate(body.get("results") or []):
+                if step.get("status") != "running":
+                    continue
+                if step.get("idempotent") is True:
+                    step["status"] = "pending"
+                else:
+                    step.update({"status": "failed", "error": INTERRUPTED,
+                                 "finished_at": self.stamp()})
+                    interrupted.append(index)
+
+        try:
+            record = self.app.store.mutate("playbook_runs", run_id, change, actor=principal)
+        except _Stop:
+            return self.app.store.get("playbook_runs", run_id)
+        self.audit(principal, "playbook_run.recover", run_id, record.body,
+                   {"interrupted_steps": len(interrupted)})
+        if interrupted:
+            step = record.body["results"][interrupted[0]]
+            return self.finish(run_id, "failed", "Step %s (%s) failed: %s" % (
+                step.get("step"), step.get("action"), INTERRUPTED), principal)
+        return self.advance(run_id, principal)

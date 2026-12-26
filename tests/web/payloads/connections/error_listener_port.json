@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "port",
+   "message": "`port` must be a whole number from 1 to 65535."
+  }
+ },
+ "status": 400
+}

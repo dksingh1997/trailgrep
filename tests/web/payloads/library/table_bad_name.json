@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_lookup_table",
+  "field": "name",
+  "message": "A lookup table name starts with a letter and has only letters, digits, _ and -, at most 64 characters. 'Bad Name' is not one."
+ }
+}

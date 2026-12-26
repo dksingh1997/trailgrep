@@ -1,0 +1,65 @@
+id: endpoint.windows.audit-policy-changed
+name: Windows audit policy changed
+description: >
+  Event 4719 records a change to the system audit policy. Turning off success or failure auditing
+  for a category stops the events other rules depend on, without the obvious signal of a cleared
+  log.
+severity: medium
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=audit-policy-changed
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.002]
+alert:
+  title: "Audit policy changed on {{ ecs.resource.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Group Policy refresh after a planned audit policy update."
+investigation:
+  - "Logons to the computer beforehand: _type=windows:security ecs.event.action=logon
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name, ecs.source.ip,
+    ecs.event.outcome"
+  - "Security events on the computer around the alert: _type=windows:security ecs.resource.name=\"{{
+    ecs.resource.name }}\" | stats count() as events by ecs.event.action, ecs.user.name,
+    ecs.event.outcome"
+  - "Other computers with audit policy changes: _type=windows:security
+    ecs.event.action=audit-policy-changed | stats count() as changes by ecs.resource.name"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1562/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on event 4719"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4719",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "administrator", "CategoryId": "%%8273",
+         "SubcategoryGuid": "{0CCE9215-69AE-11D9-BED3-505054503030}",
+         "AuditPolicyChanges": "%%8448"}}, "ecs": {"event": {"action": "audit-policy-changed",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a group change"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4729",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "alice", "TargetUserName": "Finance Readers"}},
+         "ecs": {"event": {"action": "group-member-removed",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice",
+         "target": {"name": "Finance Readers"}}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 0}

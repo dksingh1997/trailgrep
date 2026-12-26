@@ -1,0 +1,56 @@
+id: gitlab.two-factor-disabled-by-user
+name: GitLab user disabled two-factor authentication or a passkey
+description: >
+  A user switched off two-factor authentication or removed a passkey from their account. If the
+  user did not do it, someone inside their session is making the next sign-in easier.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(user_disable_two_factor user_disable_passkey)
+window: 5m
+every: 1m
+group_by: [details.author_email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ details.author_name }} disabled two-factor authentication in GitLab"
+  fields:
+    - {label: User, value: "{{ details.author_email }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "A user replacing a lost phone."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Sign-in events for the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(authenticated_with_password authenticated_with_two_factor
+    authenticated_with_group_saml login_failed_with_standard_authentication) | table _time,
+    event_name, details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: two-factor disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: user_disable_two_factor, details: {author_name: Carol Example,
+         author_email: carol@example.com, target_type: User, target_details: Carol Example,
+         ip_address: "203.0.113.80", entity_path: carol,
+         custom_message: Disabled two-factor authentication}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: two-factor enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: user_enable_two_factor, details: {author_name: Carol Example,
+         author_email: carol@example.com, target_type: User, target_details: Carol Example,
+         ip_address: "198.51.100.24", entity_path: carol}}
+    expect: {alerts: 0}

@@ -1,0 +1,79 @@
+{
+ "by": "index",
+ "end": "2026-12-24",
+ "items": [
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 0,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 0,
+   "events_scanned": 63,
+   "gb_ingested": 0.0,
+   "index": null,
+   "profile": "full",
+   "queries_run": 22,
+   "retention_days": null,
+   "retention_tier": null
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 45234000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 50259991,
+   "events_scanned": 0,
+   "gb_ingested": 45.234,
+   "index": "aws-cloudtrail",
+   "profile": "full",
+   "queries_run": 0,
+   "retention_days": 90,
+   "retention_tier": "90d"
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 137856000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 153173322,
+   "events_scanned": 0,
+   "gb_ingested": 137.856,
+   "index": "aws-vpcflow",
+   "profile": "lean",
+   "queries_run": 0,
+   "retention_days": 30,
+   "retention_tier": "30d"
+  },
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 6462000000,
+   "bytes_scanned": 0,
+   "events_collected": 0,
+   "events_ingested": 7179991,
+   "events_scanned": 0,
+   "gb_ingested": 6.462,
+   "index": "okta-system",
+   "profile": "full",
+   "queries_run": 0,
+   "retention_days": 365,
+   "retention_tier": "1y"
+  }
+ ],
+ "next": null,
+ "start": "2026-11-25",
+ "totals": {
+  "bytes_collected": 0,
+  "bytes_indexed": 0,
+  "bytes_ingested": 189552000000,
+  "bytes_scanned": 0,
+  "events_collected": 0,
+  "events_ingested": 210613304,
+  "events_scanned": 63,
+  "gb_ingested": 189.552,
+  "queries_run": 22
+ }
+}

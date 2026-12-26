@@ -1,0 +1,6 @@
+1797760810.000000	ChttpFx00000000001	192.0.2.10	50465	203.0.113.80	80	1	GET	www.example.com	/index.html	-	Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36	0	5120	200	OK	-	-	-	(empty)	-	-	-	-	-	FfxResp0000000001	text/html
+1797760811.010000	ChttpFx00000000002	192.0.2.10	50467	203.0.113.80	80	1	POST	intranet.example.com:8080	/admin/login?next=%2F	http://intranet.example.com:8080/	Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36	44	162	403	Forbidden	-	-	-	(empty)	admin	-	-	-	-	FfxResp0000000002	text/html
+1797760812.020000	ChttpFx00000000003	192.0.2.11	50468	198.51.100.25	80	1	HEAD	198.51.100.25	/DEASLog02.nsf	-	curl/8.5.0	0	0	404	Not Found	-	-	-	(empty)	-	-	-	-	-	-	-
+1797760813.030000	ChttpFx00000000004	192.0.2.11	50469	198.51.100.25	8080	1	GET	198.51.100.25:8080	/status	-	curl/8.5.0	0	12	200	OK	-	-	-	(empty)	-	-	-	-	-	FfxResp0000000004	text/plain
+1797760814.040000	ChttpFx00000000005	2001:db8::10	50470	2001:db8::80	80	1	GET	[2001:db8::80]	/	-	curl/8.5.0	0	12	500	Internal Server Error	-	-	-	(empty)	-	-	-	-	-	FfxResp0000000005	text/plain
+1797760815.050000	ChttpFx00000000006	192.0.2.12	50471	203.0.113.80	80	1	GET	-	/no-host-header	-	-	0	0	400	Bad Request	-	-	-	(empty)	-	-	-	-	-	-	-

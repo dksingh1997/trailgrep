@@ -1,0 +1,75 @@
+id: entra.export-admin-tool-signin-with-single-factor
+name: "Exported Entra sign-in logs: command-line admin tool signed in with a single factor"
+description: >
+  An interactive sign-in to Azure PowerShell, Azure CLI or the Graph command line tools
+  succeeded with one factor. These tools can read and change the whole directory, and an
+  administrator session without MFA is what a stolen password buys.
+severity: medium
+status: active
+data_sources: ["azure:signin"]
+query: |
+  _type=azure:signin category=SignInLogs resultType=0 properties.authenticationRequirement=singleFactorAuthentication
+    properties.appDisplayName=("Microsoft Azure PowerShell" "Azure Active Directory PowerShell" "Microsoft Graph Command Line Tools"
+                               "Microsoft Azure CLI" "Microsoft Graph PowerShell")
+window: 5m
+every: 1m
+group_by: [properties.userPrincipalName]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, attack.discovery, attack.t1087.004, account-takeover]
+alert:
+  title: "{{ properties.userPrincipalName }} used {{ properties.appDisplayName }} with a single factor"
+  fields:
+    - {label: User, value: "{{ properties.userPrincipalName }}"}
+    - {label: Tool, value: "{{ properties.appDisplayName }}"}
+    - {label: Source IP, value: "{{ callerIpAddress }}"}
+    - {label: Country, value: "{{ location }}"}
+    - {label: Conditional Access, value: "{{ properties.conditionalAccessStatus }}"}
+false_positives:
+  - "Break-glass accounts that are excluded from MFA on purpose."
+investigation:
+  - "Sign-ins of the user around the alert: _type=azure:signin
+    properties.userPrincipalName=\"<user>\" | table _time, category, callerIpAddress, location,
+    properties.appDisplayName, properties.clientAppUsed, resultType, resultDescription"
+  - "Other identities signing in from the address: _type=azure:signin callerIpAddress=\"<ip>\" |
+    stats count() by properties.userPrincipalName, properties.servicePrincipalName, resultType"
+  - "Directory changes by the user after the sign-in: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<user>\" | table _time, activityDisplayName,
+    targetResources.displayName, result"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Azure CLI, password only"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "azure:signin", time: "2026-12-20T10:27:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:27:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 0}, location: {countryOrRegion: NL},
+         resourceDisplayName: Microsoft Azure CLI, userPrincipalName: admin@example.com,
+         userDisplayName: Erin Admin, appDisplayName: Microsoft Azure CLI,
+         clientAppUsed: Mobile Apps and Desktop clients, conditionalAccessStatus: notApplied,
+         isInteractive: true, authenticationRequirement: singleFactorAuthentication,
+         riskLevelDuringSignIn: none, riskLevelAggregated: none, riskState: none},
+         identity: Erin Admin}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: "Azure CLI, MFA satisfied"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "azure:signin", time: "2026-12-20T10:27:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "198.51.100.24", location: IE,
+         properties: {createdDateTime: "2026-12-20T10:27:00Z", ipAddress: "198.51.100.24",
+         status: {errorCode: 0}, location: {countryOrRegion: IE},
+         resourceDisplayName: Microsoft Azure CLI, userPrincipalName: admin@example.com,
+         userDisplayName: Erin Admin, appDisplayName: Microsoft Azure CLI,
+         clientAppUsed: Mobile Apps and Desktop clients, conditionalAccessStatus: success,
+         isInteractive: true, authenticationRequirement: multiFactorAuthentication,
+         riskLevelDuringSignIn: none, riskLevelAggregated: none, riskState: none},
+         identity: Erin Admin}
+    expect: {alerts: 0}

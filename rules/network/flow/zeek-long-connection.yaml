@@ -1,0 +1,62 @@
+id: network.zeek.long-lived-outbound-connection
+name: Connection to a public address lasted more than four hours
+description: >
+  Zeek logged a connection from an internal host to a public address that stayed open longer than
+  four hours. Interactive tunnels, remote shells and some command-and-control channels hold one
+  connection open; ordinary web and API traffic does not.
+severity: low
+status: active
+data_sources: ["zeek:conn"]
+query: |
+  _type=zeek:conn duration>=14400 proto=tcp
+  | where is_private_ip(id.orig_h) and not is_private_ip(id.resp_h)
+window: 5m
+every: 1m
+group_by: [id.orig_h, id.resp_h]
+dedup: 24h
+tags: [attack.command-and-control, attack.t1572, attack.t1071]
+alert:
+  title: "{{ id.orig_h }} held a connection to {{ id.resp_h }}:{{ id.resp_p }} for {{ duration }}s"
+  fields:
+    - {label: "Originator", value: "{{ id.orig_h }}"}
+    - {label: "Responder", value: "{{ id.resp_h }}"}
+    - {label: "Port", value: "{{ id.resp_p }}"}
+    - {label: "Duration (s)", value: "{{ duration }}"}
+    - {label: "Bytes sent", value: "{{ orig_bytes }}"}
+    - {label: "Bytes received", value: "{{ resp_bytes }}"}
+false_positives:
+  - "VPN clients, streaming, message queues and database replication to a provider."
+investigation:
+  - "Connections from the originator: _type=zeek:conn id.orig_h={{ id.orig_h }} | stats count() as
+    connections, sum(orig_bytes) as sent by id.resp_h, id.resp_p, conn_state | sort -connections"
+  - "Names the originator looked up: _type=zeek:dns id.orig_h={{ id.orig_h }} | stats count() as
+    lookups by query | sort -lookups"
+  - "TLS server names for the responder: _type=zeek:ssl id.resp_h={{ id.resp_h }} | stats count() as
+    handshakes by server_name, subject, issuer"
+references:
+  - "https://docs.zeek.org/en/master/logs/conn.html"
+  - "https://attack.mitre.org/techniques/T1572/"
+  - "https://attack.mitre.org/techniques/T1071/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a six-hour connection"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:conn", "ts": 1797761220.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 443, "proto": "tcp", "service": "ssl",
+         "duration": 21600.4, "orig_bytes": 4800000, "resp_bytes": 912000, "conn_state": "SF"}
+    expect: {alerts: 1, groups: ["10.0.1.25|203.0.113.80"]}
+  - name: "quiet for a short connection and a long internal one"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:conn", "ts": 1797761220.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 443, "proto": "tcp", "duration": 12.5,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "zeek:conn", "ts": 1797761280.0,
+         "uid": "C5bLoe2Mvxqhawzq00", "id.orig_h": "10.0.1.25", "id.orig_p": 46378,
+         "id.resp_h": "10.0.2.14", "id.resp_p": 5432, "proto": "tcp", "duration": 86400.0,
+         "orig_bytes": 77, "resp_bytes": 295, "conn_state": "SF"}
+    expect: {alerts: 0}
