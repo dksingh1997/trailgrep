@@ -1207,7 +1207,10 @@ class _Parser(object):
             raise QueryError(
                 "expected a duration after `span=`, such as 30s, 5m, 1h or 1d, found %s"
                 % self._found(match.end()), match.end())
-        seconds = parse_duration(duration.group(0))
+        try:
+            seconds = parse_duration(duration.group(0))
+        except TimeError as err:
+            raise QueryError("`span`: %s" % err, match.end())
         if seconds < 1 or seconds != int(seconds):
             raise QueryError("`span` must be a whole number of seconds, at least 1s",
                              match.end())

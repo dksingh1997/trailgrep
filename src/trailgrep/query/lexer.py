@@ -18,6 +18,7 @@ In every mode a segment in backticks may hold any characters.
 from __future__ import annotations
 
 import re
+import sys
 from typing import List, Optional, Tuple
 
 from .errors import QueryError
@@ -52,6 +53,13 @@ _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _VAR = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 _LETTERS = re.compile(r"[A-Za-z]*")
 _DIGITS = "0123456789"
+#: The largest number the language reads, written with or without a point: the largest a
+#: float holds. A whole number of more digits than `_MOST_DIGITS` is larger than that
+#: whatever its digits are.
+_LARGEST = sys.float_info.max
+_MOST_DIGITS = len(str(int(_LARGEST)))
+#: How much of a number that is too large an error message shows.
+_SHOWN = 24
 _NAME_START = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_@"
 
 _FIRST_SEGMENT = {
@@ -301,6 +309,32 @@ def read_regex(text: str, pos: int) -> Token:
     return Token(REGEX, ("".join(out), flags), pos, flag_match.end())
 
 
+def _too_large(raw: str, pos: int) -> QueryError:
+    """The error for a number larger than the language reads. Of a long one it shows
+    the start."""
+    if len(raw) <= _SHOWN:
+        return QueryError("the number `%s` is too large" % raw, pos)
+    return QueryError("the number `%s...`, %d characters long, is too large"
+                      % (raw[:_SHOWN], len(raw)), pos)
+
+
+def _whole_number(raw: str, pos: int) -> int:
+    """The value of a number written with digits only. It stays a whole number, so an
+    ID of twenty digits keeps every digit, and it has the limit of a number written
+    with a point or an exponent: the largest a float holds.
+
+    The digits are counted before they are read: Python 3.11 and later refuse to read
+    a whole number of more than 4,300 digits from text, with a ValueError, which is
+    not a query error and which older ones do not raise."""
+    digits = raw.lstrip("0")
+    if len(digits) > _MOST_DIGITS:
+        raise _too_large(raw, pos)
+    value = int(digits or "0")
+    if value > _LARGEST:
+        raise _too_large(raw, pos)
+    return value
+
+
 def next_token(text: str, pos: int, operand: bool = True) -> Token:
     """Read one expression token at or after `pos`.
 
@@ -317,10 +351,10 @@ def next_token(text: str, pos: int, operand: bool = True) -> Token:
         match = _NUMBER.match(text, pos)
         raw = match.group(0)
         if raw.isdigit():
-            return Token(NUM, int(raw), pos, match.end())
+            return Token(NUM, _whole_number(raw, pos), pos, match.end())
         number = float(raw)
         if number != number or number in (float("inf"), float("-inf")):
-            raise QueryError("the number `%s` is too large" % raw, pos)
+            raise _too_large(raw, pos)
         return Token(NUM, number, pos, match.end())
     if ch in "\"'":
         value, end = read_delimited(text, pos)

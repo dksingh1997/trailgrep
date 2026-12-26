@@ -104,6 +104,23 @@ def test_parse_duration():
         parse_duration("soon")
 
 
+def test_parse_duration_has_a_longest_duration():
+    """The longest is what a timedelta holds. A longer one is a TimeError on every
+    Python, whatever the length of its number: 3.11 and later raise a ValueError of
+    their own for a number of more than 4,300 digits."""
+    assert parse_duration("999999999d") == 999999999 * 86400
+    assert parse_duration("86399999913600000ms") == 999999999 * 86400
+    assert parse_duration("0" * 6000 + "5m") == 300        # zeros in front do not count
+    assert parse_duration("0" * 6000 + "s") == 0
+    for text in ("1000000000d", "86400000000000000ms", "9" * 18 + "ms",
+                 "1" + "0" * 400 + "s", "1" + "0" * 5000 + "y"):
+        with pytest.raises(TimeError) as caught:
+            parse_duration(text)
+        assert type(caught.value) is TimeError
+        assert "is too long: the longest is 999999999 days" in str(caught.value)
+        assert len(str(caught.value)) < 100
+
+
 def test_parse_time_forms():
     now = datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc)
     assert parse_time("now", now) == now

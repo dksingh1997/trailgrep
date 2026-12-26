@@ -73,6 +73,50 @@ def test_number_types_are_kept():
     assert parse_expr("12345678901234567890123").value == 12345678901234567890123
 
 
+def test_a_whole_number_has_the_limit_of_a_float():
+    """A number written with digits only stays whole, and is too large where one
+    written with an exponent is: above the largest float. It is the same on every
+    Python: 3.11 and later raise a ValueError of their own past 4,300 digits."""
+    largest = "1" + "0" * 308
+    assert parse_expr(largest).value == 10 ** 308
+    assert type(parse_expr(largest).value) is int
+    assert parse_expr("0" * 6000 + "7").value == 7          # zeros in front do not count
+    assert parse_expr("0" * 6000).value == 0
+    for text in ("2" + "0" * 308, "1" + "0" * 309, "1" + "0" * 5000, "9" * 100000):
+        error = err(text)
+        assert error.position == 0 and "is too large" in error.message
+        assert len(error.message) < 100                    # not the whole number again
+        assert err("a > " + text).position == 4
+    assert err("1" + "0" * 5000 + ".5").message == (
+        "the number `100000000000000000000000...`, 5003 characters long, is too large")
+
+
+@pytest.mark.parametrize("text", [
+    "| stats percentile(f, %s)", "| stats percentile(%s, f)", "| percentile %s, f",
+    "| percentile f, %s", "| where n > %s", "| eval m = n + %s", "| head %s",
+    "| limit %s", "f=%s", "f>%s", "| timechart span=%ss count()",
+])
+def test_a_very_long_number_is_a_query_error_wherever_it_is_written(text):
+    """Nothing but a QueryError leaves the parser for a number of 400 or 5,000 digits:
+    not the OverflowError of a float, nor the ValueError newer Pythons raise."""
+    for digits in (400, 5000):
+        try:
+            parse(text % ("1" + "0" * digits))
+        except QueryError as error:
+            assert len(error.message) < 400
+
+
+def test_a_span_longer_than_any_time_is_a_query_error():
+    for number in ("1000000000", "9" * 30, "1" + "0" * 5000):
+        with pytest.raises(QueryError) as caught:
+            parse("| timechart span=%sd count()" % number)
+        assert caught.value.message.startswith("`span`: the duration ")
+        assert caught.value.message.endswith("is too long: the longest is 999999999 days")
+        assert caught.value.position == len("| timechart span=")
+    assert parse("| timechart span=999999999d count()").stages[0].span_seconds == (
+        999999999 * 86400)
+
+
 # --------------------------------------------------------------------------- operators
 
 
