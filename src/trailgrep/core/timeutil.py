@@ -115,7 +115,7 @@ def parse_time(value: Union[str, int, float, datetime], now: Optional[datetime] 
 def to_rfc3339(value: datetime, precision: str = "ms") -> str:
     """Format as `2026-12-20T10:00:01.123Z` (`ms`) or `2026-12-20T10:00:01Z` (`s`)."""
     value = value.astimezone(UTC)
-    base = value.strftime("%Y-%m-%dT%H:%M:%S")
+    base = value.isoformat(timespec="seconds")[:19]
     if precision == "s":
         return base + "Z"
     return "%s.%03dZ" % (base, value.microsecond // 1000)

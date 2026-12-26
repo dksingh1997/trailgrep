@@ -319,7 +319,7 @@ def json_object(value: Any) -> Optional[Dict[str, Any]]:
 def utc_text(when: datetime) -> str:
     """An aware datetime as RFC 3339 in UTC, with a fraction only when there is one."""
     when = when.astimezone(timezone.utc)
-    base = when.strftime("%Y-%m-%dT%H:%M:%S")
+    base = when.isoformat(timespec="seconds")[:19]
     if when.microsecond:
         return "%s.%06dZ" % (base, when.microsecond)
     return base + "Z"

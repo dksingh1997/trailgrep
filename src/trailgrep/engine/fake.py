@@ -221,7 +221,9 @@ def _date_key(nanos: int) -> str:
     seconds, fraction = divmod(nanos, 1000000000)
     days, rest = divmod(seconds, 86400)
     moment = _EPOCH + datetime.timedelta(days=days, seconds=rest)
-    text = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    # The epoch is UTC. Keep the calendar portion and append the original
+    # nanoseconds below, avoiding platform strftime work for every unique time.
+    text = moment.isoformat(timespec="seconds")[:19]
     if fraction:
         text += "." + ("%09d" % fraction).rstrip("0")
     return text + "Z"
