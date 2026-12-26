@@ -1,0 +1,1754 @@
+{
+  "revision": "f3a8b11be88e1f0faf6944e8bd29056b71a6fe19",
+  "source": {
+    "objects": 200,
+    "copies": 10,
+    "raw_bytes": 23892234520,
+    "gzip_bytes": 2509185597,
+    "events": 19392070,
+    "reference_counts": {
+      "count": 19392070,
+      "group": 19392070,
+      "word": 45000,
+      "recent": 1209880,
+      "filtered": 1209880,
+      "id": 1,
+      "RunInstances": 13231050,
+      "DescribeSnapshots": 1025100,
+      "AssumeRole": 793220,
+      "GetBucketAcl": 426510,
+      "DescribeInstances": 189350,
+      "GetCallerIdentity": 171280,
+      "GetPolicyVersion": 147830,
+      "ListBuckets": 133620,
+      "DescribeSpotPriceHistory": 107200,
+      "DescribeSnapshotAttribute": 91140
+    },
+    "independent_files": 200
+  },
+  "method": "Docker Desktop local S3 stand-in, no WAN. Six writers, three two-worker readers, 64 partitions, 16000-event batches, 30-second leases. Decimal bytes. Nearest-rank latency percentiles. Throughput includes outstanding queries draining.",
+  "writes": {
+    "successful_calls": {
+      "n": 1230,
+      "p50_ms": 2085.007,
+      "p95_ms": 3130.383,
+      "p99_ms": 6537.605,
+      "max_ms": 8982.71,
+      "mean_ms": 2218.147
+    },
+    "full_batches": {
+      "n": 1184,
+      "p50_ms": 2097.176,
+      "p95_ms": 3130.383,
+      "p99_ms": 6453.472,
+      "max_ms": 8982.71,
+      "mean_ms": 2242.954
+    },
+    "events": 19392070,
+    "rejected": 0,
+    "errors": 0,
+    "wall_s": 639.712,
+    "events_per_s": 30313.73,
+    "raw_MB_per_s": 37.348,
+    "exit_codes": [
+      137,
+      137,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "crashes": [
+    {
+      "writer": "writer0",
+      "reader": "reader2",
+      "phase": "before_receipt",
+      "elapsed_s": 105.825,
+      "kill_duration_ms": 162.1,
+      "surviving_checkpoints": 1,
+      "writer_exit": 137,
+      "reader_exit": 137
+    },
+    {
+      "writer": "writer1",
+      "reader": "reader3",
+      "phase": "published_before_progress",
+      "elapsed_s": 247.687,
+      "kill_duration_ms": 136.1,
+      "surviving_checkpoints": 1,
+      "writer_exit": 137,
+      "reader_exit": 137
+    }
+  ],
+  "status": {
+    "job": "flaws-7a2d80fb",
+    "partitions": 64,
+    "objects": 200,
+    "done": 200,
+    "failed": 0,
+    "partial": 0,
+    "left": 0,
+    "events": 19392070,
+    "raw_bytes": 23892234520,
+    "held": 0,
+    "holders": []
+  },
+  "restatus": {
+    "job": "flaws-7a2d80fb",
+    "partitions": 64,
+    "objects": 200,
+    "done": 200,
+    "failed": 0,
+    "partial": 0,
+    "left": 0,
+    "events": 19392070,
+    "raw_bytes": 23892234520,
+    "held": 0,
+    "holders": []
+  },
+  "restarts": [
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    },
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    },
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    },
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    },
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    },
+    {
+      "ok": true,
+      "events": 0,
+      "failed": 0,
+      "rejected": 0,
+      "objects": 0,
+      "changed": 0,
+      "bad_records": 0
+    }
+  ],
+  "reads": {
+    "planner_only": {
+      "completed": 12,
+      "exact": 12,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 59.3753,
+      "qps": 0.2021,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 12,
+        "p50_ms": 3176.752,
+        "p95_ms": 12526.554,
+        "p99_ms": 12526.554,
+        "max_ms": 12526.554,
+        "mean_ms": 4947.415
+      },
+      "by_query": {
+        "id": {
+          "n": 2,
+          "p50_ms": 48.765,
+          "p95_ms": 53.118,
+          "p99_ms": 53.118,
+          "max_ms": 53.118,
+          "mean_ms": 50.942,
+          "first_ms": 48.765
+        },
+        "count": {
+          "n": 2,
+          "p50_ms": 20.314,
+          "p95_ms": 25.302,
+          "p99_ms": 25.302,
+          "max_ms": 25.302,
+          "mean_ms": 22.808,
+          "first_ms": 20.314
+        },
+        "word": {
+          "n": 2,
+          "p50_ms": 7406.301,
+          "p95_ms": 8525.897,
+          "p99_ms": 8525.897,
+          "max_ms": 8525.897,
+          "mean_ms": 7966.099,
+          "first_ms": 8525.897
+        },
+        "recent": {
+          "n": 2,
+          "p50_ms": 6271.093,
+          "p95_ms": 6856.115,
+          "p99_ms": 6856.115,
+          "max_ms": 6856.115,
+          "mean_ms": 6563.604,
+          "first_ms": 6856.115
+        },
+        "filtered": {
+          "n": 2,
+          "p50_ms": 2981.852,
+          "p95_ms": 3176.752,
+          "p99_ms": 3176.752,
+          "max_ms": 3176.752,
+          "mean_ms": 3079.302,
+          "first_ms": 3176.752
+        },
+        "group": {
+          "n": 2,
+          "p50_ms": 11476.912,
+          "p95_ms": 12526.554,
+          "p99_ms": 12526.554,
+          "max_ms": 12526.554,
+          "mean_ms": 12001.733,
+          "first_ms": 12526.554
+        }
+      }
+    },
+    "mixed": {
+      "completed": 673,
+      "exact": 673,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 634.4192,
+      "qps": 1.0608,
+      "decreasing_totals": 0,
+      "retries": [
+        {
+          "query": "recent",
+          "at_s": 106.982,
+          "duration_ms": 550.21,
+          "exact": true,
+          "requests": 9,
+          "failed": 1,
+          "moved_chunks": 8,
+          "local_chunks": 0
+        },
+        {
+          "query": "recent",
+          "at_s": 107.338,
+          "duration_ms": 181.5,
+          "exact": true,
+          "requests": 9,
+          "failed": 1,
+          "moved_chunks": 8,
+          "local_chunks": 0
+        },
+        {
+          "query": "recent",
+          "at_s": 249.222,
+          "duration_ms": 475.53,
+          "exact": true,
+          "requests": 9,
+          "failed": 1,
+          "moved_chunks": 8,
+          "local_chunks": 0
+        },
+        {
+          "query": "word",
+          "at_s": 249.775,
+          "duration_ms": 1586.26,
+          "exact": true,
+          "requests": 9,
+          "failed": 1,
+          "moved_chunks": 8,
+          "local_chunks": 0
+        }
+      ],
+      "latencies": {
+        "n": 673,
+        "p50_ms": 196.093,
+        "p95_ms": 1544.534,
+        "p99_ms": 3178.003,
+        "max_ms": 3501.064,
+        "mean_ms": 387.293
+      },
+      "by_query": {
+        "count": {
+          "n": 252,
+          "p50_ms": 30.413,
+          "p95_ms": 87.788,
+          "p99_ms": 157.105,
+          "max_ms": 161.48,
+          "mean_ms": 37.046,
+          "first_ms": 20.546
+        },
+        "recent": {
+          "n": 169,
+          "p50_ms": 283.126,
+          "p95_ms": 692.114,
+          "p99_ms": 1464.918,
+          "max_ms": 1468.66,
+          "mean_ms": 337.688,
+          "first_ms": 56.684
+        },
+        "word": {
+          "n": 168,
+          "p50_ms": 546.683,
+          "p95_ms": 1571.099,
+          "p99_ms": 2107.751,
+          "max_ms": 2127.314,
+          "mean_ms": 631.901,
+          "first_ms": 658.667
+        },
+        "filtered": {
+          "n": 42,
+          "p50_ms": 143.808,
+          "p95_ms": 287.593,
+          "p99_ms": 1224.626,
+          "max_ms": 1224.626,
+          "mean_ms": 178.372,
+          "first_ms": 28.443
+        },
+        "group": {
+          "n": 42,
+          "p50_ms": 2210.878,
+          "p95_ms": 3365.751,
+          "p99_ms": 3501.064,
+          "max_ms": 3501.064,
+          "mean_ms": 1918.869,
+          "first_ms": 207.926
+        }
+      }
+    },
+    "drills": {
+      "completed": 12,
+      "exact": 12,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 147.2821,
+      "qps": 0.0815,
+      "decreasing_totals": 0,
+      "retries": [
+        {
+          "query": "group",
+          "at_s": 105.702,
+          "duration_ms": 865.24,
+          "exact": true,
+          "requests": 5,
+          "failed": 1,
+          "moved_chunks": 161,
+          "local_chunks": 0
+        },
+        {
+          "query": "group",
+          "at_s": 247.554,
+          "duration_ms": 1939.03,
+          "exact": true,
+          "requests": 5,
+          "failed": 1,
+          "moved_chunks": 360,
+          "local_chunks": 0
+        }
+      ],
+      "latencies": {
+        "n": 12,
+        "p50_ms": 67.529,
+        "p95_ms": 1984.565,
+        "p99_ms": 1984.565,
+        "max_ms": 1984.565,
+        "mean_ms": 635.503
+      },
+      "by_query": {
+        "group": {
+          "n": 6,
+          "p50_ms": 865.239,
+          "p95_ms": 1984.565,
+          "p99_ms": 1984.565,
+          "max_ms": 1984.565,
+          "mean_ms": 1233.92,
+          "first_ms": 865.239
+        },
+        "count": {
+          "n": 6,
+          "p50_ms": 31.988,
+          "p95_ms": 67.529,
+          "p99_ms": 67.529,
+          "max_ms": 67.529,
+          "mean_ms": 37.087,
+          "first_ms": 31.988
+        }
+      }
+    },
+    "bench": {
+      "completed": 48,
+      "exact": 48,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 20.2799,
+      "qps": 2.3669,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 48,
+        "p50_ms": 92.557,
+        "p95_ms": 1917.987,
+        "p99_ms": 3122.644,
+        "max_ms": 3122.644,
+        "mean_ms": 421.994
+      },
+      "by_query": {
+        "id": {
+          "n": 8,
+          "p50_ms": 30.93,
+          "p95_ms": 45.697,
+          "p99_ms": 45.697,
+          "max_ms": 45.697,
+          "mean_ms": 33.968,
+          "first_ms": 45.697
+        },
+        "count": {
+          "n": 8,
+          "p50_ms": 15.051,
+          "p95_ms": 18.531,
+          "p99_ms": 18.531,
+          "max_ms": 18.531,
+          "mean_ms": 15.56,
+          "first_ms": 18.531
+        },
+        "word": {
+          "n": 8,
+          "p50_ms": 183.263,
+          "p95_ms": 210.269,
+          "p99_ms": 210.269,
+          "max_ms": 210.269,
+          "mean_ms": 186.628,
+          "first_ms": 210.269
+        },
+        "recent": {
+          "n": 8,
+          "p50_ms": 97.61,
+          "p95_ms": 834.088,
+          "p99_ms": 834.088,
+          "max_ms": 834.088,
+          "mean_ms": 190.021,
+          "first_ms": 834.088
+        },
+        "filtered": {
+          "n": 8,
+          "p50_ms": 22.125,
+          "p95_ms": 647.249,
+          "p99_ms": 647.249,
+          "max_ms": 647.249,
+          "mean_ms": 100.709,
+          "first_ms": 647.249
+        },
+        "group": {
+          "n": 8,
+          "p50_ms": 1788.166,
+          "p95_ms": 3122.644,
+          "p99_ms": 3122.644,
+          "max_ms": 3122.644,
+          "mean_ms": 2005.078,
+          "first_ms": 3122.644
+        }
+      }
+    },
+    "fresh_readers": {
+      "completed": 12,
+      "exact": 12,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 14.2229,
+      "qps": 0.8437,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 12,
+        "p50_ms": 90.946,
+        "p95_ms": 4999.524,
+        "p99_ms": 4999.524,
+        "max_ms": 4999.524,
+        "mean_ms": 1184.809
+      },
+      "by_query": {
+        "id": {
+          "n": 2,
+          "p50_ms": 35.459,
+          "p95_ms": 44.763,
+          "p99_ms": 44.763,
+          "max_ms": 44.763,
+          "mean_ms": 40.111,
+          "first_ms": 44.763
+        },
+        "count": {
+          "n": 2,
+          "p50_ms": 18.311,
+          "p95_ms": 18.538,
+          "p99_ms": 18.538,
+          "max_ms": 18.538,
+          "mean_ms": 18.425,
+          "first_ms": 18.538
+        },
+        "word": {
+          "n": 2,
+          "p50_ms": 178.303,
+          "p95_ms": 4270.033,
+          "p99_ms": 4270.033,
+          "max_ms": 4270.033,
+          "mean_ms": 2224.168,
+          "first_ms": 4270.033
+        },
+        "recent": {
+          "n": 2,
+          "p50_ms": 90.946,
+          "p95_ms": 1668.862,
+          "p99_ms": 1668.862,
+          "max_ms": 1668.862,
+          "mean_ms": 879.904,
+          "first_ms": 1668.862
+        },
+        "filtered": {
+          "n": 2,
+          "p50_ms": 20.607,
+          "p95_ms": 785.307,
+          "p99_ms": 785.307,
+          "max_ms": 785.307,
+          "mean_ms": 402.957,
+          "first_ms": 785.307
+        },
+        "group": {
+          "n": 2,
+          "p50_ms": 2087.052,
+          "p95_ms": 4999.524,
+          "p99_ms": 4999.524,
+          "max_ms": 4999.524,
+          "mean_ms": 3543.288,
+          "first_ms": 4999.524
+        }
+      }
+    },
+    "swept_check": {
+      "completed": 6,
+      "exact": 6,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 2.4907,
+      "qps": 2.409,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 6,
+        "p50_ms": 41.745,
+        "p95_ms": 2058.444,
+        "p99_ms": 2058.444,
+        "max_ms": 2058.444,
+        "mean_ms": 414.642
+      },
+      "by_query": {
+        "id": {
+          "n": 1,
+          "p50_ms": 41.745,
+          "p95_ms": 41.745,
+          "p99_ms": 41.745,
+          "max_ms": 41.745,
+          "mean_ms": 41.745,
+          "first_ms": 41.745
+        },
+        "count": {
+          "n": 1,
+          "p50_ms": 6.386,
+          "p95_ms": 6.386,
+          "p99_ms": 6.386,
+          "max_ms": 6.386,
+          "mean_ms": 6.386,
+          "first_ms": 6.386
+        },
+        "word": {
+          "n": 1,
+          "p50_ms": 243.186,
+          "p95_ms": 243.186,
+          "p99_ms": 243.186,
+          "max_ms": 243.186,
+          "mean_ms": 243.186,
+          "first_ms": 243.186
+        },
+        "recent": {
+          "n": 1,
+          "p50_ms": 124.794,
+          "p95_ms": 124.794,
+          "p99_ms": 124.794,
+          "max_ms": 124.794,
+          "mean_ms": 124.794,
+          "first_ms": 124.794
+        },
+        "filtered": {
+          "n": 1,
+          "p50_ms": 13.299,
+          "p95_ms": 13.299,
+          "p99_ms": 13.299,
+          "max_ms": 13.299,
+          "mean_ms": 13.299,
+          "first_ms": 13.299
+        },
+        "group": {
+          "n": 1,
+          "p50_ms": 2058.444,
+          "p95_ms": 2058.444,
+          "p99_ms": 2058.444,
+          "max_ms": 2058.444,
+          "mean_ms": 2058.444,
+          "first_ms": 2058.444
+        }
+      }
+    },
+    "oldwarmer": {
+      "completed": 6,
+      "exact": 6,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 11.6537,
+      "qps": 0.5149,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 6,
+        "p50_ms": 526.379,
+        "p95_ms": 4309.072,
+        "p99_ms": 4309.072,
+        "max_ms": 4309.072,
+        "mean_ms": 1941.78
+      },
+      "by_query": {
+        "id": {
+          "n": 1,
+          "p50_ms": 31.716,
+          "p95_ms": 31.716,
+          "p99_ms": 31.716,
+          "max_ms": 31.716,
+          "mean_ms": 31.716,
+          "first_ms": 31.716
+        },
+        "count": {
+          "n": 1,
+          "p50_ms": 5.957,
+          "p95_ms": 5.957,
+          "p99_ms": 5.957,
+          "max_ms": 5.957,
+          "mean_ms": 5.957,
+          "first_ms": 5.957
+        },
+        "word": {
+          "n": 1,
+          "p50_ms": 3946.148,
+          "p95_ms": 3946.148,
+          "p99_ms": 3946.148,
+          "max_ms": 3946.148,
+          "mean_ms": 3946.148,
+          "first_ms": 3946.148
+        },
+        "recent": {
+          "n": 1,
+          "p50_ms": 2831.406,
+          "p95_ms": 2831.406,
+          "p99_ms": 2831.406,
+          "max_ms": 2831.406,
+          "mean_ms": 2831.406,
+          "first_ms": 2831.406
+        },
+        "filtered": {
+          "n": 1,
+          "p50_ms": 526.379,
+          "p95_ms": 526.379,
+          "p99_ms": 526.379,
+          "max_ms": 526.379,
+          "mean_ms": 526.379,
+          "first_ms": 526.379
+        },
+        "group": {
+          "n": 1,
+          "p50_ms": 4309.072,
+          "p95_ms": 4309.072,
+          "p99_ms": 4309.072,
+          "max_ms": 4309.072,
+          "mean_ms": 4309.072,
+          "first_ms": 4309.072
+        }
+      }
+    },
+    "runwarmer": {
+      "completed": 6,
+      "exact": 6,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 11.0864,
+      "qps": 0.5412,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 6,
+        "p50_ms": 685.636,
+        "p95_ms": 4628.804,
+        "p99_ms": 4628.804,
+        "max_ms": 4628.804,
+        "mean_ms": 1847.284
+      },
+      "by_query": {
+        "id": {
+          "n": 1,
+          "p50_ms": 57.305,
+          "p95_ms": 57.305,
+          "p99_ms": 57.305,
+          "max_ms": 57.305,
+          "mean_ms": 57.305,
+          "first_ms": 57.305
+        },
+        "count": {
+          "n": 1,
+          "p50_ms": 18.806,
+          "p95_ms": 18.806,
+          "p99_ms": 18.806,
+          "max_ms": 18.806,
+          "mean_ms": 18.806,
+          "first_ms": 18.806
+        },
+        "word": {
+          "n": 1,
+          "p50_ms": 4628.804,
+          "p95_ms": 4628.804,
+          "p99_ms": 4628.804,
+          "max_ms": 4628.804,
+          "mean_ms": 4628.804,
+          "first_ms": 4628.804
+        },
+        "recent": {
+          "n": 1,
+          "p50_ms": 1611.528,
+          "p95_ms": 1611.528,
+          "p99_ms": 1611.528,
+          "max_ms": 1611.528,
+          "mean_ms": 1611.528,
+          "first_ms": 1611.528
+        },
+        "filtered": {
+          "n": 1,
+          "p50_ms": 685.636,
+          "p95_ms": 685.636,
+          "p99_ms": 685.636,
+          "max_ms": 685.636,
+          "mean_ms": 685.636,
+          "first_ms": 685.636
+        },
+        "group": {
+          "n": 1,
+          "p50_ms": 4081.623,
+          "p95_ms": 4081.623,
+          "p99_ms": 4081.623,
+          "max_ms": 4081.623,
+          "mean_ms": 4081.623,
+          "first_ms": 4081.623
+        }
+      }
+    },
+    "pressure": {
+      "completed": 1568,
+      "exact": 1568,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 60.3251,
+      "qps": 25.9925,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 1568,
+        "p50_ms": 115.146,
+        "p95_ms": 366.571,
+        "p99_ms": 415.914,
+        "max_ms": 689.578,
+        "mean_ms": 152.674
+      },
+      "by_query": {
+        "word": {
+          "n": 393,
+          "p50_ms": 299.334,
+          "p95_ms": 411.855,
+          "p99_ms": 546.012,
+          "max_ms": 689.578,
+          "mean_ms": 304.387,
+          "first_ms": 284.256
+        },
+        "recent": {
+          "n": 391,
+          "p50_ms": 233.748,
+          "p95_ms": 327.078,
+          "p99_ms": 363.985,
+          "max_ms": 471.199,
+          "mean_ms": 228.883,
+          "first_ms": 150.726
+        },
+        "count": {
+          "n": 392,
+          "p50_ms": 28.633,
+          "p95_ms": 63.122,
+          "p99_ms": 102.245,
+          "max_ms": 114.032,
+          "mean_ms": 32.331,
+          "first_ms": 28.538
+        },
+        "id": {
+          "n": 392,
+          "p50_ms": 41.736,
+          "p95_ms": 75.946,
+          "p99_ms": 95.781,
+          "max_ms": 133.96,
+          "mean_ms": 44.902,
+          "first_ms": 76.381
+        }
+      }
+    },
+    "varied": {
+      "completed": 10,
+      "exact": 10,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 9.7475,
+      "qps": 1.0259,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 10,
+        "p50_ms": 3400.032,
+        "p95_ms": 5384.639,
+        "p99_ms": 5384.639,
+        "max_ms": 5384.639,
+        "mean_ms": 3658.501
+      },
+      "by_query": {
+        "DescribeSnapshots": {
+          "n": 1,
+          "p50_ms": 882.571,
+          "p95_ms": 882.571,
+          "p99_ms": 882.571,
+          "max_ms": 882.571,
+          "mean_ms": 882.571,
+          "first_ms": 882.571
+        },
+        "RunInstances": {
+          "n": 1,
+          "p50_ms": 2517.147,
+          "p95_ms": 2517.147,
+          "p99_ms": 2517.147,
+          "max_ms": 2517.147,
+          "mean_ms": 2517.147,
+          "first_ms": 2517.147
+        },
+        "GetBucketAcl": {
+          "n": 1,
+          "p50_ms": 3032.306,
+          "p95_ms": 3032.306,
+          "p99_ms": 3032.306,
+          "max_ms": 3032.306,
+          "mean_ms": 3032.306,
+          "first_ms": 3032.306
+        },
+        "AssumeRole": {
+          "n": 1,
+          "p50_ms": 4205.011,
+          "p95_ms": 4205.011,
+          "p99_ms": 4205.011,
+          "max_ms": 4205.011,
+          "mean_ms": 4205.011,
+          "first_ms": 4205.011
+        },
+        "GetCallerIdentity": {
+          "n": 1,
+          "p50_ms": 5186.834,
+          "p95_ms": 5186.834,
+          "p99_ms": 5186.834,
+          "max_ms": 5186.834,
+          "mean_ms": 5186.834,
+          "first_ms": 5186.834
+        },
+        "DescribeInstances": {
+          "n": 1,
+          "p50_ms": 5307.282,
+          "p95_ms": 5307.282,
+          "p99_ms": 5307.282,
+          "max_ms": 5307.282,
+          "mean_ms": 5307.282,
+          "first_ms": 5307.282
+        },
+        "ListBuckets": {
+          "n": 1,
+          "p50_ms": 5384.639,
+          "p95_ms": 5384.639,
+          "p99_ms": 5384.639,
+          "max_ms": 5384.639,
+          "mean_ms": 5384.639,
+          "first_ms": 5384.639
+        },
+        "GetPolicyVersion": {
+          "n": 1,
+          "p50_ms": 4752.163,
+          "p95_ms": 4752.163,
+          "p99_ms": 4752.163,
+          "max_ms": 4752.163,
+          "mean_ms": 4752.163,
+          "first_ms": 4752.163
+        },
+        "DescribeSnapshotAttribute": {
+          "n": 1,
+          "p50_ms": 3400.032,
+          "p95_ms": 3400.032,
+          "p99_ms": 3400.032,
+          "max_ms": 3400.032,
+          "mean_ms": 3400.032,
+          "first_ms": 3400.032
+        },
+        "DescribeSpotPriceHistory": {
+          "n": 1,
+          "p50_ms": 1917.02,
+          "p95_ms": 1917.02,
+          "p99_ms": 1917.02,
+          "max_ms": 1917.02,
+          "mean_ms": 1917.02,
+          "first_ms": 1917.02
+        }
+      }
+    },
+    "oldfresh": {
+      "completed": 10,
+      "exact": 10,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 23.4416,
+      "qps": 0.4266,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 10,
+        "p50_ms": 7047.252,
+        "p95_ms": 14253.656,
+        "p99_ms": 14253.656,
+        "max_ms": 14253.656,
+        "mean_ms": 8225.761
+      },
+      "by_query": {
+        "AssumeRole": {
+          "n": 1,
+          "p50_ms": 10759.96,
+          "p95_ms": 10759.96,
+          "p99_ms": 10759.96,
+          "max_ms": 10759.96,
+          "mean_ms": 10759.96,
+          "first_ms": 10759.96
+        },
+        "RunInstances": {
+          "n": 1,
+          "p50_ms": 10791.827,
+          "p95_ms": 10791.827,
+          "p99_ms": 10791.827,
+          "max_ms": 10791.827,
+          "mean_ms": 10791.827,
+          "first_ms": 10791.827
+        },
+        "GetBucketAcl": {
+          "n": 1,
+          "p50_ms": 10772.809,
+          "p95_ms": 10772.809,
+          "p99_ms": 10772.809,
+          "max_ms": 10772.809,
+          "mean_ms": 10772.809,
+          "first_ms": 10772.809
+        },
+        "DescribeSnapshots": {
+          "n": 1,
+          "p50_ms": 14253.656,
+          "p95_ms": 14253.656,
+          "p99_ms": 14253.656,
+          "max_ms": 14253.656,
+          "mean_ms": 14253.656,
+          "first_ms": 14253.656
+        },
+        "GetPolicyVersion": {
+          "n": 1,
+          "p50_ms": 7023.317,
+          "p95_ms": 7023.317,
+          "p99_ms": 7023.317,
+          "max_ms": 7023.317,
+          "mean_ms": 7023.317,
+          "first_ms": 7023.317
+        },
+        "ListBuckets": {
+          "n": 1,
+          "p50_ms": 7008.714,
+          "p95_ms": 7008.714,
+          "p99_ms": 7008.714,
+          "max_ms": 7008.714,
+          "mean_ms": 7008.714,
+          "first_ms": 7008.714
+        },
+        "DescribeInstances": {
+          "n": 1,
+          "p50_ms": 10448.148,
+          "p95_ms": 10448.148,
+          "p99_ms": 10448.148,
+          "max_ms": 10448.148,
+          "mean_ms": 10448.148,
+          "first_ms": 10448.148
+        },
+        "GetCallerIdentity": {
+          "n": 1,
+          "p50_ms": 7047.252,
+          "p95_ms": 7047.252,
+          "p99_ms": 7047.252,
+          "max_ms": 7047.252,
+          "mean_ms": 7047.252,
+          "first_ms": 7047.252
+        },
+        "DescribeSpotPriceHistory": {
+          "n": 1,
+          "p50_ms": 2047.64,
+          "p95_ms": 2047.64,
+          "p99_ms": 2047.64,
+          "max_ms": 2047.64,
+          "mean_ms": 2047.64,
+          "first_ms": 2047.64
+        },
+        "DescribeSnapshotAttribute": {
+          "n": 1,
+          "p50_ms": 2104.287,
+          "p95_ms": 2104.287,
+          "p99_ms": 2104.287,
+          "max_ms": 2104.287,
+          "mean_ms": 2104.287,
+          "first_ms": 2104.287
+        }
+      }
+    },
+    "oldrepeat": {
+      "completed": 10,
+      "exact": 10,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 21.0307,
+      "qps": 0.4755,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 10,
+        "p50_ms": 6450.853,
+        "p95_ms": 15487.084,
+        "p99_ms": 15487.084,
+        "max_ms": 15487.084,
+        "mean_ms": 7214.487
+      },
+      "by_query": {
+        "AssumeRole": {
+          "n": 1,
+          "p50_ms": 9092.84,
+          "p95_ms": 9092.84,
+          "p99_ms": 9092.84,
+          "max_ms": 9092.84,
+          "mean_ms": 9092.84,
+          "first_ms": 9092.84
+        },
+        "DescribeSnapshots": {
+          "n": 1,
+          "p50_ms": 9035.304,
+          "p95_ms": 9035.304,
+          "p99_ms": 9035.304,
+          "max_ms": 9035.304,
+          "mean_ms": 9035.304,
+          "first_ms": 9035.304
+        },
+        "GetBucketAcl": {
+          "n": 1,
+          "p50_ms": 9084.016,
+          "p95_ms": 9084.016,
+          "p99_ms": 9084.016,
+          "max_ms": 9084.016,
+          "mean_ms": 9084.016,
+          "first_ms": 9084.016
+        },
+        "RunInstances": {
+          "n": 1,
+          "p50_ms": 15487.084,
+          "p95_ms": 15487.084,
+          "p99_ms": 15487.084,
+          "max_ms": 15487.084,
+          "mean_ms": 15487.084,
+          "first_ms": 15487.084
+        },
+        "GetCallerIdentity": {
+          "n": 1,
+          "p50_ms": 6450.853,
+          "p95_ms": 6450.853,
+          "p99_ms": 6450.853,
+          "max_ms": 6450.853,
+          "mean_ms": 6450.853,
+          "first_ms": 6450.853
+        },
+        "GetPolicyVersion": {
+          "n": 1,
+          "p50_ms": 6457.582,
+          "p95_ms": 6457.582,
+          "p99_ms": 6457.582,
+          "max_ms": 6457.582,
+          "mean_ms": 6457.582,
+          "first_ms": 6457.582
+        },
+        "ListBuckets": {
+          "n": 1,
+          "p50_ms": 6413.7,
+          "p95_ms": 6413.7,
+          "p99_ms": 6413.7,
+          "max_ms": 6413.7,
+          "mean_ms": 6413.7,
+          "first_ms": 6413.7
+        },
+        "DescribeSnapshotAttribute": {
+          "n": 1,
+          "p50_ms": 4600.773,
+          "p95_ms": 4600.773,
+          "p99_ms": 4600.773,
+          "max_ms": 4600.773,
+          "mean_ms": 4600.773,
+          "first_ms": 4600.773
+        },
+        "DescribeInstances": {
+          "n": 1,
+          "p50_ms": 4634.665,
+          "p95_ms": 4634.665,
+          "p99_ms": 4634.665,
+          "max_ms": 4634.665,
+          "mean_ms": 4634.665,
+          "first_ms": 4634.665
+        },
+        "DescribeSpotPriceHistory": {
+          "n": 1,
+          "p50_ms": 888.057,
+          "p95_ms": 888.057,
+          "p99_ms": 888.057,
+          "max_ms": 888.057,
+          "mean_ms": 888.057,
+          "first_ms": 888.057
+        }
+      }
+    },
+    "runfresh": {
+      "completed": 10,
+      "exact": 10,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 17.6261,
+      "qps": 0.5673,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 10,
+        "p50_ms": 7435.639,
+        "p95_ms": 7796.152,
+        "p99_ms": 7796.152,
+        "max_ms": 7796.152,
+        "mean_ms": 6543.186
+      },
+      "by_query": {
+        "AssumeRole": {
+          "n": 1,
+          "p50_ms": 7389.405,
+          "p95_ms": 7389.405,
+          "p99_ms": 7389.405,
+          "max_ms": 7389.405,
+          "mean_ms": 7389.405,
+          "first_ms": 7389.405
+        },
+        "GetBucketAcl": {
+          "n": 1,
+          "p50_ms": 7387.935,
+          "p95_ms": 7387.935,
+          "p99_ms": 7387.935,
+          "max_ms": 7387.935,
+          "mean_ms": 7387.935,
+          "first_ms": 7387.935
+        },
+        "RunInstances": {
+          "n": 1,
+          "p50_ms": 7435.639,
+          "p95_ms": 7435.639,
+          "p99_ms": 7435.639,
+          "max_ms": 7435.639,
+          "mean_ms": 7435.639,
+          "first_ms": 7435.639
+        },
+        "DescribeSnapshots": {
+          "n": 1,
+          "p50_ms": 7443.652,
+          "p95_ms": 7443.652,
+          "p99_ms": 7443.652,
+          "max_ms": 7443.652,
+          "mean_ms": 7443.652,
+          "first_ms": 7443.652
+        },
+        "GetPolicyVersion": {
+          "n": 1,
+          "p50_ms": 7796.152,
+          "p95_ms": 7796.152,
+          "p99_ms": 7796.152,
+          "max_ms": 7796.152,
+          "mean_ms": 7796.152,
+          "first_ms": 7796.152
+        },
+        "ListBuckets": {
+          "n": 1,
+          "p50_ms": 7763.049,
+          "p95_ms": 7763.049,
+          "p99_ms": 7763.049,
+          "max_ms": 7763.049,
+          "mean_ms": 7763.049,
+          "first_ms": 7763.049
+        },
+        "DescribeInstances": {
+          "n": 1,
+          "p50_ms": 7792.419,
+          "p95_ms": 7792.419,
+          "p99_ms": 7792.419,
+          "max_ms": 7792.419,
+          "mean_ms": 7792.419,
+          "first_ms": 7792.419
+        },
+        "GetCallerIdentity": {
+          "n": 1,
+          "p50_ms": 7792.424,
+          "p95_ms": 7792.424,
+          "p99_ms": 7792.424,
+          "max_ms": 7792.424,
+          "mean_ms": 7792.424,
+          "first_ms": 7792.424
+        },
+        "DescribeSpotPriceHistory": {
+          "n": 1,
+          "p50_ms": 2263.23,
+          "p95_ms": 2263.23,
+          "p99_ms": 2263.23,
+          "max_ms": 2263.23,
+          "mean_ms": 2263.23,
+          "first_ms": 2263.23
+        },
+        "DescribeSnapshotAttribute": {
+          "n": 1,
+          "p50_ms": 2367.954,
+          "p95_ms": 2367.954,
+          "p99_ms": 2367.954,
+          "max_ms": 2367.954,
+          "mean_ms": 2367.954,
+          "first_ms": 2367.954
+        }
+      }
+    },
+    "runrepeat": {
+      "completed": 10,
+      "exact": 10,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 1.0904,
+      "qps": 9.1707,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 10,
+        "p50_ms": 219.91,
+        "p95_ms": 701.786,
+        "p99_ms": 701.786,
+        "max_ms": 701.786,
+        "mean_ms": 290.303
+      },
+      "by_query": {
+        "AssumeRole": {
+          "n": 1,
+          "p50_ms": 530.647,
+          "p95_ms": 530.647,
+          "p99_ms": 530.647,
+          "max_ms": 530.647,
+          "mean_ms": 530.647,
+          "first_ms": 530.647
+        },
+        "RunInstances": {
+          "n": 1,
+          "p50_ms": 701.786,
+          "p95_ms": 701.786,
+          "p99_ms": 701.786,
+          "max_ms": 701.786,
+          "mean_ms": 701.786,
+          "first_ms": 701.786
+        },
+        "GetBucketAcl": {
+          "n": 1,
+          "p50_ms": 289.473,
+          "p95_ms": 289.473,
+          "p99_ms": 289.473,
+          "max_ms": 289.473,
+          "mean_ms": 289.473,
+          "first_ms": 289.473
+        },
+        "DescribeSnapshots": {
+          "n": 1,
+          "p50_ms": 273.437,
+          "p95_ms": 273.437,
+          "p99_ms": 273.437,
+          "max_ms": 273.437,
+          "mean_ms": 273.437,
+          "first_ms": 273.437
+        },
+        "GetCallerIdentity": {
+          "n": 1,
+          "p50_ms": 99.094,
+          "p95_ms": 99.094,
+          "p99_ms": 99.094,
+          "max_ms": 99.094,
+          "mean_ms": 99.094,
+          "first_ms": 99.094
+        },
+        "ListBuckets": {
+          "n": 1,
+          "p50_ms": 196.726,
+          "p95_ms": 196.726,
+          "p99_ms": 196.726,
+          "max_ms": 196.726,
+          "mean_ms": 196.726,
+          "first_ms": 196.726
+        },
+        "DescribeSnapshotAttribute": {
+          "n": 1,
+          "p50_ms": 249.115,
+          "p95_ms": 249.115,
+          "p99_ms": 249.115,
+          "max_ms": 249.115,
+          "mean_ms": 249.115,
+          "first_ms": 249.115
+        },
+        "GetPolicyVersion": {
+          "n": 1,
+          "p50_ms": 217.408,
+          "p95_ms": 217.408,
+          "p99_ms": 217.408,
+          "max_ms": 217.408,
+          "mean_ms": 217.408,
+          "first_ms": 217.408
+        },
+        "DescribeInstances": {
+          "n": 1,
+          "p50_ms": 219.91,
+          "p95_ms": 219.91,
+          "p99_ms": 219.91,
+          "max_ms": 219.91,
+          "mean_ms": 219.91,
+          "first_ms": 219.91
+        },
+        "DescribeSpotPriceHistory": {
+          "n": 1,
+          "p50_ms": 125.437,
+          "p95_ms": 125.437,
+          "p99_ms": 125.437,
+          "max_ms": 125.437,
+          "mean_ms": 125.437,
+          "first_ms": 125.437
+        }
+      }
+    },
+    "oldsteady": {
+      "completed": 52,
+      "exact": 52,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 62.9865,
+      "qps": 0.8256,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 52,
+        "p50_ms": 6819.942,
+        "p95_ms": 13825.472,
+        "p99_ms": 15906.628,
+        "max_ms": 15906.628,
+        "mean_ms": 4832.925
+      },
+      "by_query": {
+        "id": {
+          "n": 12,
+          "p50_ms": 23.248,
+          "p95_ms": 47.886,
+          "p99_ms": 47.886,
+          "max_ms": 47.886,
+          "mean_ms": 28.643,
+          "first_ms": 47.886
+        },
+        "count": {
+          "n": 13,
+          "p50_ms": 7.617,
+          "p95_ms": 28.436,
+          "p99_ms": 28.436,
+          "max_ms": 28.436,
+          "mean_ms": 10.841,
+          "first_ms": 28.436
+        },
+        "word": {
+          "n": 14,
+          "p50_ms": 7155.421,
+          "p95_ms": 9864.309,
+          "p99_ms": 9864.309,
+          "max_ms": 9864.309,
+          "mean_ms": 8088.98,
+          "first_ms": 9721.867
+        },
+        "recent": {
+          "n": 13,
+          "p50_ms": 9253.431,
+          "p95_ms": 15906.628,
+          "p99_ms": 15906.628,
+          "max_ms": 15906.628,
+          "mean_ms": 10583.209,
+          "first_ms": 9754.05
+        }
+      }
+    },
+    "runsteady": {
+      "completed": 1849,
+      "exact": 1849,
+      "errors": 0,
+      "partial": 0,
+      "elapsed_s": 60.1902,
+      "qps": 30.7193,
+      "decreasing_totals": 0,
+      "retries": [],
+      "latencies": {
+        "n": 1849,
+        "p50_ms": 125.39,
+        "p95_ms": 324.626,
+        "p99_ms": 349.942,
+        "max_ms": 416.103,
+        "mean_ms": 129.371
+      },
+      "by_query": {
+        "recent": {
+          "n": 463,
+          "p50_ms": 227.732,
+          "p95_ms": 302.242,
+          "p99_ms": 336.241,
+          "max_ms": 412.59,
+          "mean_ms": 220.609,
+          "first_ms": 137.104
+        },
+        "id": {
+          "n": 461,
+          "p50_ms": 23.533,
+          "p95_ms": 37.57,
+          "p99_ms": 49.39,
+          "max_ms": 66.308,
+          "mean_ms": 25.288,
+          "first_ms": 45.943
+        },
+        "count": {
+          "n": 462,
+          "p50_ms": 8.75,
+          "p95_ms": 23.079,
+          "p99_ms": 38.974,
+          "max_ms": 84.222,
+          "mean_ms": 11.257,
+          "first_ms": 24.884
+        },
+        "word": {
+          "n": 463,
+          "p50_ms": 257.227,
+          "p95_ms": 344.322,
+          "p99_ms": 368.965,
+          "max_ms": 416.103,
+          "mean_ms": 259.628,
+          "first_ms": 246.423
+        }
+      }
+    }
+  },
+  "page_digest_counts": {
+    "id": 1,
+    "word": 1,
+    "recent": 1,
+    "AssumeRole": 1,
+    "RunInstances": 1,
+    "GetBucketAcl": 1,
+    "DescribeSnapshots": 1,
+    "GetPolicyVersion": 1,
+    "ListBuckets": 1,
+    "DescribeInstances": 1,
+    "GetCallerIdentity": 1,
+    "DescribeSpotPriceHistory": 1,
+    "DescribeSnapshotAttribute": 1
+  },
+  "node_counters": {
+    "after_ingest": [
+      {
+        "hits": 104812,
+        "shared": 2478,
+        "misses": 6873,
+        "entries": 4840,
+        "bytes": 67091323,
+        "pending": 0
+      },
+      {
+        "hits": 99353,
+        "shared": 2481,
+        "misses": 6028,
+        "entries": 4836,
+        "bytes": 67102927,
+        "pending": 0
+      },
+      {
+        "hits": 81094,
+        "shared": 2602,
+        "misses": 4384,
+        "entries": 4384,
+        "bytes": 56576135,
+        "pending": 0
+      }
+    ],
+    "after_bench": [
+      {
+        "hits": 121132,
+        "shared": 2478,
+        "misses": 7773,
+        "entries": 4196,
+        "bytes": 67098816,
+        "pending": 0
+      },
+      {
+        "hits": 115650,
+        "shared": 2481,
+        "misses": 6935,
+        "entries": 4081,
+        "bytes": 67107556,
+        "pending": 0
+      },
+      {
+        "hits": 97287,
+        "shared": 2602,
+        "misses": 5363,
+        "entries": 4198,
+        "bytes": 67107879,
+        "pending": 0
+      }
+    ],
+    "after_pressure": [
+      {
+        "hits": 500190,
+        "shared": 2478,
+        "misses": 7773,
+        "entries": 4196,
+        "bytes": 67098816,
+        "pending": 0
+      },
+      {
+        "hits": 494317,
+        "shared": 2481,
+        "misses": 6935,
+        "entries": 4081,
+        "bytes": 67107556,
+        "pending": 0
+      },
+      {
+        "hits": 475563,
+        "shared": 2602,
+        "misses": 5363,
+        "entries": 4198,
+        "bytes": 67107879,
+        "pending": 0
+      }
+    ],
+    "after_varied": [
+      {
+        "hits": 500190,
+        "shared": 2478,
+        "misses": 12071,
+        "entries": 8492,
+        "bytes": 67051459,
+        "pending": 0
+      },
+      {
+        "hits": 494317,
+        "shared": 2481,
+        "misses": 11226,
+        "entries": 8370,
+        "bytes": 67083689,
+        "pending": 0
+      },
+      {
+        "hits": 475563,
+        "shared": 2602,
+        "misses": 9647,
+        "entries": 8480,
+        "bytes": 67052704,
+        "pending": 0
+      }
+    ],
+    "fresh_stats": [
+      {
+        "hits": 0,
+        "shared": 0,
+        "misses": 0,
+        "entries": 0,
+        "bytes": 0,
+        "pending": 0
+      },
+      {
+        "hits": 0,
+        "shared": 0,
+        "misses": 0,
+        "entries": 0,
+        "bytes": 0,
+        "pending": 0
+      },
+      {
+        "hits": 0,
+        "shared": 0,
+        "misses": 0,
+        "entries": 0,
+        "bytes": 0,
+        "pending": 0
+      }
+    ],
+    "fresh_end": [
+      {
+        "hits": 2068,
+        "shared": 0,
+        "misses": 2068,
+        "entries": 2068,
+        "bytes": 37865504,
+        "pending": 0
+      },
+      {
+        "hits": 2066,
+        "shared": 0,
+        "misses": 2066,
+        "entries": 2066,
+        "bytes": 38174427,
+        "pending": 0
+      },
+      {
+        "hits": 2062,
+        "shared": 0,
+        "misses": 2062,
+        "entries": 2062,
+        "bytes": 37694886,
+        "pending": 0
+      }
+    ]
+  },
+  "storage": {
+    "footprints": [
+      {
+        "phase": "postcompact",
+        "total": 4087516406,
+        "bytes": {
+          "segments": 4087142865,
+          "auxiliary": 338342,
+          "job": 35199
+        },
+        "objects": {
+          "segments": 600,
+          "auxiliary": 5,
+          "job": 129
+        }
+      },
+      {
+        "phase": "swept",
+        "total": 2195727523,
+        "bytes": {
+          "segments": 2195353982,
+          "auxiliary": 338342,
+          "job": 35199
+        },
+        "objects": {
+          "segments": 19,
+          "auxiliary": 5,
+          "job": 129
+        }
+      }
+    ],
+    "sampled_peak": 4227721432,
+    "live": {
+      "chunks": 1876232140,
+      "token_index": 317166638,
+      "footers": 244379,
+      "total": 2193643157,
+      "segments": 18,
+      "chunk_count": 2434,
+      "events": 19392070
+    },
+    "compaction_s": 8.623
+  },
+  "initial_field_audit": {
+    "unmapped": 44000,
+    "reason": "The first pass recognized only stored ordinals. The complete audit also resolves explicit IDs."
+  },
+  "verify": {
+    "expected": 19392070,
+    "missing": 0,
+    "extra": 0,
+    "unexpected_files": 0,
+    "seconds": 42.788931228000024
+  },
+  "fields": {
+    "expected": 19392070,
+    "scanned": 19392070,
+    "missing": 0,
+    "extra": 0,
+    "changed": 0,
+    "seconds": 62.23263761099997,
+    "fields": [
+      "eventID",
+      "eventName",
+      "eventTime",
+      "errorCode"
+    ],
+    "explicit_id_rows": 44000,
+    "explicit_id_files": 2
+  },
+  "cold_start_name_conflicts": [
+    "reader2cold",
+    "reader1cold",
+    "reader3cold"
+  ],
+  "comparison_revisions": {
+    "old": "d2a93c8",
+    "run": "f3a8b11"
+  },
+  "regression": {
+    "regression": 626,
+    "concurrency-tests": 65
+  },
+  "validation_errors": []
+}

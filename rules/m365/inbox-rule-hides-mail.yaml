@@ -1,0 +1,62 @@
+id: m365.inbox-rule-hides-mail
+name: Inbox rule deletes or buries messages that match keywords
+description: >
+  A mailbox rule was created that deletes matching messages, marks them read or moves them to a
+  folder nobody reads, with a keyword or sender condition. Attackers add such rules so the owner
+  never sees replies, security warnings or the payment thread being hijacked.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation=("New-InboxRule" "Set-InboxRule")
+    (Parameters.Name=DeleteMessage
+     or Parameters.Value:("RSS Feeds", "RSS Subscriptions", "Conversation History", "Junk Email", "Deleted Items", "Archive"))
+    Parameters.Name=(SubjectOrBodyContainsWords SubjectContainsWords BodyContainsWords FromAddressContainsWords From)
+  | eval account = coalesce(ecs.user.email, UserId)
+window: 5m
+every: 1m
+group_by: [account]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1564.008, attack.persistence, attack.t1137.005, account-takeover]
+alert:
+  title: "Inbox rule in the mailbox of {{ UserId }} hides matching mail"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Rule, value: "{{ ObjectId }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Rules that delete automated notifications."
+investigation:
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/defender-xdr/alert-grading-playbook-inbox-manipulation-rules
+  - https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: payment mails moved to RSS Feeds
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-InboxRule,
+         Workload: Exchange, UserId: carol@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Name, Value: "."},
+         {Name: SubjectOrBodyContainsWords, Value: "invoice;payment;wire"}, {Name: MoveToFolder,
+         Value: RSS Feeds}, {Name: MarkAsRead, Value: "True"}], ObjectId: "carol\\."}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: project mails moved to a project folder
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-InboxRule,
+         Workload: Exchange, UserId: carol@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Name, Value: Atlas},
+         {Name: SubjectContainsWords, Value: Atlas}, {Name: MoveToFolder, Value: Projects}],
+         ObjectId: "carol\\Atlas"}
+    expect: {alerts: 0}

@@ -1,0 +1,90 @@
+{
+ "items": [
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh80e1hpx8g0fw90yg0q",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "rae@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh80ktxjb8fma5sb10fp",
+   "via": "password"
+  },
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh80xhan55z8ev7sbwpt",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "con@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh808a39dqsga95ads1c",
+   "via": "password"
+  },
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh801qfv62fjc2h72wfe",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "agent@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh80zmdgv0x8ahm8sbtz",
+   "via": "password"
+  },
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh80dsy5rz17hbm9w087",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "ingest@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh804nww6dyq082t0zb5",
+   "via": "password"
+  },
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh80fb6khztcfn9ybhan",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "dee@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh805mjkyzwjj6hgw0vp",
+   "via": "password"
+  },
+  {
+   "current": false,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh8028jj6jh7abcav4kb",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "ann@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh80w27esxf8195j0gzk",
+   "via": "password"
+  },
+  {
+   "current": true,
+   "expires_at": "2026-12-24T22:00:00.000000Z",
+   "id": "ses_01makqwh8008bgjtxmc01cd2v0",
+   "ip": "198.51.100.7",
+   "last_seen_at": "2026-12-24T10:00:00.000000Z",
+   "started_at": "2026-12-24T10:00:00.000000Z",
+   "user": "root@example.com",
+   "user_agent": null,
+   "user_id": "usr_01makqwh80web2xg23y7ckr6ad",
+   "via": "password"
+  }
+ ],
+ "next": null,
+ "total": 7
+}

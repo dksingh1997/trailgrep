@@ -1,0 +1,42 @@
+{
+ "items": [
+  {
+   "id": "job_0001",
+   "query": "_type=aws:cloudtrail | stats count() as events by eventName | sort -events | head 8",
+   "start": "-24h",
+   "end": "now",
+   "ran_at": "2026-12-24T12:00:15Z",
+   "runs": 1,
+   "matched": null,
+   "total_ms": null,
+   "source": "app",
+   "how": "job"
+  },
+  {
+   "id": "job_0002",
+   "query": "ecs.source.ip=203.0.113.66 _type=aws:cloudtrail not eventName=GetObject",
+   "start": "-14d",
+   "end": "now",
+   "ran_at": "2026-12-24T12:00:14Z",
+   "runs": 3,
+   "matched": null,
+   "total_ms": null,
+   "source": "app",
+   "how": "job"
+  },
+  {
+   "id": "job_0003",
+   "query": "_type=aws:cloudtrail | stats count() as events by eventName | sort -events | head 8",
+   "start": "-24h",
+   "end": "now",
+   "ran_at": "2026-12-24T12:00:06Z",
+   "runs": 1,
+   "matched": 41,
+   "total_ms": 0,
+   "source": "app",
+   "how": "query"
+  }
+ ],
+ "total": 3,
+ "next": null
+}

@@ -1,0 +1,51 @@
+{
+ "items": [
+  {
+   "alert_count": 1,
+   "created_at": "2026-12-24T03:55:10.096556Z",
+   "id": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+   "merged_into": null,
+   "note_count": 0,
+   "opened_at": "2026-12-20T10:25:00.000000Z",
+   "opened_by": "analyst-user",
+   "owner": null,
+   "pin_count": 0,
+   "resolution": null,
+   "resolved_at": null,
+   "severity": "medium",
+   "status": "open",
+   "tags": [],
+   "task_count": 0,
+   "tasks_done": 0,
+   "title": "Key created by carol",
+   "updated_at": "2026-12-24T03:55:10.097054Z",
+   "version": 2
+  },
+  {
+   "alert_count": 2,
+   "created_at": "2026-12-24T03:55:10.083169Z",
+   "id": "case_01mak30gc3hfjkk2e10kzw8na5",
+   "merged_into": null,
+   "note_count": 1,
+   "opened_at": "2026-12-20T10:15:00.000000Z",
+   "opened_by": "analyst-user",
+   "owner": "analyst-user",
+   "pin_count": 2,
+   "resolution": null,
+   "resolved_at": null,
+   "severity": "high",
+   "status": "in_progress",
+   "tags": [
+    "aws",
+    "iam"
+   ],
+   "task_count": 2,
+   "tasks_done": 1,
+   "title": "Access keys created for deploy-bot",
+   "updated_at": "2026-12-24T03:55:10.091306Z",
+   "version": 11
+  }
+ ],
+ "next": null,
+ "total": 2
+}

@@ -1,0 +1,139 @@
+id: cross.auth.sign-in-from-multiple-countries
+name: Account signed in from two or more countries within an hour
+description: >
+  Successful sign-ins for one account came from addresses in two or more countries within an hour,
+  across every identity source that has a country for the address. People do not move that fast;
+  stolen sessions and passwords do.
+severity: medium
+status: active
+data_sources: ["entra:signin", "azure:signin", "auth0:logs", "1password:events", "openai:audit"]
+query: |
+  ecs.event.action=(user.session.start user.authentication.* ConsoleLogin sign-in "Sign-in activity" login_success login_failure authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed "PAM:authentication" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu) ecs.event.outcome=success ecs.source.geo.country_iso_code:*
+  | eval account = coalesce(ecs.user.email, ecs.user.name)
+  | stats dc(ecs.source.geo.country_iso_code) as countries, values(ecs.source.geo.country_iso_code) as country_codes, values(ecs.source.ip) as addresses by account
+  | where countries >= 2
+window: 1h
+every: 5m
+group_by: [account]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078, attack.t1078.004]
+alert:
+  title: "{{ account }} signed in from {{ countries }} countries: {{ country_codes }}"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Countries", value: "{{ country_codes }}"}
+    - {label: "Addresses", value: "{{ addresses }}"}
+false_positives:
+  - "Corporate VPN or secure web gateway egress in another country."
+  - "Mobile roaming."
+investigation:
+  - "Sign-ins for the account: ecs.event.action=(user.session.start user.authentication.*
+    ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure authentication user_login
+    user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad
+    UserLoggedIn UserLoginFailed login.succeeded login.failed \"PAM:authentication\"
+    userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu)
+    (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Changes made to the account: ecs.user.target.name={{ account }} | table _time, _type,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+  - "Everything the account did afterwards: (ecs.user.email={{ account }} or ecs.user.name={{
+    account }}) | stats count() as events by _type, ecs.event.action, ecs.source.ip | sort -events"
+references:
+  - "https://www.elastic.co/guide/en/ecs/current/ecs-field-reference.html"
+  - "https://attack.mitre.org/techniques/T1078/"
+  - "https://attack.mitre.org/techniques/T1078/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on sign-ins from two countries"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "entra:signin",
+         "id": "66ea54eb-6301-4ee5-be62-ff5a759b0100", "createdDateTime": "2026-12-20T09:30:00Z",
+         "userDisplayName": "Alice Example", "userPrincipalName": "alice@example.com",
+         "userId": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab",
+         "appId": "de8bc8b5-d9f9-48b1-a8ad-b748da725064", "appDisplayName": "Graph Explorer",
+         "ipAddress": "198.51.100.24", "clientAppUsed": "Browser",
+         "correlationId": "d79f5bee-5860-4832-928f-3133e22ae912",
+         "conditionalAccessStatus": "success", "isInteractive": true, "riskDetail": "none",
+         "riskLevelAggregated": "none", "riskLevelDuringSignIn": "none", "riskState": "none",
+         "riskEventTypes": [], "resourceDisplayName": "Microsoft Graph",
+         "resourceId": "00000003-0000-0000-c000-000000000000", "status": {"errorCode": 0,
+         "failureReason": "Other.", "additionalDetails": null}, "deviceDetail": {"deviceId": "",
+         "displayName": null, "operatingSystem": "Windows 10", "browser": "Edge 120.0.0",
+         "isCompliant": false, "isManaged": false, "trustType": null},
+         "location": {"city": "Redmond", "state": "Washington", "countryOrRegion": "US",
+         "geoCoordinates": {"altitude": null, "latitude": 47.68, "longitude": -122.12}},
+         "appliedConditionalAccessPolicies": [], "ecs": {"event": {"action": "sign-in",
+         "outcome": "success", "provider": "entra"}, "user": {"name": "alice@example.com",
+         "id": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24", "geo": {"country_iso_code": "US"}},
+         "resource": {"name": "Microsoft Graph", "type": "application"}}}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "entra:signin",
+         "id": "66ea54eb-6301-4ee5-be62-ff5a759b0100", "createdDateTime": "2026-12-20T10:00:00Z",
+         "userDisplayName": "Alice Example", "userPrincipalName": "alice@example.com",
+         "userId": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab",
+         "appId": "de8bc8b5-d9f9-48b1-a8ad-b748da725064", "appDisplayName": "Graph Explorer",
+         "ipAddress": "203.0.113.80", "clientAppUsed": "Browser",
+         "correlationId": "d79f5bee-5860-4832-928f-3133e22ae912",
+         "conditionalAccessStatus": "success", "isInteractive": true, "riskDetail": "none",
+         "riskLevelAggregated": "none", "riskLevelDuringSignIn": "none", "riskState": "none",
+         "riskEventTypes": [], "resourceDisplayName": "Microsoft Graph",
+         "resourceId": "00000003-0000-0000-c000-000000000000", "status": {"errorCode": 0,
+         "failureReason": "Other.", "additionalDetails": null}, "deviceDetail": {"deviceId": "",
+         "displayName": null, "operatingSystem": "Windows 10", "browser": "Edge 120.0.0",
+         "isCompliant": false, "isManaged": false, "trustType": null},
+         "location": {"city": "Redmond", "state": "Washington", "countryOrRegion": "RO",
+         "geoCoordinates": {"altitude": null, "latitude": 47.68, "longitude": -122.12}},
+         "appliedConditionalAccessPolicies": [], "ecs": {"event": {"action": "sign-in",
+         "outcome": "success", "provider": "entra"}, "user": {"name": "alice@example.com",
+         "id": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab", "email": "alice@example.com"},
+         "source": {"ip": "203.0.113.80", "geo": {"country_iso_code": "RO"}},
+         "resource": {"name": "Microsoft Graph", "type": "application"}}}
+    expect: {alerts: 1, groups: ["alice@example.com"]}
+  - name: "quiet for one country"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "entra:signin",
+         "id": "66ea54eb-6301-4ee5-be62-ff5a759b0100", "createdDateTime": "2026-12-20T09:30:00Z",
+         "userDisplayName": "Alice Example", "userPrincipalName": "alice@example.com",
+         "userId": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab",
+         "appId": "de8bc8b5-d9f9-48b1-a8ad-b748da725064", "appDisplayName": "Graph Explorer",
+         "ipAddress": "198.51.100.24", "clientAppUsed": "Browser",
+         "correlationId": "d79f5bee-5860-4832-928f-3133e22ae912",
+         "conditionalAccessStatus": "success", "isInteractive": true, "riskDetail": "none",
+         "riskLevelAggregated": "none", "riskLevelDuringSignIn": "none", "riskState": "none",
+         "riskEventTypes": [], "resourceDisplayName": "Microsoft Graph",
+         "resourceId": "00000003-0000-0000-c000-000000000000", "status": {"errorCode": 0,
+         "failureReason": "Other.", "additionalDetails": null}, "deviceDetail": {"deviceId": "",
+         "displayName": null, "operatingSystem": "Windows 10", "browser": "Edge 120.0.0",
+         "isCompliant": false, "isManaged": false, "trustType": null},
+         "location": {"city": "Redmond", "state": "Washington", "countryOrRegion": "US",
+         "geoCoordinates": {"altitude": null, "latitude": 47.68, "longitude": -122.12}},
+         "appliedConditionalAccessPolicies": [], "ecs": {"event": {"action": "sign-in",
+         "outcome": "success", "provider": "entra"}, "user": {"name": "alice@example.com",
+         "id": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.24", "geo": {"country_iso_code": "US"}},
+         "resource": {"name": "Microsoft Graph", "type": "application"}}}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "entra:signin",
+         "id": "66ea54eb-6301-4ee5-be62-ff5a759b0100", "createdDateTime": "2026-12-20T10:00:00Z",
+         "userDisplayName": "Alice Example", "userPrincipalName": "alice@example.com",
+         "userId": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab",
+         "appId": "de8bc8b5-d9f9-48b1-a8ad-b748da725064", "appDisplayName": "Graph Explorer",
+         "ipAddress": "198.51.100.25", "clientAppUsed": "Browser",
+         "correlationId": "d79f5bee-5860-4832-928f-3133e22ae912",
+         "conditionalAccessStatus": "success", "isInteractive": true, "riskDetail": "none",
+         "riskLevelAggregated": "none", "riskLevelDuringSignIn": "none", "riskState": "none",
+         "riskEventTypes": [], "resourceDisplayName": "Microsoft Graph",
+         "resourceId": "00000003-0000-0000-c000-000000000000", "status": {"errorCode": 0,
+         "failureReason": "Other.", "additionalDetails": null}, "deviceDetail": {"deviceId": "",
+         "displayName": null, "operatingSystem": "Windows 10", "browser": "Edge 120.0.0",
+         "isCompliant": false, "isManaged": false, "trustType": null},
+         "location": {"city": "Redmond", "state": "Washington", "countryOrRegion": "US",
+         "geoCoordinates": {"altitude": null, "latitude": 47.68, "longitude": -122.12}},
+         "appliedConditionalAccessPolicies": [], "ecs": {"event": {"action": "sign-in",
+         "outcome": "success", "provider": "entra"}, "user": {"name": "alice@example.com",
+         "id": "4c3b2a19-0f8e-4d7c-b6a5-0123456789ab", "email": "alice@example.com"},
+         "source": {"ip": "198.51.100.25", "geo": {"country_iso_code": "US"}},
+         "resource": {"name": "Microsoft Graph", "type": "application"}}}
+    expect: {alerts: 0}

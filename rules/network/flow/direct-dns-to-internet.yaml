@@ -1,0 +1,75 @@
+id: network.flow.dns-to-public-resolver-volume
+name: Host sent heavy DNS traffic straight to a public resolver
+description: >
+  An internal host sent more than a megabyte of traffic on port 53 to a public address in fifteen
+  minutes, bypassing the VPC resolver. Direct DNS avoids resolver logging and DNS firewall rules,
+  and that volume is far beyond ordinary name resolution.
+severity: medium
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=ACCEPT dstport=53
+  | where is_private_ip(srcaddr) and not is_private_ip(dstaddr)
+  | stats sum(bytes) as dns_bytes, count() as flows by srcaddr, dstaddr
+  | where dns_bytes >= 1000000
+window: 15m
+every: 5m
+group_by: [srcaddr, dstaddr]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1071.004, attack.exfiltration, attack.t1048.003]
+alert:
+  title: "{{ srcaddr }} sent {{ dns_bytes }} bytes of DNS to {{ dstaddr }}"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Resolver", value: "{{ dstaddr }}"}
+    - {label: "Bytes", value: "{{ dns_bytes }}"}
+    - {label: "Flows", value: "{{ flows }}"}
+false_positives:
+  - "Self-managed recursive resolvers; exclude their addresses."
+investigation:
+  - "Everything the source address sent: _type=aws:vpcflow log-status=OK srcaddr={{ srcaddr }} |
+    stats count() as flows, sum(bytes) as bytes by dstaddr, dstport, action | sort -flows"
+  - "The source address in other sources: ecs.source.ip={{ srcaddr }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+  - "What the host asked the VPC resolver: _type=aws:route53resolver srcaddr={{ srcaddr }} | stats
+    count() as queries by query_name | sort -queries"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1048/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on two megabytes of DNS to a public resolver"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.53", "srcport": 44321, "dstport": 53,
+         "protocol": 17, "packets": 9000, "bytes": 600000, "start": 1797760800, "end": 1797760860,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.53", "srcport": 44321, "dstport": 53,
+         "protocol": 17, "packets": 9000, "bytes": 600000, "start": 1797760920, "end": 1797760980,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.53", "srcport": 44321, "dstport": 53,
+         "protocol": 17, "packets": 9000, "bytes": 600000, "start": 1797761040, "end": 1797761100,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.53", "srcport": 44321, "dstport": 53,
+         "protocol": 17, "packets": 9000, "bytes": 600000, "start": 1797761160, "end": 1797761220,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 1}
+  - name: "quiet for a few lookups"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.53", "srcport": 44321, "dstport": 53,
+         "protocol": 17, "packets": 4, "bytes": 320, "start": 1797760800, "end": 1797760860,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 0}

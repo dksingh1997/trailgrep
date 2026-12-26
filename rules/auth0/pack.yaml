@@ -1,0 +1,11 @@
+id: auth0
+name: "Auth0"
+description: >
+  Detections over Auth0 tenant logs. Covers credential stuffing, breached passwords, MFA rejection
+  and replaced enrolment, refresh token reuse, sign-ins from two countries, and Management API
+  changes to attack protection, MFA, connections, Actions, client grants and secrets, log streams,
+  roles and user export.
+version: 1
+source_types:
+  - "auth0:logs"
+maintainer: Trailgrep

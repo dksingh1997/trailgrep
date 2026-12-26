@@ -1,0 +1,13 @@
+{
+ "error": {
+  "code": "invalid_rule",
+  "errors": [
+   {
+    "field": "severity",
+    "message": "must be one of info, low, medium, high, critical"
+   }
+  ],
+  "field": "severity",
+  "message": "The rule is not valid: `severity` must be one of info, low, medium, high, critical."
+ }
+}

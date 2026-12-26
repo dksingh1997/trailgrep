@@ -1,0 +1,58 @@
+id: endpoint.osquery.process-running-from-temporary-directory
+name: Process running from a temporary or memory-backed directory
+description: >
+  osquery reported a process whose binary is in /tmp, /var/tmp, /dev/shm or /run/shm. World-writable
+  directories are where exploits and droppers put their payloads; packaged software does not run
+  from them.
+severity: medium
+status: active
+data_sources: ["osquery:results"]
+query: |
+  _type=osquery:results action=(added snapshot) columns.pid:* columns.path=(/tmp/* /var/tmp/* /dev/shm/* /run/shm/*)
+window: 5m
+every: 1m
+group_by: [hostIdentifier, columns.path]
+dedup: 6h
+tags: [attack.execution, attack.t1059.004, attack.defense-evasion, attack.t1036.005]
+alert:
+  title: "Process {{ columns.path }} running from a temporary directory on {{ hostIdentifier }}"
+  fields:
+    - {label: "Host", value: "{{ hostIdentifier }}"}
+    - {label: "Path", value: "{{ columns.path }}"}
+    - {label: "Process ID", value: "{{ columns.pid }}"}
+    - {label: "Query", value: "{{ name }}"}
+false_positives:
+  - "Installers and build systems that unpack and run from /tmp."
+  - "Language runtimes that extract native libraries to /tmp."
+investigation:
+  - "Processes osquery saw on the host: _type=osquery:results hostIdentifier=\"{{ hostIdentifier
+    }}\" columns.pid:* | table _time, name, columns.path, columns.cmdline, columns.uid"
+  - "Logons to the host: ecs.event.action=ssh.login ecs.resource.name=\"{{ hostIdentifier }}\" |
+    table _time, ecs.user.name, ecs.source.ip, ecs.event.outcome"
+  - "Connections made by processes on the host: _type=osquery:results hostIdentifier=\"{{
+    hostIdentifier }}\" columns.remote_address:* | stats count() as connections by columns.path,
+    columns.remote_address, columns.remote_port"
+references:
+  - "https://osquery.readthedocs.io/en/stable/deployment/logging/"
+  - "https://attack.mitre.org/techniques/T1059/004/"
+  - "https://attack.mitre.org/techniques/T1036/005/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a binary in /dev/shm"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"name": "kworkerd", "path": "/dev/shm/kworkerd", "pid": "20417",
+         "cmdline": "/dev/shm/kworkerd -o pool.example.com:3333", "uid": "33"}, "name": "processes",
+         "hostIdentifier": "web-01.example.com", "unixTime": 1797761220, "counter": 412,
+         "numerics": false}
+    expect: {alerts: 1}
+  - name: "quiet for a packaged binary"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"name": "nginx", "path": "/usr/sbin/nginx", "pid": "912", "uid": "0"},
+         "name": "processes", "hostIdentifier": "web-01.example.com", "unixTime": 1797761220,
+         "counter": 412, "numerics": false}
+    expect: {alerts: 0}

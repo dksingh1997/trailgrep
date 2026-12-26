@@ -1,0 +1,32 @@
+{
+ "index_rule_id": "ir_0001",
+ "index": "demo-cloud",
+ "objects": 0,
+ "stored_bytes": 0,
+ "truncated": false,
+ "estimated_bytes": 0,
+ "estimated_gb": 0.0,
+ "estimated_events": null,
+ "estimated_seconds": 0,
+ "estimated_duration": "0 seconds",
+ "oldest": null,
+ "newest": null,
+ "sampled_objects": 0,
+ "workers": 1,
+ "mode": "inline",
+ "cost": {
+  "currency": "USD",
+  "amount": "0.00",
+  "rate_per_gb": "0.10",
+  "profile": "full",
+  "basis": "list price",
+  "note": "The list price of the hosted service per GB ingested, with the index in your own bucket. It is the same for every index profile. The base fee of the month is not part of this amount. A self-hosted deployment pays only its own cloud bill."
+ },
+ "alerts": "not evaluated",
+ "alerts_reason": "Detection rules are matched against events as they arrive, and an event more than an hour older than the newest one seen is not matched, so backfilled history raises no alerts.",
+ "summary": "0 objects, about 0.00 GB of events, about 0 seconds, about 0.00 USD at list price. No alerts are raised for this history.",
+ "assumptions": [
+  "No object could be sampled, so the size assumes 8 bytes of events per stored byte for objects whose name says they are compressed (none of the stored bytes here) and 1 for the others, and the time assumes 10 MB of events per second.",
+  "Workers: 1 (one after the other). Set `backfill_workers` to change it."
+ ]
+}

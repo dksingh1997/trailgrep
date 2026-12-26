@@ -1,0 +1,73 @@
+{
+ "user": {
+  "id": "usr_0003",
+  "username": "demo-analyst",
+  "email": "demo-analyst@example.com",
+  "display_name": "Demo analyst",
+  "type": "human",
+  "source": "local",
+  "name": "Demo analyst",
+  "auth": "password"
+ },
+ "auth": {
+  "kind": "user",
+  "via": "password",
+  "key_id": null,
+  "session_id": "ses_0003"
+ },
+ "roles": [
+  {
+   "id": "analyst",
+   "name": "analyst"
+  }
+ ],
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "alerts:write",
+  "cases:read",
+  "cases:write",
+  "connections:read",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "lookups:read",
+  "query:run",
+  "rules:read",
+  "sinks:read"
+ ],
+ "data_scope": {
+  "indexes": [
+   "*",
+   "_detections"
+  ],
+  "restriction_filters": [],
+  "masked_fields": [],
+  "uniform": true,
+  "grants": [
+   {
+    "role": "analyst",
+    "indexes": [
+     "*",
+     "_detections"
+    ],
+    "restriction_filter": null,
+    "masked_fields": []
+   }
+  ],
+  "restriction_filter": null
+ },
+ "workspace": {
+  "id": "ws_main",
+  "name": "Example Corp",
+  "deployment": "self-hosted",
+  "version": "0.1.0"
+ },
+ "csrf_token": "token_0003",
+ "session": {
+  "id": "ses_0003",
+  "expires_at": "2026-12-25T00:05:11.000000Z"
+ }
+}

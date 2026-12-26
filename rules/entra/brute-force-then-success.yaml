@@ -1,0 +1,132 @@
+id: entra.brute-force-then-success
+name: "Repeated wrong passwords for one Entra user, then a success"
+description: >
+  An account had eight or more wrong-password failures in fifteen minutes and then signed in.
+  The addresses involved show whether the owner or a guesser got the password right.
+severity: high
+status: active
+data_sources: ["entra:signin"]
+query: |
+  _type=entra:signin status.errorCode=(0 50126)
+  | stats count(status.errorCode = 50126) as failures,
+          max(if(status.errorCode = 50126, to_epoch(_time), null)) as last_failure,
+          max(if(status.errorCode = 0, to_epoch(_time), null)) as success_at,
+          values(ipAddress) as source_ips by userPrincipalName
+  | where failures >= 8 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [userPrincipalName]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ userPrincipalName }} signed in after {{ failures }} wrong passwords"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user back from leave trying old passwords on a known device."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/graph/api/resources/signin
+  - https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "eight failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: NL}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.80", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: "two failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: IE}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 50126,
+         failureReason: Error validating credentials due to invalid username or password.},
+         location: {countryOrRegion: IE}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "entra:signin", userPrincipalName: bob@example.com,
+         userDisplayName: Bob Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+    expect: {alerts: 0}

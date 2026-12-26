@@ -1,0 +1,107 @@
+id: cross.threat-intel.sign-in-from-indicator-address
+name: Successful sign-in from an address on a threat intelligence list
+description: >
+  A sign-in succeeded from an address that matches a threat intelligence indicator. Failed attempts
+  from listed addresses are routine noise; a success means valid credentials are in the hands of
+  whoever operates that infrastructure.
+severity: high
+status: active
+data_sources: ["okta:system", "entra:signin", "azure:signin", "google:workspace", "duo:auth", "duo:admin", "auth0:logs", "1password:events", "m365:audit", "aws:cloudtrail", "atlassian:audit", "slack:audit", "snowflake:login", "teleport:audit", "openai:audit", "crowdstrike:events", "windows:security", "linux:auditd", "syslog:rfc3164", "syslog:rfc5424"]
+query: |
+  ecs.event.action=(user.session.start user.authentication.* ConsoleLogin sign-in "Sign-in activity" login_success login_failure authentication user_login user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad UserLoggedIn UserLoginFailed login.succeeded login.failed "PAM:authentication" userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu) ecs.event.outcome=success threat.indicator.value:*
+  | eval account = coalesce(ecs.user.email, ecs.user.name)
+window: 5m
+every: 1m
+group_by: [account]
+dedup: 1h
+tags: [attack.initial-access, attack.t1078, attack.command-and-control, attack.t1090.003]
+alert:
+  title: "{{ account }} signed in from listed address {{ ecs.source.ip }}"
+  fields:
+    - {label: "Account", value: "{{ account }}"}
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Feed", value: "{{ threat.indicator.source }}"}
+    - {label: "Log source", value: "{{ _type }}"}
+false_positives:
+  - "Privacy-conscious staff using an anonymising VPN that shares listed addresses."
+investigation:
+  - "Everything the account did afterwards: (ecs.user.email={{ account }} or ecs.user.name={{
+    account }}) | stats count() as events by _type, ecs.event.action, ecs.source.ip | sort -events"
+  - "Sign-ins for the account: ecs.event.action=(user.session.start user.authentication.*
+    ConsoleLogin sign-in \"Sign-in activity\" login_success login_failure authentication user_login
+    user_login_failed user.login LOGIN ssh.login logon credentials_ok password_secret_bad
+    UserLoggedIn UserLoginFailed login.succeeded login.failed \"PAM:authentication\"
+    userAuthenticate twoFactorAuthenticate admin_login admin_login_error s f fp fu)
+    (ecs.user.email={{ account }} or ecs.user.name={{ account }}) | table _time, _type,
+    ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "Changes made to the account: ecs.user.target.name={{ account }} | table _time, _type,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+references:
+  - "https://www.elastic.co/guide/en/ecs/current/ecs-field-reference.html"
+  - "https://attack.mitre.org/techniques/T1078/"
+  - "https://attack.mitre.org/techniques/T1090/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a successful sign-in with an indicator"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "okta:system",
+         "uuid": "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f", "published": "2026-12-20T10:07:00Z",
+         "eventType": "user.session.start", "version": "0", "severity": "INFO",
+         "legacyEventType": "core.user_auth.login_success", "displayMessage": "User login to Okta",
+         "actor": {"id": "00u1abcdEFGHijklm5d7", "type": "User", "alternateId": "bob@example.com",
+         "displayName": "Alice Example", "detailEntry": null},
+         "client": {"userAgent": {"rawUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "os": "Mac OS X", "browser": "CHROME"}, "zone": "null", "device": "Computer", "id": null,
+         "ipAddress": "203.0.113.80", "geographicalContext": {"city": "Dublin", "state": "Leinster",
+         "country": "Ireland", "postalCode": "D02", "geolocation": {"lat": 53.3331,
+         "lon": -6.2489}}}, "outcome": {"result": "SUCCESS", "reason": null}, "target": null,
+         "transaction": {"type": "WEB", "id": "Zf3kq1example0001aaaa", "detail": {}},
+         "debugContext": {"debugData": {"requestId": "Zf3kq1example0001aaaa",
+         "requestUri": "/api/v1/authn", "url": "/api/v1/authn?"}},
+         "authenticationContext": {"authenticationProvider": null, "credentialProvider": null,
+         "credentialType": null, "issuer": null, "externalSessionId": "102exampleSessionId0001",
+         "interface": null, "authenticationStep": 0}, "securityContext": {"asNumber": 64496,
+         "asOrg": "example broadband", "isp": "example broadband", "domain": "example.net",
+         "isProxy": false}, "request": {"ipChain": [{"ip": "198.51.100.24",
+         "geographicalContext": {"city": "Dublin", "state": "Leinster", "country": "Ireland",
+         "postalCode": "D02", "geolocation": {"lat": 53.3331, "lon": -6.2489}}, "version": "V4",
+         "source": null}]}, "ecs": {"event": {"action": "user.session.start", "outcome": "success",
+         "provider": "okta"}, "user": {"name": "bob@example.com", "id": "00u1abcdEFGHijklm5d7",
+         "email": "bob@example.com"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}},
+         "threat": {"indicator": {"value": "203.0.113.80", "type": "ip", "source": "tor_exit_nodes",
+         "matched_field": "ecs.source.ip", "matched_value": "203.0.113.80", "tags": ["botnet"]}}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet for a failed sign-in with an indicator"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "okta:system",
+         "uuid": "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f", "published": "2026-12-20T10:07:00Z",
+         "eventType": "user.session.start", "version": "0", "severity": "INFO",
+         "legacyEventType": "core.user_auth.login_success", "displayMessage": "User login to Okta",
+         "actor": {"id": "00u1abcdEFGHijklm5d7", "type": "User", "alternateId": "bob@example.com",
+         "displayName": "Alice Example", "detailEntry": null},
+         "client": {"userAgent": {"rawUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "os": "Mac OS X", "browser": "CHROME"}, "zone": "null", "device": "Computer", "id": null,
+         "ipAddress": "203.0.113.80", "geographicalContext": {"city": "Dublin", "state": "Leinster",
+         "country": "Ireland", "postalCode": "D02", "geolocation": {"lat": 53.3331,
+         "lon": -6.2489}}}, "outcome": {"result": "FAILURE", "reason": null}, "target": null,
+         "transaction": {"type": "WEB", "id": "Zf3kq1example0001aaaa", "detail": {}},
+         "debugContext": {"debugData": {"requestId": "Zf3kq1example0001aaaa",
+         "requestUri": "/api/v1/authn", "url": "/api/v1/authn?"}},
+         "authenticationContext": {"authenticationProvider": null, "credentialProvider": null,
+         "credentialType": null, "issuer": null, "externalSessionId": "102exampleSessionId0001",
+         "interface": null, "authenticationStep": 0}, "securityContext": {"asNumber": 64496,
+         "asOrg": "example broadband", "isp": "example broadband", "domain": "example.net",
+         "isProxy": false}, "request": {"ipChain": [{"ip": "198.51.100.24",
+         "geographicalContext": {"city": "Dublin", "state": "Leinster", "country": "Ireland",
+         "postalCode": "D02", "geolocation": {"lat": 53.3331, "lon": -6.2489}}, "version": "V4",
+         "source": null}]}, "ecs": {"event": {"action": "user.session.start", "outcome": "failure",
+         "provider": "okta"}, "user": {"name": "bob@example.com", "id": "00u1abcdEFGHijklm5d7",
+         "email": "bob@example.com"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}},
+         "threat": {"indicator": {"value": "203.0.113.80", "type": "ip", "source": "tor_exit_nodes",
+         "matched_field": "ecs.source.ip", "matched_value": "203.0.113.80", "tags": ["botnet"]}}}
+    expect: {alerts: 0}

@@ -1,0 +1,216 @@
+id: aws.iam.backdoor-user-created
+name: IAM user created, given credentials and a policy by one principal
+description: >
+  Within 30 minutes one principal created an IAM user, gave it an access key or a console
+  password, and attached or wrote a policy. Each step is ordinary on its own; together they are
+  the textbook way to plant a durable second identity.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com not errorCode:* not userIdentity.invokedBy:*
+    eventName:(CreateUser CreateAccessKey CreateLoginProfile AttachUserPolicy PutUserPolicy
+    AddUserToGroup)
+  | stats count(eventName == "CreateUser") as users, count(eventName == "CreateAccessKey"
+      or eventName == "CreateLoginProfile") as credentials, count(eventName == "AttachUserPolicy"
+      or eventName == "PutUserPolicy" or eventName == "AddUserToGroup") as grants,
+      values(requestParameters.userName) as user_names, values(sourceIPAddress) as source_ips
+      by userIdentity.arn
+  | where users >= 1 and credentials >= 1 and grants >= 1
+window: 30m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 2h
+tags: [attack.persistence, attack.t1136.003, attack.t1098.001]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} created and armed IAM user(s) {{ user_names }}"
+  fields:
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Users touched", value: "{{ user_names }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Provisioning of a service user by hand. Prefer roles; if users are needed, create them from
+    the pipeline and exclude its role.
+investigation:
+  - |-
+    Which permissions did the new user receive?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(AttachUserPolicy PutUserPolicy AddUserToGroup) userIdentity.arn="{{ userIdentity.arn }}" | table _time, eventName, requestParameters.userName, requestParameters.policyArn, requestParameters.groupName
+  - |-
+    Has a new user been active yet?
+    _type=aws:cloudtrail userIdentity.type=IAMUser | stats count() as calls, earliest() as first_seen, values(sourceIPAddress) as addresses by userIdentity.userName | sort -first_seen
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateUser.html
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on create user, access key and admin policy
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: iam.amazonaws.com, eventName: CreateUser,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor},
+         responseElements: null, eventID: e5230032-9bf8-43e4-aa44-3289b3ffee24, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: CreateUser, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:41:00Z", eventSource: iam.amazonaws.com,
+         eventName: CreateAccessKey, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor},
+         responseElements: {accessKey: {userName: svc-monitor, accessKeyId: AKIAI44QH8DHBEXAMPLE,
+         status: Active}}, eventID: "42d31bc5-57bf-40fb-aa50-45802f824efb", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: CreateAccessKey, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+      - {_time: "2026-12-20T11:42:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:42:00Z", eventSource: iam.amazonaws.com,
+         eventName: AttachUserPolicy, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor,
+         policyArn: "arn:aws:iam::aws:policy/AdministratorAccess"}, responseElements: null,
+         eventID: "599be4f0-57b1-4fd4-a64f-6a24eaa85563", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AttachUserPolicy, outcome: success, provider: iam.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+    expect: {alerts: 1,
+      groups: ["arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com"]}
+  - name: quiet when a user is created without credentials or grants
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: iam.amazonaws.com, eventName: CreateUser,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor},
+         responseElements: null, eventID: "1639cf4b-9598-45d1-aa01-6204fbf028a6", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: CreateUser, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:41:00Z", eventSource: iam.amazonaws.com, eventName: TagUser,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor},
+         responseElements: null, eventID: cb023c97-ed1a-4cb5-a515-c918e63da172, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: TagUser, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}
+  - name: quiet when the steps come from different principals
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:40:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:40:00Z", eventSource: iam.amazonaws.com, eventName: CreateUser,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {userName: svc-monitor},
+         responseElements: null, eventID: "1639cf4b-9598-45d1-aa01-6204fbf028a6", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: CreateUser, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com", target: {name: svc-monitor}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:41:00Z", eventSource: iam.amazonaws.com,
+         eventName: CreateAccessKey, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAVGQBTAAQUYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/carol", accountId: "111122223333",
+         accessKeyId: AKIAVGQBTAAQUEXAMPLE, userName: carol},
+         requestParameters: {userName: svc-monitor}, responseElements: null,
+         eventID: ec8ceb50-728b-4282-ace6-31f81b4d020a, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreateAccessKey, outcome: success, provider: iam.amazonaws.com},
+         user: {name: carol, id: "arn:aws:iam::111122223333:user/carol",
+         target: {name: svc-monitor}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+      - {_time: "2026-12-20T11:42:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:42:00Z", eventSource: iam.amazonaws.com,
+         eventName: AttachUserPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDACYIIHB2DZSEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/dave", accountId: "111122223333",
+         accessKeyId: AKIACYIIHB2DZEXAMPLE, userName: dave},
+         requestParameters: {userName: svc-monitor,
+         policyArn: "arn:aws:iam::aws:policy/ReadOnlyAccess"}, responseElements: null,
+         eventID: "04495a35-968d-4422-a182-437025afcdf1", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AttachUserPolicy, outcome: success, provider: iam.amazonaws.com},
+         user: {name: dave, id: "arn:aws:iam::111122223333:user/dave", target: {name: svc-monitor}},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: svc-monitor, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}

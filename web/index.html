@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Trailgrep</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/layout.css">
+  <link rel="stylesheet" href="styles/components.css">
+  <link rel="stylesheet" href="styles/overlays.css">
+  <link rel="stylesheet" href="styles/data.css">
+  <link rel="stylesheet" href="styles/charts.css">
+  <link rel="stylesheet" href="styles/pages.css">
+  <link rel="stylesheet" href="styles/pages-search.css">
+  <link rel="stylesheet" href="styles/pages-connections.css">
+  <link rel="stylesheet" href="styles/pages-settings.css">
+  <link rel="stylesheet" href="styles/pages-alerts.css">
+  <link rel="stylesheet" href="styles/pages-detections.css">
+  <link rel="stylesheet" href="styles/pages-cases.css">
+  <link rel="stylesheet" href="styles/pages-dashboards.css">
+  <link rel="stylesheet" href="styles/pages-entities.css">
+  <link rel="stylesheet" href="styles/pages-library.css">
+  <link rel="stylesheet" href="styles/pages-reports.css">
+  <link rel="stylesheet" href="styles/pages-playbooks.css">
+  <script src="theme-init.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="app" aria-busy="true">
+    <p class="sr-only">Loading Trailgrep</p>
+  </div>
+  <div id="overlays"></div>
+  <div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <p>Trailgrep needs JavaScript. It loads no third-party code and runs under a strict Content-Security-Policy.</p>
+  </noscript>
+</body>
+</html>

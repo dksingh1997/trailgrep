@@ -1,0 +1,352 @@
+# The chunk engine on several machines
+
+This document specifies how one deployment of the chunk engine is spread over several
+machines: which processes there are, what they share, what they say to each other, and
+what happens when one of them stops. The code is `src/trailgrep/cluster/`; the engine
+side is `ChunkEngine._fanned` and `trailgrep.engine.chunk.search`. The format of the
+index is in `docs/spec/chunk-engine.md` and is not changed by anything here.
+
+## 1. Roles
+
+| Role | Command | How many | What it holds |
+|---|---|---|---|
+| Server | `trailgrep serve` | one (a second one is a standby) | The data directory: users, rules, alerts, connections. Plans every search |
+| Search node (reader) | `trailgrep node search` | any number | Nothing but a cache of what it read |
+| Ingest node (writer) | `trailgrep node ingest` | any number | Nothing: its progress is written next to the index |
+
+The three share two things and nothing else:
+
+1. **The place of the index**, `TRAILGREP_ENGINE_URL`: a bucket (`s3://`, `gs://`,
+   `az://`) or a folder that every machine sees at the same path.
+2. **The cluster key**, `TRAILGREP_CLUSTER_KEY`: at least 16 characters, the same on the
+   server and on every search node. Ingest nodes do not need it: they talk to no
+   other process, only to the bucket.
+
+Readers and writers are separate processes with separate commands. A machine may run
+one of each. Neither opens the data directory of the server.
+
+## 2. Search nodes
+
+### 2.1 What a node does
+
+A search that has to read many chunks is planned by the server: it reads the listing of
+the index and the word index, and ends with a list of chunks to read. Without nodes, the
+worker processes of the server read them (`TRAILGREP_CHUNK_SCAN_WORKERS`). With nodes,
+the list is split among the nodes, each reads its share with its own worker processes
+and sends back what it found in each chunk (matching rows, or partial aggregates), and
+the server puts the answers together exactly as it does for its own workers. A search
+gives the same answer however it was spread; the tests compare the two for every kind
+of search.
+
+A search that reads fewer than four chunks or fewer than
+`TRAILGREP_CHUNK_SCAN_MIN_ROWS` events is read by the server itself, with or without
+nodes.
+
+### 2.2 The interface
+
+A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
+
+| Request | Signed | Answer |
+|---|---|---|
+| `GET /healthz` | no | `{"ok": true, "role": "search", "workers": N}` |
+| `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns |
+| `POST /v1/page` | yes | For each chunk named in the request, the rows asked for |
+| `GET /v1/stats` | yes | Counters of the node, and of its bucket when it reads one |
+
+A chunk is named by the key of its segment relative to the address of the engine
+(`<index id>/<segment>.tgs`), the size of the segment, and the number of the chunk. A
+node refuses a key of any other shape, so a request cannot make it read another object.
+
+Bodies are JSON with tags for the Python types JSON lacks (tuples, bytes, sets, dicts
+with keys that are not strings), compressed with zlib from 2,048 bytes. Nothing is
+unpickled. A request body may be at most 64 MiB.
+
+### 2.3 Signing
+
+A signed request carries `X-Trailgrep-Time` (epoch seconds) and
+`X-Trailgrep-Signature`: HMAC-SHA256 with the cluster key over `v1`, the method, the
+path, the time and the SHA-256 of the body. A node refuses a request whose time is more
+than 300 seconds from its own clock. The answer is signed over the signature of the
+request and its own body, and the server refuses an answer whose signature is wrong, so
+a process that does not know the key can neither ask nor answer. Requests are signed,
+not encrypted: see the limits.
+
+### 2.4 Which nodes
+
+`TRAILGREP_CHUNK_SEARCH_NODES` on the server is a list of `http://host:port`
+addresses, separated by commas or spaces. A host name that resolves to several
+addresses stands for all of them, which is how a headless service of a container
+platform or a DNS name of a group of machines is used: nodes that are added to the
+name are used, without a restart.
+
+The server asks every address for `/healthz` every 10 seconds, in the background. A
+node that answers is live and says how many worker processes it has. The chunks of a
+search are split among the live nodes in proportion to their worker processes.
+Concurrent first searches wait for the same discovery. A scan orders the chunks by
+segment name and ordinal for assignment, then restores the planner's order. With a
+stable fleet, appending newer segments usually leaves older chunks on the same node.
+
+For a large filtered first page sorted by time with an exact total, the planner
+can first scan four chunks per worker. Once that batch supplies a full page, its
+last qualifying millisecond bounds the final page. Later chunks strictly outside
+the bound still contribute exact counts. The planner keeps equal timestamps in
+contention for the tie-breaker. If a batch cannot be read, the fallback starts
+from the entire original set of chunks.
+
+Nodes share in-progress scans and retain their encoded results for immutable
+chunks. A hit requires the same packed search body, segment key and size, chunk
+ordinal, index and scan flags. The planner selects the live segments on each
+search, including after deletion, compaction and retention. The cache holds up
+to 65,536 entries or 64 MiB of encoded answers, with a 256 KiB limit per entry.
+It excludes failures. A restart discards it.
+
+### 2.5 When a node fails
+
+| What happens | What the server does |
+|---|---|
+| A node does not answer `/healthz` | It gets no chunks until it answers again (looked at every 10 seconds) |
+| A node fails, or does not answer within `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 s), in the middle of a search | It is dropped from the list, and its share is sent to the nodes that are left, in the same search. The search does not fail |
+| Every node is gone | The worker processes of the server read the chunks (when `TRAILGREP_CHUNK_SCAN_WORKERS` is 2 or more), otherwise the search reads them itself. The search is slower and does not fail |
+| A node says a segment is gone (a merge replaced it) | An open local file can still serve the search. For a vanished bucket segment the planner refreshes the listing and retries within the same search, with a bounded retry count |
+| A reply omits a requested chunk, page row or required scan data | The planner redistributes the affected share and falls back to a local read if necessary |
+| A node answers with a wrong signature | It counts as failed |
+| Nodes are named and the cluster key is missing or shorter than 16 characters | Searches that would use the nodes fail with a message that names both variables |
+
+A node keeps nothing that has to survive it. A node that is started again is used
+within 10 seconds.
+
+## 3. Ingest nodes
+
+### 3.1 The job
+
+`trailgrep node ingest <path or url> --source <type> --index <name>` works on a
+**job**: the files under one path, read as one source type into one index. Every node
+started with the same arguments works on the same job. The name of the job is made
+from the index, the path and the source type, or given with `--job`.
+
+The files are spread over `--partitions` **parts** (64 when not given) by a hash of
+their names (`crc32(name) % partitions`). A worker process of a node takes a part
+nobody holds, ingests its files one after another, lets go of it, and takes the next.
+A node ends when no part has anything left, or with `--watch` looks for new files
+every `--interval` seconds for ever.
+
+The settings of a job (source type, index, path, number of parts) are written once,
+with a write that succeeds for one writer only. A node that is started with other
+settings under the same job name stops with a message.
+
+A job is true of one index. `job.json` also holds what the engine says the index is
+(`Engine.index_uid`, another text for every creation of the name) and where the node
+was told to write. A node compares them when it starts and each time it takes a
+part. When the index is gone although files are written down as done, or is not the
+index they were written down for (it was deleted and created again, or the node
+writes to another engine), the node ingests nothing and says so (`StaleJob`): going
+on would leave the files that are written down out of the new index.
+`trailgrep node ingest` with the same arguments and `--forget` removes what the job
+wrote down and ingests nothing; the nodes started next read every file again. An
+engine that cannot tell one creation of a name from another is trusted for as long
+as an index of that name exists.
+
+### 3.2 What is written, and where
+
+Next to the indexes, under the address of the engine (or under `--state`, in a bucket
+or folder every node sees):
+
+```text
+_ingest/<job>/job.json                          the settings of the job, and the index it writes into
+_ingest/<job>/parts/p0007.lease.0000000003      who holds part 7 (generation 3)
+_ingest/<job>/parts/p0007.g<number>.state.json  per file of part 7: done, or how far, as the holder of lease <number> wrote it
+```
+
+Each holder of a part writes a state object of its own, named with the number of its
+lease, and no other. What the part has got to is what all of its state objects say
+together: for each file the furthest that any holder wrote down. A write of a former
+holder that arrives late therefore cannot take back what the next holder wrote. A
+holder removes the state objects it read once its own holds all they said. This is
+version 2 of the state (`STATE_VERSION`), of 26 Dec 2026. Version 1 kept one object,
+`p0007.state.json`, for a part. This release goes on with a job of version 1 and makes
+it one of version 2; a release that wrote version 1 refuses a job of version 2. So
+every node of a job runs the same release.
+
+The events themselves go where every ingest goes: each request to the engine becomes
+one segment object `<index id>/<id>.tgs`. Writers take no lock for that: a segment has
+a name of its own, so any number of them write at once.
+
+### 3.3 Leases
+
+A lease on a part is an object whose name ends in a generation number, holding the
+owner and the time it runs out. The rules:
+
+- **Take.** Read the newest generation. When it is in force, the part is someone
+  else's. Otherwise write the next generation with a conditional write that succeeds
+  only when no object of that name exists: S3 `If-None-Match: *`, GCS
+  `x-goog-if-generation-match: 0`, Azure `If-None-Match: *`, a hard link in a folder.
+  Of any number of takers, one gets it. A taker lists again after it has written and
+  gives way when it sees a generation after its own.
+- **Renew.** The holder writes its generation again every third of `--lease-seconds`
+  (60 when not given).
+- **Release.** The holder marks its generation released, and another node can take
+  the part at once.
+- **Run out.** A lease that was not renewed is in force until five seconds after its
+  time, which is how far the clocks of two machines may be apart.
+
+A store without conditional writes is used the way the engine locks an index in a
+bucket: write, wait 0.3 seconds, read back. `atomic_create` finds out which kind a
+store is, once.
+
+### 3.4 Progress and repeats
+
+The progress of a file is written after **every** request the engine accepted: how many
+events of the file are in the index. A node that takes over a part goes on after the
+last event that is written down.
+
+For a chunk index with receipts the holder also writes a pending record before
+each segment is published. It records the segment identity, expected size, index
+generation and the per-file offsets on both sides of publication. This adds a
+state write per segment. After a crash, the next holder checks the receipt before
+advancing or retrying. It stops if the outcome is still unknown.
+
+| What happens | What follows |
+|---|---|
+| A node is stopped (Ctrl-C, `SIGTERM`) | It sends no further request, writes its progress, releases its parts and ends. Another node goes on at once, in the middle of the file |
+| A node is killed, or its machine goes away | Its leases run out after `--lease-seconds`. Another node takes the parts and goes on after the last request that was written down. Without receipt checkpoints up to one request per worker can repeat |
+| A node is held up for longer than its lease (a long pause, a network that was down) | It notices before the next request, sends none, writes no progress and gives the part up. The other holder goes on from what is written down. A holder that loses its lease before completing its publication checkpoint cannot publish. Without receipt checkpoints, an in-flight request can repeat |
+| The engine refuses a request (the bucket cannot be reached) | The request is tried again after 5 seconds. After five failures in a row the worker ends with an error, and the part is released |
+| The engine fails after it stored a part of a request | Its error says how many events, from the first, are settled (`accepted` and `rejected` on `EngineError`). Those are written down, each on the file it came from, and the next request goes on after them |
+| The engine fails and cannot tell whether the events of a request are stored (`unknown` on `EngineError`) | The runner asks the engine what became of them (`resolve`, with what the error carries in `pending`) for `TRAILGREP_INGEST_RESOLVE_SECONDS`, 300 when not set, with pauses that double from 0.2 to 5 seconds, and sends nothing meanwhile. Before asking, the runner checkpoints the request token and the accepted prefix for each affected file together in the part's state. After a stop or timeout, the next holder asks again. A confirmed write advances each file by its own share of the accepted prefix. A confirmed failure allows a retry. Files without a verdict remain pending |
+| The answer of the engine does not account for every event of a request (`ingested` and `rejected` do not add up to the number sent) | The request is taken as failed (`EngineAnswerError`) and its events are sent again. Nothing is written down as done on the word of such an answer |
+| A file is replaced or written to after it was listed | The read is held to the listing: an object by its ETag, a local file by its size and modification time (`objstore.open_listed`). The file is left out, nothing is written down for it, the report counts it as `changed`, and the next listing shows it as what it is then. A node that does not watch ends without it and says to start it again |
+| The index is deleted, or deleted and created again, while files are written down as done | The node ingests nothing and says so (`StaleJob`, section 3.1) |
+| A file cannot be read (damaged, wrong format) | It is tried three times, then marked failed in the state and left; the node ends with status 1. `trailgrep node status` counts it |
+| A worker process dies | The node ends with status 1 when the others are done. Its part is taken over as for a killed node |
+| The node process dies | Its worker processes notice that their parent is gone and stop |
+
+Delivery is **at least once**. An event keeps the same `_id` when it is ingested a
+second time, so the repeats can be found; they are not removed.
+
+### 3.5 Settings of a node
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--workers` | `TRAILGREP_INGEST_WORKERS`, else one for each processor, at most 64 | Worker processes of this node, 1 to 64. Each holds one part at a time. The default was 1 until 26 Dec 2026 |
+| `--partitions` | 64 | Parts of the job. At most this many worker processes work at once, over all nodes |
+| `--batch-events` | 16000 | Events in one request to the engine, and so in one segment before merging |
+| `--lease-seconds` | 60 | How long a part stays held after its node went away |
+| `--state` | next to the index | Where the job is kept, when not next to the index |
+| `--job` | from index, path and type | The name of the job |
+| `--watch`, `--interval` | off, 30 | Keep looking for new files |
+| `--profile` | `lean` | The profile of an index the job creates |
+| `--all-files` | `TRAILGREP_INGEST_ALL_FILES` (`1` or `0`), else off | Also files whose names do not look like the source type. Not part of what the nodes of a job have to agree on: a job goes on with more names, and a file is still ingested once |
+| `--forget` | off | Ingest nothing: remove what the job has written down as done, so that the nodes started next read every file again. For an index that was deleted. Every node of the job is stopped first |
+
+A node writes one note to its standard error when files are left alone because of their
+names, and again when their number changes; the report of a node that ends has
+`files_seen` and `files_matching`. Until 26 Dec 2026 nothing was said, and a node
+started with `--watch` on files with other names looked as if it had nothing to do.
+
+## 4. What stays as it was
+
+- **Merging.** After a request, a writer merges the small segments of the index when
+  enough have gathered and no other writer is merging. Merges of an index are
+  serialized by the lease of the index (`<index>/rewrite.lease.<n>`, the same kind of
+  lease as that of a part: taken with a conditional write, 90 s, written again every
+  30 s by its holder, so the lease of a writer that was killed in a merge ends 95 s
+  after its last renewal); a writer that does not
+  get it does not wait and goes on writing.
+- **The commit record.** The lease keeps two writers from rewriting an index at once;
+  the commit record of the index (`<index>/commit.<number>-<identity>`,
+  `docs/spec/chunk-engine.md`, section 4.8) is what keeps the index right when the
+  lease does not. A merged segment is part of the index only when the newest record
+  names it, and the record is written only when none has its number. A writer that
+  was held up for longer than its lease while it merged or removed events finds its
+  number taken: its operation fails with status 409, what it wrote is removed, and
+  it starts from the index as it is now when it runs again. The upload of a merged
+  segment that gets no answer and arrives later is named by no record: it is not
+  read, and it is removed an hour later. A segment the record names that is not
+  stored makes the searches of that index fail until it is put back or
+  `trailgrep engine repair --index NAME` gives it up. A segment of new events is
+  part of the index from the moment its receipt is stored
+  (`<index>/added.<segment>.<size>.<identity>`, written by `ingest` after the
+  segment, without the lease): a lost one is missed at once, and an upload that
+  arrives after its call failed has no receipt and is not read. The next record
+  names such segments and their receipts go. In a bucket that is at the latest 60
+  seconds after they
+  were written, or what `TRAILGREP_CHUNK_SEAL_SECONDS` says, when a writer then
+  finds the lease free. A deletion of events or a retention run is one record,
+  however many segments it rewrites: a search sees the index before it or after it.
+  The settings of an index are written only on the settings that were read
+  (`objstore.put_if_match`), so a request that arrives late does not undo a newer
+  change.
+- **Reading while writing.** A segment a merge replaced stays for
+  `TRAILGREP_CHUNK_GRACE_SECONDS`, so a search a node started before the merge ends.
+  What a deletion replaced is removed at once: a search that was reading such a
+  segment is run again once and reads by the record of the deletion.
+  A search node that keeps its listing (`TRAILGREP_CHUNK_LIST_SECONDS`) asks before
+  each search whether the commit record of that listing is still the newest, so what
+  a deletion or a merge took out is not read again. It asks by the name of the
+  record, which carries the identity of the index, so an index that was deleted and
+  created again is listed anew.
+- **The server.** One server process plans searches, runs detections and serves the
+  API. A second server on the same data directory is a standby
+  (`docs/spec/server.md`).
+
+## 5. Stopping a node
+
+A node is told to stop with Ctrl-C or `SIGTERM`. Two things send that signal to every
+process of the node at once and not to the main one alone: a terminal, and
+`systemctl stop` unless the unit says `KillMode=mixed` (the shipped units do).
+
+- **Ingest node.** Its worker processes ignore both signals. The main process tells
+  them to stop; each sends no further request, writes its progress, releases its parts
+  and ends. A worker that has not ended after 120 seconds is killed, and what it held
+  is taken over as after any kill.
+- **Search node, and the worker processes of the server.** The workers are a pool of
+  the standard library, which ends them with `SIGTERM` and takes the lock of its task
+  queue to do so. A worker that the signal to the group killed while it waited for a
+  task died holding that lock, and the pool then never closed: the node did not stop.
+  `fanout._end` gives the pool 3 seconds, then kills the workers and goes on.
+
+## 6. Sizes
+
+Two sizes decide what a search has to fetch and decode, and a third when segments
+are merged. They are read from the environment when a process starts, by every
+process that ingests or merges.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRAILGREP_CHUNK_ROWS` | 8000 | Events in a chunk (100 to 1,000,000). A chunk is fetched and decoded whole |
+| `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | 256 | The most chunks in a merged segment (2 to 4096). A segment is one object, with one footer and one word index. With 2, nothing is merged. The default was 64 until 26 Dec 2026 |
+| `TRAILGREP_CHUNK_MERGE_AT` | 8 | Small segments of about one size are merged once this many have gathered (2 to 64) |
+
+A search reads chunks and segments of any size, so the sizes can be changed on an index
+that holds data: new chunks have the new size, and a merge re-packs chunks that are
+smaller than half of it. `trailgrep engine compact` merges what is there at once.
+`bench/harness/sizing.py` measures what other sizes cost;
+`bench/results/chunk-engine-sizing.json` has the figures.
+
+## 7. Limits
+
+- Requests between the server and the search nodes are signed and not encrypted. Run
+  them on a private network, or put TLS in front of the nodes.
+- A search node works on one request at a time. Requests of searches that run at the
+  same time wait their turn at each node.
+- The server plans every search and reads the word index itself. Nodes add reading
+  capacity, not planning capacity.
+- Stream detections (rules that look at each event as it arrives) are fed the events
+  the server ingests, not the events ingest nodes write. Once a minute the evaluator
+  compares, per index and minute, what the stream matcher was fed with what the
+  engine holds, and evaluates a window that holds a minute with more events in the
+  engine by search (`docs/spec/detections.md`). An event an ingest node writes more
+  than five minutes after its time is found up to ten minutes later. Scheduled
+  detections search the index and see everything.
+- An index without receipts does not notice the loss of a segment of new events
+  until a commit record names it, and an `ingest` can fail without knowing whether
+  its events are stored (`docs/spec/chunk-engine.md`, section 9).
+- Ingest nodes read files from a path or a bucket. Sources that are pulled from an API
+  or pushed to the server are ingested by the server.
+- Search nodes read the indexes of the chunk engine; `trailgrep node search` is refused
+  for another engine, which has its own way to search on several machines. Ingest
+  nodes write through the engine contract, so they work with every engine: with
+  Quickwit there is no place next to the index, and `--state` has to name a bucket or
+  a folder every node sees.
+- Measured on one machine only, with every node a process of its own and the index in
+  a local S3 stand-in. `bench/results/chunk-engine-cluster.json` has the figures.

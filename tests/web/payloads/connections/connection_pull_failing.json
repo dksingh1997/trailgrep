@@ -1,0 +1,61 @@
+{
+ "backfill": null,
+ "collect_rule_id": "cr_01mak5nqk99rk3nzwpny5fadvn",
+ "config": {
+  "domain": "example.okta.com",
+  "secret_fields": [
+   "api_token"
+  ]
+ },
+ "created_at": "2026-12-24T04:41:42.817944Z",
+ "created_by": "system",
+ "credential": {
+  "expires_at": null,
+  "kind": "api_credentials",
+  "last_rotated_at": null
+ },
+ "credential_expires_at": null,
+ "events_24h": 8,
+ "expected_cadence": null,
+ "expected_cadence_seconds": 3600.0,
+ "gb_24h": 3e-06,
+ "health": {
+  "api_errors_24h": 3,
+  "bad_records_24h": 0,
+  "bytes_24h": 2532,
+  "events_1h": 3,
+  "events_24h": 8,
+  "lag_p50_seconds": 3560.0,
+  "lag_p95_seconds": 7060.0,
+  "last_arrival_at": "2026-12-20T18:04:20Z",
+  "last_event_at": "2026-12-20T17:05:00Z",
+  "reason": "The credentials were rejected 3 times in a row. Rotate the credentials of this connection. Create a new credential (Okta admin console: Security > API > Tokens) and paste it again. Check for a missing first or last character.",
+  "status": "failing",
+  "throttled_24h": 0,
+  "warnings": []
+ },
+ "id": "con_01mak5nqn1gdh3xhkmqas13npx",
+ "index": "okta-system",
+ "index_rule_id": "ir_01mak5nqn12jqrwtyf6tn97jap",
+ "interval": "1m",
+ "kind": "pull",
+ "last_event_at": "2026-12-20T17:05:00Z",
+ "method": "pull",
+ "name": "Okta",
+ "reason": "The credentials were rejected 3 times in a row. Rotate the credentials of this connection. Create a new credential (Okta admin console: Security > API > Tokens) and paste it again. Check for a missing first or last character.",
+ "retention_days": null,
+ "rules": {
+  "active": null,
+  "available": 60
+ },
+ "source_name": "Okta System Log",
+ "source_type": "okta:system",
+ "state": "active",
+ "status": "failing",
+ "storage_account_id": null,
+ "transforms": [],
+ "updated_at": "2026-12-24T04:41:42.817944Z",
+ "vendor": "Okta",
+ "version": 1,
+ "waiting_for_first_event": false
+}

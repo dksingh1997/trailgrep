@@ -1,0 +1,9 @@
+{
+ "rotated": true,
+ "credential": {
+  "kind": "push_token",
+  "expires_at": null,
+  "last_rotated_at": "2026-12-24T12:00:00Z"
+ },
+ "secret": "plt_0123456789abcdef0123456789abcdef"
+}

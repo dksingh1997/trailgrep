@@ -1,0 +1,105 @@
+id: aws.guardduty.high-severity-finding
+name: GuardDuty high-severity finding
+description: >
+  GuardDuty produced a finding with severity 7 or above that no more specific rule in this pack
+  covers. High severity means GuardDuty believes the resource is compromised and in active use.
+severity: high
+query: |
+  _type=aws:guardduty service.archived=false severity>=7 not type=AttackSequence:*
+    not type=CryptoCurrency:* not type:(InstanceCredentialExfiltration MaliciousFile BitcoinTool
+    BitcoinDomainRequest) not type=(Exfiltration:S3/* Impact:S3/*) not type=*:Runtime/*
+window: 15m
+every: 5m
+group_by: [id]
+dedup: 24h
+tags: [attack.initial-access, attack.t1078.004, attack.t1190]
+data_sources: ["aws:guardduty"]
+alert:
+  title: "{{ type }} on {{ ecs.resource.name }}"
+  fields:
+    - {label: "Finding type", value: "{{ type }}"}
+    - {label: Title, value: "{{ title }}"}
+    - {label: "GuardDuty severity", value: "{{ severity }}"}
+    - {label: Account, value: "{{ accountId }}"}
+    - {label: Region, value: "{{ region }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+    - {label: "Remote IP", value: "{{ ecs.source.ip }}"}
+false_positives:
+  - Findings on penetration-test hosts and honeypots.
+investigation:
+  - |-
+    How has this finding developed (first seen, count, last seen)?
+    _type=aws:guardduty id="{{ id }}" | table _time, severity, service.count, service.eventFirstSeen, service.eventLastSeen, title
+  - |-
+    Which other findings does the same resource have?
+    _type=aws:guardduty accountId="{{ accountId }}" ecs.resource.name="{{ ecs.resource.name }}" | stats count() as updates, max(severity) as severity, latest() as last_seen by type | sort -severity
+  - |-
+    What did the affected identity or resource do in CloudTrail?
+    _type=aws:cloudtrail "{{ ecs.resource.name }}" | stats count() as calls by userIdentity.arn, eventSource, eventName, sourceIPAddress | sort -calls
+references:
+  - https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-active.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a severity 8 backdoor finding
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: "9e24aef52d9a30de2a43521f70fcf5fe",
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/9e24aef52d9a30de2a43521f70fcf5fe",
+         type: "Backdoor:EC2/C&CActivity.B", resource: {resourceType: Instance,
+         instanceDetails: {instanceId: i-0a1b2c3d4e5f60718, instanceType: t3.medium}},
+         service: {serviceName: guardduty, detectorId: "12abc34d567e8fa901bc2d34e56789f0",
+         action: {actionType: AWS_API_CALL}, resourceRole: TARGET,
+         eventFirstSeen: "2026-12-20T11:48:00.000Z", eventLastSeen: "2026-12-20T11:58:00.000Z",
+         archived: false, count: 1}, severity: 8, createdAt: "2026-12-20T11:53:00.000Z",
+         updatedAt: "2026-12-20T11:58:00.000Z", title: "Backdoor:EC2/C&CActivity.B",
+         ecs: {event: {action: "Backdoor:EC2/C&CActivity.B", provider: guardduty.amazonaws.com},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: i-0a1b2c3d4e5f60718, type: Instance}}}
+    expect: {alerts: 1}
+  - name: quiet for severity 5
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: ab332ec715697b99a47c6424f3af50a2,
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/ab332ec715697b99a47c6424f3af50a2",
+         type: "UnauthorizedAccess:EC2/SSHBruteForce", resource: {resourceType: Instance,
+         instanceDetails: {instanceId: i-0a1b2c3d4e5f60718, instanceType: t3.medium}},
+         service: {serviceName: guardduty, detectorId: "12abc34d567e8fa901bc2d34e56789f0",
+         action: {actionType: AWS_API_CALL}, resourceRole: TARGET,
+         eventFirstSeen: "2026-12-20T11:48:00.000Z", eventLastSeen: "2026-12-20T11:58:00.000Z",
+         archived: false, count: 1}, severity: 5, createdAt: "2026-12-20T11:53:00.000Z",
+         updatedAt: "2026-12-20T11:58:00.000Z", title: "UnauthorizedAccess:EC2/SSHBruteForce",
+         ecs: {event: {action: "UnauthorizedAccess:EC2/SSHBruteForce",
+         provider: guardduty.amazonaws.com}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: i-0a1b2c3d4e5f60718, type: Instance}}}
+    expect: {alerts: 0}
+  - name: quiet for types that have their own rule
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:guardduty", schemaVersion: "2.0",
+         accountId: "111122223333", region: us-east-1, partition: aws,
+         id: "5f47ce2e9fa0ca7fdb8f6c1a3c00cfdd",
+         arn: "arn:aws:guardduty:us-east-1:111122223333:detector/12abc34d567e8fa901bc2d34e56789f0/finding/5f47ce2e9fa0ca7fdb8f6c1a3c00cfdd",
+         type: "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+         resource: {resourceType: AccessKey, accessKeyDetails: {accessKeyId: ASIAIOSFODNN7EXAMPLE,
+         principalId: "AROACKCEVSQ6C2EXAMPLE:i-0a1b2c3d4e5f60718", userType: AssumedRole,
+         userName: web-server-role}}, service: {serviceName: guardduty,
+         detectorId: "12abc34d567e8fa901bc2d34e56789f0", action: {actionType: AWS_API_CALL,
+         awsApiCallAction: {api: ListBuckets, serviceName: s3.amazonaws.com,
+         callerType: "Remote IP", remoteIpDetails: {ipAddressV4: "203.0.113.80",
+         organization: {asn: "64500", asnOrg: "example hosting", isp: "example hosting",
+         org: "example hosting"}, country: {countryName: Netherlands, countryCode: NL}}}},
+         resourceRole: TARGET, eventFirstSeen: "2026-12-20T11:48:00.000Z",
+         eventLastSeen: "2026-12-20T11:58:00.000Z", archived: false, count: 1}, severity: 8,
+         createdAt: "2026-12-20T11:53:00.000Z", updatedAt: "2026-12-20T11:58:00.000Z",
+         title: "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+         ecs: {event: {action: "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+         outcome: success, provider: guardduty.amazonaws.com}, user: {name: web-server-role,
+         id: "AROACKCEVSQ6C2EXAMPLE:i-0a1b2c3d4e5f60718"}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, cloud: {provider: aws, account: {id: "111122223333"},
+         region: us-east-1}, resource: {name: ASIAIOSFODNN7EXAMPLE, type: AccessKey}}}
+    expect: {alerts: 0}

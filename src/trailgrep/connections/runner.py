@@ -1,0 +1,595 @@
+"""The running side: one connection's due work per tick, never overlapping itself.
+
+    storage  read the notification queue, or list the prefix for new objects, and ingest
+             them through `IngestRunner`
+    pull     run the collector from its saved cursor, write the events to a buffer
+             object, ingest it, and only then save the new cursor
+    push     ingest the buffer objects the receivers wrote
+    stream   read the stream into buffer objects, then ingest them
+
+Everything is written to object storage before it is indexed, and every object goes
+through the same ingest pipeline, so a pulled or pushed event is parsed, normalised,
+metered and matched against detection rules exactly like one that arrived in a bucket.
+
+Cursor safety for pull. The events of a poll and the cursor that follows them are
+saved together as `pending` before anything is indexed. While `pending` exists the
+vendor is not polled again; the same buffer objects are retried, and the ingest file
+state remembers how many events of each the engine already accepted. The cursor moves
+only when every pending object is indexed, so an engine failure neither loses events
+nor reads them from the vendor twice.
+
+Times. Object timestamps come from the storage system, so "is this object new" is
+decided against the real clock. Everything else uses the app's clock.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from typing import Any, Dict, List, Optional
+
+from trailgrep.ingest import DONE, FAILED, IngestRunner, PushBuffer, RunAborted, Totals
+from trailgrep.ingest.push import MAX_BYTES
+from trailgrep.objstore import LocalStore
+
+from . import cloudstorage, delay, quality
+from . import rejects as rejected
+from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
+from .errors import ConnectionsError
+from .ingestrules import build_rule, collect_prefix, compile_checked
+from .metering import Batch, MeteredEngine, rfc3339
+from .runtime import ClaimedState, PrefixedStreamState, RecordingBuffer, event_hook, explain
+
+LIST_SECONDS = 60.0            # how often an S3 prefix without a queue is listed
+LIST_GRACE_SECONDS = 900.0     # objects this much older than the last listing are settled
+WARM_START_SECONDS = 86400.0   # a new S3 connection reads the newest file when it is this young
+QUEUE_POLLS = 20               # receive calls per run while the queue keeps answering
+QUEUE_DEPTH_SECONDS = 60.0     # how often the depth of a notification queue is asked for
+QUEUE_DELAY_LOOKUPS = 5        # objects per queue poll whose last-modified time is looked up
+PENDING_PER_RUN = 500          # buffer objects indexed per run
+STREAM_STEPS = 20              # stream reads per run while they return events
+MAX_BACKOFF_SECONDS = 900.0
+FIRST_BACKOFF_SECONDS = 10.0
+THROTTLE_SECONDS = 60.0
+NEVER = 365 * 86400.0          # a buffer age that never passes: callers flush themselves
+
+
+class Live(object):
+    """What one connection needs while it runs. Built once, kept until a setting
+    changes. `lock` is held for the length of a run, which is what stops a slow run
+    from overlapping with the next tick."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.signature: Any = None
+        self.plan: Any = None
+        self.store: Any = None
+        self.runner: Any = None
+        self.files: Any = None
+        self.queue: Any = None
+        self.collector: Any = None
+        self.stream: Any = None
+        self.buffer: Any = None
+        self.settings: Dict[str, Any] = {}
+        self.interval = 0.0
+        self.arrived = False
+        self.method = ""
+        # While a run measures delays: the objects that settled, with the time.
+        self.finished: Optional[List[Any]] = None
+        # While a run goes on: where the records it refuses are collected.
+        self.rejects: Any = None
+        # While a run goes on: what it counted about the data itself (`quality.note`).
+        self.quality: Optional[Dict[str, Any]] = None
+
+
+def object_info(store: Any, key: str) -> Any:
+    """The listing entry of one key, or None when the object is gone."""
+    for info in store.list(key):
+        if info.key == key:
+            return info
+    return None
+
+
+def _still_growing(live: Live, key: str, at: float) -> bool:
+    """True for an object the live reader leaves for later: an hourly blob of an Azure
+    container whose hour is not over (see `cloudstorage.readable_from`)."""
+    ready = cloudstorage.readable_from(live.settings, key)
+    return ready is not None and at < ready
+
+
+def _folder_must_exist(live: Live) -> None:
+    """Fail the run of a local storage account whose folder is not there any more.
+
+    A folder that is missing lists as empty, so without this a connection whose disk
+    was unmounted or whose folder was renamed would look like a source that has nothing
+    to send, and its health would never say why."""
+    if live.settings.get("type") != "local" or not isinstance(live.store, LocalStore):
+        return
+    if not os.path.isdir(live.store.root):
+        raise ConnectionsError(
+            "There is no folder at %s on the Trailgrep server any more, so no file of "
+            "this connection can be read. Put the folder back (a disk that is not "
+            "mounted is the usual cause), or give the connection the folder that holds "
+            "the log files." % (live.settings.get("path") or live.store.root,))
+
+
+class Worker(object):
+    """Runs connections for the service."""
+
+    def __init__(self, svc: Any):
+        self.svc = svc
+        self._lives: Dict[str, Live] = {}
+        self._buffers: Dict[str, RecordingBuffer] = {}
+        self._guard = threading.Lock()
+
+    # -- per-connection objects ----------------------------------------------------------
+
+    def live(self, connection_id: str) -> Live:
+        with self._guard:
+            return self._lives.setdefault(connection_id, Live())
+
+    def buffer(self, connection_id: str, collect_rule_id: str,
+               source_type: str) -> RecordingBuffer:
+        """The buffer a push receiver or a stream writes through. Every object it
+        writes is remembered as pending before the caller is told it was stored."""
+        with self._guard:
+            found = self._buffers.get(connection_id)
+            if found is None:
+                inner = PushBuffer(self.svc.clients.system_store(),
+                                   collect_prefix(collect_rule_id), source_type,
+                                   max_bytes=MAX_BYTES, max_age=NEVER, clock=self.svc.now)
+                found = self._buffers[connection_id] = RecordingBuffer(
+                    inner, lambda key: self.svc.state.add_pending(connection_id, [key]))
+            return found
+
+    def forget(self, connection_id: str) -> None:
+        """Drop what is cached for a connection (it was changed, paused or deleted)."""
+        with self._guard:
+            live = self._lives.pop(connection_id, None)
+            self._buffers.pop(connection_id, None)
+        if live is not None:
+            self._close(live)
+
+    def close(self) -> None:
+        for connection_id in list(self._lives):
+            self.forget(connection_id)
+
+    @staticmethod
+    def _close(live: Live) -> None:
+        for part in (live.stream, live.queue):
+            closer = getattr(part, "close", None)
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:  # noqa: BLE001 - closing must not stop a rebuild
+                    pass
+        live.stream = live.queue = live.collector = live.runner = None
+        live.signature = None
+
+    def _build(self, record: Any, live: Live) -> None:
+        svc, store, body = self.svc, self.svc.store, record.body
+        rule = store.get("index_rules", body.get("index_rule_id") or "")
+        collect = store.find("collect_rules", body.get("collect_rule_id") or "")
+        account = store.find("storage_accounts", body.get("storage_account_id") or "")
+        detect = svc.app.services.get("detect")
+        signature = (record.version, rule.version, collect.version if collect else 0,
+                     account.version if account else 0, id(detect))
+        if live.signature == signature:
+            return
+        self._close(live)
+        method, source_type = body["method"], body["source_type"]
+        live.method = method
+        live.plan = compile_checked(build_rule(rule.id, rule.body))
+        live.files = ClaimedState(svc.file_state, svc.claims, record.id)
+        live.buffer = None
+        engine = MeteredEngine(
+            svc.app.engine, lambda batch: self.on_batch(record.id, source_type, batch, live),
+            clock=svc.now,
+            published=delay.published_reader(source_type) if method == "pull" else None)
+        if method == "s3":
+            live.settings = store.reveal("storage_accounts", account.id).body if account else {}
+            live.store = svc.clients.object_store(live.settings)
+            local = live.settings.get("type") == "local"
+            interval = (body.get("config") or {}).get("interval")
+            live.interval = float(duration_seconds(interval, "interval")) if interval \
+                else (0.0 if local else LIST_SECONDS)
+            if live.settings.get("queue_url") and not local:
+                from trailgrep.aws.sqs import S3EventSource
+                live.queue = S3EventSource(svc.clients.queue(live.settings), wait_seconds=0,
+                                           clock=svc.now)
+        else:
+            live.store = svc.clients.system_store()
+            saved = store.reveal("collect_rules", collect.id).body if collect else {}
+            live.settings = join_config(saved.get("config") or {})
+            live.interval = float(duration_seconds(saved.get("interval") or "1m", "interval"))
+            if method == "pull":
+                live.collector = svc.clients.collector(source_type, dict(live.settings))
+            elif method == "stream":
+                from trailgrep.streams.runner import StreamRunner
+                live.buffer = self.buffer(record.id, collect.id, source_type)
+                source = svc.clients.stream_source(
+                    dict(live.settings), PrefixedStreamState(svc.stream_state, record.id + "/"))
+                live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None)
+        live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
+                                   on_event=event_hook(detect, live.plan),
+                                   max_rejects=rejected.PER_OBJECT)
+        live.runner.on_object = lambda result: self._object(live, result)
+        live.signature = signature
+
+    @staticmethod
+    def _object(live: Live, result: Any) -> None:
+        """Told each object's outcome by the ingest runner, right after it was
+        recorded: note it for the delay measurement, count what is wrong with its
+        events, and keep what it refused."""
+        if live.finished is not None:
+            live.finished.append((result, time.time()))
+        if live.quality is not None:
+            quality.note(live.quality, result, live.runner.max_attempts)
+        if result.rejects or result.more_rejects or result.status == FAILED:
+            if live.rejects is not None:
+                live.rejects.result(result, live.runner.max_attempts)
+            else:
+                result.rejects, result.more_rejects = [], {}
+
+    # -- metering ------------------------------------------------------------------------
+
+    def on_batch(self, connection_id: Optional[str], source_type: str, batch: Batch,
+                 live: Optional[Live]) -> None:
+        """Count one engine request that was accepted. `live` is None for a backfill,
+        whose events are billed but say nothing about when the source sends."""
+        svc = self.svc
+        now = svc.now()
+        if batch.events:
+            dimensions = {"index": batch.index, "source_type": source_type}
+            if connection_id:
+                dimensions["connection_id"] = connection_id
+            try:
+                svc.app.record_usage("bytes_ingested", batch.bytes, **dimensions)
+                svc.app.record_usage("events_ingested", batch.events, **dimensions)
+            except Exception as err:  # noqa: BLE001 - the events are indexed; never resend
+                svc.app.log("connections: usage of %d bytes for %s was not recorded: %s: %s"
+                            % (batch.bytes, connection_id, type(err).__name__, err))
+        if not connection_id:
+            return
+        svc.state.add_hour(connection_id, now, lags=batch.lags if live is not None else (),
+                           events=batch.events, bytes=batch.bytes)
+
+        def change(state: Dict[str, Any]) -> None:
+            state["events_total"] = int(state.get("events_total") or 0) + batch.events
+            state["bytes_total"] = int(state.get("bytes_total") or 0) + batch.bytes
+            if batch.rejected:
+                state["rejected_total"] = int(state.get("rejected_total") or 0) + batch.rejected
+            if live is not None and batch.events:
+                state.setdefault("first_arrival_at", now)
+                state["last_arrival_at"] = now
+                if batch.newest is not None:
+                    state["last_event_time"] = max(batch.newest,
+                                                   state.get("last_event_time") or 0)
+        state = svc.state.mutate(connection_id, change)
+        if batch.rejected:
+            rejected.engine_refused(svc, connection_id, batch.index, batch.rejected, now)
+        if live is not None and batch.events:
+            live.arrived = True
+            if live.method == "pull" and batch.times:
+                # A polled event is late by what is left of its age after the vendor's
+                # own delay. What the first poll looked back for was already there.
+                samples, basis, looked_at = delay.pull_samples(
+                    batch.times, now, source_type, state.get("created_at"))
+                svc.state.add_delay(connection_id, now, samples,
+                                    batch.events * len(samples) // max(1, looked_at), basis)
+
+    def _timed(self, connection_id: str, live: Live, watch: Any, available: Any,
+               basis: str) -> Totals:
+        """Run `watch()` and note, for every object it read to its end, how long after
+        the object became available its events were indexed.
+
+        available: called with a key after the run; the wall-clock time the object
+        became available, or None for one that must not be measured (it was there
+        before the connection, or its time is not known).
+        """
+        finished: List[Any] = []
+        live.finished = finished   # filled by `_object`
+        try:
+            return watch()
+        finally:
+            live.finished = None
+            samples: List[float] = []
+            events = 0
+            for result, indexed_at in finished:
+                if result.status != DONE or not result.new_events:
+                    continue
+                try:
+                    since = available(result.key)
+                except Exception:  # noqa: BLE001 - a measurement must not fail a run
+                    since = None
+                if since is not None:
+                    samples.append(indexed_at - since)
+                    events += result.new_events
+            if samples:
+                self.svc.state.add_delay(connection_id, self.svc.now(), samples, events,
+                                         basis)
+
+    def _count(self, connection_id: str, totals: Totals, now: float) -> None:
+        if totals.bad_records or totals.objects:
+            self.svc.state.add_hour(connection_id, now, bad_records=totals.bad_records,
+                                    files=totals.objects)
+        if totals.failed:
+            self.svc.state.mutate(connection_id, lambda state: state.update(
+                failed_objects=int(state.get("failed_objects") or 0) + totals.failed))
+
+    # -- one run -------------------------------------------------------------------------
+
+    def run(self, record: Any, now: Optional[float] = None) -> bool:
+        """Do one connection's due work. Returns False when nothing was attempted: the
+        previous run is still going, or the connection is backing off."""
+        live = self.live(record.id)
+        if not live.lock.acquire(False):
+            return False
+        try:
+            now = self.svc.now() if now is None else float(now)
+            state = self.svc.state.get(record.id)
+            if (state.get("next_run_at") or 0) > now:
+                return False
+            live.arrived = False
+            live.quality = quality.new()
+            stage = [""]
+            try:
+                self._build(record, live)
+                live.rejects = rejected.Keeper(
+                    self.svc, record.id, record.body, live.plan.text_mask,
+                    [live.settings.get(name) for name in ACCOUNT_SECRETS + ("external_id",)]
+                    if live.method == "s3" else ())
+                getattr(self, "_run_" + record.body["method"])(record, live, state, now, stage)
+            except Exception as err:  # noqa: BLE001 - recorded, shown in health, retried
+                self._failed(record, live, err, now, stage[0])
+            else:
+                self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
+                                      auth_failures=None, last_error=None,
+                                      throttled_until=None, next_run_at=None)
+            finally:
+                keeper, live.rejects = live.rejects, None
+                if keeper is not None:
+                    keeper.flush()
+                if live.files is not None:
+                    live.files.release_all()
+                if live.arrived:
+                    self.svc.state.add_hour(record.id, self.svc.now(), arrivals=1)
+                counted, live.quality = live.quality, None
+                try:
+                    quality.save(self.svc, record.id, counted, self.svc.now())
+                except Exception as err:  # noqa: BLE001 - the events are indexed
+                    self.svc.app.log("connections: the data checks of %s were not "
+                                     "recorded: %s: %s" % (record.id, type(err).__name__, err))
+            return True
+        finally:
+            live.lock.release()
+
+    def _failed(self, record: Any, live: Live, err: BaseException, now: float,
+                stage: str) -> None:
+        body = record.body
+        prefix = live.plan.rule.prefix if live.plan is not None else ""
+        why = explain(err, body.get("method") or "", body.get("source_type") or "",
+                      live.settings, prefix, stage)
+        throttled = why["kind"] == "throttled"
+
+        def change(state: Dict[str, Any]) -> None:
+            if throttled:
+                wait = float(why["retry_after"] or THROTTLE_SECONDS)
+                state["throttled_until"] = now + wait
+                state["next_run_at"] = now + wait
+            else:
+                streak = int(state.get("consecutive_errors") or 0) + 1
+                state["consecutive_errors"] = streak
+                if why["kind"] == "auth":
+                    state["auth_failures"] = int(state.get("auth_failures") or 0) + 1
+                state["next_run_at"] = now + min(
+                    MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** min(streak - 1, 10))
+            state["last_error"] = {"at": rfc3339(now), "kind": why["kind"],
+                                   "message": why["message"], "fix": why["fix"]}
+        self.svc.state.mutate(record.id, change)
+        self.svc.state.add_hour(record.id, now, **({"throttled": 1} if throttled
+                                                   else {"api_errors": 1}))
+        self.svc.app.log("connections: %s (%s): %s" % (body.get("name"), record.id,
+                                                       why["message"]))
+
+    # -- storage -------------------------------------------------------------------------
+
+    def _warm_start(self, record: Any, live: Live, state: Dict[str, Any],
+                    now: float) -> None:
+        """Once, on the first run of a new S3 connection: read the newest file that was
+        already under the prefix, when it was written in the last 24 hours. That is
+        what shows the first events within a minute instead of with the vendor's next
+        delivery. Everything older waits for a backfill. Retried until it succeeds."""
+        if state.get("warm_started"):
+            return
+        plan = live.plan
+        floor = state.get("live_since") or 0
+        started = time.time()
+        cutoff = started - WARM_START_SECONDS
+        newest: Any = None
+        for info in live.store.list(plan.rule.prefix):
+            when = info.last_modified.timestamp()
+            if cutoff <= when < floor and plan.matches(info.key) and (
+                    newest is None or when > newest.last_modified.timestamp()) and (
+                    not _still_growing(live, info.key, started)):
+                newest = info
+        if newest is not None:
+            self._count(record.id, live.runner.watch([newest]), now)
+        self.svc.state.update(record.id, warm_started=True,
+                              warm_start_key=newest.key if newest is not None else None)
+
+    def _run_s3(self, record: Any, live: Live, state: Dict[str, Any], now: float,
+                stage: List[str]) -> None:
+        _folder_must_exist(live)
+        self._warm_start(record, live, state, now)
+        since = state.get("live_since") or 0
+        if live.queue is not None:
+            self._queue_depth(record.id, live, state, now)
+            for _ in range(QUEUE_POLLS):
+                stage[0] = "queue"
+                events = live.queue.poll()
+                if not events:
+                    break
+                stage[0] = ""
+                done = set()
+
+                def ack(event: Any, _done: set = done) -> None:
+                    _done.add(id(event))
+                    live.queue.ack(event)
+                looked_up = [0]
+
+                def modified(key: str, _looked_up: List[int] = looked_up) -> Optional[float]:
+                    # The notification does not say when the object was written, so a
+                    # few objects per poll are looked up.
+                    if _looked_up[0] >= QUEUE_DELAY_LOOKUPS:
+                        return None
+                    _looked_up[0] += 1
+                    info = object_info(live.store, key)
+                    when = info.last_modified.timestamp() if info is not None else None
+                    return when if when is not None and when >= since else None
+                try:
+                    self._count(record.id, self._timed(
+                        record.id, live, lambda: live.runner.watch(events, ack=ack),
+                        modified, delay.OBJECT_MODIFIED), now)
+                except RunAborted:
+                    for event in events:  # deliver the rest again soon, not in 5 minutes
+                        if id(event) not in done:
+                            live.queue.fail(event)
+                    raise
+                finally:
+                    live.queue.flush()
+            return
+        if (state.get("next_list_at") or 0) > now:
+            return
+        floor = max(state.get("live_since") or 0, state.get("list_floor") or 0)
+        started = time.time()
+        plan = live.plan
+
+        written: Dict[str, float] = {}
+        growing: List[float] = []
+        skipped: List[str] = []        # the newest new object the key pattern left out
+
+        def new_objects() -> Any:
+            for info in live.store.list(plan.rule.prefix):
+                if info.last_modified.timestamp() < floor:
+                    continue
+                if not plan.matches(info.key):
+                    skipped[:] = [info.key]
+                    continue
+                if _still_growing(live, info.key, started):
+                    # Read once, when its hour is over. Until then the listing
+                    # must keep seeing it, so the floor stays at or below it.
+                    growing.append(info.last_modified.timestamp())
+                    continue
+                written[info.key] = info.last_modified.timestamp()
+                yield info
+        totals = self._timed(record.id, live, lambda: live.runner.watch(new_objects()),
+                             written.get, delay.OBJECT_MODIFIED)
+        self._count(record.id, totals, now)
+        changes: Dict[str, Any] = {"next_list_at": now + live.interval}
+        if not totals.failed:
+            changes["list_floor"] = min([started - LIST_GRACE_SECONDS] + growing)
+        if skipped and not state.get("last_arrival_at"):
+            # For the health of a connection that still waits for its first file: new
+            # files do arrive under the prefix, and their names are why none is read.
+            changes["skipped_file"] = {"key": skipped[0], "at": rfc3339(now)}
+        self.svc.state.update(record.id, **changes)
+
+    def _queue_depth(self, connection_id: str, live: Live, state: Dict[str, Any],
+                     now: float) -> None:
+        """Once a minute, note how many notifications are waiting, for the health page.
+        A role that may not ask is not an error: the depth is then simply unknown."""
+        if (state.get("queue_depth_at") or 0) + QUEUE_DEPTH_SECONDS > now:
+            return
+        try:
+            depth = self.svc.clients.queue_depth(live.settings)
+        except Exception:  # noqa: BLE001
+            depth = None
+        self.svc.state.update(connection_id, queue_depth=depth, queue_depth_at=now)
+
+    # -- collect buffers -----------------------------------------------------------------
+
+    def _settled(self, live: Live, info: Any) -> bool:
+        found = live.files.inner.get(live.plan.rule.id, info.key, info.etag)
+        return found is not None and (found.status == DONE or (
+            found.status == FAILED and found.attempts >= live.runner.max_attempts))
+
+    def _ingest(self, connection_id: str, live: Live, keys: List[str], now: float) -> List[str]:
+        """Index buffer objects. Returns the keys that need no more work, also when the
+        engine stopped the run half way (the exception still propagates)."""
+        infos = [info for info in (object_info(live.store, key) for key in keys) if info]
+        gone = [key for key in keys if key not in set(info.key for info in infos)]
+        settled: List[str] = list(gone)
+        # A buffer object is written when a push request or a stream read arrives, so
+        # its time is the receive time. A poll's buffer is measured per event instead.
+        received = {} if live.method == "pull" else {
+            info.key: info.last_modified.timestamp() for info in infos}
+        try:
+            self._count(connection_id, self._timed(
+                connection_id, live, lambda: live.runner.watch(infos), received.get,
+                delay.RECEIVED), now)
+        finally:
+            settled.extend(info.key for info in infos if self._settled(live, info))
+            self.svc.state.remove_pending(connection_id, settled)
+        return settled
+
+    def _run_push(self, record: Any, live: Live, state: Dict[str, Any], now: float,
+                  stage: List[str]) -> None:
+        held = self._buffers.get(record.id)
+        if held is not None and len(held):
+            with held.lock:
+                held.flush()
+        keys = self.svc.state.pending(record.id, PENDING_PER_RUN)
+        if keys:
+            self._ingest(record.id, live, keys, now)
+
+    def _run_stream(self, record: Any, live: Live, state: Dict[str, Any], now: float,
+                    stage: List[str]) -> None:
+        for _ in range(STREAM_STEPS):
+            with live.buffer.lock:
+                added = live.stream.step()
+            if live.stream.blocked:
+                raise IOError("the object store refused a write: %s"
+                              % (live.stream.stats.last_error,))
+            if not added:
+                break
+        keys = self.svc.state.pending(record.id, PENDING_PER_RUN)
+        if keys:
+            self._ingest(record.id, live, keys, now)
+
+    def _run_pull(self, record: Any, live: Live, state: Dict[str, Any], now: float,
+                  stage: List[str]) -> None:
+        update = self.svc.state.update
+        pending = state.get("pending")
+        if pending:
+            keys = list(pending.get("keys") or [])
+            if len(self._ingest(record.id, live, keys, now)) < len(keys):
+                return  # an object is still being retried; do not poll past it
+            state = update(record.id, cursor={"value": pending.get("cursor")}, pending=None)
+        if (state.get("next_poll_at") or 0) > now:
+            return
+        saved = state.get("cursor")
+        events, cursor = live.collector.poll(saved.get("value") if isinstance(saved, dict)
+                                             else None)
+        update(record.id, next_poll_at=now + live.interval)
+        events = [event for event in events if isinstance(event, dict)]
+        if events:
+            buffer = PushBuffer(live.store, collect_prefix(record.body["collect_rule_id"]),
+                                record.body["source_type"], max_bytes=MAX_BYTES,
+                                max_age=NEVER, clock=self.svc.now)
+            keys = buffer.add_many(events)
+            last = buffer.flush()
+            if last:
+                keys.append(last)
+            update(record.id, pending={"cursor": cursor, "keys": keys})
+            if len(self._ingest(record.id, live, keys, now)) == len(keys):
+                update(record.id, cursor={"value": cursor}, pending=None)
+        else:
+            update(record.id, cursor={"value": cursor})
+        problems = list(getattr(live.collector, "errors", None) or [])
+        if problems:
+            raise problems[0]  # part of the poll failed; what it did return is indexed
+
+
+__all__ = ["Live", "Worker", "object_info"]

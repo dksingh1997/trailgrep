@@ -1,0 +1,60 @@
+id: entra.owner-added-to-application
+name: Owner added to an application or service principal
+description: >
+  A user was made owner of an application registration or service principal. Owners can add
+  secrets and change redirect addresses, so ownership of a privileged application is an indirect
+  route to its permissions.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Add owner to application" "Add owner to service principal") result=success
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 1d
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098, privilege-change]
+alert:
+  title: "{{ targetResources.userPrincipalName }} made owner of an application by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: New owner, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Application, value: "{{ targetResources.displayName }}"}
+    - {label: Added by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Team changes for an application's maintainers."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-applications
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: owner added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add owner to application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: dave@example.com,
+         displayName: Dave Example}, {type: Application, displayName: payroll-connector}]}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: owner removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Remove owner from application, category: ApplicationManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: dave@example.com,
+         displayName: Dave Example}, {type: Application, displayName: payroll-connector}]}
+    expect: {alerts: 0}

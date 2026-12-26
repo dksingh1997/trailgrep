@@ -1,0 +1,55 @@
+id: slack.two-factor-requirement-changed
+name: Slack two-factor authentication requirement changed
+description: >
+  The workspace two-factor requirement or its SMS restriction was changed. Without the
+  requirement, accounts that sign in with a password need nothing else.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=("pref.two_factor_auth_changed" "pref.two_factor_prevent_sms_changed")
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Slack two-factor requirement changed by {{ actor.user.email }}"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "A move from Slack two-factor to SSO-enforced MFA."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: two-factor requirement switched off
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.two_factor_auth_changed,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: required, new_value: optional}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: session duration changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.session_duration_changed,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: 86400, new_value: 43200}}
+    expect: {alerts: 0}

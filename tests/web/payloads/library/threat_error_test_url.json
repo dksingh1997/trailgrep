@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "url",
+   "message": "The feed's URL cannot be used. The URL points at a private, loopback or link-local address; set allow_private on the feed to permit it."
+  }
+ },
+ "status": 400
+}

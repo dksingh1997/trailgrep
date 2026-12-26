@@ -1,0 +1,657 @@
+{
+ "items": [
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Atlassian organisation audit log. Covers sign-in failures and sign-ins from two countries, admin group and organisation role grants, API tokens, administrators logging in as users, identity provider, authentication policy, IP allowlist and domain changes, data exports, and AI feature settings.",
+   "id": "atlassian",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Atlassian",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 14,
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Auth0 tenant logs. Covers credential stuffing, breached passwords, MFA rejection and replaced enrolment, refresh token reuse, sign-ins from two countries, and Management API changes to attack protection, MFA, connections, Actions, client grants and secrets, log streams, roles and user export.",
+   "id": "auth0",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Auth0",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 18,
+   "source_types": [
+    "auth0:logs"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for mining, and abuse of Bedrock and SES.",
+   "id": "aws",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Amazon Web Services",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 221,
+   "source_types": [
+    "aws:cloudtrail",
+    "aws:guardduty",
+    "aws:securityhub",
+    "aws:config",
+    "aws:s3access",
+    "aws:vpcflow"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Azure Activity Log. One subfolder per resource provider. Covers privileged role assignments and elevated access, custom roles, federated credentials, removal of diagnostic settings, alerts, Defender for Cloud plans and Microsoft Sentinel content, network security group and firewall changes, Run Command and VM extensions, disk export links, key listing on storage, Cosmos DB and AI accounts, Key Vault and backup deletion, SQL exposure, and resource hijacking with GPU virtual machines.",
+   "id": "azure",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Microsoft Azure",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 39,
+   "source_types": [
+    "azure:activity"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Pass-through and escalation of findings from cloud security products: Lacework FortiCNAPP alerts and console audit log, and Falco runtime alerts. Pass-through rules map vendor severity to an alert; escalation rules raise it when findings cluster on one workload, name a completed compromise, or when the tool itself is being switched off.",
+   "id": "cloud-security-tools",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Cloud security tools",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 13,
+   "source_types": [
+    "lacework:alerts",
+    "lacework:audit",
+    "falco:alerts"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Correlation rules that join the alerts of other rules for one account, host, address, repository or cluster identity: multi-step account takeover, endpoint detections followed by data leaving, intrusion stages on one machine, web and DNS attack chains and Kubernetes escalation. They read the detections store, so the member rules from the cross-source, endpoint, network, email, m365, kubernetes, aws, okta and github packs must be installed for them to fire.",
+   "id": "correlation",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Correlation",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 28,
+   "source_types": [
+    "trailgrep:detection"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+   "id": "cross-source",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Cross-source",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 20,
+   "source_types": [
+    "*"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Duo authentication logs and administrator logs. Covers pushes marked as fraud, push floods and denial followed by approval, weaker factors and bypass codes, unenrolled users let in, sign-ins from two countries, administrator changes, users placed in bypass, policy and single sign-on changes, secret key views, log export, and mass deletion.",
+   "id": "duo",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Cisco Duo",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 18,
+   "source_types": [
+    "duo:auth",
+    "duo:admin"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections for email-borne attacks: messages flagged by Sublime Security and what recipients did with them, changes to the email security platform itself, and Gmail alerts from the Google Workspace alert center. Exchange Online inbox rules, forwarding, delegation, transport rules and protection policies are in the Microsoft 365 pack, which reads the Microsoft 365 audit log.",
+   "id": "email",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Email",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 9,
+   "source_types": [
+    "sublime:messages",
+    "sublime:audit",
+    "google:alerts"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over endpoint telemetry and endpoint security products: CrowdStrike Falcon (FDR process telemetry and Event Streams), SentinelOne, Sophos Central, Jamf, Windows Security, Sysmon and Defender event logs, osquery, Linux auditd and syslog, Wazuh and OSSEC. One subfolder per product. Process rules cover execution, credential access, persistence, lateral movement, defence evasion and impact; product rules pass through and escalate what the vendor reports.",
+   "id": "endpoint",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Endpoint",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 97,
+   "source_types": [
+    "crowdstrike:fdr",
+    "crowdstrike:events",
+    "sentinelone:threats",
+    "sentinelone:activities",
+    "sophos:alerts",
+    "sophos:events",
+    "jamf:audit",
+    "jamf:inventory",
+    "windows:security",
+    "windows:sysmon",
+    "windows:defender",
+    "osquery:results",
+    "linux:auditd",
+    "syslog:rfc3164",
+    "syslog:rfc5424",
+    "wazuh:alerts",
+    "ossec:alerts"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Microsoft Entra ID sign-in logs (from Microsoft Graph and as exported by a diagnostic setting, which adds service principal sign-ins) and directory audit logs. Covers password spray, MFA denial followed by approval, impossible travel, risky and legacy-protocol sign-ins, Global Administrator and other privileged role assignments, credentials added to applications and service principals, application consent, federation and domain changes, Conditional Access tampering, authentication method changes, guest and cross-tenant settings, and activity by disabled users.",
+   "id": "entra",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Microsoft Entra ID",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 55,
+   "source_types": [
+    "entra:signin",
+    "azure:signin",
+    "entra:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Google Cloud audit logs (Admin Activity, Data Access and System Event). One subfolder per service. Covers service account keys and impersonation, role grants and public IAM policies, workload identity federation, organization policy changes, tampering with log sinks, exclusions and audit configuration, public buckets and bulk downloads, firewall and metadata changes on Compute Engine, GKE role bindings and privileged pods, Cloud SQL exposure and exports, key destruction, and resource hijacking on Compute Engine and Vertex AI.",
+   "id": "gcp",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Google Cloud",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 41,
+   "source_types": [
+    "gcp:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the GitHub organisation and enterprise audit log. Covers repositories made public or transferred, bulk clone and download, branch protection and ruleset removal, secret scanning and push protection switched off, deploy keys, personal access tokens, OAuth and GitHub Apps, Actions token permissions, runners and environment protection, owner grants, SAML, two-factor and IP allow list changes, audit log streaming, and Copilot policy changes.",
+   "id": "github",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "GitHub",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 50,
+   "source_types": [
+    "github:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over GitLab audit events. Covers projects and groups made public, protected branch and merge approval weakening, deploy keys and access tokens, administrator grants and impersonation, two-factor and SAML changes, audit event streaming, secret push protection, CI/CD variables, runners and job token access, bulk export and deletion, and GitLab Duo settings.",
+   "id": "gitlab",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "GitLab",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 24,
+   "source_types": [
+    "gitlab:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Google Workspace audit activity (login, admin, token, Drive, user accounts and related applications) and Alert Center alerts. Covers suspicious and unusual sign-ins, 2-Step Verification changes, super admin and delegated admin grants, domain-wide delegation, OAuth grants with risky scopes, SSO and security setting changes, public and external Drive sharing, bulk download, mail forwarding and email monitors, data export, and Gemini setting changes.",
+   "id": "google-workspace",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Google Workspace",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 50,
+   "source_types": [
+    "google:workspace",
+    "google:alerts"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Kubernetes API server audit log, self-managed or from Amazon EKS: interactive access to pods and nodes, pods that can escape to the host, theft of secrets and service account tokens, anonymous access, RBAC escalation, changes to admission control and to the audit trail, persistence through scheduled workloads, and discovery. Rules that inspect pod specifications or RBAC objects need an audit policy that records request bodies for those resources.",
+   "id": "kubernetes",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Kubernetes",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 59,
+   "source_types": [
+    "k8s:audit",
+    "aws:eksaudit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Microsoft 365 unified audit log. Covers inbox rules and mailbox forwarding, transport rules, mailbox delegation and impersonation, mail protection and connector changes, SharePoint and OneDrive sharing, bulk download and deletion, eDiscovery exports, audit, retention, DLP and alert policy tampering, sign-in bursts, and Copilot administration.",
+   "id": "m365",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Microsoft 365",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 33,
+   "source_types": [
+    "m365:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over network telemetry. `flow/` covers VPC, transit gateway and Google Cloud flow logs and Zeek connection logs (scans, sweeps, rejected-flow bursts, exposed services, transfer volume). `dns/` covers resolver and gateway DNS logs (tunnelling, generated names, newly seen domains, blocked lookups). `web/` covers load balancer, CDN and reverse proxy access logs. `waf/` covers AWS WAF and Cloudflare. `ids/` passes through and escalates Suricata and Zeek findings. `tailscale/` covers tailnet configuration and flow logs.",
+   "id": "network",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Network",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 66,
+   "source_types": [
+    "aws:vpcflow",
+    "aws:tgwflow",
+    "gcp:vpcflow",
+    "zeek:conn",
+    "zeek:dns",
+    "zeek:http",
+    "zeek:ssl",
+    "zeek:notice",
+    "suricata:eve",
+    "aws:route53resolver",
+    "cloudflare:dns",
+    "cloudflare:http",
+    "aws:alb",
+    "aws:cloudfront",
+    "aws:waf",
+    "nginx:access",
+    "apache:access",
+    "fastly:http",
+    "tailscale:audit",
+    "tailscale:network"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Okta System Log. Covers account takeover (push fatigue, MFA reset followed by sign-in, factor downgrade, new device with new country, impossible travel, password spray, session reuse from another address), admin and super admin grants, API tokens, identity provider, routing rule and sign-on policy tampering, OAuth application and authorization server changes, log stream and threat protection tampering, Okta support access, and activity by deactivated users.",
+   "id": "okta",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Okta",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 66,
+   "source_types": [
+    "okta:system"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over 1Password sign-in attempts, item usage and audit events. Covers sign-in failures and distant sign-ins, bulk item reveal and vault export, MFA, SSO and firewall rule changes, privileged group membership, account recovery, service accounts and tokens, bulk vault grants and external sharing, and activity by suspended users.",
+   "id": "onepassword",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "1Password",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 19,
+   "source_types": [
+    "1password:events"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over SaaS audit logs that have no pack of their own: the OpenAI organisation audit log (sign-ins, owner and role grants, API keys, service accounts, settings, access controls and rate limits) and the Tailscale configuration audit log (subnet routes, key expiry, logging, approval requirements, user roles and refused changes). Changes to the Tailscale access policy and new API or auth keys are in the Network pack.",
+   "id": "saas",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Other SaaS",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 16,
+   "source_types": [
+    "openai:audit",
+    "tailscale:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Slack Enterprise Grid audit logs. Covers the anomaly events Slack raises, sign-on, two-factor and session setting changes, owner and admin grants, app installs and approval controls, workspace and audit log exports, bulk file download and public links, retention and DLP changes, channels made public, and activity by deactivated users.",
+   "id": "slack",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Slack",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 22,
+   "source_types": [
+    "slack:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over Snowflake login history, query history and access history. Covers login failure bursts, password-only and blocked logins, admin role grants, network and authentication policy changes, credentials set by statement, unloading to stages and external locations, shares and integrations, and unusually wide or large reads.",
+   "id": "snowflake",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Snowflake",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 16,
+   "source_types": [
+    "snowflake:login",
+    "snowflake:query",
+    "snowflake:access"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  },
+  {
+   "added": [],
+   "changed": [],
+   "description": "Detections over the Teleport audit log: a session started from a place the user has not connected from before, a user given an administrative role, an access request approved by the person who made it, a user certificate issued for longer than 36 hours, and a burst of failed logins from one address. A small pack for the events that matter most on an access plane; add your own for the servers, databases and clusters behind it.",
+   "id": "teleport",
+   "installed_at": null,
+   "installed_version": null,
+   "kept_modified": [],
+   "maintainer": "Trailgrep",
+   "name": "Teleport",
+   "outdated": [],
+   "removed": [],
+   "rule_count": 5,
+   "source_types": [
+    "teleport:audit"
+   ],
+   "status": "available",
+   "update": {
+    "changed": 0,
+    "new": 0,
+    "removed": 0
+   },
+   "update_available": false,
+   "version": "1"
+  }
+ ],
+ "next": null
+}

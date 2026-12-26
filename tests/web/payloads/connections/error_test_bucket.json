@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "bucket",
+   "message": "`bucket` must be the bucket's name, for example example-org-cloudtrail, not an ARN and not an s3:// URL."
+  }
+ },
+ "status": 400
+}

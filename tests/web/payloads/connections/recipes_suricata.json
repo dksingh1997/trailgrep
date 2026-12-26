@@ -1,0 +1,153 @@
+{
+ "source_type": "suricata:eve",
+ "items": [
+  {
+   "id": "vector",
+   "tool": "vector",
+   "tool_name": "Vector",
+   "title": "Vector: tail the file and send it over Splunk HEC",
+   "licence": "MPL-2.0",
+   "home": "https://vector.dev",
+   "kind": "collector",
+   "route": "Splunk HEC endpoint of a push connection",
+   "route_id": "hec",
+   "lands_on": "push",
+   "source_type": "suricata:eve",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": true,
+   "language": "yaml",
+   "text": "# Vector: Suricata EVE to Trailgrep over Splunk HEC.\nsources:\n  logs:\n    type: file\n    include:\n    - /var/log/suricata/eve.json\n    read_from: end\ntransforms:\n  events:\n    type: remap\n    inputs:\n    - logs\n    source: . = parse_json!(.message)\nsinks:\n  trailgrep:\n    type: splunk_hec_logs\n    inputs:\n    - events\n    endpoint: https://trailgrep.example.com\n    default_token: <token>\n    encoding:\n      codec: json\n    timestamp_key: ''\n    compression: gzip\n    acknowledgements:\n      indexer_acknowledgements_enabled: false",
+   "steps": [
+    "Create a push connection for Suricata EVE: POST https://trailgrep.example.com/v1/connections with {\"source_type\": \"suricata:eve\", \"method\": \"push\", \"name\": \"Suricata EVE\"}. The answer shows the token once; put it where the configuration says <token>.",
+    "In suricata.yaml enable the `eve-log` output with `filetype: regular`.",
+    "Check the path. /var/log/suricata/eve.json is the usual place of Suricata EVE; change it if yours differs.",
+    "Save the configuration as /etc/vector/vector.yaml, or add its parts to the one you have, and restart Vector.",
+    "Confirm that events arrive: search for _type=\"suricata:eve\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": null,
+   "docs_url": "https://vector.dev/docs/reference/configuration/sinks/splunk_hec_logs/",
+   "token_included": false
+  },
+  {
+   "id": "fluent_bit",
+   "tool": "fluent_bit",
+   "tool_name": "Fluent Bit",
+   "title": "Fluent Bit: tail the file and send it over Splunk HEC",
+   "licence": "Apache-2.0",
+   "home": "https://fluentbit.io",
+   "kind": "collector",
+   "route": "Splunk HEC endpoint of a push connection",
+   "route_id": "hec",
+   "lands_on": "push",
+   "source_type": "suricata:eve",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": false,
+   "language": "yaml",
+   "text": "# Fluent Bit: Suricata EVE to Trailgrep over Splunk HEC.\nservice:\n  flush: 5\nparsers:\n- name: json\n  format: json\npipeline:\n  inputs:\n  - name: tail\n    tag: trailgrep.suricata-eve\n    path: /var/log/suricata/eve.json\n    db: /var/lib/fluent-bit/trailgrep-suricata-eve.db\n    parser: json\n  outputs:\n  - name: splunk\n    match: trailgrep.*\n    host: trailgrep.example.com\n    port: 443\n    tls: true\n    splunk_token: <token>\n    splunk_send_raw: false\n    compress: gzip",
+   "steps": [
+    "Create a push connection for Suricata EVE: POST https://trailgrep.example.com/v1/connections with {\"source_type\": \"suricata:eve\", \"method\": \"push\", \"name\": \"Suricata EVE\"}. The answer shows the token once; put it where the configuration says <token>.",
+    "In suricata.yaml enable the `eve-log` output with `filetype: regular`.",
+    "Check the path. /var/log/suricata/eve.json is the usual place of Suricata EVE; change it if yours differs.",
+    "Save the configuration as /etc/fluent-bit/fluent-bit.yaml and start Fluent Bit with `fluent-bit -c /etc/fluent-bit/fluent-bit.yaml`. The folder of the `db` file must exist.",
+    "Confirm that events arrive: search for _type=\"suricata:eve\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": null,
+   "docs_url": "https://docs.fluentbit.io/manual/pipeline/outputs/splunk",
+   "token_included": false
+  },
+  {
+   "id": "otel_collector",
+   "tool": "otel_collector",
+   "tool_name": "OpenTelemetry Collector (contrib)",
+   "title": "OpenTelemetry Collector: filelog receiver to the Splunk HEC exporter",
+   "licence": "Apache-2.0",
+   "home": "https://opentelemetry.io/docs/collector/",
+   "kind": "collector",
+   "route": "Splunk HEC endpoint of a push connection",
+   "route_id": "hec",
+   "lands_on": "push",
+   "source_type": "suricata:eve",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": false,
+   "language": "yaml",
+   "text": "# OpenTelemetry Collector (contrib): Suricata EVE to Trailgrep over Splunk HEC.\nreceivers:\n  filelog:\n    include:\n    - /var/log/suricata/eve.json\n    start_at: end\n    include_file_name: false\n    operators:\n    - type: json_parser\n      parse_to: body\nexporters:\n  splunk_hec/trailgrep:\n    token: <token>\n    endpoint: https://trailgrep.example.com/services/collector/event\nservice:\n  pipelines:\n    logs:\n      receivers:\n      - filelog\n      exporters:\n      - splunk_hec/trailgrep",
+   "steps": [
+    "Create a push connection for Suricata EVE: POST https://trailgrep.example.com/v1/connections with {\"source_type\": \"suricata:eve\", \"method\": \"push\", \"name\": \"Suricata EVE\"}. The answer shows the token once; put it where the configuration says <token>.",
+    "In suricata.yaml enable the `eve-log` output with `filetype: regular`.",
+    "Check the path. /var/log/suricata/eve.json is the usual place of Suricata EVE; change it if yours differs.",
+    "Save the configuration and start the contrib distribution with `otelcol-contrib --config <file>`. The core distribution has neither of the two components.",
+    "Confirm that events arrive: search for _type=\"suricata:eve\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": "The Splunk HEC exporter is used, not OTLP, because an OTLP log record reaches Trailgrep wrapped in `body` and `attributes` and this source type reads the event itself. That the exporter sends a parsed body as a JSON object was read from its source, not from its README.",
+   "docs_url": "https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/splunkhecexporter",
+   "token_included": false
+  },
+  {
+   "id": "vector_bucket",
+   "tool": "vector",
+   "tool_name": "Vector",
+   "title": "Vector: tail the file and write it to a bucket Trailgrep reads",
+   "licence": "MPL-2.0",
+   "home": "https://vector.dev",
+   "kind": "collector",
+   "route": "Bucket connection (S3, Cloud Storage, Azure Blob Storage or a folder)",
+   "route_id": "bucket",
+   "lands_on": "s3",
+   "source_type": "suricata:eve",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": false,
+   "language": "yaml",
+   "text": "# Vector: Suricata EVE to a bucket that Trailgrep reads.\nsources:\n  logs:\n    type: file\n    include:\n    - /var/log/suricata/eve.json\n    read_from: end\nsinks:\n  bucket:\n    type: aws_s3\n    inputs:\n    - logs\n    bucket: <bucket name>\n    region: <bucket region>\n    key_prefix: suricata-eve/date=%F/\n    compression: gzip\n    encoding:\n      codec: text\n    framing:\n      method: newline_delimited",
+   "steps": [
+    "In suricata.yaml enable the `eve-log` output with `filetype: regular`.",
+    "Check the path. /var/log/suricata/eve.json is the usual place of Suricata EVE; change it if yours differs.",
+    "Put your bucket and its region in. Vector signs in to AWS the usual way: an instance role, or the environment variables of an access key that may call s3:PutObject on the prefix.",
+    "Save the configuration as /etc/vector/vector.yaml and restart Vector. It writes a gzip file of unchanged lines every five minutes.",
+    "Create a bucket connection for Suricata EVE: POST https://trailgrep.example.com/v1/storage-accounts/link with the bucket returns what creates a read-only role, then POST https://trailgrep.example.com/v1/connections with {\"source_type\": \"suricata:eve\", \"method\": \"s3\", \"prefix\": \"suricata-eve/\"} and the storage account. GET https://trailgrep.example.com/v1/sources/suricata:eve shows every field.",
+    "Confirm that events arrive: search for _type=\"suricata:eve\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": "Vector has sinks of the same shape for Cloud Storage (gcp_cloud_storage) and Azure Blob Storage (azure_blob).",
+   "docs_url": "https://vector.dev/docs/reference/configuration/sinks/aws_s3/",
+   "token_included": false
+  }
+ ],
+ "next": null,
+ "total": 4,
+ "recommended": "vector",
+ "tools": {
+  "vector": {
+   "name": "Vector",
+   "licence": "MPL-2.0",
+   "home": "https://vector.dev",
+   "good_at": "Log files and journald on hosts, Kubernetes pod logs, syslog, Kafka and S3 with SQS. Sends to Splunk HEC, HTTP, Elasticsearch and object storage.",
+   "checked": "Reference pages of vector.dev as published in December 2026: file source, remap transform, splunk_hec_logs and aws_s3 sinks. The pages name no version.",
+   "open_source": true
+  },
+  "fluent_bit": {
+   "name": "Fluent Bit",
+   "licence": "Apache-2.0",
+   "home": "https://fluentbit.io",
+   "good_at": "A small agent for hosts, containers and Windows. Tails files, reads journald and the Windows event log. Sends to Splunk HEC, HTTP, Elasticsearch and OTLP.",
+   "checked": "docs.fluentbit.io manual, 5.1 series: tail input, splunk output, YAML configuration and its parsers section.",
+   "open_source": true
+  },
+  "otel_collector": {
+   "name": "OpenTelemetry Collector (contrib)",
+   "licence": "Apache-2.0",
+   "home": "https://opentelemetry.io/docs/collector/",
+   "good_at": "One agent for logs next to metrics and traces: files, journald, the Windows event log, Kubernetes events and objects, syslog, Kafka. Sends OTLP over HTTP and Splunk HEC.",
+   "checked": "Component READMEs on the main branch in December 2026: filelog receiver, json_parser operator, splunk_hec exporter, OTLP/HTTP exporter.",
+   "open_source": true
+  }
+ },
+ "placeholders": {
+  "host": "<host>",
+  "receiver_id": "<receiver_id>",
+  "token": "<token>"
+ },
+ "docs": "docs/site/ingestion/open-source-collectors.md"
+}

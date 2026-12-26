@@ -1,0 +1,921 @@
+{
+  "by_rule": {
+    "aws.cloudtrail.access-denied-burst": {
+      "alerts": 0,
+      "events_matched": 60,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.cloudtrail.management-events-excluded": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.cloudtrail.trail-deleted": {
+      "alerts": 2,
+      "events_matched": 2,
+      "invictus": 2,
+      "severity": "critical",
+      "suppressed": 8
+    },
+    "aws.ec2.ami-shared-publicly-or-externally": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.ec2.flow-logs-deleted": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.ec2.gpu-or-very-large-instance-launch-refused": {
+      "alerts": 2,
+      "events_matched": 2,
+      "invictus": 2,
+      "severity": "medium",
+      "suppressed": 8
+    },
+    "aws.ec2.instance-role-session-used-from-many-addresses": {
+      "alerts": 0,
+      "events_matched": 23,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.ec2.instance-user-data-read-in-bulk": {
+      "alerts": 1,
+      "events_matched": 19,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 1
+    },
+    "aws.ec2.instances-launched-in-bulk": {
+      "alerts": 0,
+      "events_matched": 2,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.ec2.instances-launched-in-many-regions": {
+      "alerts": 0,
+      "events_matched": 8,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.ec2.instances-terminated-in-bulk": {
+      "alerts": 0,
+      "events_matched": 2,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.ec2.security-group-opened-to-internet-on-sensitive-port": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 4
+    },
+    "aws.ec2.snapshot-shared-with-external-account": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.ec2.snapshots-or-volumes-deleted-in-bulk": {
+      "alerts": 0,
+      "events_matched": 5,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.ec2.windows-password-data-retrieved": {
+      "alerts": 1,
+      "events_matched": 29,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 2
+    },
+    "aws.iam.access-key-created-for-another-user": {
+      "alerts": 1,
+      "events_matched": 2,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.iam.access-key-used-from-many-addresses": {
+      "alerts": 0,
+      "events_matched": 2182,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.iam.access-key-used-from-new-address": {
+      "alerts": 0,
+      "events_matched": 2182,
+      "invictus": 0,
+      "severity": "low",
+      "suppressed": 0
+    },
+    "aws.iam.account-authorization-details-dumped": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 4
+    },
+    "aws.iam.admin-policy-attached-to-role": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.iam.admin-policy-attached-to-user": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.iam.backdoor-user-created": {
+      "alerts": 1,
+      "events_matched": 9,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 5
+    },
+    "aws.iam.enumeration-burst": {
+      "alerts": 1,
+      "events_matched": 310,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 1
+    },
+    "aws.iam.github-oidc-trust-without-subject": {
+      "alerts": 0,
+      "events_matched": 15,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.iam.identities-deleted-in-bulk": {
+      "alerts": 1,
+      "events_matched": 8,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 2
+    },
+    "aws.iam.inline-policy-grants-full-access": {
+      "alerts": 0,
+      "events_matched": 5,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.iam.instance-profile-role-changed": {
+      "alerts": 3,
+      "events_matched": 6,
+      "invictus": 3,
+      "severity": "medium",
+      "suppressed": 22
+    },
+    "aws.iam.login-profile-created-for-another-user": {
+      "alerts": 1,
+      "events_matched": 2,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 6
+    },
+    "aws.iam.role-trust-policy-allows-any-principal": {
+      "alerts": 0,
+      "events_matched": 15,
+      "invictus": 0,
+      "severity": "critical",
+      "suppressed": 0
+    },
+    "aws.iam.role-trust-policy-allows-external-account": {
+      "alerts": 1,
+      "events_matched": 15,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.iam.sensitive-action-first-use-by-user": {
+      "alerts": 0,
+      "events_matched": 34,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.lambda.function-code-downloaded-in-bulk": {
+      "alerts": 0,
+      "events_matched": 7,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.lambda.function-code-updated-by-person": {
+      "alerts": 1,
+      "events_matched": 2,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 6
+    },
+    "aws.lambda.function-created-with-role-by-person": {
+      "alerts": 1,
+      "events_matched": 2,
+      "invictus": 1,
+      "severity": "low",
+      "suppressed": 5
+    },
+    "aws.lambda.function-policy-allows-everyone-or-external-account": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.logs.log-group-deleted": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 4
+    },
+    "aws.organizations.leave-organization-refused": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.rds.snapshot-shared-publicly-or-externally": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "critical",
+      "suppressed": 4
+    },
+    "aws.rds.snapshots-deleted-in-bulk": {
+      "alerts": 0,
+      "events_matched": 1,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.rolesanywhere.trust-anchor-or-profile-created": {
+      "alerts": 1,
+      "events_matched": 2,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.s3.bucket-enumeration": {
+      "alerts": 0,
+      "events_matched": 126,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.s3.bucket-policy-allows-public-access": {
+      "alerts": 0,
+      "events_matched": 3,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.s3.bucket-policy-grants-external-account": {
+      "alerts": 1,
+      "events_matched": 3,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.s3.buckets-deleted-in-bulk": {
+      "alerts": 1,
+      "events_matched": 5,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 2
+    },
+    "aws.s3.lifecycle-rule-expires-objects-within-a-day": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 4
+    },
+    "aws.secretsmanager.secret-deleted-without-recovery": {
+      "alerts": 17,
+      "events_matched": 17,
+      "invictus": 17,
+      "severity": "medium",
+      "suppressed": 68
+    },
+    "aws.secretsmanager.secrets-read-in-bulk": {
+      "alerts": 1,
+      "events_matched": 60,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 3
+    },
+    "aws.signin.console-login-by-new-identity": {
+      "alerts": 0,
+      "events_matched": 2,
+      "invictus": 0,
+      "severity": "low",
+      "suppressed": 0
+    },
+    "aws.signin.console-login-success-after-failures": {
+      "alerts": 0,
+      "events_matched": 2,
+      "invictus": 0,
+      "severity": "high",
+      "suppressed": 0
+    },
+    "aws.signin.console-login-without-mfa": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 4
+    },
+    "aws.ssm.parameters-decrypted-in-bulk": {
+      "alerts": 1,
+      "events_matched": 87,
+      "invictus": 1,
+      "severity": "high",
+      "suppressed": 3
+    },
+    "aws.ssm.shell-command-sent-to-instances": {
+      "alerts": 1,
+      "events_matched": 1,
+      "invictus": 1,
+      "severity": "medium",
+      "suppressed": 4
+    },
+    "aws.sts.assume-role-denied-for-many-roles": {
+      "alerts": 0,
+      "events_matched": 13,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.sts.caller-identity-then-access-denied": {
+      "alerts": 0,
+      "events_matched": 75,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    },
+    "aws.sts.user-assumed-new-role": {
+      "alerts": 0,
+      "events_matched": 10,
+      "invictus": 0,
+      "severity": "medium",
+      "suppressed": 0
+    }
+  },
+  "datasets": [
+    {
+      "alerts": 54,
+      "by_rule": {
+        "aws.cloudtrail.access-denied-burst": {
+          "alerts": 0,
+          "events_matched": 60,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.cloudtrail.management-events-excluded": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.cloudtrail.trail-deleted": {
+          "alerts": 2,
+          "events_matched": 2,
+          "groups": 2,
+          "severity": "critical",
+          "suppressed": 8,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.ami-shared-publicly-or-externally": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.flow-logs-deleted": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.gpu-or-very-large-instance-launch-refused": {
+          "alerts": 2,
+          "events_matched": 2,
+          "groups": 2,
+          "severity": "medium",
+          "suppressed": 8,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.instance-role-session-used-from-many-addresses": {
+          "alerts": 0,
+          "events_matched": 23,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.ec2.instance-user-data-read-in-bulk": {
+          "alerts": 1,
+          "events_matched": 19,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 1,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.instances-launched-in-bulk": {
+          "alerts": 0,
+          "events_matched": 2,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.ec2.instances-launched-in-many-regions": {
+          "alerts": 0,
+          "events_matched": 8,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.ec2.instances-terminated-in-bulk": {
+          "alerts": 0,
+          "events_matched": 2,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.ec2.security-group-opened-to-internet-on-sensitive-port": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.snapshot-shared-with-external-account": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ec2.snapshots-or-volumes-deleted-in-bulk": {
+          "alerts": 0,
+          "events_matched": 5,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.ec2.windows-password-data-retrieved": {
+          "alerts": 1,
+          "events_matched": 29,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 2,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.access-key-created-for-another-user": {
+          "alerts": 1,
+          "events_matched": 2,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.access-key-used-from-many-addresses": {
+          "alerts": 0,
+          "events_matched": 2182,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.iam.access-key-used-from-new-address": {
+          "alerts": 0,
+          "events_matched": 2182,
+          "first_seen": true,
+          "groups": 0,
+          "severity": "low",
+          "still_learning": 4,
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.iam.account-authorization-details-dumped": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.admin-policy-attached-to-role": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.admin-policy-attached-to-user": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.backdoor-user-created": {
+          "alerts": 1,
+          "events_matched": 9,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 5,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.enumeration-burst": {
+          "alerts": 1,
+          "events_matched": 310,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 1,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.github-oidc-trust-without-subject": {
+          "alerts": 0,
+          "events_matched": 15,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.iam.identities-deleted-in-bulk": {
+          "alerts": 1,
+          "events_matched": 8,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 2,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.inline-policy-grants-full-access": {
+          "alerts": 0,
+          "events_matched": 5,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.iam.instance-profile-role-changed": {
+          "alerts": 3,
+          "events_matched": 6,
+          "groups": 3,
+          "severity": "medium",
+          "suppressed": 22,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.login-profile-created-for-another-user": {
+          "alerts": 1,
+          "events_matched": 2,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 6,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.role-trust-policy-allows-any-principal": {
+          "alerts": 0,
+          "events_matched": 15,
+          "groups": 0,
+          "severity": "critical",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.iam.role-trust-policy-allows-external-account": {
+          "alerts": 1,
+          "events_matched": 15,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.iam.sensitive-action-first-use-by-user": {
+          "alerts": 0,
+          "events_matched": 34,
+          "first_seen": true,
+          "groups": 0,
+          "severity": "medium",
+          "still_learning": 13,
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.lambda.function-code-downloaded-in-bulk": {
+          "alerts": 0,
+          "events_matched": 7,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.lambda.function-code-updated-by-person": {
+          "alerts": 1,
+          "events_matched": 2,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 6,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.lambda.function-created-with-role-by-person": {
+          "alerts": 1,
+          "events_matched": 2,
+          "groups": 1,
+          "severity": "low",
+          "suppressed": 5,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.lambda.function-policy-allows-everyone-or-external-account": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.logs.log-group-deleted": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.organizations.leave-organization-refused": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.rds.snapshot-shared-publicly-or-externally": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "critical",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.rds.snapshots-deleted-in-bulk": {
+          "alerts": 0,
+          "events_matched": 1,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.rolesanywhere.trust-anchor-or-profile-created": {
+          "alerts": 1,
+          "events_matched": 2,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.s3.bucket-enumeration": {
+          "alerts": 0,
+          "events_matched": 126,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.s3.bucket-policy-allows-public-access": {
+          "alerts": 0,
+          "events_matched": 3,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.s3.bucket-policy-grants-external-account": {
+          "alerts": 1,
+          "events_matched": 3,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.s3.buckets-deleted-in-bulk": {
+          "alerts": 1,
+          "events_matched": 5,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 2,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.s3.lifecycle-rule-expires-objects-within-a-day": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.secretsmanager.secret-deleted-without-recovery": {
+          "alerts": 17,
+          "events_matched": 17,
+          "groups": 17,
+          "severity": "medium",
+          "suppressed": 68,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.secretsmanager.secrets-read-in-bulk": {
+          "alerts": 1,
+          "events_matched": 60,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 3,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.signin.console-login-by-new-identity": {
+          "alerts": 0,
+          "events_matched": 2,
+          "first_seen": true,
+          "groups": 0,
+          "severity": "low",
+          "still_learning": 2,
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.signin.console-login-success-after-failures": {
+          "alerts": 0,
+          "events_matched": 2,
+          "groups": 0,
+          "severity": "high",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.signin.console-login-without-mfa": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ssm.parameters-decrypted-in-bulk": {
+          "alerts": 1,
+          "events_matched": 87,
+          "groups": 1,
+          "severity": "high",
+          "suppressed": 3,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.ssm.shell-command-sent-to-instances": {
+          "alerts": 1,
+          "events_matched": 1,
+          "groups": 1,
+          "severity": "medium",
+          "suppressed": 4,
+          "top_group_alerts": 1,
+          "warnings": []
+        },
+        "aws.sts.assume-role-denied-for-many-roles": {
+          "alerts": 0,
+          "events_matched": 13,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.sts.caller-identity-then-access-denied": {
+          "alerts": 0,
+          "events_matched": 75,
+          "groups": 0,
+          "severity": "medium",
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        },
+        "aws.sts.user-assumed-new-role": {
+          "alerts": 0,
+          "events_matched": 10,
+          "first_seen": true,
+          "groups": 0,
+          "severity": "medium",
+          "still_learning": 5,
+          "suppressed": 0,
+          "top_group_alerts": 0,
+          "warnings": []
+        }
+      },
+      "cut_short": false,
+      "days": 0.04,
+      "events": 2900,
+      "files": 55,
+      "first_event": "2023-07-10T11:42:18.000Z",
+      "last_event": "2023-07-10T12:37:50.000Z",
+      "licence": "MIT",
+      "name": "invictus",
+      "note": "One hour of one account in which an attack was simulated, so some alerts here are true detections and not noise.",
+      "rules_with_alerts": 34,
+      "rules_with_matching_events": 55,
+      "seconds": 1.2,
+      "source": "the aws_dataset repository of Invictus Incident Response",
+      "store": true,
+      "title": "Invictus IR AWS attack simulation, CloudTrail"
+    }
+  ],
+  "events": 2900,
+  "max_events": 200000,
+  "missing": [],
+  "not_evaluated": [],
+  "rule_count": 221,
+  "rule_problems": [],
+  "rules": "rules/aws"
+}

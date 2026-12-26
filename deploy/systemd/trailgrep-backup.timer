@@ -1,0 +1,18 @@
+# Runs trailgrep-backup.service once a night.
+#
+# Install to /etc/systemd/system/trailgrep-backup.timer and enable the timer, not the
+# service. See README.md in this folder.
+# Status on 24 December 2026: checked structurally (tests/deploy), not run under systemd.
+
+[Unit]
+Description=Nightly Trailgrep backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=900
+# Run at the next start when the machine was off at the scheduled time.
+Persistent=true
+Unit=trailgrep-backup.service
+
+[Install]
+WantedBy=timers.target

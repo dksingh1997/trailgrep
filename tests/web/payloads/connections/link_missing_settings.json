@@ -1,0 +1,38 @@
+{
+ "cli": [
+  "aws cloudformation deploy --stack-name trailgrep-logs-example-a7ea --template-file deploy/cloudformation/trailgrep-log-access.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides 'TrailgrepRoleArn=<TRAILGREP_SERVICE_ROLE_ARN>' ExternalId=0123456789abcdef0123456789abcdef LogBucketName=logs-example LogBucketPrefix= CreateQueue=true RoleName=trailgrep-logs-example-a7ea",
+  "aws cloudformation describe-stacks --stack-name trailgrep-logs-example-a7ea --query 'Stacks[0].Outputs' --output table",
+  "aws s3api put-bucket-notification-configuration --bucket logs-example --notification-configuration '{\"QueueConfigurations\":[{\"QueueArn\":\"<QueueArn output>\",\"Events\":[\"s3:ObjectCreated:*\"]}]}'"
+ ],
+ "cloudformation": {
+  "note": "A one-click link needs the template in S3. Upload deploy/cloudformation/trailgrep-log-access.yaml to a bucket and set TRAILGREP_LOG_ACCESS_TEMPLATE_URL to its https URL, or use the AWS CLI commands, which deploy the file directly.",
+  "template_url": null,
+  "url": null
+ },
+ "external_id": "0123456789abcdef0123456789abcdef",
+ "missing": [
+  {
+   "fix": "Set TRAILGREP_SERVICE_ROLE_ARN to the ARN of the role Trailgrep runs as (output ServiceRoleArn of deploy/cloudformation/trailgrep-stack.yaml) and restart, or replace <TRAILGREP_SERVICE_ROLE_ARN> by hand in the commands below.",
+   "setting": "TRAILGREP_SERVICE_ROLE_ARN"
+  },
+  {
+   "fix": "A one-click link needs the template in S3. Upload deploy/cloudformation/trailgrep-log-access.yaml to a bucket and set TRAILGREP_LOG_ACCESS_TEMPLATE_URL to its https URL, or use the AWS CLI commands, which deploy the file directly.",
+   "setting": "TRAILGREP_LOG_ACCESS_TEMPLATE_URL"
+  }
+ ],
+ "next": "When the stack is complete, copy its RoleArn output into the role ARN field and its QueueUrl output into the queue URL field, then choose Check access. To get new files within seconds, also add an event notification for object-created events from the bucket to the queue (the last CLI command; it replaces the bucket's existing notification settings).",
+ "parameters": {
+  "CreateQueue": "true",
+  "ExternalId": "0123456789abcdef0123456789abcdef",
+  "KmsKeyArns": "",
+  "LogBucketName": "logs-example",
+  "LogBucketPrefix": "",
+  "TrailgrepRoleArn": "<TRAILGREP_SERVICE_ROLE_ARN>",
+  "RoleName": "trailgrep-logs-example-a7ea"
+ },
+ "region": null,
+ "role_arn": null,
+ "role_name": "trailgrep-logs-example-a7ea",
+ "stack_name": "trailgrep-logs-example-a7ea",
+ "terraform": "module \"trailgrep_log_access\" {\n  source = \"./deploy/terraform/aws-log-source\"\n\n  name              = \"trailgrep-logs-example-a7ea\"\n  trailgrep_role_arn   = \"<TRAILGREP_SERVICE_ROLE_ARN>\"\n  external_id       = \"0123456789abcdef0123456789abcdef\"\n  log_bucket_name   = \"logs-example\"\n  log_bucket_prefix = \"\"\n  kms_key_arns      = []\n  create_queue      = true\n}\n\noutput \"trailgrep_role_arn\" {\n  value = module.trailgrep_log_access.role_arn\n}\n\noutput \"trailgrep_queue_url\" {\n  value = module.trailgrep_log_access.queue_url\n}\n"
+}

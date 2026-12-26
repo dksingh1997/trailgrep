@@ -1,0 +1,12 @@
+{
+ "rule_id": "github.activity-from-new-country",
+ "overrides": {
+  "severity": "high",
+  "dedup": "2h",
+  "rule_severity": "low",
+  "rule_dedup": "1d",
+  "at": "2026-12-24T12:04:24.000Z",
+  "by": "admin@example.com"
+ },
+ "effective_severity": "high"
+}

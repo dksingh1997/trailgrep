@@ -1,0 +1,82 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Identity sign-ins",
+    "description": "Sign-in activity from the identity providers: failures, who and from where.",
+    "tags": [
+      "identity"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "user",
+        "label": "User",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Events per hour by outcome",
+        "chart": "area",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user | timechart span=1h count() by ecs.event.outcome",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Failures",
+        "chart": "stat",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user ecs.event.outcome=failure | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Users with the most failures",
+        "chart": "bar",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user ecs.event.outcome=failure | top 10 ecs.user.name",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Addresses with the most failures",
+        "chart": "bar",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user ecs.event.outcome=failure | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "One address, many users",
+        "chart": "table",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user ecs.event.outcome=failure | stats dc(ecs.user.name) as users, count() as failures by ecs.source.ip | where users >= 5 | sort -users | head 25",
+        "w": 6,
+        "h": 5,
+        "description": "An address that fails to sign in as many different users is likely guessing passwords."
+      },
+      {
+        "title": "Failures by country",
+        "chart": "map-table",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user ecs.event.outcome=failure ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Actions",
+        "chart": "table",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user | stats count() as events by ecs.event.action, ecs.event.outcome | sort -events | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Events by provider",
+        "chart": "pie",
+        "query": "_type=(\"okta:system\" \"entra:signin\" \"azure:signin\" \"google:workspace\" \"duo:auth\" \"auth0:logs\" \"1password:events\") ecs.user.name=$user | stats count() by _type",
+        "w": 6,
+        "h": 5
+      }
+    ]
+  }
+}

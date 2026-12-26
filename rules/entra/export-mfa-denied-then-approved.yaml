@@ -1,0 +1,117 @@
+id: entra.export-mfa-denied-then-approved
+name: "Exported Entra sign-in logs: failed MFA followed by a successful sign-in"
+description: >
+  A user failed the MFA step three or more times and a sign-in then succeeded within fifteen
+  minutes, as seen in the exported sign-in logs. This is the pattern of an MFA fatigue attack
+  that worked.
+severity: high
+status: active
+data_sources: ["azure:signin"]
+query: |
+  _type=azure:signin category=SignInLogs resultType=(0 500121)
+  | stats count(resultType = "500121") as mfa_failures,
+          max(if(resultType = "500121", to_epoch(_time), null)) as last_failure,
+          max(if(resultType = "0", to_epoch(_time), null)) as success_at,
+          values(callerIpAddress) as source_ips by properties.userPrincipalName
+  | where mfa_failures >= 3 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [properties.userPrincipalName]
+dedup: 2h
+tags: [attack.credential-access, attack.t1621, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ properties.userPrincipalName }} signed in after {{ mfa_failures }} failed MFA prompts"
+  fields:
+    - {label: User, value: "{{ properties.userPrincipalName }}"}
+    - {label: MFA failures, value: "{{ mfa_failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user who mistypes a code several times and then gets it right from the same device."
+investigation:
+  - "Sign-ins of the user around the alert: _type=azure:signin
+    properties.userPrincipalName=\"<user>\" | table _time, category, callerIpAddress, location,
+    properties.appDisplayName, properties.clientAppUsed, resultType, resultDescription"
+  - "Applications the user reached: _type=azure:signin properties.userPrincipalName=\"<user>\"
+    resultType=0 | stats count() by properties.appDisplayName, properties.resourceDisplayName,
+    callerIpAddress"
+  - "Directory changes by the user after the sign-in: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<user>\" | table _time, activityDisplayName,
+    targetResources.displayName, result"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details
+  - https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "three denials, then approved"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "azure:signin", time: "2026-12-20T10:20:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "500121",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:20:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}, resourceDisplayName: Office 365 Exchange Online,
+         userPrincipalName: carol@example.com, userDisplayName: Carol Example,
+         appDisplayName: Office 365 Exchange Online, clientAppUsed: Browser,
+         conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Carol Example,
+         resultDescription: Authentication failed during strong authentication request.}
+      - {_time: "2026-12-20T10:21:00Z", _type: "azure:signin", time: "2026-12-20T10:21:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "500121",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:21:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}, resourceDisplayName: Office 365 Exchange Online,
+         userPrincipalName: carol@example.com, userDisplayName: Carol Example,
+         appDisplayName: Office 365 Exchange Online, clientAppUsed: Browser,
+         conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Carol Example,
+         resultDescription: Authentication failed during strong authentication request.}
+      - {_time: "2026-12-20T10:22:00Z", _type: "azure:signin", time: "2026-12-20T10:22:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "500121",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:22:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 500121,
+         failureReason: Authentication failed during strong authentication request.},
+         location: {countryOrRegion: NL}, resourceDisplayName: Office 365 Exchange Online,
+         userPrincipalName: carol@example.com, userDisplayName: Carol Example,
+         appDisplayName: Office 365 Exchange Online, clientAppUsed: Browser,
+         conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Carol Example,
+         resultDescription: Authentication failed during strong authentication request.}
+      - {_time: "2026-12-20T10:25:00Z", _type: "azure:signin", time: "2026-12-20T10:25:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "203.0.113.80", location: NL,
+         properties: {createdDateTime: "2026-12-20T10:25:00Z", ipAddress: "203.0.113.80",
+         status: {errorCode: 0}, location: {countryOrRegion: NL},
+         resourceDisplayName: Office 365 Exchange Online, userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         clientAppUsed: Browser, conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Carol Example}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: success with no failures
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:25:00Z", _type: "azure:signin", time: "2026-12-20T10:25:00Z",
+         operationName: Sign-in activity, category: SignInLogs,
+         tenantId: "11111111-2222-3333-4444-555555555555", resultType: "0",
+         callerIpAddress: "198.51.100.24", location: IE,
+         properties: {createdDateTime: "2026-12-20T10:25:00Z", ipAddress: "198.51.100.24",
+         status: {errorCode: 0}, location: {countryOrRegion: IE},
+         resourceDisplayName: Office 365 Exchange Online, userPrincipalName: carol@example.com,
+         userDisplayName: Carol Example, appDisplayName: Office 365 Exchange Online,
+         clientAppUsed: Browser, conditionalAccessStatus: success, isInteractive: true,
+         authenticationRequirement: multiFactorAuthentication, riskLevelDuringSignIn: none,
+         riskLevelAggregated: none, riskState: none}, identity: Carol Example}
+    expect: {alerts: 0}

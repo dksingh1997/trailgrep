@@ -1,0 +1,19 @@
+{
+ "assumptions": [
+  "Size: 2 sample objects held 3.8 bytes of events per stored byte; the rest is assumed to be alike.",
+  "Time: half the speed at which the samples were parsed here (3.5 MB of events per second), with one worker."
+ ],
+ "estimated_bytes": 4260,
+ "estimated_duration": "0 seconds",
+ "estimated_events": 5,
+ "estimated_gb": 0.0,
+ "estimated_seconds": 0,
+ "index": "aws-cloudtrail",
+ "index_rule_id": null,
+ "newest": "2026-12-20T11:01:00Z",
+ "objects": 2,
+ "oldest": "2026-12-20T11:00:00Z",
+ "sampled_objects": 2,
+ "stored_bytes": 1123,
+ "truncated": false
+}

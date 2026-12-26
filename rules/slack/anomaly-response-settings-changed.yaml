@@ -1,0 +1,57 @@
+id: slack.anomaly-response-settings-changed
+name: Slack anomaly event response settings changed
+description: >
+  Someone changed which anomaly events end a user's sessions automatically, or which admins are
+  told. Switching the response off removes the one control that evicts a hijacked session
+  without a human.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action="pref.anomaly_event_response_changed"
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, policy-weakened]
+alert:
+  title: "Slack anomaly response settings changed by {{ actor.user.email }}"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "Tuning after false positives."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: automatic session reset narrowed to Tor only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: pref.anomaly_event_response_changed, actor: {type: user, user: {id: W0EXAMPLE05,
+         name: Erin Admin, email: admin@example.com}}, entity: {type: workspace,
+         workspace: {id: T0EXAMPLE01, name: Example Engineering, domain: example-eng}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: [tor, session_fingerprint, asn],
+         new_value: [tor]}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: emoji setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.emoji_only_admins,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: false, new_value: true}}
+    expect: {alerts: 0}

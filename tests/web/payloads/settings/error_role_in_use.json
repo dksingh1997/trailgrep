@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "role_in_use",
+   "message": "The role contractor is still assigned to con@example.com. Remove it from them first."
+  }
+ },
+ "status": 409
+}

@@ -1,0 +1,78 @@
+id: entra.impossible-travel
+name: Entra sign-ins from two countries too far apart to travel between
+description: >
+  One account signed in successfully from two countries within an hour, at coordinates more than
+  about 900 km apart. One of the two sessions is not the user.
+severity: high
+status: active
+data_sources: ["entra:signin"]
+query: |
+  _type=entra:signin status.errorCode=0 location.geoCoordinates.latitude:*
+  | stats dc(location.countryOrRegion) as countries,
+          min(location.geoCoordinates.latitude) as lat_min, max(location.geoCoordinates.latitude) as lat_max,
+          min(location.geoCoordinates.longitude) as lon_min, max(location.geoCoordinates.longitude) as lon_max,
+          values(location.countryOrRegion) as seen_in, values(ipAddress) as source_ips by userPrincipalName
+  | where countries >= 2 and (lat_max - lat_min > 8 or lon_max - lon_min > 12)
+window: 1h
+every: 5m
+group_by: [userPrincipalName]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ userPrincipalName }} signed in from {{ seen_in }} within an hour"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "VPN egress in another country; mobile devices on roaming carriers."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/graph/api/resources/signin
+  - https://learn.microsoft.com/en-us/entra/id-protection/concept-identity-protection-risks
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Dublin, then Sao Paulo"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE, city: Dublin, geoCoordinates: {latitude: 53.33,
+         longitude: -6.25}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.44", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: BR, city: Sao Paulo, geoCoordinates: {latitude: -23.55,
+         longitude: -46.63}}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: "Brussels, then Rotterdam"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: BE, city: Brussels, geoCoordinates: {latitude: 50.85,
+         longitude: 4.35}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.90", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: NL, city: Rotterdam, geoCoordinates: {latitude: 51.92,
+         longitude: 4.48}}}
+    expect: {alerts: 0}

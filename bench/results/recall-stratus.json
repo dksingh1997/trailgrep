@@ -1,0 +1,865 @@
+{
+  "dataset": "Stratus Red Team detonation logs",
+  "data": "bench/data/stratus/raw/stratus-red-team-main/docs/detonation-logs",
+  "rules": "rules/aws",
+  "rule_count": 221,
+  "rule_problems": [],
+  "techniques": 36,
+  "detected": 36,
+  "recall": 1.0,
+  "missed": [],
+  "rules_fired": [
+    "aws.bedrock.model-access-requested",
+    "aws.cloudtrail.logging-stopped",
+    "aws.cloudtrail.management-events-excluded",
+    "aws.cloudtrail.trail-deleted",
+    "aws.ec2.ami-shared-publicly-or-externally",
+    "aws.ec2.flow-logs-deleted",
+    "aws.ec2.gpu-or-very-large-instance-launch-refused",
+    "aws.ec2.instance-connect-ssh-key-pushed",
+    "aws.ec2.instance-user-data-modified",
+    "aws.ec2.instance-user-data-read-in-bulk",
+    "aws.ec2.security-group-opened-to-internet-on-sensitive-port",
+    "aws.ec2.serial-console-access-enabled",
+    "aws.ec2.snapshot-shared-with-external-account",
+    "aws.ec2.windows-password-data-retrieved",
+    "aws.iam.access-key-created-for-another-user",
+    "aws.iam.admin-policy-attached-to-role",
+    "aws.iam.admin-policy-attached-to-user",
+    "aws.iam.backdoor-user-created",
+    "aws.iam.login-profile-created-for-another-user",
+    "aws.iam.login-profile-password-reset-by-another-principal",
+    "aws.iam.role-trust-policy-allows-external-account",
+    "aws.lambda.function-code-updated-by-person",
+    "aws.lambda.function-policy-allows-everyone-or-external-account",
+    "aws.lambda.layer-added-to-function-by-person",
+    "aws.organizations.leave-organization-refused",
+    "aws.ram.external-principal-added-to-resource-share",
+    "aws.rds.snapshot-shared-publicly-or-externally",
+    "aws.rolesanywhere.trust-anchor-or-profile-created",
+    "aws.route53.dns-query-logging-or-firewall-removed",
+    "aws.secretsmanager.secrets-read-in-bulk",
+    "aws.secretsmanager.secrets-retrieved-in-batch",
+    "aws.signin.console-login-without-mfa",
+    "aws.ssm.parameters-decrypted-in-bulk",
+    "aws.ssm.sessions-started-on-several-instances",
+    "aws.ssm.shell-command-sent-to-instances",
+    "aws.sts.federation-token-requested"
+  ],
+  "by_technique": {
+    "aws.credential-access.ec2-get-password-data": {
+      "file": "aws.credential-access.ec2-get-password-data.json",
+      "events": 34,
+      "event_names": {
+        "GetPasswordData": 30,
+        "AssumeRole": 4
+      },
+      "first_event": "2024-07-30T21:31:10.000Z",
+      "last_event": "2024-07-30T21:31:21.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.windows-password-data-retrieved",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 2,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.credential-access.ec2-steal-instance-credentials": {
+      "file": "aws.credential-access.ec2-steal-instance-credentials.json",
+      "events": 45,
+      "event_names": {
+        "DescribeInstanceInformation": 38,
+        "GetCommandInvocation": 4,
+        "DescribeInstances": 1,
+        "GetCallerIdentity": 1,
+        "SendCommand": 1
+      },
+      "first_event": "2024-08-02T08:22:39.000Z",
+      "last_event": "2024-08-02T08:23:56.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ssm.shell-command-sent-to-instances",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.credential-access.secretsmanager-batch-retrieve-secrets": {
+      "file": "aws.credential-access.secretsmanager-batch-retrieve-secrets.json",
+      "events": 5,
+      "event_names": {
+        "BatchGetSecretValue": 5
+      },
+      "first_event": "2024-07-31T12:29:16.000Z",
+      "last_event": "2024-07-31T12:29:17.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.secretsmanager.secrets-retrieved-in-batch",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 1,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.credential-access.secretsmanager-retrieve-secrets": {
+      "file": "aws.credential-access.secretsmanager-retrieve-secrets.json",
+      "events": 21,
+      "event_names": {
+        "GetSecretValue": 20,
+        "ListSecrets": 1
+      },
+      "first_event": "2024-07-31T12:36:48.000Z",
+      "last_event": "2024-07-31T12:36:52.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.secretsmanager.secrets-read-in-bulk",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 1,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.credential-access.ssm-retrieve-securestring-parameters": {
+      "file": "aws.credential-access.ssm-retrieve-securestring-parameters.json",
+      "events": 10,
+      "event_names": {
+        "DescribeParameters": 5,
+        "GetParameters": 5
+      },
+      "first_event": "2024-08-01T15:26:55.000Z",
+      "last_event": "2024-08-01T15:26:58.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ssm.parameters-decrypted-in-bulk",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 1,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.cloudtrail-delete": {
+      "file": "aws.defense-evasion.cloudtrail-delete.json",
+      "events": 1,
+      "event_names": {
+        "DeleteTrail": 1
+      },
+      "first_event": "2024-07-31T12:46:41.000Z",
+      "last_event": "2024-07-31T12:46:41.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.cloudtrail.trail-deleted",
+          "severity": "critical",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.cloudtrail-event-selectors": {
+      "file": "aws.defense-evasion.cloudtrail-event-selectors.json",
+      "events": 1,
+      "event_names": {
+        "PutEventSelectors": 1
+      },
+      "first_event": "2024-07-31T12:50:02.000Z",
+      "last_event": "2024-07-31T12:50:02.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.cloudtrail.management-events-excluded",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.cloudtrail-stop": {
+      "file": "aws.defense-evasion.cloudtrail-stop.json",
+      "events": 1,
+      "event_names": {
+        "StopLogging": 1
+      },
+      "first_event": "2024-07-31T13:06:24.000Z",
+      "last_event": "2024-07-31T13:06:24.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.cloudtrail.logging-stopped",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.dns-delete-logs": {
+      "file": "aws.defense-evasion.dns-delete-logs.json",
+      "events": 1,
+      "event_names": {
+        "DeleteResolverQueryLogConfig": 1
+      },
+      "first_event": "2024-07-31T14:23:46.000Z",
+      "last_event": "2024-07-31T14:23:46.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.route53.dns-query-logging-or-firewall-removed",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.organizations-leave": {
+      "file": "aws.defense-evasion.organizations-leave.json",
+      "events": 3,
+      "event_names": {
+        "AssumeRole": 2,
+        "LeaveOrganization": 1
+      },
+      "first_event": "2024-08-02T08:29:59.000Z",
+      "last_event": "2024-08-02T08:30:00.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.organizations.leave-organization-refused",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.defense-evasion.vpc-remove-flow-logs": {
+      "file": "aws.defense-evasion.vpc-remove-flow-logs.json",
+      "events": 1,
+      "event_names": {
+        "DeleteFlowLogs": 1
+      },
+      "first_event": "2024-07-31T15:07:49.000Z",
+      "last_event": "2024-07-31T15:07:49.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.flow-logs-deleted",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.discovery.ec2-download-user-data": {
+      "file": "aws.discovery.ec2-download-user-data.json",
+      "events": 19,
+      "event_names": {
+        "DescribeInstanceAttribute": 15,
+        "AssumeRole": 4
+      },
+      "first_event": "2024-07-31T19:52:31.000Z",
+      "last_event": "2024-07-31T19:52:38.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.instance-user-data-read-in-bulk",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 1,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.execution.ec2-launch-unusual-instances": {
+      "file": "aws.execution.ec2-launch-unusual-instances.json",
+      "events": 3,
+      "event_names": {
+        "AssumeRole": 2,
+        "RunInstances": 1
+      },
+      "first_event": "2024-08-01T11:30:21.000Z",
+      "last_event": "2024-08-01T11:30:23.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.gpu-or-very-large-instance-launch-refused",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.execution.ec2-user-data": {
+      "file": "aws.execution.ec2-user-data.json",
+      "events": 35,
+      "event_names": {
+        "DescribeInstances": 32,
+        "ModifyInstanceAttribute": 1,
+        "StartInstances": 1,
+        "StopInstances": 1
+      },
+      "first_event": "2024-08-01T12:03:30.000Z",
+      "last_event": "2024-08-01T12:04:24.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.instance-user-data-modified",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.execution.ssm-send-command": {
+      "file": "aws.execution.ssm-send-command.json",
+      "events": 56,
+      "event_names": {
+        "DescribeInstanceInformation": 51,
+        "GetCommandInvocation": 4,
+        "SendCommand": 1
+      },
+      "first_event": "2024-08-02T09:07:58.000Z",
+      "last_event": "2024-08-02T09:09:02.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ssm.shell-command-sent-to-instances",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.execution.ssm-start-session": {
+      "file": "aws.execution.ssm-start-session.json",
+      "events": 29,
+      "event_names": {
+        "DescribeInstanceInformation": 23,
+        "StartSession": 3,
+        "TerminateSession": 3
+      },
+      "first_event": "2024-08-01T12:18:49.000Z",
+      "last_event": "2024-08-01T12:19:18.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ssm.sessions-started-on-several-instances",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 2,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.exfiltration.ec2-security-group-open-port-22-ingress": {
+      "file": "aws.exfiltration.ec2-security-group-open-port-22-ingress.json",
+      "events": 1,
+      "event_names": {
+        "AuthorizeSecurityGroupIngress": 1
+      },
+      "first_event": "2024-08-01T12:23:55.000Z",
+      "last_event": "2024-08-01T12:23:55.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.security-group-opened-to-internet-on-sensitive-port",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.exfiltration.ec2-share-ami": {
+      "file": "aws.exfiltration.ec2-share-ami.json",
+      "events": 1,
+      "event_names": {
+        "ModifyImageAttribute": 1
+      },
+      "first_event": "2024-08-01T12:25:57.000Z",
+      "last_event": "2024-08-01T12:25:57.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.ami-shared-publicly-or-externally",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.exfiltration.ec2-share-ebs-snapshot": {
+      "file": "aws.exfiltration.ec2-share-ebs-snapshot.json",
+      "events": 1,
+      "event_names": {
+        "ModifySnapshotAttribute": 1
+      },
+      "first_event": "2024-08-01T12:28:02.000Z",
+      "last_event": "2024-08-01T12:28:02.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.snapshot-shared-with-external-account",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.exfiltration.ec2-share-ebs-volume": {
+      "file": "aws.exfiltration.ec2-share-ebs-volume.json",
+      "events": 1,
+      "event_names": {
+        "AssociateResourceShare": 1
+      },
+      "first_event": "2026-10-10T18:47:16.000Z",
+      "last_event": "2026-10-10T18:47:16.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ram.external-principal-added-to-resource-share",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.exfiltration.rds-share-snapshot": {
+      "file": "aws.exfiltration.rds-share-snapshot.json",
+      "events": 1,
+      "event_names": {
+        "ModifyDBSnapshotAttribute": 1
+      },
+      "first_event": "2024-08-01T12:38:06.000Z",
+      "last_event": "2024-08-01T12:38:06.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.rds.snapshot-shared-publicly-or-externally",
+          "severity": "critical",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.impact.bedrock-invoke-model": {
+      "file": "aws.impact.bedrock-invoke-model.json",
+      "events": 15,
+      "event_names": {
+        "GetFoundationModelAvailability": 10,
+        "CreateFoundationModelAgreement": 1,
+        "InvokeModel": 1,
+        "ListFoundationModelAgreementOffers": 1,
+        "PutFoundationModelEntitlement": 1,
+        "PutUseCaseForModelAccess": 1
+      },
+      "first_event": "2024-10-17T20:09:50.000Z",
+      "last_event": "2024-10-17T20:11:24.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.bedrock.model-access-requested",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.initial-access.console-login-without-mfa": {
+      "file": "aws.initial-access.console-login-without-mfa.json",
+      "events": 1,
+      "event_names": {
+        "ConsoleLogin": 1
+      },
+      "first_event": "2024-08-02T08:53:24.000Z",
+      "last_event": "2024-08-02T08:53:24.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.signin.console-login-without-mfa",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.lateral-movement.ec2-instance-connect": {
+      "file": "aws.lateral-movement.ec2-instance-connect.json",
+      "events": 3,
+      "event_names": {
+        "SendSSHPublicKey": 3
+      },
+      "first_event": "2024-08-01T13:24:47.000Z",
+      "last_event": "2024-08-01T13:24:47.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.instance-connect-ssh-key-pushed",
+          "severity": "medium",
+          "detections": 3,
+          "suppressed": 12,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.lateral-movement.ec2-serial-console-send-ssh-public-key": {
+      "file": "aws.lateral-movement.ec2-serial-console-send-ssh-public-key.json",
+      "events": 4,
+      "event_names": {
+        "SendSerialConsoleSSHPublicKey": 3,
+        "EnableSerialConsoleAccess": 1
+      },
+      "first_event": "2024-11-26T15:35:22.000Z",
+      "last_event": "2024-11-26T15:35:23.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.ec2.instance-connect-ssh-key-pushed",
+          "severity": "medium",
+          "detections": 3,
+          "suppressed": 12,
+          "mode": "stream"
+        },
+        {
+          "id": "aws.ec2.serial-console-access-enabled",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.iam-backdoor-role": {
+      "file": "aws.persistence.iam-backdoor-role.json",
+      "events": 1,
+      "event_names": {
+        "UpdateAssumeRolePolicy": 1
+      },
+      "first_event": "2024-08-01T13:29:57.000Z",
+      "last_event": "2024-08-01T13:29:57.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.role-trust-policy-allows-external-account",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.iam-backdoor-user": {
+      "file": "aws.persistence.iam-backdoor-user.json",
+      "events": 1,
+      "event_names": {
+        "CreateAccessKey": 1
+      },
+      "first_event": "2024-07-30T21:53:13.000Z",
+      "last_event": "2024-07-30T21:53:13.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.access-key-created-for-another-user",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.iam-create-admin-user": {
+      "file": "aws.persistence.iam-create-admin-user.json",
+      "events": 3,
+      "event_names": {
+        "AttachUserPolicy": 1,
+        "CreateAccessKey": 1,
+        "CreateUser": 1
+      },
+      "first_event": "2024-08-01T13:33:28.000Z",
+      "last_event": "2024-08-01T13:33:28.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.access-key-created-for-another-user",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        },
+        {
+          "id": "aws.iam.admin-policy-attached-to-user",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        },
+        {
+          "id": "aws.iam.backdoor-user-created",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 5,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.iam-create-backdoor-role": {
+      "file": "aws.persistence.iam-create-backdoor-role.json",
+      "events": 2,
+      "event_names": {
+        "AttachRolePolicy": 1,
+        "CreateRole": 1
+      },
+      "first_event": "2024-08-01T13:37:41.000Z",
+      "last_event": "2024-08-01T13:37:41.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.admin-policy-attached-to-role",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        },
+        {
+          "id": "aws.iam.role-trust-policy-allows-external-account",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.iam-create-user-login-profile": {
+      "file": "aws.persistence.iam-create-user-login-profile.json",
+      "events": 3,
+      "event_names": {
+        "CreateLoginProfile": 1,
+        "DeleteLoginProfile": 1,
+        "GetCallerIdentity": 1
+      },
+      "first_event": "2024-08-01T13:42:21.000Z",
+      "last_event": "2024-08-01T13:42:22.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.login-profile-created-for-another-user",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.lambda-backdoor-function": {
+      "file": "aws.persistence.lambda-backdoor-function.json",
+      "events": 1,
+      "event_names": {
+        "AddPermission20150331v2": 1
+      },
+      "first_event": "2024-08-01T13:47:16.000Z",
+      "last_event": "2024-08-01T13:47:16.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.lambda.function-policy-allows-everyone-or-external-account",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "scheduled"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.lambda-layer-extension": {
+      "file": "aws.persistence.lambda-layer-extension.json",
+      "events": 1,
+      "event_names": {
+        "UpdateFunctionConfiguration20150331v2": 1
+      },
+      "first_event": "2024-07-30T21:57:20.000Z",
+      "last_event": "2024-07-30T21:57:20.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.lambda.layer-added-to-function-by-person",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.lambda-overwrite-code": {
+      "file": "aws.persistence.lambda-overwrite-code.json",
+      "events": 1,
+      "event_names": {
+        "UpdateFunctionCode20150331v2": 1
+      },
+      "first_event": "2024-08-01T13:52:02.000Z",
+      "last_event": "2024-08-01T13:52:02.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.lambda.function-code-updated-by-person",
+          "severity": "medium",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.rolesanywhere-create-trust-anchor": {
+      "file": "aws.persistence.rolesanywhere-create-trust-anchor.json",
+      "events": 2,
+      "event_names": {
+        "CreateProfile": 1,
+        "CreateTrustAnchor": 1
+      },
+      "first_event": "2024-08-01T13:56:39.000Z",
+      "last_event": "2024-08-01T13:56:39.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.rolesanywhere.trust-anchor-or-profile-created",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.persistence.sts-federation-token": {
+      "file": "aws.persistence.sts-federation-token.json",
+      "events": 2,
+      "event_names": {
+        "GetCallerIdentity": 1,
+        "GetFederationToken": 1
+      },
+      "first_event": "2024-11-30T08:43:17.000Z",
+      "last_event": "2024-11-30T08:43:18.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.sts.federation-token-requested",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    },
+    "aws.privilege-escalation.iam-update-user-login-profile": {
+      "file": "aws.privilege-escalation.iam-update-user-login-profile.json",
+      "events": 1,
+      "event_names": {
+        "UpdateLoginProfile": 1
+      },
+      "first_event": "2024-08-28T09:54:40.000Z",
+      "last_event": "2024-08-28T09:54:40.000Z",
+      "detected": true,
+      "rules": [
+        {
+          "id": "aws.iam.login-profile-password-reset-by-another-principal",
+          "severity": "high",
+          "detections": 1,
+          "suppressed": 4,
+          "mode": "stream"
+        }
+      ],
+      "nearest": [],
+      "notes": []
+    }
+  }
+}

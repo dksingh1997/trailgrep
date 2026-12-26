@@ -1,0 +1,55 @@
+id: github.push-protection-disabled
+name: Secret scanning push protection disabled
+description: >
+  Push protection was turned off for a repository or for the enterprise. Push protection is the
+  control that stops a commit containing a credential before it lands; without it secrets reach
+  the history where every reader can copy them.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(repository_secret_scanning_push_protection.disable business_secret_scanning_push_protection.disable
+                             business_secret_scanning_push_protection.disabled_for_new_repos)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, data-exposure]
+alert:
+  title: "{{ actor }} disabled push protection ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Temporary disablement for a bulk import of history that contains test fixtures."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/code-security/concepts/secret-security/push-protection
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: disabled on a repository
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repository_secret_scanning_push_protection.disable, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repository_secret_scanning_push_protection.enable, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 0}

@@ -1,0 +1,12 @@
+{
+ "id": "pin_0004",
+ "kind": "query",
+ "event_id": null,
+ "index": null,
+ "note": "What the address did, by call.",
+ "at": "2026-12-24T12:01:18.000000Z",
+ "pinned_by": "admin@example.com",
+ "query": "ecs.source.ip=203.0.113.66 | stats count() as calls by eventName",
+ "start": "-14d",
+ "end": "now"
+}

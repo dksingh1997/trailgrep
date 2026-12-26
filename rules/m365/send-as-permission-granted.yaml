@@ -1,0 +1,57 @@
+id: m365.send-as-permission-granted
+name: Send As or Send on Behalf granted on a mailbox
+description: >
+  A user was allowed to send mail as, or on behalf of, another mailbox. Mail sent this way
+  carries the other person's name, which is what payment fraud and internal phishing need.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange
+    ((Operation="Add-RecipientPermission" Parameters.Value:SendAs) or (Operation="Set-Mailbox" Parameters.Name=GrantSendOnBehalfTo))
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 6h
+tags: [attack.persistence, attack.t1098.002, attack.lateral-movement, attack.t1534, privilege-change]
+alert:
+  title: "{{ UserId }} granted send rights on mailbox {{ ObjectId }}"
+  fields:
+    - {label: Mailbox, value: "{{ ObjectId }}"}
+    - {label: Granted by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Delegation for assistants and shared mailboxes."
+investigation:
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+  - https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: Send As on the CFO mailbox
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Add-RecipientPermission,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Identity, Value: grace},
+         {Name: Trustee, Value: bob@example.com}, {Name: AccessRights, Value: SendAs}],
+         ObjectId: grace}
+    expect: {alerts: 1, groups: [grace]}
+  - name: mailbox display name changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-Mailbox,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Identity, Value: grace},
+         {Name: DisplayName, Value: Grace Finance}], ObjectId: grace}
+    expect: {alerts: 0}

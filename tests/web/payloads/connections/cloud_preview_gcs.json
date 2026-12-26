@@ -1,0 +1,222 @@
+{
+ "compression": "auto",
+ "events": [
+  {
+   "dropped": false,
+   "file": "cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json",
+   "normalised": {
+    "cloud": {
+     "account": {
+      "id": "example-project"
+     },
+     "provider": "gcp"
+    },
+    "event": {
+     "action": "google.iam.admin.v1.CreateServiceAccountKey",
+     "outcome": "success",
+     "provider": "iam.googleapis.com"
+    },
+    "resource": {
+     "name": "projects/-/serviceAccounts/100000000000000000101",
+     "type": "service_account"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "email": "alice@example.com",
+     "id": "user:alice@example.com",
+     "name": "alice@example.com"
+    },
+    "user_agent": {
+     "original": "google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create"
+    }
+   },
+   "parsed": {
+    "insertId": "1a2b3c4dexample1",
+    "logName": "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+    "protoPayload": {
+     "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+     "authenticationInfo": {
+      "principalEmail": "alice@example.com",
+      "principalSubject": "user:alice@example.com"
+     },
+     "authorizationInfo": [
+      {
+       "granted": true,
+       "permission": "iam.serviceAccountKeys.create",
+       "resource": "projects/-/serviceAccounts/100000000000000000101",
+       "resourceAttributes": {}
+      }
+     ],
+     "methodName": "google.iam.admin.v1.CreateServiceAccountKey",
+     "request": {
+      "@type": "type.googleapis.com/google.iam.admin.v1.CreateServiceAccountKeyRequest",
+      "name": "projects/-/serviceAccounts/deployer@example-project.iam.gserviceaccount.com",
+      "private_key_type": 2
+     },
+     "requestMetadata": {
+      "callerIp": "198.51.100.24",
+      "callerSuppliedUserAgent": "google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create",
+      "destinationAttributes": {},
+      "requestAttributes": {
+       "auth": {},
+       "time": "2026-12-20T10:08:15.201Z"
+      }
+     },
+     "resourceName": "projects/-/serviceAccounts/100000000000000000101",
+     "serviceName": "iam.googleapis.com",
+     "status": {}
+    },
+    "receiveTimestamp": "2026-12-20T10:08:16.004Z",
+    "resource": {
+     "labels": {
+      "email_id": "deployer@example-project.iam.gserviceaccount.com",
+      "project_id": "example-project",
+      "unique_id": "100000000000000000101"
+     },
+     "type": "service_account"
+    },
+    "sequence": 0,
+    "severity": "NOTICE",
+    "timestamp": "2026-12-20T10:08:15.118Z"
+   },
+   "raw": "{\"protoPayload\":{\"@type\":\"type.googleapis.com/google.cloud.audit.AuditLog\",\"status\":{},\"authenticationInfo\":{\"principalEmail\":\"alice@example.com\",\"principalSubject\":\"user:alice@example.com\"},\"requestMetadata\":{\"callerIp\":\"198.51.100.24\",\"callerSuppliedUserAgent\":\"google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create\",\"requestAttributes\":{\"time\":\"2026-12-20T10:08:15.201Z\",\"auth\":{}},\"destinationAttributes\":{}},\"serviceName\":\"iam.googleapis.com\",\"methodName\":\"google.iam.admin.v1.CreateServiceAccountKey\",\"authorizationInfo\":[{\"resource\":\"projects/-/serviceAccounts/100000000000000000101\",\"permission\":\"iam.serviceAccountKeys.create\",\"granted\":true,\"resourceAttributes\":{}}],\"resourceName\":\"projects/-/serviceAccounts/100000000000000000101\",\"request\":{\"@type\":\"type.googleapis.com/google.iam.admin.v1.CreateServiceAccountKeyRequest\",\"name\":\"projects/-/serviceAccounts/deployer@example-project.iam.gserviceaccount.com\",\"private_key_type\":2}},\"insertId\":\"1a2b3c4dexample1\",\"resource\":{\"type\":\"service_account\",\"labels\":{\"project_id\":\"example-project\",\"email_id\":\"deployer@example-project.iam.gserviceaccount.com\",\"unique_id\":\"100000000000000000101\"}},\"timestamp\":\"2026-12-20T10:08:15.118Z\",\"severity\":\"NOTICE\",\"logName\":\"projects/example-project/logs/cloudaudit.googleapis.com%2Factivity\",\"receiveTimestamp\":\"2026-12-20T10:08:16.004Z\",\"sequence\":0}",
+   "time": "2026-12-20T10:08:15.118Z",
+   "time_source": "timestamp",
+   "timestamp": {
+    "explanation": "Read from the field `timestamp`.",
+    "field": "timestamp",
+    "source": "field",
+    "value": "2026-12-20T10:08:15.118Z"
+   },
+   "warnings": []
+  },
+  {
+   "dropped": false,
+   "file": "cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json",
+   "normalised": {
+    "cloud": {
+     "account": {
+      "id": "example-project"
+     },
+     "provider": "gcp"
+    },
+    "event": {
+     "action": "google.iam.admin.v1.CreateServiceAccountKey",
+     "outcome": "success",
+     "provider": "iam.googleapis.com"
+    },
+    "resource": {
+     "name": "projects/-/serviceAccounts/100000000000000000101",
+     "type": "service_account"
+    },
+    "source": {
+     "ip": "198.51.100.24"
+    },
+    "user": {
+     "email": "alice@example.com",
+     "id": "user:alice@example.com",
+     "name": "alice@example.com"
+    },
+    "user_agent": {
+     "original": "google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create"
+    }
+   },
+   "parsed": {
+    "insertId": "1a2b3c4dexample1",
+    "logName": "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+    "protoPayload": {
+     "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+     "authenticationInfo": {
+      "principalEmail": "alice@example.com",
+      "principalSubject": "user:alice@example.com"
+     },
+     "authorizationInfo": [
+      {
+       "granted": true,
+       "permission": "iam.serviceAccountKeys.create",
+       "resource": "projects/-/serviceAccounts/100000000000000000101",
+       "resourceAttributes": {}
+      }
+     ],
+     "methodName": "google.iam.admin.v1.CreateServiceAccountKey",
+     "request": {
+      "@type": "type.googleapis.com/google.iam.admin.v1.CreateServiceAccountKeyRequest",
+      "name": "projects/-/serviceAccounts/deployer@example-project.iam.gserviceaccount.com",
+      "private_key_type": 2
+     },
+     "requestMetadata": {
+      "callerIp": "198.51.100.24",
+      "callerSuppliedUserAgent": "google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create",
+      "destinationAttributes": {},
+      "requestAttributes": {
+       "auth": {},
+       "time": "2026-12-20T10:08:15.201Z"
+      }
+     },
+     "resourceName": "projects/-/serviceAccounts/100000000000000000101",
+     "serviceName": "iam.googleapis.com",
+     "status": {}
+    },
+    "receiveTimestamp": "2026-12-20T10:08:16.004Z",
+    "resource": {
+     "labels": {
+      "email_id": "deployer@example-project.iam.gserviceaccount.com",
+      "project_id": "example-project",
+      "unique_id": "100000000000000000101"
+     },
+     "type": "service_account"
+    },
+    "sequence": 1,
+    "severity": "NOTICE",
+    "timestamp": "2026-12-20T10:08:15.118Z"
+   },
+   "raw": "{\"protoPayload\":{\"@type\":\"type.googleapis.com/google.cloud.audit.AuditLog\",\"status\":{},\"authenticationInfo\":{\"principalEmail\":\"alice@example.com\",\"principalSubject\":\"user:alice@example.com\"},\"requestMetadata\":{\"callerIp\":\"198.51.100.24\",\"callerSuppliedUserAgent\":\"google-cloud-sdk gcloud/502.0.0 command/gcloud.iam.service-accounts.keys.create\",\"requestAttributes\":{\"time\":\"2026-12-20T10:08:15.201Z\",\"auth\":{}},\"destinationAttributes\":{}},\"serviceName\":\"iam.googleapis.com\",\"methodName\":\"google.iam.admin.v1.CreateServiceAccountKey\",\"authorizationInfo\":[{\"resource\":\"projects/-/serviceAccounts/100000000000000000101\",\"permission\":\"iam.serviceAccountKeys.create\",\"granted\":true,\"resourceAttributes\":{}}],\"resourceName\":\"projects/-/serviceAccounts/100000000000000000101\",\"request\":{\"@type\":\"type.googleapis.com/google.iam.admin.v1.CreateServiceAccountKeyRequest\",\"name\":\"projects/-/serviceAccounts/deployer@example-project.iam.gserviceaccount.com\",\"private_key_type\":2}},\"insertId\":\"1a2b3c4dexample1\",\"resource\":{\"type\":\"service_account\",\"labels\":{\"project_id\":\"example-project\",\"email_id\":\"deployer@example-project.iam.gserviceaccount.com\",\"unique_id\":\"100000000000000000101\"}},\"timestamp\":\"2026-12-20T10:08:15.118Z\",\"severity\":\"NOTICE\",\"logName\":\"projects/example-project/logs/cloudaudit.googleapis.com%2Factivity\",\"receiveTimestamp\":\"2026-12-20T10:08:16.004Z\",\"sequence\":1}",
+   "time": "2026-12-20T10:08:15.118Z",
+   "time_source": "timestamp",
+   "timestamp": {
+    "explanation": "Read from the field `timestamp`.",
+    "field": "timestamp",
+    "source": "field",
+    "value": "2026-12-20T10:08:15.118Z"
+   },
+   "warnings": []
+  }
+ ],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 2,
+   "key": "cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json",
+   "last_modified": "2026-12-20T11:50:00Z",
+   "modified_at": "2026-12-20T11:50:00Z",
+   "size": 4320
+  }
+ ],
+ "format": "jsonl",
+ "index": "gcp-audit",
+ "method": "s3",
+ "origin": "files",
+ "source_type": "gcp:audit",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 2,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [
+   "sequence"
+  ],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": [
+  "1 field is not in Trailgrep's reference samples for this source type: sequence. They are indexed and searchable; they are only not mapped to normalised fields."
+ ]
+}

@@ -1,0 +1,54 @@
+id: saas.tailscale-subnet-routes-changed
+name: "Tailscale node's approved routes changed"
+description: >
+  The routes approved for a node were changed. A node approved as a subnet router carries
+  traffic from the tailnet into the network behind it, so a new route is new reach.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit target.type=NODE target.property=ALLOWED_IPS not error:*
+window: 5m
+every: 1m
+group_by: [target.name]
+dedup: 6h
+tags: [attack.lateral-movement, attack.t1021, attack.defense-evasion, attack.t1562.007, policy-weakened]
+alert:
+  title: "Approved routes of {{ target.name }} changed by {{ actor.loginName }}"
+  fields:
+    - {label: Node, value: "{{ target.name }}"}
+    - {label: Changed by, value: "{{ actor.loginName }}"}
+    - {label: New routes, value: "{{ new }}"}
+    - {label: Origin, value: "{{ origin }}"}
+false_positives:
+  - "New subnet routers set up by the network team."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+  - https://tailscale.com/docs/features/access-control
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: subnet route approved
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tNODEDEVEL, name: build-server.example.ts.net,
+         type: NODE, property: ALLOWED_IPS}, type: CONFIG, old: [], new: ["10.20.0.0/16"]}
+    expect: {alerts: 1, groups: [build-server.example.ts.net]}
+  - name: node renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tNODEDEVEL, name: build-server.example.ts.net,
+         type: NODE, property: NAME}, type: CONFIG}
+    expect: {alerts: 0}

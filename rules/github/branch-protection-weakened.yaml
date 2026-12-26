@@ -1,0 +1,57 @@
+id: github.branch-protection-weakened
+name: Branch protection requirement relaxed
+description: >
+  A requirement of a branch protection rule was changed: admin enforcement, force pushes,
+  required reviews, code owner review, status checks or signed commits. Each one that is relaxed
+  removes a check that stands between a single account and the protected branch.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(protected_branch.update_admin_enforced protected_branch.update_allow_force_pushes_enforcement_level
+                             protected_branch.update_required_approving_review_count protected_branch.update_pull_request_reviews_enforcement_level
+                             protected_branch.update_require_code_owner_review protected_branch.update_required_status_checks_enforcement_level
+                             protected_branch.update_signature_requirement_enforcement_level protected_branch.dismiss_stale_reviews)
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, security-setting]
+alert:
+  title: "{{ actor }} changed a branch protection requirement on {{ repo }} ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Branch pattern, value: "{{ name }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Tightening a rule produces the same events; check the new values in the repository settings."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: admin enforcement changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: protected_branch.update_admin_enforced, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api, name: main}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: rule renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: protected_branch.update_name,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+    expect: {alerts: 0}

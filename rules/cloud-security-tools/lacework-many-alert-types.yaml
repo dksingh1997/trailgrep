@@ -1,0 +1,121 @@
+id: cloudsec.lacework.many-anomaly-types-from-one-source
+name: Several different Lacework anomaly types from one data source in an hour
+description: >
+  Four or more different anomaly alert types opened for the same data source within an hour. Each
+  anomaly alone is a new behaviour; a cluster of unrelated new behaviours at once is what an
+  intruder exploring an account or a host produces.
+severity: high
+status: active
+data_sources: ["lacework:alerts"]
+query: |
+  _type=lacework:alerts derivedFields.category=Anomaly status=Open
+  | stats dc(alertType) as alert_types, count() as alerts, values(alertName) as names by derivedFields.source
+  | where alert_types >= 4
+window: 1h
+every: 10m
+group_by: [derivedFields.source]
+dedup: 6h
+tags: [attack.discovery, attack.t1526, attack.execution, attack.t1059]
+alert:
+  title: "{{ alert_types }} Lacework anomaly types from {{ derivedFields.source }} in an hour"
+  fields:
+    - {label: "Source", value: "{{ derivedFields.source }}"}
+    - {label: "Alert types", value: "{{ alert_types }}"}
+    - {label: "Alerts", value: "{{ alerts }}"}
+    - {label: "Names", value: "{{ names }}"}
+false_positives:
+  - "A large deployment that introduces many new binaries and connections at once."
+investigation:
+  - "The alerts in order: _type=lacework:alerts derivedFields.category=Anomaly
+    derivedFields.source=\"{{ derivedFields.source }}\" | sort _time | table _time, alertType,
+    severity, alertInfo.subject"
+  - "Other open alerts at high or critical severity: _type=lacework:alerts status=Open
+    severity=(Critical High) | stats count() as alerts by alertType, derivedFields.source"
+  - "Cloud audit activity in the same hour: _type=(aws:cloudtrail gcp:audit azure:activity)
+    ecs.event.outcome=failure | stats count() as failures by _type, ecs.user.name, ecs.event.action
+    | sort -failures"
+references:
+  - "https://docs.fortinet.com/product/lacework-forticnapp/"
+  - "https://attack.mitre.org/techniques/T1526/"
+  - "https://attack.mitre.org/techniques/T1059/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on five anomaly types"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "lacework:alerts", "alertId": 858000,
+         "startTime": "2026-12-20T09:20:00Z", "endTime": "2026-12-20T09:20:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "NewExternalClientConn on web-01",
+         "description": "NewExternalClientConn on web-01"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "lacework:alerts", "alertId": 857400,
+         "startTime": "2026-12-20T09:30:00Z", "endTime": "2026-12-20T09:30:00Z",
+         "alertType": "NewBinaryType", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewBinaryType",
+         "alertInfo": {"subject": "NewBinaryType on web-01",
+         "description": "NewBinaryType on web-01"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "lacework:alerts", "alertId": 856800,
+         "startTime": "2026-12-20T09:40:00Z", "endTime": "2026-12-20T09:40:00Z",
+         "alertType": "NewChildLaunched", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewChildLaunched",
+         "alertInfo": {"subject": "NewChildLaunched on web-01",
+         "description": "NewChildLaunched on web-01"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "lacework:alerts", "alertId": 856200,
+         "startTime": "2026-12-20T09:50:00Z", "endTime": "2026-12-20T09:50:00Z",
+         "alertType": "NewPrivilegeEscalation", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewPrivilegeEscalation",
+         "alertInfo": {"subject": "NewPrivilegeEscalation on web-01",
+         "description": "NewPrivilegeEscalation on web-01"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "lacework:alerts", "alertId": 855600,
+         "startTime": "2026-12-20T10:00:00Z", "endTime": "2026-12-20T10:00:00Z",
+         "alertType": "NewExternalServerDns", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalServerDns",
+         "alertInfo": {"subject": "NewExternalServerDns on web-01",
+         "description": "NewExternalServerDns on web-01"}, "policyId": "LW_HE_FILES_1"}
+    expect: {alerts: 1, groups: ["Agent"]}
+  - name: "quiet for one type repeated"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "lacework:alerts", "alertId": 858000,
+         "startTime": "2026-12-20T09:20:00Z", "endTime": "2026-12-20T09:20:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "New external client connection to web-00",
+         "description": "New external client connection to web-00"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "lacework:alerts", "alertId": 857400,
+         "startTime": "2026-12-20T09:30:00Z", "endTime": "2026-12-20T09:30:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "New external client connection to web-01",
+         "description": "New external client connection to web-01"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "lacework:alerts", "alertId": 856800,
+         "startTime": "2026-12-20T09:40:00Z", "endTime": "2026-12-20T09:40:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "New external client connection to web-02",
+         "description": "New external client connection to web-02"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "lacework:alerts", "alertId": 856200,
+         "startTime": "2026-12-20T09:50:00Z", "endTime": "2026-12-20T09:50:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "New external client connection to web-03",
+         "description": "New external client connection to web-03"}, "policyId": "LW_HE_FILES_1"}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "lacework:alerts", "alertId": 855600,
+         "startTime": "2026-12-20T10:00:00Z", "endTime": "2026-12-20T10:00:00Z",
+         "alertType": "NewExternalClientConn", "severity": "Medium",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Open", "alertName": "NewExternalClientConn",
+         "alertInfo": {"subject": "New external client connection to web-04",
+         "description": "New external client connection to web-04"}, "policyId": "LW_HE_FILES_1"}
+    expect: {alerts: 0}

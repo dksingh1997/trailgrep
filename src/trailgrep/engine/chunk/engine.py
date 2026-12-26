@@ -1,0 +1,1065 @@
+"""The chunk engine: a search engine provider that keeps events in compressed chunks
+and a small index of which chunk holds which token.
+
+    TRAILGREP_ENGINE=chunk
+    TRAILGREP_ENGINE_URL=/var/lib/trailgrep/chunks     (a folder; `file:///...` works too)
+    TRAILGREP_ENGINE_URL=s3://my-bucket/trailgrep      (a bucket; `gs://` and `az://` too)
+
+Where Quickwit keeps, for every event, a stored copy, a token index with
+positions and value columns, this engine keeps the events once, compressed about ten
+to one, and for every token only the chunks it occurs in. A search asks the index
+which chunks can hold a match, reads those, and checks their rows with the query
+itself. Nothing is approximate: every query form, comparison and aggregation of the
+engine contract is answered exactly, by the same code the in-memory engine of the
+tests uses on the rows. What is given up is speed on a query the index cannot narrow
+(a comparison over all events, a count over everything): that reads every chunk in
+the time range. See docs/spec/chunk-engine.md.
+
+The parts: `rows.py` (an event as a row), `codec.py` (rows as bytes), `tokenindex.py`
+(token to chunks), `segment.py` and `store.py` (files and folders), `remote.py` (the
+same in a bucket, with a cache on the local disk), `maintain.py` (writing, removing,
+merging), `prune.py` and `search.py` (reading).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import multiprocessing
+import os
+import re
+import threading
+import time
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
+
+from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
+from ..fake import parse_query_text, plan_search
+from . import fanout, maintain, remote, search
+from .prune import ANY, chunk_mask, need_of, time_bounds, tokens_of
+from .rows import row_time
+from .segment import KIND_BITS, ChunkInfo, Segment
+from .store import COMMITS, Formats, IndexFolder, META_FILE, uid_of
+
+__all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS"]
+
+DEFAULT_URL = "trailgrep-data/chunks"
+META_VERSION = 1
+#: The delete tasks an index remembers (the newest).
+MAX_DELETE_TASKS = 100
+#: Seconds `commit_timeout` reports for an index made without one. An event can be
+#: searched when `ingest` returns; a caller that wants a number above zero gets one.
+COMMIT_SECONDS = 1.0
+#: Times a search is run when a segment it was reading was merged away or deleted.
+_VANISHED_TRIES = 4
+#: In `delete_tasks`: a deletion that was begun and did not finish.
+STARTED = "started"
+#: Seconds `ingest` goes on asking, after it wrote events, whether the index is still
+#: the one they were written for, when the store does not answer. After that the call
+#: fails and says that it does not know (`EngineError.unknown`).
+CHECK_VARIABLE = "TRAILGREP_CHUNK_CHECK_SECONDS"
+DEFAULT_CHECK_SECONDS = 8.0
+#: The first pause between two such questions; each one after it is twice as long, up
+#: to `_CHECK_LONGEST`.
+_CHECK_PAUSE = 0.05
+_CHECK_LONGEST = 1.0
+
+# A node can checkpoint before a receipt makes events searchable. Keep the hook
+# local to the request, including when another thread shares the same engine.
+_Publication = Callable[[Dict[str, Any], int, int], None]
+_observer: contextvars.ContextVar[Optional[Tuple[Any, _Publication]]] = contextvars.ContextVar(
+    "chunk_publication", default=None)
+
+
+def _days_of(meta: Dict[str, Any]) -> Optional[int]:
+    """The retention period in the settings of an index, in days; None for none."""
+    days = meta.get("retention_days")
+    return days if isinstance(days, int) and not isinstance(days, bool) and days >= 1 else None
+
+
+def _settled(err: BaseException, accepted: int, rejected: int) -> None:
+    """Say on the error of a failed `ingest` how many of the events, counted from the
+    first, are settled: stored, or rejected for good (`contract.EngineError`). The
+    caller sends the others again."""
+    try:
+        err.accepted = accepted  # type: ignore[attr-defined]
+        err.rejected = rejected  # type: ignore[attr-defined]
+    except AttributeError:
+        pass   # an exception that takes no attributes says nothing
+
+
+def _pending(err: BaseException, name: str, uid: Optional[str], accepted: int,
+             rejected: int) -> None:
+    """On the error of an `ingest` that does not know what became of some events
+    (`EngineError.unknown`): what `resolve` needs to find out later, and how many
+    events of the call are settled when it finds that they are stored."""
+    pending = getattr(err, "pending", None)
+    if getattr(err, "unknown", False) and isinstance(pending, dict):
+        pending.update(index=name, uid=uid, accepted=accepted, rejected=rejected)
+
+
+def _root_of(url: Any) -> str:
+    text = str(url or "").strip()
+    if not text:
+        text = DEFAULT_URL
+    low = text.lower()
+    if low.startswith("http://") or low.startswith("https://"):
+        raise EngineError("the chunk engine keeps its indexes in a folder or in a bucket: "
+                          "set the engine address to a path such as "
+                          "/var/lib/trailgrep/chunks or a bucket such as s3://bucket/prefix, "
+                          "not %r" % (text,))
+    if low.startswith("file:"):
+        parsed = urlparse(text)
+        text = unquote((parsed.netloc or "") + (parsed.path or "")) or DEFAULT_URL
+    elif "://" in text:
+        raise EngineError("the chunk engine keeps its indexes in a folder or in a bucket, and "
+                          "%r is neither: give a path, or a bucket as s3://bucket/prefix, "
+                          "gs://bucket/prefix or az://container/prefix" % (text,))
+    return os.path.abspath(os.path.expanduser(text))
+
+
+def _search_nodes(given: Any) -> List[str]:
+    """The addresses of the search nodes: what was passed, else what
+    `TRAILGREP_CHUNK_SEARCH_NODES` says. A worker process asks none."""
+    if given is None:
+        given = os.environ.get("TRAILGREP_CHUNK_SEARCH_NODES", "")
+        if multiprocessing.current_process().name != "MainProcess":
+            given = ""
+    if not given or (isinstance(given, str) and not given.strip()):
+        return []
+    from ...cluster.remotefan import parse_nodes
+
+    try:
+        return parse_nodes(given)
+    except ValueError as err:
+        raise EngineError("chunk engine: %s" % (err,))
+
+
+def _renamed(err: EngineError) -> EngineError:
+    """An error of the shared query planner, under this engine's name."""
+    message = str(err)
+    if message.startswith("fake engine: "):
+        message = "chunk engine: " + message[len("fake engine: "):]
+    return EngineError(message, status=err.status, body=err.body)
+
+
+class ChunkEngine(object):
+    """The provider. One object serves any number of threads; a copy in another process
+    works on the same folder."""
+
+    name = "chunk"
+    process_safe = True
+    commits_immediately = True
+    default_url = DEFAULT_URL
+
+    def __init__(self, url: Any = DEFAULT_URL, timeout: float = 60.0, **options: Any) -> None:
+        #: The bucket the indexes are kept in (`remote.Bucket`); None: a folder.
+        self.bucket = remote.bucket_of(url, options)
+        self.root = _root_of(url) if self.bucket is None \
+            else (self.bucket.folder or self.bucket.address_root)
+        self.base = self.root
+        self.timeout = timeout
+        self.formats = Formats(options.get("reference"))
+        #: `CHECK_VARIABLE`.
+        self.check_seconds = min(remote._seconds(options.get("check_seconds"), CHECK_VARIABLE,
+                                                 DEFAULT_CHECK_SECONDS), 600.0)
+        #: Events per chunk. Smaller chunks make the index larger and a search that
+        #: finds few events faster; tests use small ones.
+        self.chunk_rows = int(options.get("chunk_rows") or maintain.CHUNK_ROWS)
+        #: A chunk is also cut at this much text in the values of its events.
+        self.chunk_bytes = int(options.get("chunk_bytes") or maintain.CHUNK_BYTES)
+        #: Worker processes for searches that read every chunk (`fanout`); 0: none.
+        workers = options.get("scan_workers")
+        self.scan_workers = fanout.default_workers() if workers is None else int(workers)
+        if self.bucket is not None and not self.bucket.shared:
+            # A store that was handed over as an object cannot be opened again in
+            # another process.
+            self.scan_workers = 0
+            self.process_safe = False
+        #: The fewest rows a search reads before it is fanned out; None: the default.
+        self.scan_min_rows = options.get("scan_min_rows")
+        #: Search nodes that read the chunks of a search (`cluster.remotefan`), as
+        #: `http://host:port` addresses; none: only this machine reads. They read the
+        #: place this engine's address names, so it has to be one they see as well.
+        self.search_nodes = _search_nodes(options.get("search_nodes"))
+        if self.bucket is not None and not self.bucket.shared:
+            self.search_nodes = []
+        #: The key requests to the nodes are signed with; None: `TRAILGREP_CLUSTER_KEY`.
+        self.cluster_key = options.get("cluster_key")
+        self._fan_lock = threading.Lock()
+        self._fan: Any = None
+        self._folders: Dict[str, IndexFolder] = {}
+        #: Per index, what the writer remembers between two `ingest` calls.
+        self._places: Dict[str, Dict[str, List[int]]] = {}
+        #: In a bucket, the names of the indexes as they were last listed, and when.
+        self._names: Optional[Tuple[float, List[str], Any]] = None
+
+    @property
+    def reader(self) -> str:
+        """What reads the chunks: `native` (the library written in Rust), `python`, or
+        `reference`. `TRAILGREP_CHUNK_NATIVE` decides between the first two, and the
+        processes of a fanned-out search read it for themselves."""
+        return self.formats.reader
+
+    def __getstate__(self) -> Dict[str, Any]:
+        state = {"root": self.root, "timeout": self.timeout, "chunk_rows": self.chunk_rows,
+                 "chunk_bytes": self.chunk_bytes, "reference": not self.formats.compact,
+                 "scan_workers": self.scan_workers, "check_seconds": self.check_seconds}
+        bucket = self.bucket
+        if bucket is not None:
+            if not bucket.shared:
+                raise EngineError("chunk engine: an engine that was given a store object "
+                                  "cannot be copied to another process")
+            state["bucket"] = {"url": bucket.url, "cache_dir": bucket.cache.directory,
+                               "cache_bytes": bucket.cache.limit, "grace": bucket.grace,
+                               "list_seconds": bucket.list_seconds}
+            state["folder"] = bucket.folder
+        return state
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        kept = state.get("bucket")
+        self.bucket = remote.Bucket(**kept) if kept else None
+        if self.bucket is not None:
+            self.bucket.folder = state.get("folder")
+        self.root = self.base = state["root"]
+        self.timeout = state["timeout"]
+        self.chunk_rows = state["chunk_rows"]
+        self.chunk_bytes = state.get("chunk_bytes") or maintain.CHUNK_BYTES
+        self.check_seconds = float(state.get("check_seconds", DEFAULT_CHECK_SECONDS))
+        self.formats = Formats(True if state.get("reference") else None)
+        # A copy in a worker process of an ingest does not start processes of its own.
+        self.scan_workers = min(int(state.get("scan_workers") or 0),
+                                fanout.default_workers())
+        self.scan_min_rows = None
+        # Nor does it ask the search nodes: it writes.
+        self.search_nodes = []
+        self.cluster_key = None
+        self._fan_lock = threading.Lock()
+        self._fan = None
+        self._folders = {}
+        self._places = {}
+        self._names = None
+
+    # -- folders -----------------------------------------------------------------
+
+    def _folder(self, name: str, must_exist: bool = True) -> IndexFolder:
+        folder = self._folders.get(name)
+        if folder is None:
+            # Either checks the name.
+            folder = IndexFolder(self.root, name, self.formats) if self.bucket is None \
+                else remote.IndexBucket(self.bucket, name, self.formats)
+            self._folders[name] = folder
+        if must_exist and not folder.exists():
+            self._folders.pop(name, None)
+            raise EngineError("index %r not found" % (engine_index_id(name),), status=404)
+        return folder
+
+    def _plan(self, body: Any, start: Optional[int], end: Optional[int]) -> Any:
+        try:
+            return plan_search(body, start, end)
+        except EngineError as err:
+            raise _renamed(err)
+
+    # -- Engine protocol: reading --------------------------------------------------
+
+    def search(self, indexes: List[str], body: Dict[str, Any],
+               start: Optional[int] = None, end: Optional[int] = None) -> Dict[str, Any]:
+        if not indexes:
+            raise EngineError("no index to search")
+        plan = self._plan(body, start, end)
+        for attempt in range(_VANISHED_TRIES):
+            sources = []
+            uncertain = []
+            for name in indexes:
+                folder = self._folder(name)
+                view = folder.read_view()
+                sources.append((name, view.live()))
+                if view.unacked:
+                    low, high = time_bounds(plan.query)
+                    uncertain.extend((folder, segment) for segment in view.unacked
+                                     if segment.in_time(low, high))
+            try:
+                answer = search.run(plan, body, sources, self.formats.decode,
+                                    self.formats.token_hash, self._fanned())
+                # Only a listing that caught a segment between publication steps
+                # needs a second look. Never add a newer segment to this snapshot.
+                if any(owner.missing_receipt(segment) for owner, segment in uncertain):
+                    answer["partial"] = True
+                    answer["unacknowledged"] = True
+                    total = answer["hits"]["total"]
+                    # Preserve the count of the visible snapshot for aggregation
+                    # checks. A fast top-k search may itself have stopped early.
+                    if total.get("relation") == "eq":
+                        answer["visible_total"] = total["value"]
+                    total["relation"] = "gte"
+                return answer
+            except remote.Vanished:
+                # A segment was merged away or deleted after the index was listed (an
+                # object in a bucket, or a file a worker process opens by its path):
+                # what it held is in the segments listed now.
+                if attempt == _VANISHED_TRIES - 1:
+                    raise
+                for name in indexes:
+                    self._folder(name, must_exist=False).refresh()
+            except EngineError as err:
+                raise _renamed(err)
+        raise EngineError("chunk engine: the search could not be run")  # not reached
+
+    def _fanned(self) -> Any:
+        """What reads the chunks of a search side by side: the search nodes when some
+        are named, else the worker processes of this machine, else None."""
+        # First requests can arrive concurrently. Share one discovery and pool,
+        # including when this engine was reconstructed in a spawned process.
+        with self._fan_lock:
+            if self._fan is None and (self.search_nodes or self.scan_workers >= 2):
+                self._fan = self._new_fan()
+            return self._fan
+
+    def _new_fan(self) -> Any:
+        local = None
+        if self.scan_workers >= 2:
+            local = fanout.Fan(self.scan_workers, not self.formats.compact,
+                               self.scan_min_rows)
+        if not self.search_nodes:
+            return local
+        from ...cluster import remotefan, signing
+
+        key = self.cluster_key
+        try:
+            key = key.encode("utf-8") if isinstance(key, str) else (key or
+                                                                    signing.cluster_key())
+        except ValueError as err:
+            raise EngineError("chunk engine: %s" % (err,))
+        if not key:
+            raise EngineError("chunk engine: search nodes are named in %s, and the key "
+                              "they share is not set: set %s to the same value here and "
+                              "on every node" % (remotefan.NODES_VARIABLE,
+                                                 signing.KEY_VARIABLE))
+        return remotefan.RemoteFan(
+            self.search_nodes, key, root=self.root if self.bucket is None else None,
+            reference=not self.formats.compact, local=local, min_rows=self.scan_min_rows,
+            footers=self.bucket.footers.get if self.bucket is not None else None)
+
+    def close(self) -> None:
+        """Stop the worker processes of this engine object, if it started any."""
+        with self._fan_lock:
+            fan, self._fan = self._fan, None
+        if fan is not None:
+            fan.close()
+        if self.bucket is not None:
+            self.bucket.close()
+
+    @contextlib.contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """The calls this thread makes inside the block see one listing of each index
+        they read, and ask the bucket for it once. Nothing to do for a folder."""
+        if self.bucket is None:
+            yield
+            return
+        with self.bucket.view():
+            yield
+
+    def _meta(self, name: str) -> Dict[str, Any]:
+        """The settings of an index; a 404 `EngineError` when it does not exist."""
+        return self._folder(name, must_exist=False).meta()
+
+    def list_indexes(self) -> List[str]:
+        prefix = engine_index_id("a")[:-1]
+        if self.bucket is not None:
+            # A view keeps the names it listed for itself, as it keeps its listings.
+            view = self.bucket.viewing()
+            if view is not None and view.names is not None:
+                return list(view.names)
+            kept = self._names
+            if kept is not None and self.bucket.list_seconds > 0 \
+                    and time.monotonic() - kept[0] <= self.bucket.list_seconds:
+                names = kept[1]
+            else:
+                # One listing that leaves the segments out: their names start with `0`.
+                found = []
+                for info in self.bucket.list(prefix, "/0"):
+                    folder, _, rest = info.key.partition("/")
+                    name = folder[len(prefix):]
+                    # The mark of an index that was deleted is no index.
+                    if rest == META_FILE and INDEX_NAME.match(name) \
+                            and int(info.size) != remote.GONE_SIZE:
+                        found.append(name)
+                names = sorted(found)
+                self._names = (time.monotonic(), names, None)
+            if view is not None:
+                view.names = list(names)
+            return list(names)
+        try:
+            entries = os.listdir(self.root)
+        except FileNotFoundError:
+            return []
+        except OSError as err:
+            raise EngineError("chunk engine: cannot list %s: %s" % (self.root, err))
+        found = []
+        for entry in entries:
+            name = entry[len(prefix):]
+            if entry.startswith(prefix) and INDEX_NAME.match(name) \
+                    and os.path.isfile(os.path.join(self.root, entry, META_FILE)):
+                found.append(name)
+        return sorted(found)
+
+    def health(self) -> bool:
+        if self.bucket is not None and self.bucket.folder is None:
+            try:
+                self.bucket.list(engine_index_id("a")[:-1], "/")
+            except EngineError:
+                return False
+            return True
+        try:
+            os.makedirs(self.root, exist_ok=True)
+        except OSError:
+            return False
+        return os.access(self.root, os.R_OK | os.W_OK | os.X_OK)
+
+    def index_exists(self, name: str) -> bool:
+        return self._folder(name, must_exist=False).exists()
+
+    def index_uid(self, name: str) -> Optional[str]:
+        """A text that is different for every time an index was created under this
+        name: what tells an index from one that was deleted and made again, and from
+        one of the same name somewhere else. An index from before indexes had an
+        identity is told by the second it was created in. A 404 `EngineError` when the
+        index does not exist."""
+        meta = self._meta(name)
+        found = uid_of(meta)
+        if found is not None:
+            return found
+        created = meta.get("created")
+        if isinstance(created, (int, float)) and not isinstance(created, bool):
+            return "created-%d" % int(created)
+        return None
+
+    def _forget_names(self) -> None:
+        """The names of the indexes have changed: list them again."""
+        self._names = None
+        if self.bucket is not None:
+            view = self.bucket.viewing()
+            if view is not None:
+                view.names = None
+
+    def index_caps(self, name: str) -> IndexCaps:
+        """Every index answers every query form by itself, whatever profile it was made
+        with: the rows are checked with the query. The profile is kept as the index's
+        label (it decides the price of its ingest) and is what this reports."""
+        profile = self._meta(name).get("profile")
+        return IndexCaps(profile if profile in PROFILES else "full", True, True, True, None)
+
+    def field_types(self, indexes: List[str], fields: Optional[Iterable[str]] = None,
+                    start: Optional[int] = None, end: Optional[int] = None) -> Dict[str, Any]:
+        """`{field: frozenset of FIELD_KINDS}` from the footers of the segments that
+        hold an event in `[start, end)`; no event is read. A kind may be named that
+        only an event of such a segment outside the range has."""
+        wanted = sorted(set(fields)) if fields is not None else []
+        patterns = [re.compile(".*".join(re.escape(piece) for piece in name.split("*")) + r"\Z",
+                               re.DOTALL) for name in wanted]
+        low = None if start is None else int(start) * 1000000000
+        high = None if end is None else int(end) * 1000000000
+        found: Dict[str, int] = {}
+        for name in indexes or []:
+            for segment in self._folder(name).live():
+                if not segment.in_time(low, high):
+                    continue
+                for path, mask in segment.kinds.items():
+                    if patterns and not any(pattern.match(path) for pattern in patterns):
+                        continue
+                    found[path] = found.get(path, 0) | int(mask)
+        return dict((path, frozenset(kind for kind, bit in KIND_BITS.items() if mask & bit))
+                    for path, mask in found.items() if mask)
+
+    def describe(self, name: str) -> Dict[str, Any]:
+        live = self._folder(name).live()
+        lows = [segment.min_ns for segment in live if segment.min_ns is not None]
+        highs = [segment.max_ns for segment in live if segment.max_ns is not None]
+        return {"num_published_docs": sum(segment.rows for segment in live),
+                "size_published_splits": sum(segment.size for segment in live),
+                "min_timestamp": min(lows) // 1000000000 if lows else None,
+                "max_timestamp": max(highs) // 1000000000 if highs else None,
+                "num_published_splits": len(live)}
+
+    def storage(self, name: str) -> Dict[str, int]:
+        """Bytes on disk by what they hold: `chunks` (the events), `token_index`,
+        `footers`, and `total`. Not part of the engine contract."""
+        out = {"chunks": 0, "token_index": 0, "footers": 0, "total": 0, "segments": 0,
+               "chunk_count": 0, "events": 0}
+        for segment in self._folder(name).live():
+            chunks = sum(info.length for info in segment.chunks)
+            index = segment.token_index_size
+            out["chunks"] += chunks
+            out["token_index"] += index
+            out["footers"] += segment.size - chunks - index
+            out["total"] += segment.size
+            out["segments"] += 1
+            out["chunk_count"] += sum(1 for info in segment.chunks if info.rows)
+            out["events"] += segment.rows
+        return out
+
+    def commit_timeout(self, name: str) -> float:
+        """The commit timeout the index was created with. An event can be searched when
+        `ingest` returns (`commits_immediately`), so this is an upper bound that is
+        never reached; live tail sizes its look-back window from it."""
+        configured = self._meta(name).get("commit_timeout_secs")
+        if isinstance(configured, (int, float)) and not isinstance(configured, bool) \
+                and configured > 0:
+            return float(configured)
+        return COMMIT_SECONDS
+
+    # -- Engine protocol: writing --------------------------------------------------
+
+    def create_index(self, name: str, commit_timeout_secs: int = 10,
+                     retention_days: Optional[int] = None, exist_ok: bool = True,
+                     profile: Optional[str] = None) -> None:
+        caps = caps_for(profile)
+        _check_days(retention_days)
+        folder = self._folder(name, must_exist=False)
+        if folder.exists():
+            if not exist_ok:
+                raise EngineError("index %r already exists" % (name,), status=400)
+            return
+        # A local lock lives inside its directory. In a bucket, create() instead
+        # cleans up a previous generation and must run under the lease: another
+        # creator may have written its first record but not its settings yet.
+        if self.bucket is None:
+            folder.create()
+        self._forget_names()
+        with folder.locked():
+            if not folder.exists():
+                if self.bucket is not None:
+                    folder.create()
+                # `uid` is this creation of the index: every segment written for it
+                # names it, and one that names another is not read (`store.py`).
+                # `commits`: the index goes by commit records from the start, so that
+                # a rewritten segment no record names is never part of it, and by
+                # receipts, so that a segment of new events is part of it from its
+                # receipt on and not before (`store.COMMITS`). Its first record is
+                # written before its settings: an index is never without. The settings
+                # are written only when there are none: a request of an earlier
+                # creation that arrives late does not replace them.
+                uid = os.urandom(8).hex()
+                folder.start(uid)
+                folder.write_meta({"v": META_VERSION, "profile": caps.profile,
+                                   "retention_days": retention_days,
+                                   "commit_timeout_secs": commit_timeout_secs,
+                                   "created": int(time.time()), "delete_tasks": [],
+                                   "opstamp": 0, "uid": uid, "commits": COMMITS()},
+                                  new=True)
+            elif not exist_ok:
+                raise EngineError("index %r already exists" % (name,), status=400)
+
+    def delete_index(self, name: str, missing_ok: bool = True) -> None:
+        folder = self._folder(name, must_exist=False)
+        self._folders.pop(name, None)
+        self._places.pop(name, None)
+        if not folder.exists():
+            if not missing_ok:
+                raise EngineError("index %r not found" % (name,), status=404)
+            return
+        self._forget_names()
+        # With the lock: no merge, deletion or expiry is rewriting the index while it
+        # goes, and none writes a segment under its name afterwards. A writer of new
+        # events holds no lock; what it writes late names this index and is not read
+        # by a later one of the name.
+        try:
+            # The index this call is for is the one that is there now. While the call
+            # waits for the lock, someone else may delete it and make it again: that
+            # is another index, with events of its own, and it stays.
+            uid = folder.uid()
+            with folder.locked():
+                if self._still(folder, uid):
+                    folder.destroy(uid)
+        except EngineError as err:
+            if err.status != 404:
+                raise
+            # Deleted by someone else meanwhile: it is gone, which is what was asked.
+
+    @staticmethod
+    def _still(folder: IndexFolder, uid: Optional[str]) -> bool:
+        """With the lock of the index held: whether it is still the index it was when
+        the operation began, which had the identity `uid`. It is not when it was
+        deleted meanwhile, or deleted and created again."""
+        try:
+            return folder.uid() == uid
+        except EngineError as err:
+            if err.status != 404:
+                raise
+            return False
+
+    def _held(self, folder: IndexFolder, name: str, uid: Optional[str]) -> None:
+        """With the lock held, before an index is changed: stop when it is not the
+        index the operation was asked for (`_still`). What was asked of an index that
+        is gone is not done to another one of its name."""
+        if self._still(folder, uid):
+            return
+        self._folders.pop(name, None)
+        raise EngineError("chunk engine: the index %r was deleted, or deleted and created "
+                          "again, while this call waited for it. Nothing was changed: run "
+                          "it again for the index as it is now." % (name,), status=409)
+
+    @contextlib.contextmanager
+    def checkpoint_publication(self, save: _Publication) -> Iterator[None]:
+        """Tell an ingest node what to resolve if it dies during publication."""
+        token = _observer.set((self, save))
+        try:
+            yield
+        finally:
+            _observer.reset(token)
+
+    def ingest(self, name: str, events: Iterable[Dict[str, Any]], commit: str = "auto",
+               retries: int = 60) -> Dict[str, int]:
+        """Write the events as one or more new segments. They can be searched when this
+        returns, whatever `commit` says. When it raises, the error says how many of
+        the events are settled, and whether the others may be stored all the same
+        (`EngineError.accepted`, `EngineError.unknown`)."""
+        if commit not in ("auto", "wait_for", "force"):
+            raise EngineError("commit must be auto, wait_for or force")
+        folder = self._folder(name)
+        uid, receipts = folder.identity()
+        writer = maintain.SegmentWriter(folder, chunk_rows=self.chunk_rows,
+                                        chunk_bytes=self.chunk_bytes,
+                                        places=self._places.setdefault(name, {}),
+                                        index_uid=uid, receipts=receipts)
+        totals = {"ingested": 0, "rejected": 0}
+        #: How many events were taken, and how many of them rejected, when the last
+        #: segment was written: those are settled whatever happens next.
+        settled = (0, 0)
+        taking = 0       # 1 while an event is being taken that is not counted yet
+        observer = _observer.get()
+        if receipts and observer is not None and observer[0] is self:
+            save = observer[1]
+
+            def checkpoint(segment: str, size: int) -> None:
+                pending = {"kind": "receipt", "segment": segment, "size": size,
+                           "written": time.time(), "index": name, "uid": uid,
+                           "accepted": sum(totals.values()) + taking,
+                           "rejected": totals["rejected"]}
+                save(pending, settled[0], settled[1])
+
+            writer.before_receipt = checkpoint
+        try:
+            for event in events:
+                before = len(writer.written)
+                taking = 1
+                if writer.add(event):
+                    totals["ingested"] += 1
+                else:
+                    totals["rejected"] += 1
+                taking = 0
+                if len(writer.written) != before:
+                    settled = (totals["ingested"] + totals["rejected"], totals["rejected"])
+            writer.close()
+        except BaseException as err:
+            # The call failed, and its caller will send the events again: what was
+            # taken and not written is dropped, not written now. Writing it here, on
+            # the way out, stored events of a call that then said it had failed, and
+            # the second sending stored them twice.
+            writer.abort()
+            _settled(err, settled[0], settled[1])
+            # A segment whose receipt got no answer holds every event taken since the
+            # last segment, the one that was being taken included.
+            _pending(err, name, uid, totals["ingested"] + totals["rejected"] + taking,
+                     totals["rejected"])
+            raise
+        if writer.written:
+            try:
+                self._same_index(folder, name, uid, writer.ids)
+            except EngineError as err:
+                _pending(err, name, uid, totals["ingested"] + totals["rejected"],
+                         totals["rejected"])
+                raise
+            self._tidy(folder)
+        return totals
+
+    def resolve(self, name: str, pending: Any) -> Optional[bool]:
+        """Find out what became of the events of an `ingest` that failed without
+        knowing (`EngineError.unknown`); `pending` is what its error carried. True:
+        they are part of the index. False: they are not and will not be. None: it
+        still cannot be told; ask again.
+
+        There are two such errors. The index could not be looked at after the events
+        were written (`_same_index`): they are part of it when it is still the index
+        they were written for, and that is asked again. Or the receipt of a segment
+        got no answer (`IndexBucket._acknowledge`): the void receipt is written again,
+        which settles it one way or the other (`IndexBucket.acknowledged`)."""
+        if not isinstance(pending, dict) or pending.get("index") != name \
+                or pending.get("kind") not in ("index", "receipt"):
+            raise EngineError("chunk engine: this is not what an error of ingest into the "
+                              "index %r carries" % (name,), status=400)
+        uid = pending.get("uid")
+        try:
+            folder = self._folder(name)
+            if folder.uid() != uid:
+                # Deleted and created again: what was written names an index that is
+                # gone, and nothing reads it.
+                if pending["kind"] == "index":
+                    folder.discard([str(item) for item in pending.get("segments") or []])
+                return False
+            if pending["kind"] == "index":
+                # A generation match is necessary but cannot prove that this
+                # batch is still represented. A real merge leaves evidence.
+                folder.refresh()
+                found = folder.read_view()
+                if found.uid != uid:
+                    return False
+                return True if found.confirms(pending.get("segments") or []) else None
+            return folder.acknowledged(str(pending.get("segment")), int(pending.get("size")),
+                                       uid, float(pending.get("written") or 0.0))
+        except EngineError as err:
+            return False if err.status == 404 else None
+        except Exception:  # noqa: BLE001 - whatever kept the store from answering
+            return None
+
+    def _same_index(self, folder: IndexFolder, name: str, uid: Optional[str],
+                    written: List[str]) -> None:
+        """After events were written: the index has to be the one they were written
+        for. When it was deleted meanwhile, or deleted and made again, the segments
+        name an index that is gone and nothing reads them; they are removed, and the
+        call fails so that its caller knows the events are not stored.
+
+        When the index cannot be looked at (the store does not answer), it is asked
+        again for `check_seconds`. If it still cannot be, the call fails and says that
+        it does not know (`EngineError.unknown`): the events are stored, and they are
+        part of the index unless it was deleted meanwhile. Saying that they are
+        ingested would be wrong in the one case, and a plain failure in the other; the
+        caller is told which of the two it is not."""
+        gone, what, last = None, "", None    # type: Optional[bool], str, Any
+        until, pause = time.monotonic() + self.check_seconds, 0.0
+        while gone is None:
+            if pause:
+                time.sleep(pause)
+            try:
+                gone, what = folder.uid() != uid, "deleted and created again"
+            except EngineError as err:
+                if err.status == 404:
+                    gone, what = True, "deleted"
+                last = err
+            except Exception as err:  # noqa: BLE001 - whatever kept the store from answering
+                last = err
+            if gone is None:
+                if time.monotonic() >= until:
+                    break
+                pause = min(max(pause * 2, _CHECK_PAUSE), _CHECK_LONGEST,
+                            max(until - time.monotonic(), 0.001))
+        if gone is None:
+            error = EngineError(
+                "chunk engine: the events of this call were written for the index %r, and "
+                "whether it is still the index they were written for could not be found "
+                "out in %g seconds (%s). They are part of the index unless it was deleted "
+                "or created again meanwhile. Sending them again stores them a second "
+                "time if they are." % (name, self.check_seconds, last), status=503)
+            error.unknown = True
+            error.pending = {"kind": "index", "segments": list(written)}
+            _settled(error, 0, 0)
+            raise error
+        if not gone:
+            return
+        folder.discard(written)
+        self._folders.pop(name, None)
+        error = EngineError("chunk engine: the index %r was %s while events were written "
+                            "to it: the events of this call are not in it. Send them again."
+                            % (name, what), status=409)
+        _settled(error, 0, 0)
+        raise error
+
+    def _tidy(self, folder: IndexFolder) -> None:
+        """Merge small segments when enough have gathered and nobody else is at it,
+        and name the segments of new events in the commit record of the index when
+        they are old enough (`IndexFolder.seal`). In a bucket, also delete the segments
+        a merge replaced a while ago, and write the object that holds the footers of
+        the segments when it is due."""
+        try:
+            looked = folder.survey()
+            found = looked.found
+            merge = maintain.wants_merge(looked.live())
+            overdue = folder.overdue(found)
+            if not merge and not overdue and not folder.seal_due(looked) \
+                    and not folder.footers_due(found):
+                return
+            with folder.locked(wait=False) as held:
+                if held and merge:
+                    maintain.compact(folder)      # sweeps first
+                elif held and overdue:
+                    folder.sweep()
+                if held:
+                    # The segments of new events that are old enough are named in the
+                    # commit record: from then on the loss of one is noticed.
+                    folder.seal()
+                    folder.write_footers()
+        except EngineError:
+            pass  # the events are stored; the next call tries the merge again
+
+    def compact(self, name: str) -> int:
+        """Merge the index's small segments and chunks now, and return the number of
+        merges. Not part of the engine contract."""
+        folder = self._folder(name)
+        with folder.locked():
+            done = maintain.compact(folder, force=True)
+            folder.seal(force=True)
+            folder.write_footers(force=True)
+            return done
+
+    def repair(self, name: str, without_record: bool = False,
+               unacknowledged: Optional[str] = None) -> Dict[str, Any]:
+        """Go on without the segments an index has lost. The commit record of an index
+        and the receipts name its segments, and a search fails while one of them is
+        not stored (`IndexFolder.survey`): it would answer without that segment's
+        events. This writes a record without them, so the index is searched again,
+        with what is left. Returns `{"index", "lost_segments", "record_rewritten"}`:
+        the list is empty when no segment was lost, and nothing was written when the
+        index was whole.
+
+        When the record itself is gone or cannot be read, this refuses (409): what is
+        stored does not say which merges and deletions were completed. With
+        `without_record` it writes a record from the stored segments all the same,
+        which can bring back events that were deleted (`IndexFolder.repair`).
+
+        `"unacknowledged"` in the answer lists the segments of new events that are
+        stored without a receipt of any kind, each as `{"segment", "events",
+        "bytes"}`: they are not part of the index, and nothing says whether their
+        writer was stopped before it was done or their receipt was lost. With
+        `unacknowledged="adopt"` they are taken in, with `"drop"` removed
+        (`IndexFolder.repair`); `"unacknowledged_action"` says which was done. Not
+        part of the engine contract."""
+        folder = self._folder(name)
+        uid = folder.uid()
+        excluded = 0
+
+        def prepare(segments: List[Segment]) -> List[Segment]:
+            nonlocal excluded
+            excluded, changed = self._prepare_adoption(name, folder, segments)
+            return changed
+
+        with folder.locked():
+            self._held(folder, name, uid)
+            lost, wrote, bare = folder.repair(without_record=without_record,
+                                              unacknowledged=unacknowledged, prepare=prepare)
+            folder.write_footers(force=True)
+        result = {"index": name, "lost_segments": lost, "record_rewritten": wrote,
+                  "unacknowledged": [{"segment": segment.id, "events": segment.rows,
+                                      "bytes": segment.size} for segment in bare],
+                  "unacknowledged_action": unacknowledged if bare else None}
+        if excluded:
+            result["excluded_events"] = excluded
+        return result
+
+    def _prepare_adoption(self, name: str, folder: IndexFolder,
+                          segments: List[Segment]) -> Tuple[int, List[Segment]]:
+        """Apply deletions a segment missed while it had no receipt. Nothing is
+        published until every candidate has been checked under the same lease."""
+        meta = folder.meta()
+        tasks = meta.get("delete_tasks") or []
+        days = _days_of(meta)
+        cutoff = int(time.time() - days * 86400) * 1000000000 if days else None
+        if not tasks and not meta.get("opstamp") and cutoff is None:
+            return 0, []
+        if (meta.get("opstamp") and not tasks) or len(tasks) >= MAX_DELETE_TASKS:
+            raise EngineError("chunk engine: cannot adopt segments in index %s because "
+                              "its deletion history may be incomplete" % name, status=409)
+        plans = []
+        for task in tasks:
+            if not isinstance(task, dict) or not task.get("query") or task.get("state"):
+                raise EngineError("chunk engine: cannot adopt segments in index %s while "
+                                  "a deletion is incomplete" % name, status=409)
+            plan, _ = self._selection(name, task["query"], task.get("start"), task.get("end"))
+            plans.append((task, need_of(plan.query), plan.matcher))
+
+        active: List[Any] = []
+
+        def mask_of(segment: Segment) -> int:
+            active.clear()
+            for task, need, matcher in plans:
+                # New deletions remember the specific unpublished inputs. Older
+                # records have only their timestamp and the segment's creation time.
+                if "unacknowledged" in task:
+                    if segment.id not in task["unacknowledged"]:
+                        continue
+                elif int(task.get("opstamp", 0)) < int(segment.created * 1000):
+                    continue
+                active.append((need, matcher))
+            return (1 << len(segment.chunks)) - 1 if active or cutoff is not None else 0
+
+        def pick(chunk: Any, info: ChunkInfo) -> List[int]:
+            removed = set()
+            if cutoff is not None:
+                removed.update(i for i, row in enumerate(chunk.rows())
+                               if (row_time(row) or 0) < cutoff)
+            for need, matcher in active:
+                removed.update(search.matching_ordinals(chunk, info, name, need, matcher))
+            return list(removed)
+
+        return maintain.stage_removals(folder, segments, lambda info: False, mask_of, pick)
+
+    # -- Engine protocol: retention and deletion -----------------------------------
+
+    def retention(self, name: str) -> Optional[int]:
+        return _days_of(self._meta(name))
+
+    def set_retention(self, name: str, days: Optional[int]) -> Optional[int]:
+        _check_days(days)
+        folder = self._folder(name)
+        uid = folder.uid()
+        with folder.locked():
+            self._held(folder, name, uid)
+            meta = folder.meta()
+            meta["retention_days"] = days
+            folder.write_meta(meta)
+        return self.retention(name)
+
+    def apply_retention(self, name: str, now: Optional[float] = None) -> int:
+        """Remove the events older than the index's retention period. A chunk that is
+        old as a whole goes without being read."""
+        folder = self._folder(name)
+        if self.retention(name) is None:
+            # Nothing is too old, but an index that is no longer written to may still
+            # hold segments a merge replaced: this is the call that comes regularly.
+            self._tidy(folder)
+            return 0
+        with folder.locked():
+            # The period as it is now, read with the lock held: it may have been made
+            # longer or switched off since this call began, and events are removed by
+            # the settings of the moment they go, not by older ones.
+            days = _days_of(folder.meta())
+            if days is None:
+                return 0
+            cutoff = int((time.time() if now is None else now) - days * 86400) * 1000000000
+
+            def mask_of(segment: Segment) -> int:
+                return segment.in_time(None, cutoff)
+
+            def pick(chunk: Any, info: ChunkInfo) -> List[int]:
+                return [ordinal for ordinal, row in enumerate(chunk.rows())
+                        if (row_time(row) or 0) < cutoff]
+
+            folder.sweep()
+            removed = maintain.remove_rows(folder, lambda info: info.max_ns < cutoff,
+                                           mask_of, pick)
+            maintain.compact(folder)
+            folder.seal(force=True)
+            folder.write_footers(force=True)
+        return removed
+
+    def _selection(self, name: str, query: str, start: Optional[int], end: Optional[int],
+                   within: Any = None) -> Tuple[Any, Any]:
+        try:
+            asked: Any = parse_query_text(query)
+        except EngineError as err:
+            raise _renamed(err)
+        if within is not None:
+            asked = {"bool": {"filter": [within, asked]}}
+        return self._plan({"query": asked, "size": 0}, start, end), asked
+
+    def delete_matching(self, name: str, query: str, start: Optional[int] = None,
+                        end: Optional[int] = None) -> Dict[str, Any]:
+        """Remove every event that matches `query` and lies in `[start, end)`. The
+        removal is done when this returns, and the time range bounds the events
+        themselves. Returns `{"opstamp", "create_timestamp"}`."""
+        folder = self._folder(name)
+        uid = folder.uid()
+        plan, _ = self._selection(name, query, start, end)
+        need = need_of(plan.query)
+        low, high = time_bounds(plan.query)
+        token_hash = self.formats.token_hash
+
+        def mask_of(segment: Segment) -> int:
+            mask = segment.in_time(low, high)
+            if mask and need != ANY:
+                try:
+                    mask = chunk_mask(
+                        need, lambda token: segment.token_index().lookup(token_hash(token)),
+                        segment.types_mask, mask)
+                except ValueError as err:
+                    raise EngineError("chunk engine: the token index of %s cannot be read: %s"
+                                      % (segment.path, err))
+            return mask
+
+        def pick(chunk: Any, info: ChunkInfo) -> List[int]:
+            return search.matching_ordinals(chunk, info, name, need, plan.matcher)
+
+        with folder.locked():
+            self._held(folder, name, uid)
+            folder.sweep()
+            # The task is written down before the first event goes, as `started`: a
+            # deletion that stops before it is done (an error, the machine) has then
+            # left a record that it was begun, and is not a deletion nobody knows of.
+            meta = folder.meta()
+            now = time.time()
+            opstamp = max(int(meta.get("opstamp") or 0) + 1, int(now * 1000))
+            task: Dict[str, Any] = {"opstamp": opstamp, "create_timestamp": int(now),
+                                    "query": query, "state": STARTED}
+            # A segment without a receipt is invisible to remove_rows. Record its
+            # identity so a later repair cannot reintroduce deleted rows, even when
+            # the two writers' clocks differ.
+            task["unacknowledged"] = sorted(segment.id for segment in folder.survey().unacked)
+            if start is not None:
+                task["start"] = start
+            if end is not None:
+                task["end"] = end
+            meta["opstamp"] = opstamp
+            meta["delete_tasks"] = (list(meta.get("delete_tasks") or []) + [task])[
+                -MAX_DELETE_TASKS:]
+            folder.write_meta(meta)
+            if need != ANY:
+                # In a bucket: what the token indexes are asked, fetched side by side.
+                remote.warm_token_indexes(
+                    [segment for segment in folder.live()
+                     if segment.remote is not None and segment.in_time(low, high)],
+                    [token_hash(token) for token in tokens_of(need)])
+            maintain.remove_rows(folder, lambda info: False, mask_of, pick)
+            # Done: this task, and every earlier one for the same events that was
+            # begun and not finished, which this one has finished.
+            meta = folder.meta()
+            tasks = []
+            for item in meta.get("delete_tasks") or []:
+                if isinstance(item, dict) and item.get("state") == STARTED \
+                        and item.get("query") == query and item.get("start") == start \
+                        and item.get("end") == end:
+                    item = dict((key, value) for key, value in item.items()
+                                if key != "state")
+                tasks.append(item)
+            meta["delete_tasks"] = tasks
+            folder.write_meta(meta)
+            folder.seal(force=True)
+            folder.write_footers(force=True)
+        return {"opstamp": opstamp, "create_timestamp": task["create_timestamp"]}
+
+    def delete_tasks(self, name: str) -> List[Dict[str, Any]]:
+        """The deletions the index remembers, the oldest first, in the shape of
+        Quickwit's delete tasks. One that was begun and did not finish (the call
+        failed, or the machine stopped) says `"state": "started"`. A deletion is one
+        commit record, so none of its events are gone or all of them are; the same
+        deletion run again finishes it either way."""
+        tasks = []
+        for item in self._meta(name).get("delete_tasks") or []:
+            if isinstance(item, dict):
+                task = {"opstamp": int(item.get("opstamp") or 0),
+                        "create_timestamp": item.get("create_timestamp"),
+                        "query": item.get("query")}
+                if item.get("state") == STARTED:
+                    task["state"] = STARTED
+                tasks.append(task)
+        return sorted(tasks, key=lambda task: task["opstamp"])
+
+    def splits(self, name: str) -> List[Dict[str, Any]]:
+        """The segments that hold events, in the shape of Quickwit's splits. A deletion
+        is applied before `delete_matching` returns, so every segment has had every
+        task: `delete_opstamp` is past the newest one."""
+        folder = self._folder(name)
+        applied = max(int(folder.meta().get("opstamp") or 0), int(time.time() * 1000)) + 1
+        return [{"split_id": segment.id, "state": "Published", "delete_opstamp": applied,
+                 "create_timestamp": int(segment.created), "num_docs": segment.rows}
+                for segment in folder.live() if segment.rows]
+
+    def count_delete_query(self, name: str, query: str, start: Optional[int] = None,
+                           end: Optional[int] = None, within: Any = None) -> int:
+        _, asked = self._selection(name, query, start, end, within)
+        found = self.search([name], {"size": 0, "track_total_hits": True, "query": asked},
+                            start, end)
+        return int(found["hits"]["total"]["value"])
+
+
+def _check_days(days: Any) -> None:
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 1):
+        raise EngineError("retention must be a whole number of days, 1 or more")

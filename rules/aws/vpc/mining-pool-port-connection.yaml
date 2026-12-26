@@ -1,0 +1,157 @@
+id: aws.vpc.mining-pool-port-connection
+name: Outbound connections on cryptocurrency mining pool ports
+description: >
+  A private address made repeated accepted TCP connections to a public address on a port that
+  mining pools commonly use for the Stratum protocol (3333, 4444, 5555, 7777, 8333, 9999, 14433,
+  14444, 45560, 45700). Few business protocols use these ports.
+severity: medium
+query: |
+  _type=aws:vpcflow ecs.event.action=ACCEPT ecs.network.transport=tcp (ecs.source.ip=10.0.0.0/8
+    or ecs.source.ip=172.16.0.0/12 or ecs.source.ip=192.168.0.0/16) not ecs.destination.ip=10.0.0.0/8
+    not ecs.destination.ip=172.16.0.0/12 not ecs.destination.ip=192.168.0.0/16
+    ecs.destination.port=(3333 4444 5555 7777 8333 9999 14433 14444 45560 45700)
+  | stats count() as flows, sum(bytes) as bytes, sum(packets) as packets by ecs.source.ip,
+      ecs.destination.ip, ecs.destination.port
+  | where flows >= 3 and packets >= 30
+window: 30m
+every: 10m
+group_by: [ecs.source.ip, ecs.destination.ip, ecs.destination.port]
+dedup: 12h
+tags: [attack.impact, attack.command-and-control, attack.t1496.001, attack.t1571]
+data_sources: ["aws:vpcflow"]
+alert:
+  title: "{{ ecs.source.ip }} keeps a connection to {{ ecs.destination.ip }}:{{ ecs.destination.port }}"
+  fields:
+    - {label: Source, value: "{{ ecs.source.ip }}"}
+    - {label: Destination, value: "{{ ecs.destination.ip }}"}
+    - {label: Port, value: "{{ ecs.destination.port }}"}
+    - {label: Flows, value: "{{ flows }}"}
+    - {label: Bytes, value: "{{ bytes }}"}
+false_positives:
+  - Applications that happen to use one of these ports towards a partner. Add the destination as
+    an exception.
+  - Blockchain nodes you run on purpose.
+investigation:
+  - |-
+    What else did the source host talk to?
+    _type=aws:vpcflow ecs.source.ip="{{ ecs.source.ip }}" | stats count() as flows, sum(bytes) as bytes by ecs.destination.ip, ecs.destination.port, ecs.event.action | sort -bytes
+  - |-
+    Which instance owns the source address, and who launched it?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName=RunInstances "{{ ecs.source.ip }}" | table _time, userIdentity.arn, responseElements.instancesSet.items.instanceId, requestParameters.instanceType
+  - |-
+    Does GuardDuty report mining for the instance?
+    _type=aws:guardduty (type=CryptoCurrency:* or type:BitcoinTool) | table _time, type, ecs.resource.name, title
+references:
+  - https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html
+  - https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-ec2.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on repeated flows to port 3333
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:35:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51000, dstport: 3333, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797766500, end: 1797766560, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51000}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51001, dstport: 3333, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797766860, end: 1797766920, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51001}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:47:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51002, dstport: 3333, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797767220, end: 1797767280, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51002}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51003, dstport: 3333, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797767580, end: 1797767640, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51003}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25|203.0.113.80|3333"]}
+  - name: quiet for HTTPS
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:35:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51000, dstport: 443, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797766500, end: 1797766560, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51000}, destination: {ip: "203.0.113.80", port: 443},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51001, dstport: 443, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797766860, end: 1797766920, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51001}, destination: {ip: "203.0.113.80", port: 443},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:47:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51002, dstport: 443, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797767220, end: 1797767280, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51002}, destination: {ip: "203.0.113.80", port: 443},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51003, dstport: 443, protocol: 6, packets: 60,
+         bytes: 9000, start: 1797767580, end: 1797767640, action: ACCEPT, log-status: OK,
+         ecs: {event: {action: ACCEPT, outcome: success, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51003}, destination: {ip: "203.0.113.80", port: 443},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}
+  - name: quiet when the connections are rejected
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:35:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51000, dstport: 3333, protocol: 6, packets: 1, bytes: 40,
+         start: 1797766500, end: 1797766560, action: REJECT, log-status: OK,
+         ecs: {event: {action: REJECT, outcome: failure, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51000}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:41:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51001, dstport: 3333, protocol: 6, packets: 1, bytes: 40,
+         start: 1797766860, end: 1797766920, action: REJECT, log-status: OK,
+         ecs: {event: {action: REJECT, outcome: failure, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51001}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:47:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51002, dstport: 3333, protocol: 6, packets: 1, bytes: 40,
+         start: 1797767220, end: 1797767280, action: REJECT, log-status: OK,
+         ecs: {event: {action: REJECT, outcome: failure, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51002}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:vpcflow", version: 2,
+         account-id: "111122223333", interface-id: eni-0a1b2c3d4e5f60718, srcaddr: "10.0.1.25",
+         dstaddr: "203.0.113.80", srcport: 51003, dstport: 3333, protocol: 6, packets: 1, bytes: 40,
+         start: 1797767580, end: 1797767640, action: REJECT, log-status: OK,
+         ecs: {event: {action: REJECT, outcome: failure, provider: vpc-flow-logs.amazonaws.com},
+         source: {ip: "10.0.1.25", port: 51003}, destination: {ip: "203.0.113.80", port: 3333},
+         network: {transport: tcp}, cloud: {provider: aws, account: {id: "111122223333"}},
+         resource: {name: eni-0a1b2c3d4e5f60718, type: "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}

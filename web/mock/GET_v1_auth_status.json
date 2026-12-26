@@ -1,0 +1,36 @@
+{
+ "setup_required": false,
+ "setup": {
+  "required": false,
+  "needs_bootstrap_key": false,
+  "local_only": false,
+  "allowed_from_this_address": false
+ },
+ "password": true,
+ "sso": {
+  "enabled": false,
+  "provider": null,
+  "start_path": "/v1/auth/oidc/start",
+  "connections": []
+ },
+ "signed_in": false,
+ "demo_data_available": true,
+ "demo_data_loaded": true,
+ "mfa": {
+  "required": false,
+  "methods": [
+   "totp"
+  ]
+ },
+ "password_policy": {
+  "min_length": 12,
+  "max_length": 1024,
+  "reject_common": true,
+  "reject_username": true,
+  "composition_rules": false
+ },
+ "workspace": {
+  "name": "Example Corp"
+ },
+ "version": "0.1.0"
+}

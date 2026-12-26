@@ -1,0 +1,53 @@
+id: google-workspace.backup-codes-generated-by-admin
+name: Admin generated 2-step verification backup codes for a user
+description: >
+  An administrator generated backup verification codes for another user. The codes satisfy the
+  second factor, so whoever receives them can sign in as that user once the password is known or
+  reset.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=GENERATE_2SV_SCRATCH_CODES
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.credential-access, attack.t1111, attack.defense-evasion, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ actor.email }} generated backup codes for {{ events.parameters.value }}"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: User, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Help desk recovering a user who lost a phone; confirm with the user."
+investigation:
+  - "Admin changes that name the affected user: _type=google:workspace id.applicationName=admin
+    events.parameters.value=\"<target>\" | table _time, events.name, actor.email, ipAddress"
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-user-settings
+  - https://knowledge.workspace.google.com/admin/security/protect-your-business-with-2-step-verification
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: codes generated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: GENERATE_2SV_SCRATCH_CODES, parameters: [{name: USER_EMAIL,
+         value: dave@example.com}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: codes deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: DELETE_2SV_SCRATCH_CODES, parameters: [{name: USER_EMAIL,
+         value: dave@example.com}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

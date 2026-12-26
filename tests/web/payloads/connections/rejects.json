@@ -1,0 +1,86 @@
+{
+ "items": [
+  {
+   "at": "2026-12-20T12:00:00Z",
+   "count": 1,
+   "id": "4",
+   "line": null,
+   "message": "The record is not valid JSON.",
+   "object": null,
+   "offset": null,
+   "reason": "invalid_json",
+   "receiver": "http",
+   "record": 1,
+   "refused_by": "receiver:http",
+   "replay": {
+    "per_record": false,
+    "text": "Single records cannot be replayed. Trailgrep keeps nothing of a refused push record but the text shown here. Correct the sender and send the record again."
+   },
+   "text": "not json at all",
+   "text_status": "stored",
+   "truncated": false
+  },
+  {
+   "at": "2026-12-20T12:00:00Z",
+   "count": 1,
+   "id": "3",
+   "line": null,
+   "message": "The record is not valid JSON.",
+   "object": null,
+   "offset": null,
+   "reason": "invalid_json",
+   "receiver": "http",
+   "record": 1,
+   "refused_by": "receiver:http",
+   "replay": {
+    "per_record": false,
+    "text": "Single records cannot be replayed. Trailgrep keeps nothing of a refused push record but the text shown here. Correct the sender and send the record again."
+   },
+   "text": "{\"timestamp\": \"2026-12-20T11:00:02Z\", \"user\": \"carol@example.com\", \"n\": 2",
+   "text_status": "stored",
+   "truncated": false
+  },
+  {
+   "at": "2026-12-20T12:00:00Z",
+   "count": 1,
+   "id": "2",
+   "line": null,
+   "message": "The record is valid JSON but not an object, so it has no fields.",
+   "object": null,
+   "offset": null,
+   "reason": "not_an_object",
+   "receiver": "http",
+   "record": 3,
+   "refused_by": "receiver:http",
+   "replay": {
+    "per_record": false,
+    "text": "Single records cannot be replayed. Trailgrep keeps nothing of a refused push record but the text shown here. Correct the sender and send the record again."
+   },
+   "text": "[1,2]",
+   "text_status": "stored",
+   "truncated": false
+  },
+  {
+   "at": "2026-12-20T12:00:00Z",
+   "count": 1,
+   "id": "1",
+   "line": null,
+   "message": "The record is not valid JSON.",
+   "object": null,
+   "offset": null,
+   "reason": "invalid_json",
+   "receiver": "http",
+   "record": 2,
+   "refused_by": "receiver:http",
+   "replay": {
+    "per_record": false,
+    "text": "Single records cannot be replayed. Trailgrep keeps nothing of a refused push record but the text shown here. Correct the sender and send the record again."
+   },
+   "text": "{\"timestamp\": \"2026-12-20T11:00:02Z\", \"user\": \"carol@example.com\", \"n\": 2",
+   "text_status": "stored",
+   "truncated": false
+  }
+ ],
+ "next": null,
+ "total": 4
+}

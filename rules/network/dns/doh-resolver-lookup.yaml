@@ -1,0 +1,70 @@
+id: network.dns.public-doh-resolver-lookup
+name: Lookup of a public DNS-over-HTTPS resolver
+description: >
+  A client resolved the hostname of a public DNS-over-HTTPS service. A process that switches to DoH
+  takes its later lookups out of resolver logs and DNS filtering, which is why malware families
+  adopt it and why it is worth knowing which hosts do.
+severity: low
+status: active
+data_sources: ["aws:route53resolver", "zeek:dns", "cloudflare:dns"]
+query: |
+  ecs.event.action=dns.query ecs.dns.question.name=(dns.google dns.google.com cloudflare-dns.com *.cloudflare-dns.com dns.quad9.net *.dns.quad9.net doh.opendns.com dns.nextdns.io *.dns.nextdns.io doh.cleanbrowsing.org dns.adguard.com dns.adguard-dns.com doh.dns.sb use-application-dns.net)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 24h
+tags: [attack.command-and-control, attack.t1071.004, attack.t1572, attack.defense-evasion]
+alert:
+  title: "{{ ecs.source.ip }} looked up DoH resolver {{ ecs.dns.question.name }}"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Name", value: "{{ ecs.dns.question.name }}"}
+    - {label: "Query type", value: "{{ ecs.dns.question.type }}"}
+    - {label: "Response", value: "{{ ecs.dns.response_code }}"}
+false_positives:
+  - "Browsers with secure DNS enabled on unmanaged or developer machines."
+investigation:
+  - "Other clients that looked up the name: ecs.event.action=dns.query ecs.dns.question.name=\"{{
+    ecs.dns.question.name }}\" | stats count() as lookups by ecs.source.ip"
+  - "Connections from the client: ecs.source.ip={{ ecs.source.ip }} _type=(aws:vpcflow zeek:conn) |
+    stats count() as flows by ecs.destination.ip, ecs.destination.port | sort -flows"
+  - "The client in endpoint and identity logs: ecs.source.ip={{ ecs.source.ip }} not
+    ecs.event.action=dns.query | stats count() as events by _type, ecs.event.action, ecs.user.name"
+references:
+  - "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-format.html"
+  - "https://attack.mitre.org/techniques/T1071/004/"
+  - "https://attack.mitre.org/techniques/T1572/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a DoH resolver name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "mozilla.cloudflare-dns.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "ecs": {"event": {"action": "dns.query",
+         "outcome": "success", "provider": "route53resolver.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 52345}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "mozilla.cloudflare-dns.com", "type": "A"},
+         "response_code": "NOERROR"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "mozilla.cloudflare-dns.com", "type": "domain"}}}
+    expect: {alerts: 1}
+  - name: "quiet for an ordinary name"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:route53resolver", "version": "1.100000",
+         "account_id": "111122223333", "region": "eu-west-1", "vpc_id": "vpc-0a1b2c3d4e5f60718",
+         "query_timestamp": "2026-12-20T10:07:00Z", "query_name": "www.example.com.",
+         "query_type": "A", "query_class": "IN", "rcode": "NOERROR", "answers": [],
+         "srcaddr": "10.0.1.25", "srcport": "52345", "transport": "UDP",
+         "srcids": {"instance": "i-0a1b2c3d4e5f60718"}, "ecs": {"event": {"action": "dns.query",
+         "outcome": "success", "provider": "route53resolver.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 52345}, "network": {"transport": "udp"},
+         "dns": {"question": {"name": "www.example.com", "type": "A"}, "response_code": "NOERROR"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "www.example.com", "type": "domain"}}}
+    expect: {alerts: 0}

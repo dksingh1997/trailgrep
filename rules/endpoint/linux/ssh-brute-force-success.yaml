@@ -1,0 +1,248 @@
+id: endpoint.linux.ssh-login-after-failure-burst
+name: SSH login succeeded after a burst of failures from the same address
+description: >
+  One address failed SSH authentication ten or more times and also logged in successfully within
+  fifteen minutes. A success at the end of a guessing run means a password was found.
+severity: high
+status: active
+data_sources: ["syslog:rfc3164", "syslog:rfc5424"]
+query: |
+  _type=(syslog:rfc3164 syslog:rfc5424) ecs.event.action=ssh.login ecs.source.ip:*
+  | stats count(ecs.event.outcome == "failure") as failures, count(ecs.event.outcome == "success") as successes, values(ecs.user.name) as users by ecs.source.ip
+  | where failures >= 10 and successes >= 1
+window: 15m
+every: 5m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078]
+alert:
+  title: "SSH login from {{ ecs.source.ip }} after {{ failures }} failures"
+  fields:
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Successes", value: "{{ successes }}"}
+    - {label: "Users", value: "{{ users }}"}
+false_positives:
+  - "A user who finally remembers the password; the failure count is usually lower."
+investigation:
+  - "Every SSH login attempt from the address: _type=(syslog:rfc3164 syslog:rfc5424)
+    ecs.event.action=ssh.login ecs.source.ip={{ ecs.source.ip }} | stats count() as attempts by
+    hostname, ecs.user.name, ecs.event.outcome"
+  - "Sessions and commands after the successful login: _type=(syslog:rfc3164 syslog:rfc5424)
+    (appname=sudo or appname=sshd) | table _time, hostname, appname, message"
+  - "The address in other sources: ecs.source.ip={{ ecs.source.ip }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://man.openbsd.org/sshd_config"
+  - "https://attack.mitre.org/techniques/T1110/001/"
+  - "https://attack.mitre.org/techniques/T1078/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve failures then a success"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:58:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44000 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44000}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44000 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44001 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44001}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44001 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44002 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44002}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44002 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44003 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44003}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44003 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44004 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44004}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44004 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44005 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44005}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44005 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44006 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44006}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44006 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44007 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44007}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44007 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44008 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44008}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44008 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44009 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44009}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44009 ssh2"}}}
+      - {"_time": "2026-12-20T09:54:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:54:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44010 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44010}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44010 ssh2"}}}
+      - {"_time": "2026-12-20T09:54:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:54:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44011 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44011}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44011 ssh2"}}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T10:07:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Accepted password for admin from 203.0.113.80 port 44321 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "success"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44321}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for failures without a success"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:58:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44000 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44000}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44000 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44001 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44001}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44001 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44002 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44002}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44002 ssh2"}}}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:57:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44003 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44003}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44003 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44004 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44004}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44004 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44005 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44005}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44005 ssh2"}}}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:56:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44006 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44006}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44006 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44007 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44007}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44007 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44008 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44008}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44008 ssh2"}}}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:55:00Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44009 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44009}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44009 ssh2"}}}
+      - {"_time": "2026-12-20T09:54:40Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:54:40Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44010 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44010}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44010 ssh2"}}}
+      - {"_time": "2026-12-20T09:54:20Z", "_type": "syslog:rfc3164",
+         "timestamp": "2026-12-20T09:54:20Z", "hostname": "bastion-01", "appname": "sshd",
+         "procid": "20114",
+         "message": "Failed password for admin from 203.0.113.80 port 44011 ssh2",
+         "ecs": {"event": {"action": "ssh.login", "provider": "syslog", "outcome": "failure"},
+         "resource": {"name": "bastion-01", "type": "host"}, "user": {"name": "admin"},
+         "source": {"ip": "203.0.113.80", "port": 44011}, "error": {"code": "Failed password",
+         "message": "Failed password for admin from 203.0.113.80 port 44011 ssh2"}}}
+    expect: {alerts: 0}

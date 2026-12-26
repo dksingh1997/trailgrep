@@ -1,0 +1,77 @@
+id: snowflake.disabled-user-login-attempts
+name: Login attempts for a disabled Snowflake user
+description: >
+  Three or more logins for a disabled user were refused within an hour. Someone, or some
+  forgotten job, still holds the credentials of an account that was switched off.
+severity: medium
+status: active
+data_sources: ["snowflake:login"]
+query: |
+  _type=snowflake:login IS_SUCCESS=NO ERROR_MESSAGE=USER_ACCESS_DISABLED
+  | stats count() as attempts, values(CLIENT_IP) as source_ips, values(REPORTED_CLIENT_TYPE) as clients by USER_NAME
+  | where attempts >= 3
+window: 1h
+every: 5m
+group_by: [USER_NAME]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, offboarding-gap]
+alert:
+  title: "{{ attempts }} login attempts for disabled Snowflake user {{ USER_NAME }}"
+  fields:
+    - {label: User, value: "{{ USER_NAME }}"}
+    - {label: Attempts, value: "{{ attempts }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Clients, value: "{{ clients }}"}
+false_positives:
+  - "Scheduled jobs that were not cleaned up when the user was disabled."
+investigation:
+  - "Logins of the user: _type=snowflake:login USER_NAME=\"<user>\" | table _time, CLIENT_IP,
+    REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR, SECOND_AUTHENTICATION_FACTOR, IS_SUCCESS,
+    ERROR_MESSAGE"
+  - "Other users seen from the address: _type=snowflake:login CLIENT_IP=\"<ip>\" | stats count() by
+    USER_NAME, IS_SUCCESS, ERROR_MESSAGE"
+  - "Grants and user changes in the same period: _type=snowflake:query QUERY_TYPE=(GRANT REVOKE
+    CREATE_USER ALTER_USER CREATE_ROLE) | table _time, USER_NAME, ROLE_NAME, EXECUTION_STATUS,
+    QUERY_TEXT"
+references:
+  - https://docs.snowflake.com/en/sql-reference/account-usage/login_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three attempts
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:00:00Z", _type: "snowflake:login", EVENT_ID: "24518122893",
+         EVENT_TYPE: LOGIN, USER_NAME: OLD_CONTRACTOR, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: SNOWSQL, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390101",
+         ERROR_MESSAGE: USER_ACCESS_DISABLED, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: OLD_CONTRACTOR}, source: {ip: "203.0.113.80"},
+         user_agent: {original: SNOWSQL}, error: {code: "390101", message: USER_ACCESS_DISABLED}}}
+      - {_time: "2026-12-20T10:01:00Z", _type: "snowflake:login", EVENT_ID: "24518101746",
+         EVENT_TYPE: LOGIN, USER_NAME: OLD_CONTRACTOR, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: SNOWSQL, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390101",
+         ERROR_MESSAGE: USER_ACCESS_DISABLED, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: OLD_CONTRACTOR}, source: {ip: "203.0.113.80"},
+         user_agent: {original: SNOWSQL}, error: {code: "390101", message: USER_ACCESS_DISABLED}}}
+      - {_time: "2026-12-20T10:02:00Z", _type: "snowflake:login", EVENT_ID: "24518138834",
+         EVENT_TYPE: LOGIN, USER_NAME: OLD_CONTRACTOR, CLIENT_IP: "203.0.113.80",
+         REPORTED_CLIENT_TYPE: SNOWSQL, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390101",
+         ERROR_MESSAGE: USER_ACCESS_DISABLED, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: OLD_CONTRACTOR}, source: {ip: "203.0.113.80"},
+         user_agent: {original: SNOWSQL}, error: {code: "390101", message: USER_ACCESS_DISABLED}}}
+    expect: {alerts: 1, groups: [OLD_CONTRACTOR]}
+  - name: one stale job
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:01:00Z", _type: "snowflake:login", EVENT_ID: "24518143365",
+         EVENT_TYPE: LOGIN, USER_NAME: OLD_CONTRACTOR, CLIENT_IP: "198.51.100.17",
+         REPORTED_CLIENT_TYPE: PYTHON_DRIVER, FIRST_AUTHENTICATION_FACTOR: PASSWORD,
+         SECOND_AUTHENTICATION_FACTOR: null, IS_SUCCESS: "NO", ERROR_CODE: "390101",
+         ERROR_MESSAGE: USER_ACCESS_DISABLED, ecs: {event: {action: LOGIN, outcome: failure,
+         provider: snowflake}, user: {name: OLD_CONTRACTOR}, source: {ip: "198.51.100.17"},
+         user_agent: {original: PYTHON_DRIVER}, error: {code: "390101",
+         message: USER_ACCESS_DISABLED}}}
+    expect: {alerts: 0}

@@ -1,0 +1,48 @@
+{
+ "items": [
+  {
+   "connection_id": "con_01mak5nqds93xyhcvpm2ephh5h",
+   "created_at": "2026-12-24T04:41:42.760000Z",
+   "estimate": {
+    "assumptions": [
+     "Size: 2 sample objects held 3.8 bytes of events per stored byte; the rest is assumed to be alike.",
+     "Time: half the speed at which the samples were parsed here (3.9 MB of events per second), with one worker."
+    ],
+    "estimated_bytes": 4260,
+    "estimated_duration": "0 seconds",
+    "estimated_events": 5,
+    "estimated_gb": 0.0,
+    "estimated_seconds": 0,
+    "index": "aws-cloudtrail",
+    "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+    "newest": "2026-12-20T11:01:00Z",
+    "objects": 2,
+    "oldest": "2026-12-20T11:00:00Z",
+    "sampled_objects": 2,
+    "stored_bytes": 1123,
+    "truncated": false
+   },
+   "id": "bf_01mak5nqk78mxt8gjcrmsdqzr0",
+   "index": "aws-cloudtrail",
+   "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+   "progress": {
+    "bad_records": 0,
+    "bytes": 4260,
+    "bytes_total": 1123,
+    "error": null,
+    "events": 5,
+    "finished_at": "2026-12-20T12:00:10Z",
+    "fix": null,
+    "objects_done": 2,
+    "objects_failed": 0,
+    "objects_total": 2,
+    "percent": 100,
+    "started_at": "2026-12-20T12:00:10Z",
+    "warning": null
+   },
+   "status": "done",
+   "updated_at": "2026-12-24T04:41:42.917267Z"
+  }
+ ],
+ "next": null
+}

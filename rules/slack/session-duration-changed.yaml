@@ -1,0 +1,55 @@
+id: slack.session-duration-changed
+name: Slack session duration settings changed
+description: >
+  The session duration or session type for the organisation was changed. Longer or
+  never-expiring sessions keep a stolen cookie useful for as long as the attacker wants.
+severity: low
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=("pref.session_duration_changed" "pref.session_duration_type_changed" "pref.mobile_session_duration_changed")
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.t1556, policy-weakened]
+alert:
+  title: "Slack session duration changed by {{ actor.user.email }}"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "Policy alignment with the identity provider's session length."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: sessions lengthened
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.session_duration_changed,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: 43200, new_value: 2592000}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: two-factor changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.two_factor_auth_changed,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: optional, new_value: required}}
+    expect: {alerts: 0}

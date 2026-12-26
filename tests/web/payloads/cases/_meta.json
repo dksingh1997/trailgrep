@@ -1,0 +1,13 @@
+{
+ "alerts": {
+  "alice": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+  "bob": "alr_01mak30gc07rygsdf3rgm01sdm",
+  "carol": "alr_01mak30gc1gw4sde6220ka2622",
+  "dave": "alr_01mak30gc1tc1p8d60vjmrmhyp"
+ },
+ "case_id": "case_01mak30gc3hfjkk2e10kzw8na5",
+ "note_id": "note_01ma9fb7f0adycwnsna6q296zy",
+ "now": "2026-12-20T10:35:00.000Z",
+ "pin_id": "pin_01ma9fmce0k05ea1cfzc0knn39",
+ "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg"
+}

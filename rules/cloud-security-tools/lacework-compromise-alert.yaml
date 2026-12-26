@@ -1,0 +1,69 @@
+id: cloudsec.lacework.compromise-indicator-alert
+name: "Lacework alert naming compromise, malware or mining"
+description: >
+  An alert's type or name says a host, key or account is compromised, or that a malicious file, a
+  bad address or coin mining was seen. These types describe an attack that has already succeeded,
+  whatever severity the alert carries.
+severity: high
+status: active
+data_sources: ["lacework:alerts"]
+query: |
+  _type=lacework:alerts status=Open (alertType=(*Compromised* *Malicious* *BadIp* *BadDns* *Cryptomining* *Ransomware* *SuspiciousFile*) or alertName:(compromised malicious cryptomining ransomware "bad ip" "bad external" "reverse shell"))
+window: 5m
+every: 1m
+group_by: [alertType]
+dedup: 1h
+tags: [attack.execution, attack.t1204, attack.impact, attack.t1496, attack.command-and-control, attack.t1071]
+alert:
+  title: "Lacework compromise indicator: {{ alertInfo.subject }}"
+  fields:
+    - {label: "Alert", value: "{{ alertName }}"}
+    - {label: "Type", value: "{{ alertType }}"}
+    - {label: "Severity", value: "{{ severity }}"}
+    - {label: "Subject", value: "{{ alertInfo.subject }}"}
+    - {label: "Source", value: "{{ derivedFields.source }}"}
+    - {label: "Policy", value: "{{ policyId }}"}
+false_positives:
+  - "Security testing with known-bad sample files."
+investigation:
+  - "Earlier alerts from the same policy: _type=lacework:alerts policyId={{ policyId }} | table
+    _time, severity, status, alertInfo.subject"
+  - "Other open alerts at high or critical severity: _type=lacework:alerts status=Open
+    severity=(Critical High) | stats count() as alerts by alertType, derivedFields.source"
+  - "Network and endpoint evidence for hosts named in the alert: _type=(aws:vpcflow falco:alerts
+    wazuh:alerts) | stats count() as events by _type, ecs.source.ip, ecs.event.action"
+references:
+  - "https://docs.fortinet.com/product/lacework-forticnapp/"
+  - "https://attack.mitre.org/techniques/T1204/"
+  - "https://attack.mitre.org/techniques/T1496/"
+  - "https://attack.mitre.org/techniques/T1071/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a malicious file alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:alerts", "alertId": 855628,
+         "startTime": "2026-12-20T10:07:00Z", "endTime": "2026-12-20T10:00:00.000Z",
+         "alertType": "MaliciousFile", "severity": "Critical",
+         "internetExposure": "UnknownInternetExposure", "reachability": "UnknownReachability",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "lastUserUpdatedTime": "", "status": "Open", "alertName": "Malicious file detected",
+         "alertInfo": {"subject": "Malicious file detected: `/tmp/.x/kworker` on `web-01`",
+         "description": "A file with a known malicious hash was found on web-01"},
+         "policyId": "LW_HE_FILES_1"}
+    expect: {alerts: 1, groups: ["MaliciousFile"]}
+  - name: "quiet for a policy alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:alerts", "alertId": 855629,
+         "startTime": "2026-12-20T10:07:00Z", "endTime": "2026-12-20T11:00:00.000Z",
+         "alertType": "UnauthorizedAPICall", "severity": "High",
+         "internetExposure": "UnknownInternetExposure", "reachability": "UnknownReachability",
+         "derivedFields": {"category": "Policy", "sub_category": "Cloud Activity", "source": "AWS"},
+         "lastUserUpdatedTime": "2026-12-20T11:26:51.392Z", "status": "Open",
+         "alertName": "Unauthorized API Call",
+         "alertInfo": {"subject": "Unauthorized API Call: For account: `111122223333`: Unauthorized API call was attempted `4` times",
+         "description": "For account: 111122223333: Unauthorized API call was attempted 4 times by user deploy-bot"},
+         "policyId": "LW_AWS_CT_3"}
+    expect: {alerts: 0}

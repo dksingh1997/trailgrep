@@ -1,0 +1,146 @@
+{
+ "account": "exampleorglogs",
+ "alternatives": [
+  {
+   "cli": [
+    "az storage container generate-sas --account-name exampleorglogs --name insights-activity-logs --permissions rl --expiry 2027-12-20T00:00:00Z --https-only --auth-mode key --output tsv"
+   ],
+   "name": "A SAS token without a stored access policy",
+   "note": "One command. The token carries its own expiry, which Trailgrep reads from it. It cannot be withdrawn before then except by rotating the account key that signed it."
+  },
+  {
+   "cli": [
+    "az storage account keys list --account-name exampleorglogs --resource-group logs-rg --query '[0].value' --output tsv"
+   ],
+   "name": "The storage account key",
+   "note": "Send it as `account_key` in place of `sas_token`. It can read and write the whole storage account, so use it only where a SAS token is not possible."
+  }
+ ],
+ "cli": [
+  "az storage container policy create --account-name exampleorglogs --container-name insights-activity-logs --name trailgrep-read --permissions rl --expiry 2027-12-20T00:00:00Z --auth-mode key",
+  "az storage container generate-sas --account-name exampleorglogs --name insights-activity-logs --policy-name trailgrep-read --https-only --auth-mode key --output tsv"
+ ],
+ "container": "insights-activity-logs",
+ "credential_expires_at": "2027-12-20T00:00:00Z",
+ "expiry": "2027-12-20T00:00:00Z",
+ "fields": [
+  {
+   "default": null,
+   "example": "exampleorglogs",
+   "generated": false,
+   "hint": "The name of the Azure storage account that holds the logs.",
+   "label": "Storage account",
+   "name": "account",
+   "required": true,
+   "secret": false,
+   "where": "Azure portal: Storage accounts. The name only, without https:// and without .blob.core.windows.net.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "insights-activity-logs",
+   "generated": false,
+   "hint": "The container the logs are in.",
+   "label": "Container",
+   "name": "container",
+   "required": true,
+   "secret": false,
+   "where": "Azure portal: the storage account > Data storage > Containers. Azure Monitor creates one container per log category.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "resourceId=/SUBSCRIPTIONS/",
+   "generated": false,
+   "hint": "Only blobs whose name starts with this are read. Leave empty to read the whole container.",
+   "label": "Blob name prefix",
+   "name": "prefix",
+   "required": false,
+   "secret": false,
+   "where": "Azure portal: the container > the folder the blobs are under. POST /v1/connections/discover lists the prefixes and what each holds.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "sv=2022-11-02&sr=c&sp=rl&se=2027-06-30T00:00:00Z&sig=…",
+   "generated": false,
+   "hint": "A shared access signature for the container with read and list permission. Send this or the account key, not both. Trailgrep stores it encrypted and never shows it again.",
+   "label": "SAS token",
+   "name": "sas_token",
+   "required": false,
+   "secret": true,
+   "where": "The output of az storage container generate-sas, or Azure portal: the container > Shared access tokens with the permissions Read and List.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "88 characters ending in ==",
+   "generated": false,
+   "hint": "The storage account key, in place of a SAS token. It can read and write the whole storage account, so prefer a SAS token.",
+   "label": "Account key",
+   "name": "account_key",
+   "required": false,
+   "secret": true,
+   "where": "Azure portal: the storage account > Security + networking > Access keys, or az storage account keys list.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "https://exampleorglogs.blob.core.usgovcloudapi.net",
+   "generated": false,
+   "hint": "Leave empty for the public Azure cloud. Set it for a sovereign cloud.",
+   "label": "Endpoint",
+   "name": "endpoint",
+   "required": false,
+   "secret": false,
+   "where": "Leave empty for the public Azure cloud. For a sovereign cloud: Azure portal > the storage account > Settings > Endpoints > Blob service.",
+   "where_url": null
+  }
+ ],
+ "flow": [
+  "POST /v1/storage-accounts/link with \"type\": \"azure\", the storage account and the container: the az commands that create a read-only SAS token",
+  "POST /v1/connections/test with the request below: each access check, and what to change when one fails",
+  "POST /v1/connections/preview with the same body (optional): how the newest files parse",
+  "POST /v1/connections with the same body and a name; add \"backfill\": {\"last\": \"7d\"} to read the files of the last 7 days that are already there"
+ ],
+ "label": "Azure Blob Storage",
+ "limits": [
+  "Only a SAS token or the storage account key can sign in. Microsoft Entra ID, managed identities and user delegation are not built.",
+  "New blobs are found by listing the prefix once a minute. Event Grid notifications are not read.",
+  "Azure Monitor adds to its hourly blobs (.../h=11/m=00/PT1H.json) until the hour is over. A connection reads such a blob once, ten minutes after its hour, so these events are searchable 10 to 70 minutes after Azure wrote them. For less delay, stream the logs to an event hub and forward them to a push connection. Any other blob that changes after it was read is read again from its start, and the events it already held are indexed a second time with the same `_id`.",
+  "Discover reads the first 2,000 blob names under the prefix instead of walking the folders.",
+  "Tested against a fake of the service, not run against a real Azure storage account."
+ ],
+ "missing": [],
+ "next": "Run the two commands as someone who may read the storage account's keys. The first stores an access policy on the container (read and list, until 2027-12-20T00:00:00Z); the second prints a SAS token made from it: that is `sas_token`. A token made from a policy does not carry its expiry, so send \"credential_expires_at\": \"2027-12-20T00:00:00Z\" when you create the connection and Trailgrep warns before it stops working. Deleting the policy withdraws the token.",
+ "not_run": "These commands were written from the vendor's documentation. They were not run against a real account, so read them before you run them.",
+ "permissions": [
+  "Read (r) and List (l) on the one container, in a SAS token. It allows nothing that writes or deletes and cannot reach another container.",
+  "The storage account key works in place of a SAS token, but it can read and write the whole storage account. Use it only where a SAS token is not possible."
+ ],
+ "policy": "trailgrep-read",
+ "prefix": "",
+ "resource_group": "logs-rg",
+ "revoke": [
+  "az storage container policy delete --account-name exampleorglogs --container-name insights-activity-logs --name trailgrep-read --auth-mode key"
+ ],
+ "terraform": "data \"azurerm_storage_account\" \"logs\" {\n  name                = \"exampleorglogs\"\n  resource_group_name = \"logs-rg\"\n}\n\ndata \"azurerm_storage_account_blob_container_sas\" \"trailgrep\" {\n  connection_string = data.azurerm_storage_account.logs.primary_connection_string\n  container_name    = \"insights-activity-logs\"\n  https_only        = true\n  start             = \"2026-12-20T00:00:00Z\"\n  expiry            = \"2027-12-20T00:00:00Z\"\n\n  permissions {\n    read   = true\n    list   = true\n    add    = false\n    create = false\n    write  = false\n    delete = false\n  }\n}\n\noutput \"trailgrep_sas_token\" {\n  value     = data.azurerm_storage_account_blob_container_sas.trailgrep.sas\n  sensitive = true\n}\n",
+ "test": {
+  "body": {
+   "prefix": "",
+   "storage_account": {
+    "account": "exampleorglogs",
+    "container": "insights-activity-logs",
+    "sas_token": "<token printed by the last command>",
+    "type": "azure"
+   }
+  },
+  "fill_in": [
+   "storage_account.sas_token"
+  ],
+  "method": "POST",
+  "note": "Run this after the commands. It checks the token, lists the prefix and reads one blob, and says what to change when a step fails. Replace `storage_account.sas_token` first.",
+  "path": "/v1/storage-accounts/test"
+ },
+ "type": "azure"
+}

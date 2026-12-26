@@ -1,0 +1,11 @@
+id: atlassian
+name: "Atlassian"
+description: >
+  Detections over the Atlassian organisation audit log. Covers sign-in failures and sign-ins from
+  two countries, admin group and organisation role grants, API tokens, administrators logging in
+  as users, identity provider, authentication policy, IP allowlist and domain changes, data
+  exports, and AI feature settings.
+version: 1
+source_types:
+  - "atlassian:audit"
+maintainer: Trailgrep

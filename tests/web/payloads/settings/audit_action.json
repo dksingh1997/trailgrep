@@ -1,0 +1,59 @@
+{
+ "items": [
+  {
+   "action": "role.update",
+   "actor": "root@example.com",
+   "actor_id": "usr_01makqwh80web2xg23y7ckr6ad",
+   "actor_kind": "user",
+   "at": "2026-12-24T10:00:00.000000Z",
+   "changed": [
+    "permissions"
+   ],
+   "data": null,
+   "detail": null,
+   "id": "aud_01makqwh805kvkkpq75jggvz7r",
+   "ip": "198.51.100.7",
+   "link": {
+    "path": "/settings/roles",
+    "query": {}
+   },
+   "outcome": "success",
+   "request_id": null,
+   "source": null,
+   "summary": "root@example.com did role.update on contractor",
+   "target": "contractor",
+   "target_id": "contractor",
+   "target_kind": "roles"
+  },
+  {
+   "action": "role.create",
+   "actor": "root@example.com",
+   "actor_id": "usr_01makqwh80web2xg23y7ckr6ad",
+   "actor_kind": "user",
+   "at": "2026-12-24T10:00:00.000000Z",
+   "changed": null,
+   "data": null,
+   "detail": null,
+   "id": "aud_01makqwh80tem3svczm6zk0s9v",
+   "ip": "198.51.100.7",
+   "link": {
+    "path": "/settings/roles",
+    "query": {}
+   },
+   "outcome": "success",
+   "request_id": null,
+   "source": null,
+   "summary": "root@example.com did role.create on contractor",
+   "target": "contractor",
+   "target_id": "contractor",
+   "target_kind": "roles"
+  }
+ ],
+ "next": null,
+ "note": null,
+ "sources": [
+  "outbox"
+ ],
+ "total": 2,
+ "truncated": false
+}

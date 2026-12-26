@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "type",
+   "message": "SAML is not supported; create an OIDC connection instead (Okta, Entra ID and Google all offer OIDC)"
+  }
+ },
+ "status": 400
+}

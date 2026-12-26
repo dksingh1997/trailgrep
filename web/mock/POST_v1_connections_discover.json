@@ -1,0 +1,33 @@
+{
+ "storage_account_id": "sa_01",
+ "bucket": "example-org-trail",
+ "prefixes": [
+  {
+   "prefix": "AWSLogs/111122223333/CloudTrail/",
+   "source_type": "aws:cloudtrail",
+   "confidence": "high",
+   "objects": 184220,
+   "bytes": 41200000000,
+   "newest_at": "2026-12-24T11:56:00Z",
+   "oldest_at": "2025-11-19T12:00:00Z"
+  },
+  {
+   "prefix": "AWSLogs/111122223333/GuardDuty/",
+   "source_type": "aws:guardduty",
+   "confidence": "high",
+   "objects": 912,
+   "bytes": 48000000,
+   "newest_at": "2026-12-24T07:00:00Z",
+   "oldest_at": "2026-06-07T12:00:00Z"
+  },
+  {
+   "prefix": "exports/",
+   "source_type": null,
+   "confidence": "none",
+   "objects": 37,
+   "bytes": 9100000,
+   "newest_at": "2026-12-21T12:00:00Z",
+   "oldest_at": "2026-10-25T12:00:00Z"
+  }
+ ]
+}

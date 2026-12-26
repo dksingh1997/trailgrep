@@ -1,0 +1,76 @@
+id: entra.activity-by-disabled-user
+name: Activity by an Entra account after it was disabled
+description: >
+  An account that was disabled in the last day signed in successfully or made a directory change
+  afterwards, and was not re-enabled in between. Tokens issued before the account was disabled
+  are still being used, or the offboarding did not take effect.
+severity: high
+status: active
+data_sources: ["entra:audit", "entra:signin"]
+query: |
+  _type=(entra:audit entra:signin)
+    (activityDisplayName=("Disable account" "Enable account") or status.errorCode=0 or initiatedBy.user.userPrincipalName:*)
+  | eval change = if(in(activityDisplayName, "Disable account", "Enable account"), 1, 0)
+  | eval account = if(change = 1, targetResources.userPrincipalName, coalesce(userPrincipalName, initiatedBy.user.userPrincipalName))
+  | stats min(if(activityDisplayName = "Disable account", to_epoch(_time), null)) as disabled_at,
+          count(activityDisplayName = "Enable account") as reenabled,
+          max(if(change = 0, to_epoch(_time), null)) as last_active,
+          values(ipAddress) as source_ips, values(appDisplayName) as apps by account
+  | where last_active > disabled_at and reenabled = 0
+window: 1d
+every: 15m
+group_by: [account]
+dedup: 1d
+tags: [attack.persistence, attack.defense-evasion, attack.initial-access, attack.t1078.004, offboarding-gap]
+alert:
+  title: "Disabled account {{ account }} is still active"
+  fields:
+    - {label: Account, value: "{{ account }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Apps, value: "{{ apps }}"}
+false_positives:
+  - "An account disabled and re-enabled outside the window."
+investigation:
+  - "Sign-ins of the account: _type=entra:signin userPrincipalName=\"<account>\" | table _time,
+    ipAddress, appDisplayName, status.errorCode, isInteractive"
+  - "Directory changes by the account: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<account>\" | table _time, activityDisplayName,
+    targetResources.displayName"
+  - "Who disabled the account and when: _type=entra:audit activityDisplayName=(\"Disable account\"
+    \"Enable account\") targetResources.userPrincipalName=\"<account>\" | table _time,
+    activityDisplayName, initiatedBy.user.userPrincipalName"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "disabled at 09:00, signs in at 14:00"
+    now: "2026-12-20T14:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:00:00Z", _type: "entra:audit", activityDisplayName: Disable account,
+         category: UserManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: frank@example.com,
+         displayName: Frank Example}]}
+      - {_time: "2026-12-20T14:00:00Z", _type: "entra:signin", userPrincipalName: frank@example.com,
+         userDisplayName: Frank Example, appDisplayName: Microsoft Graph, ipAddress: "203.0.113.80",
+         clientAppUsed: Browser, conditionalAccessStatus: success, isInteractive: true,
+         riskLevelDuringSignIn: none, riskLevelAggregated: none, riskState: none,
+         riskEventTypes: [], status: {errorCode: 0}, location: {countryOrRegion: NL}}
+    expect: {alerts: 1, groups: [frank@example.com]}
+  - name: last sign-in was before the account was disabled
+    now: "2026-12-20T14:30:00Z"
+    events:
+      - {_time: "2026-12-20T08:30:00Z", _type: "entra:signin", userPrincipalName: frank@example.com,
+         userDisplayName: Frank Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+      - {_time: "2026-12-20T09:00:00Z", _type: "entra:audit", activityDisplayName: Disable account,
+         category: UserManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: frank@example.com,
+         displayName: Frank Example}]}
+    expect: {alerts: 0}

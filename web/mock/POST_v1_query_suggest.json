@@ -1,0 +1,26 @@
+{
+ "context": "field",
+ "cursor": {
+  "kind": "field",
+  "prefix": "eventNa",
+  "field": null,
+  "op": null,
+  "stage": null
+ },
+ "items": [
+  {
+   "text": "eventName",
+   "kind": "field",
+   "detail": "string, in 13% of events",
+   "insert": "eventName:",
+   "replace": [
+    0,
+    7
+   ]
+  }
+ ],
+ "replace": {
+  "start": 0,
+  "end": 7
+ }
+}

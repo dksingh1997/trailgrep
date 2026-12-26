@@ -1,0 +1,61 @@
+id: entra.federation-settings-changed
+name: Domain federation settings changed
+description: >
+  A domain was switched to federated sign-in or its federation settings (issuer, signing
+  certificate, endpoints) were changed. Whoever controls the federated identity provider can
+  mint a token for any user of the domain, including administrators, without a password or MFA.
+severity: critical
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Set federation settings on domain" "Set domain authentication") result=success
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.defense-evasion, attack.privilege-escalation, attack.t1484.002, attack.persistence, attack.credential-access, attack.t1556.007, idp-tampering]
+alert:
+  title: "Federation settings of {{ targetResources.displayName }} changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Domain, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Activity, value: "{{ activityDisplayName }}"}
+    - {label: New values, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "A planned move to or from a federated identity provider, or a signing certificate rollover."
+investigation:
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Sign-ins on the domain after the change: _type=entra:signin status.errorCode=0 | stats count()
+    by userPrincipalName, ipAddress, authenticationRequirement"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-monitor-federation-changes
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: domain switched to federated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Set domain authentication, category: DirectoryManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Other, displayName: example.com,
+         modifiedProperties: [{displayName: LiveType, oldValue: "[\"Managed\"]",
+         newValue: "[\"Federated\"]"}]}]}
+    expect: {alerts: 1, groups: [example.com]}
+  - name: company contact details updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Set Company Information, category: DirectoryManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Other, displayName: example.com}]}
+    expect: {alerts: 0}

@@ -1,0 +1,65 @@
+---
+title: Benchmarks
+description: The first measurements of Trailgrep, from one laptop and one public dataset, with what was run. Then the benchmark plan and the target for each benchmark.
+path: /benchmarks/
+---
+<section class="page-hero">
+<div class="wrap">
+<p class="eyebrow">Benchmarks</p>
+<h1>What we have measured, and what we are aiming for</h1>
+<p class="lead">The first measurements are below: index size, ingest speed and one group-by, on one laptop with one public dataset. The full benchmark suite has not been run yet, so the rest of this page is a plan with targets.</p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="measured-title">
+<div class="wrap">
+<h2 id="measured-title">First measurements</h2>
+{{ benchmarks_measured }}
+<p>These index sizes are those of the Quickwit engine. The proposed <a href="@/pricing/">hosted price</a> is checked against the cost of the built-in engine, and the pricing page gives those figures. Index size on Quickwit is where we are weakest: it is above our target on every profile.</p>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="results-title">
+<div class="wrap">
+<h2 id="results-title">The benchmark suite: results and targets</h2>
+{{ benchmarks }}
+</div>
+</section>
+
+<section class="band" aria-labelledby="method-title">
+<div class="wrap split">
+<div>
+<h2 id="method-title">Method of the suite</h2>
+<ul class="check-list">
+<li><strong>Correctness comes first.</strong> Each benchmark query is also answered by scanning every event. If the counts differ, no number from that suite run is published.</li>
+<li><strong>One machine, stated plainly.</strong> The first runs are on one Mac, with up to about 100 GB of raw logs. Results say what machine they ran on.</li>
+<li><strong>Search is measured in six classes:</strong> lookup by IP address, user or access key; a rare token anywhere; substring; count by field; time histogram; and an entity timeline across sources.</li>
+<li><strong>Baselines run on the same machine:</strong> DuckDB on Parquet as a stand-in for Athena, DuckDB on gzipped JSON, and ripgrep on gzip.</li>
+</ul>
+</div>
+<div>
+<h2>Test data</h2>
+<ul class="check-list">
+<li>No company data. Public data sets seed the attacks, and a seeded generator supplies volume.</li>
+<li>Labelled attack logs from public, Apache-2.0 data sets are injected at known times, so recall can be counted.</li>
+<li>Generated CloudTrail, Okta and GitHub events use varied entities. Plain duplication is avoided because it flatters compression.</li>
+</ul>
+<h3>Where we are weak</h3>
+<p>Index size. The Quickwit index is larger than some purpose-built formats, and the catch-all field adds to it. The measured sizes are at the top of this page, and all three are over our target.</p>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="published-title">
+<div class="wrap prose-narrow">
+<h2 id="published-title">What we can and cannot compare</h2>
+<p>We have no access to Scanner, so there is no head-to-head run. Our figures can only sit beside figures Scanner has published, with links. We measured nothing on their product.</p>
+<p>For reference, these figures are in Scanner's documentation, read on {{ checked_date }}:</p>
+<ul>
+<li>Files are processed within 2 to 5 minutes of appearing in S3 (<a href="https://docs.scanner.dev/scanner/getting-started/step-3-validate-and-test" rel="noopener noreferrer">getting started, step 3</a>).</li>
+<li>Index files are about 150 GB for each 1 TB of uncompressed logs (<a href="https://docs.scanner.dev/scanner/architecture" rel="noopener noreferrer">architecture</a>).</li>
+<li>A detection rule can be checked as often as every 60 seconds (<a href="https://docs.scanner.dev/scanner/what-and-why/how-it-works/detection-rule-engine" rel="noopener noreferrer">detection rule engine</a>).</li>
+</ul>
+<p>See <a href="@/compare/">how the two compare</a> for the rest.</p>
+</div>
+</section>

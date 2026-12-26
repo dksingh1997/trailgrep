@@ -1,0 +1,69 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh80b4e1qsgmwmgxz3cm",
+  "via": "password"
+ },
+ "csrf_token": "0ffe51fd6e22626c5ecd706b586a66eb6588918e5925712521567265db2c392c",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "*",
+     "_detections"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null,
+    "role": "reader"
+   }
+  ],
+  "indexes": [
+   "*",
+   "_detections"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "alerts:read",
+  "cases:read",
+  "connections:read",
+  "dashboards:read",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "lookups:read",
+  "query:run",
+  "rules:read",
+  "sinks:read"
+ ],
+ "roles": [
+  {
+   "id": "reader",
+   "name": "reader"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh80b4e1qsgmwmgxz3cm"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Rae Reader",
+  "email": null,
+  "id": "usr_01makqwh80ktxjb8fma5sb10fp",
+  "name": "Rae Reader",
+  "source": "local",
+  "type": "human",
+  "username": "rae@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

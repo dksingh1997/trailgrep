@@ -1,0 +1,209 @@
+{
+ "kind": "ip",
+ "value": "203.0.113.66",
+ "first_seen_at": "2026-12-24T07:50:00Z",
+ "last_seen_at": "2026-12-24T09:30:00Z",
+ "sources": [
+  {
+   "type": "aws:cloudtrail",
+   "events": 41
+  },
+  {
+   "type": "okta:system",
+   "events": 30
+  },
+  {
+   "type": "github:audit",
+   "events": 6
+  }
+ ],
+ "alerts_7d": 10,
+ "events_7d": 77,
+ "activity": [
+  {
+   "t": "2026-12-23T13:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T14:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T15:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T16:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T17:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T18:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T19:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T20:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T21:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T22:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-23T23:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T00:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T01:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T02:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T03:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T04:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T05:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T06:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T07:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T08:00:00Z",
+   "events": 30
+  },
+  {
+   "t": "2026-12-24T09:00:00Z",
+   "events": 41
+  },
+  {
+   "t": "2026-12-24T10:00:00Z",
+   "events": 6
+  },
+  {
+   "t": "2026-12-24T11:00:00Z",
+   "events": 0
+  },
+  {
+   "t": "2026-12-24T12:00:00Z",
+   "events": 0
+  }
+ ],
+ "alerts": [
+  {
+   "id": "alr_1000",
+   "title": "CloudTrail logging stopped or deleted: svc-backup",
+   "severity": "critical",
+   "status": "open",
+   "created_at": "2026-12-24T09:01:00Z"
+  },
+  {
+   "id": "alr_0999",
+   "title": "IAM user created with administrator policy: admin-temp",
+   "severity": "high",
+   "status": "open",
+   "created_at": "2026-12-24T08:57:00Z"
+  },
+  {
+   "id": "alr_0998",
+   "title": "S3 bucket policy allows public read: example-finance-exports",
+   "severity": "high",
+   "status": "open",
+   "created_at": "2026-12-24T09:03:00Z"
+  },
+  {
+   "id": "alr_0997",
+   "title": "Console sign-in without MFA: admin-temp",
+   "severity": "high",
+   "status": "acknowledged",
+   "created_at": "2026-12-24T09:16:00Z"
+  },
+  {
+   "id": "alr_0996",
+   "title": "Many objects read from a sensitive bucket: svc-backup",
+   "severity": "medium",
+   "status": "open",
+   "created_at": "2026-12-24T09:09:00Z"
+  },
+  {
+   "id": "alr_0995",
+   "title": "Okta password spray from one address: 203.0.113.66",
+   "severity": "high",
+   "status": "acknowledged",
+   "created_at": "2026-12-24T08:01:00Z"
+  }
+ ],
+ "cases": [
+  {
+   "id": "cas_001",
+   "title": "svc-backup key used from an unfamiliar address",
+   "status": "in_progress"
+  }
+ ],
+ "related": [
+  {
+   "kind": "user",
+   "value": "svc-backup",
+   "events": 36
+  },
+  {
+   "kind": "user",
+   "value": "alice@example.com",
+   "events": 12
+  },
+  {
+   "kind": "user",
+   "value": "admin-temp",
+   "events": 4
+  },
+  {
+   "kind": "access_key",
+   "value": "AKIAEXAMPLEBACKUP0001",
+   "events": 36
+  }
+ ],
+ "lookups": {
+  "geoip": {
+   "country_iso_code": "NL",
+   "city": "Amsterdam",
+   "asn": 64500,
+   "as_org": "Example Hosting B.V."
+  },
+  "intel": [
+   {
+    "feed": "tor_exit_nodes",
+    "match": "203.0.113.66",
+    "first_listed_at": "2026-12-12T12:00:00Z",
+    "confidence": "high"
+   }
+  ]
+ }
+}

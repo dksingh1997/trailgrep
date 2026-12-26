@@ -1,0 +1,1446 @@
+"""One index on disk: a folder with a settings file and segment files.
+
+    <root>/<prefix><name>/
+        index.json           the settings: profile, retention, delete tasks
+        <id>.tgs             segments (`segment.py`), never changed once written
+        added.<id>.<size>.<identity>     the receipt of a segment of new events
+                             (`receipt.py`)
+        commit.<number>-<identity>       which segments are part of the index
+                             (`commit.py`)
+        lock                 held while segments are rewritten or merged
+
+Readers take no lock: they list the folder, open what is new and leave out every
+segment that another one names in `replaces`. Writers of new events take no lock
+either: a new segment only adds, and it is part of the index from the moment its
+receipt is stored (`receipt.py`). The lock serializes the things that take segments
+away: a deletion, the removal of old events, a merge, and the deletion of the index.
+
+Whoever takes segments away says so in a commit record (`commit.py`), and what it
+wrote in their place is part of the index only from that record on (`IndexFolder.remove`
+and `retire` write it; `survey` reads by it). A segment the record names has to be
+there: a search of an index that has lost one fails and does not answer with what is
+left. Segments of new events are added to the record a little later (`seal`); until
+then their receipts stand for them in the same way.
+
+An index says in its settings (`"commits"`) that it has gone by records since it was
+created, and its first record, which names no segment, is written before those settings
+are. Such an index always has a record: one that has none has lost it, and is not read
+(`survey`), because without the record nothing tells a segment that is part of the index
+from one that is not. An index from before there were records has no record and no such
+entry: it is read by what its segments say, as it always was, until its first rewrite
+writes a record.
+
+Every creation of an index has an identity of its own (`"uid"` in the settings), and a
+segment says in its footer which one it was written for. A segment that names another
+one is not part of the index: it is what a deleted index of the same name left behind
+when its files could not all be removed, or what a writer that outlived that index
+wrote after the name was used again. Readers leave such a segment out, and whoever
+holds the lock removes it (`IndexFolder.sweep`). An index from before there were
+identities has none, its segments name none, and it is read as it always was.
+
+An index in a bucket has the same objects under the same names, and `IndexBucket`
+(`remote.py`) is this class with the file operations replaced by requests.
+
+`Formats` is the pair of byte formats in use, the chunk codec and the token index. The
+compact ones are `codec.py` and `tokenindex.py`; `reference.py` holds plain ones, used
+when those modules are missing or `TRAILGREP_CHUNK_REFERENCE=1` is set. What is read
+is recognized by its first bytes, so an index may hold both.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import threading
+import time
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+
+from .. import EngineError, engine_index_id
+from . import reference
+from .commit import Commit, name_of, number_of, parts_of, tag_of
+from .receipt import PENDING, VOID
+from .receipt import name_of as receipt_name
+from .receipt import parts_of as receipt_parts
+from .segment import (SUFFIX, ChunkInfo, Segment, Vanished, original_segment_id, sync_folder,
+                      write_segment)
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - not on Windows
+    fcntl = None  # type: ignore
+
+__all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE", "CURRENT",
+           "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
+           "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
+           "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
+           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP"]
+
+REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
+META_FILE = "index.json"
+LOCK_FILE = "lock"
+_REFERENCE_CHUNK = b"TGR1"
+_REFERENCE_INDEX = b"TGX0"
+#: A temporary file older than this was left by a writer that died, and so was a
+#: rewritten segment of this age that no commit record names.
+STALE_SECONDS = 3600.0
+#: Seconds a segment of new events may be stored before a commit record names it.
+SEAL_VARIABLE = "TRAILGREP_CHUNK_SEAL_SECONDS"
+#: When the variable is not set: in a bucket, where naming a segment takes the lease of
+#: the index and three requests, a minute; in a folder, where it is one small file, none.
+DEFAULT_SEAL_SECONDS = 60.0
+FOLDER_SEAL_SECONDS = 0.0
+
+
+def _seal_seconds() -> Optional[float]:
+    """`TRAILGREP_CHUNK_SEAL_SECONDS`, read once when the program starts: 0 to 86,400
+    seconds. None when it is not set or is no number: an index in a folder and one in
+    a bucket then each have their own (`IndexFolder.seal_wait`)."""
+    text = os.environ.get(SEAL_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else None
+    except ValueError:
+        found = None
+    if found is None or found != found:
+        return None
+    return max(0.0, min(found, 86400.0))
+
+
+#: A segment of new events is named in the commit record of its index once it is this
+#: old, by the next writer that finds the lock free (`IndexFolder.seal`); a rewrite
+#: names every segment there is at once. Until a record names a segment, its loss
+#: cannot be told from its never having been written. None: `seal_wait` of the index.
+SEAL_SECONDS: Optional[float] = _seal_seconds()
+#: For `IndexFolder.write`: the segment is written for the index as it is now.
+CURRENT: Any = object()
+#: Whether an index that is created goes by receipts (`receipt.py`): `0` switches them
+#: off, and a new index is then as indexes were before there were receipts. An index
+#: keeps what it was created with.
+RECEIPTS_VARIABLE = "TRAILGREP_CHUNK_RECEIPTS"
+
+
+def _receipts() -> bool:
+    """`TRAILGREP_CHUNK_RECEIPTS`, read once when the program starts: on unless it is
+    `0`, `off`, `no` or `false`."""
+    return os.environ.get(RECEIPTS_VARIABLE, "").strip().lower() not in (
+        "0", "off", "no", "false")
+
+
+RECEIPTS: bool = _receipts()
+#: Seconds a segment of new events that has no receipt of any kind is kept before it is
+#: removed (`Survey.unacked`). It is most often what a writer left that was stopped
+#: between its two writes, and it is also what a segment looks like whose receipt was
+#: lost: so it is kept much longer than other leftovers, for `repair` to look at.
+UNACKED_VARIABLE = "TRAILGREP_CHUNK_UNACKED_SECONDS"
+DEFAULT_UNACKED_SECONDS = 7 * 86400.0
+#: A segment without a receipt that is younger than this is being written: its receipt
+#: is on its way, and `repair` leaves it alone.
+UNACKED_AFTER = 120.0
+#: What `repair` is told to do with the segments that have no receipt.
+ADOPT, DROP = "adopt", "drop"
+
+
+def _unacked_seconds() -> float:
+    """`TRAILGREP_CHUNK_UNACKED_SECONDS`, read once when the program starts: from
+    `STALE_SECONDS` to ten years; the default when it is not set or is no number."""
+    text = os.environ.get(UNACKED_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_UNACKED_SECONDS
+    except ValueError:
+        found = DEFAULT_UNACKED_SECONDS
+    if found != found:
+        found = DEFAULT_UNACKED_SECONDS
+    return max(STALE_SECONDS, min(found, 3650 * 86400.0))
+
+
+UNACKED_SECONDS: float = _unacked_seconds()
+
+
+def COMMITS() -> int:  # noqa: N802 - reads as the constant it stands for
+    """What a new index says under `"commits"` in its settings: 2, it goes by commit
+    records and by receipts; 1, by records only (`RECEIPTS` is off)."""
+    return 2 if RECEIPTS else 1
+
+
+def uid_of(meta: Any) -> Optional[str]:
+    """The identity of an index, from its settings; None when it has none (an index
+    made before indexes had one)."""
+    found = meta.get("uid") if isinstance(meta, dict) else None
+    return found if isinstance(found, str) and found else None
+
+
+def by_record(meta: Any) -> bool:
+    """Whether an index has gone by commit records since it was created (`"commits"`
+    in its settings). Such an index has had a record from before its settings were
+    written, and a segment that replaces others is part of it only when the record
+    names it."""
+    return isinstance(meta, dict) and bool(meta.get("commits"))
+
+
+def by_receipt(meta: Any) -> bool:
+    """Whether a segment of new events is part of an index only from its receipt on
+    (`receipt.py`): the index has gone by receipts since it was created (`"commits":
+    2` in its settings)."""
+    found = meta.get("commits") if isinstance(meta, dict) else None
+    return isinstance(found, int) and not isinstance(found, bool) and found >= 2
+
+
+def _native_reader() -> Any:
+    """The chunk reader in native code (`native`, a library written in Rust), when
+    `TRAILGREP_CHUNK_NATIVE` allows it and the library can be loaded; None when chunks
+    are read by the Python reader. `require` without a library is an error, and so is a
+    value of the variable that is none of `auto`, `off` and `require`."""
+    try:
+        from . import native
+    except ImportError:
+        return None
+    try:
+        return native if native.available() else None
+    except (native.NativeError, ValueError) as err:
+        raise EngineError("chunk engine: %s" % (err,))
+
+
+class Formats(object):
+    """The chunk codec and the token index the engine writes with, and the readers for
+    everything it may find.
+
+    use_native: True reads chunks with the native reader and fails without it, False
+    reads them with the Python reader; None (the default) does what
+    `TRAILGREP_CHUNK_NATIVE` says. What is written never depends on it: both readers
+    read the same bytes and give the same answers."""
+
+    def __init__(self, use_reference: Optional[bool] = None,
+                 use_native: Optional[bool] = None) -> None:
+        if use_reference is None:
+            use_reference = os.environ.get(REFERENCE_VARIABLE, "").strip() == "1"
+        codec: Any = reference
+        index: Any = reference
+        if not use_reference:
+            try:
+                from . import codec as compact_codec
+                codec = compact_codec
+            except ImportError:
+                pass
+            try:
+                from . import tokenindex as compact_index
+                index = compact_index
+            except ImportError:
+                pass
+        self.codec = codec
+        self.index = index
+        self.compact = codec is not reference and index is not reference
+        #: The module that reads the chunks of the compact codec in native code, or
+        #: None: the Python reader of `codec` reads them.
+        self.native: Any = None
+        if codec is not reference and use_native is not False:
+            if use_native:
+                from . import native
+                try:
+                    native.library_path()
+                except native.NativeError as err:
+                    raise EngineError("chunk engine: %s" % (err,))
+                self.native = native
+            else:
+                self.native = _native_reader()
+        self.token_hash: Callable[[str], int] = index.token_hash
+        self.build: Callable[[Sequence[Any]], bytes] = index.build
+        #: What reads a token index that is cut into slices without reading all of it
+        #: (`SlicedIndex(data)`, `open_parts(end, size, fetch)`); None when the index
+        #: format in use has no slices.
+        self.sliced: Any = index if hasattr(index, "open_parts") else None
+
+    @property
+    def reader(self) -> str:
+        """What reads a chunk that is written now: `native` (the library written in
+        Rust), `python` (the reader of the compact codec), or `reference` (the reference
+        format, which only its own Python code reads)."""
+        if self.codec is reference:
+            return "reference"
+        return "native" if self.native is not None else "python"
+
+    def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
+        return self.codec.encode_chunk(rows, effort)
+
+    def decode(self, data: Any) -> Any:
+        try:
+            if bytes(data[:4]) == _REFERENCE_CHUNK:
+                return reference.decode_chunk(data)
+            if self.native is not None:
+                return self.native.decode_chunk(data)
+            return self.codec.decode_chunk(data)
+        except ValueError as err:
+            raise EngineError("chunk engine: a chunk cannot be read: %s" % err)
+
+    def open_index(self, data: Any) -> Any:
+        if bytes(data[:4]) == _REFERENCE_INDEX:
+            return reference.TokenIndex(data)
+        return getattr(self.index, "open_index", self.index.TokenIndex)(data)
+
+    def index_end(self, data: Any) -> int:
+        """How many bytes at the end of a token index say where its slices are; 0 for
+        an index that is not cut into slices. A segment keeps the number in its footer,
+        and a search of a segment in a bucket reads the index slice by slice."""
+        if not len(data):
+            return 0
+        measure = getattr(self._module_of(data), "end_bytes", None)
+        return int(measure(data)) if measure is not None else 0
+
+    def cuts(self) -> bool:
+        """True when a token index written now is cut into slices once it is large."""
+        return self.sliced is not None and getattr(self.sliced, "SLICE_PAIRS", 0) > 0
+
+    def _module_of(self, data: Any) -> Any:
+        return reference if bytes(data[:4]) == _REFERENCE_INDEX else self.index
+
+    def merge(self, indexes: Sequence[Any]) -> Optional[bytes]:
+        """One index over the chunks of several, in order; None when they are not all
+        in one format (the caller then builds the index again from the rows)."""
+        modules = set(id(self._module_of(data)) for data in indexes)
+        if len(modules) != 1:
+            return None
+        return self._module_of(indexes[0]).merge(list(indexes))
+
+    def remap(self, data: Any, mapping: Sequence[int], chunk_count: int) -> Optional[bytes]:
+        module = self._module_of(data)
+        remap = getattr(module, "remap", None)
+        return remap(data, mapping, chunk_count) if remap is not None else None
+
+
+class Survey(object):
+    """One look at an index (`IndexFolder.survey`).
+
+    found: the segments of the index, oldest first: those that hold its events and
+        those another one has replaced or the commit record says are removed, which
+        are still stored.
+    strange: segments written for another index of this name (`IndexFolder.strangers`).
+    loose: segments that replace others and that no commit record names: a rewrite
+        whose upload came late, or what a rewrite that failed left. In an index that
+        goes by receipts, also segments of new events that have no receipt: an upload
+        whose call did not get as far, or came late. They are not part of the index,
+        and what they would replace is read.
+    unacked: of `loose`, the segments of new events that have no receipt of any kind,
+        not a void one either. Their writer was stopped between the segment and its
+        receipt, or both of its requests failed and the upload arrived, or the receipt
+        was lost: which, nothing that is stored says. They are kept for
+        `UNACKED_SECONDS` and `repair` can take them in.
+    removed: the ids the commit record says are no longer part of the index.
+    record: the commit record the look went by; None when the index has none.
+    records: the commit records that are stored, whatever index they are for, in the
+        order of their numbers: `(number, name)`. `numbers` is their numbers.
+    acks: the receipts that stand, `{segment id: size}`, and `receipts`, their names
+        by segment id. Empty in an index that does not go by receipts.
+    spare: names of receipts that have done their work: the record names their
+        segment, or says it is removed.
+    stray: names of receipts that stand for nothing here: of another index of the
+        name, and every one in an index that does not go by receipts. `voids`: names
+        of void receipts of this index (`receipt.VOID`).
+    lost: ids the record or a receipt names that are not stored; resized: ids whose
+        segment is not of the size the record or the receipt says. Empty unless the
+        look was told to go on (`repair`).
+    unread: the record could not be read, or an index that goes by records has none,
+        and the look was told to go on: the segments are taken by what they say.
+    """
+
+    __slots__ = ("found", "strange", "loose", "removed", "record", "records", "uid",
+                 "lost", "resized", "unread", "acks", "receipts", "spare", "stray", "voids",
+                 "unacked", "publishing")
+
+    def __init__(self, found: List[Segment], strange: List[Segment], loose: List[Segment],
+                 removed: Any, record: Optional[Commit], records: Sequence[Tuple[int, str]],
+                 uid: Optional[str]) -> None:
+        self.found = found
+        self.strange = strange
+        self.loose = loose
+        self.removed = frozenset(removed)
+        self.record = record
+        self.records = sorted(records)
+        self.uid = uid
+        self.lost: List[str] = []
+        self.resized: List[str] = []
+        self.unread = False
+        self.acks: Dict[str, int] = {}
+        self.receipts: Dict[str, str] = {}
+        self.spare: List[str] = []
+        self.stray: List[str] = []
+        self.voids: List[str] = []
+        self.publishing: Dict[str, str] = {}
+        self.unacked: List[Segment] = []
+
+    @property
+    def numbers(self) -> List[int]:
+        """The numbers of the commit records that are stored, in order."""
+        return [number for number, _ in self.records]
+
+    @property
+    def newest(self) -> int:
+        """The number of the newest commit record that is stored; 0 when there is none."""
+        return self.records[-1][0] if self.records else 0
+
+    def live(self) -> List[Segment]:
+        """The segments a search reads: those no other one replaces and the record
+        does not say are removed."""
+        replaced = set(name for segment in self.found for name in segment.replaces)
+        return [segment for segment in self.found
+                if segment.id not in replaced and segment.id not in self.removed]
+
+    def unsealed(self) -> List[Segment]:
+        """The live segments no commit record names yet: segments of new events."""
+        named = self.record.segments if self.record is not None else {}
+        return [segment for segment in self.live() if segment.id not in named]
+
+    def confirms(self, segment_ids: Sequence[str]) -> bool:
+        """Whether the view proves every input was published. Only live replacements
+        count as evidence of a merge. An abandoned rewrite proves nothing."""
+        wanted = set(segment_ids)
+        if not wanted:
+            return False
+        wanted.difference_update(self.removed)
+        for segment in self.live():
+            wanted.discard(segment.id)
+            wanted.difference_update(segment.replaces)
+        return not wanted or self.confirms_replacements(list(wanted))
+
+    def confirms_replacements(self, segment_ids: Sequence[str]) -> bool:
+        """Prove publication from a live, committed rewrite in this generation.
+
+        A second merge drops the first merge's `replaces` list. The original event
+        numbers survive, either on intact chunks or in the origins of rebuilt ones.
+        Only an actual surviving event can witness an older write.
+        """
+        wanted = set(segment_ids)
+        if not wanted or self.record is None or self.record.index != self.uid:
+            return False
+        for segment in self.live():
+            if not segment.replaces or segment.index_uid != self.uid \
+                    or self.record.segments.get(segment.id) != segment.size:
+                continue
+            wanted.difference_update(segment.replaces)
+            if not wanted:
+                return True
+            for chunk in segment.chunks:
+                if not chunk.rows:
+                    continue
+                for number in chunk.origins if chunk.origins is not None else (chunk.uid,):
+                    origin = original_segment_id(number)
+                    if origin is not None and origin in wanted:
+                        wanted.remove(origin)
+                        if not wanted:
+                            return True
+        return False
+
+
+def _others(looked: Survey) -> List[str]:
+    """The names of the commit records a look found that the index is not read by:
+    older ones, and ones of another index of the name, whatever their number. The one
+    the index is read by is never among them."""
+    keep = looked.record.number if looked.record is not None else None
+    own = ("", tag_of(looked.uid))
+    return [name for number, name in looked.records
+            if number != keep or (parts_of(name) or (0, ""))[1] not in own]
+
+
+class IndexFolder(object):
+    """The folder of one index. It keeps the segments it has opened; a call to `live`
+    looks at the folder again."""
+
+    #: How old a segment of new events gets before a commit record names it, when
+    #: `TRAILGREP_CHUNK_SEAL_SECONDS` does not say: in a folder it is named by the
+    #: call that stored it, when that call finds the lock free.
+    seal_wait = FOLDER_SEAL_SECONDS
+
+    def __init__(self, root: str, name: str, formats: Formats) -> None:
+        self.name = name
+        self.path = os.path.join(root, engine_index_id(name))
+        self.formats = formats
+        self._open: Dict[str, Segment] = {}
+        self._guard = threading.Lock()
+        self._begin()
+
+    def _begin(self) -> None:
+        """What every kind of index keeps of its looks and of the lock it holds."""
+        #: The segments the last look found that were written for another index of
+        #: this name (`strangers`), and those no commit record names (`Survey.loose`).
+        self._strange: List[Segment] = []
+        self._loose: List[Segment] = []
+        #: The receipts the last look found that nothing needs (`Survey.spare`,
+        #: `Survey.stray`), by their names.
+        self._spare: List[str] = []
+        #: The ids of the segments the last look found without a receipt of any kind
+        #: (`Survey.unacked`).
+        self._unacked: Any = frozenset()
+        #: The ids the commit record of the last look says are removed.
+        self._gone: Any = frozenset()
+        #: The commit record last read, with what it was read as.
+        self._record_kept: Optional[Tuple[Any, Commit]] = None
+        #: While this object holds the lock of the index: the thread that holds it,
+        #: the number of the commit record its rewrite started from, and the ids of
+        #: the segments it wrote in the place of others and has not committed. For
+        #: that thread those are part of the index already.
+        self._holder: Optional[int] = None
+        self._base: Optional[int] = None
+        self._pending: set = set()
+        self._owner = "%d-%s" % (os.getpid(), os.urandom(6).hex())
+
+    # -- settings ----------------------------------------------------------------
+
+    @property
+    def meta_path(self) -> str:
+        return os.path.join(self.path, META_FILE)
+
+    def uid(self) -> Optional[str]:
+        """The identity of this creation of the index, read from its settings now; None
+        for an index made before indexes had one. A 404 `EngineError` when there is no
+        index."""
+        return uid_of(self.meta())
+
+    def identity(self) -> Tuple[Optional[str], bool]:
+        """What a writer of new events needs of the index, from one look at its
+        settings: its identity (`uid`), and whether it goes by receipts
+        (`by_receipt`)."""
+        meta = self.meta()
+        return uid_of(meta), by_receipt(meta)
+
+    def exists(self) -> bool:
+        return os.path.isfile(self.meta_path)
+
+    def create(self) -> None:
+        """Make the place the index is kept in, before its settings are written."""
+        try:
+            os.makedirs(self.path, exist_ok=True)
+        except OSError as err:
+            raise EngineError("chunk engine: cannot create %s: %s" % (self.path, err))
+
+    def destroy(self, uid: Any = None) -> None:
+        """Remove the index with everything in it. `uid`: the identity of the index
+        that is meant, which a bucket goes by (`IndexBucket.destroy`); in a folder the
+        lock is all it takes, because a file is removed when the call says so."""
+        try:
+            # The settings go first: from then on the index does not exist.
+            os.unlink(self.meta_path)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            raise EngineError("chunk engine: cannot delete the index %s: %s"
+                              % (self.name, err))
+        shutil.rmtree(self.path, ignore_errors=True)
+
+    def meta(self) -> Dict[str, Any]:
+        try:
+            with open(self.meta_path, "r", encoding="utf-8") as handle:
+                found = json.load(handle)
+        except FileNotFoundError:
+            raise EngineError("index %r not found" % (engine_index_id(self.name),), status=404)
+        except (OSError, ValueError) as err:
+            raise EngineError("chunk engine: the settings of the index %s cannot be read: %s"
+                              % (self.name, err))
+        if not isinstance(found, dict):
+            raise EngineError("chunk engine: the settings of the index %s are not an object"
+                              % (self.name,))
+        return found
+
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
+        """Write the settings, with the lock held. `new`: they are the first of an
+        index that is being created. In a folder the lock is all it takes: a file is
+        replaced when the call says so and not later. In a bucket a request can arrive
+        late, and the write is one that is done only on the settings that were read
+        (`IndexBucket.write_meta`)."""
+        temporary = "%s.%d.%s.tmp" % (self.meta_path, os.getpid(), os.urandom(4).hex())
+        try:
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump(meta, handle, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.meta_path)
+            sync_folder(self.path)
+        except OSError as err:
+            raise EngineError("chunk engine: cannot write the settings of the index %s: %s"
+                              % (self.name, err))
+
+    @contextlib.contextmanager
+    def locked(self, wait: bool = True) -> Iterator[bool]:
+        """Hold the index's lock. With `wait=False` the block runs with False when
+        another process holds it, and must then do nothing."""
+        if fcntl is None:  # pragma: no cover
+            with self._holding():
+                yield True
+            return
+        handle = self._lock_file(wait)
+        if handle is None:
+            yield False
+            return
+        try:
+            with self._holding():
+                yield True
+        finally:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
+
+    @contextlib.contextmanager
+    def _holding(self) -> Iterator[None]:
+        """Inside the lock. What the holder wrote in the place of other segments and
+        did not commit (it failed, or found the index rewritten by someone else) is
+        removed on the way out: it is part of nothing."""
+        self._holder, self._base, self._pending = threading.get_ident(), None, set()
+        try:
+            yield
+        finally:
+            left = sorted(self._pending)
+            self._holder, self._base, self._pending = None, None, set()
+            if left:
+                self.discard(left)
+
+    def _mine(self) -> bool:
+        """Whether this thread is the one that rewrites the index through this object:
+        it holds the lock, or nobody does (a caller that brought no lock)."""
+        return self._holder is None or self._holder == threading.get_ident()
+
+    def _lock_file(self, wait: bool) -> Any:
+        """The lock file of the index, open and locked; None when `wait` is false and
+        another process holds it. A lock is of the file that was opened. When the index
+        was deleted while this waited, and perhaps made again, that file is gone: its
+        lock keeps nobody out, and whoever opens the lock file of the new index gets a
+        lock too. So the file is looked at again once it is locked, and when it is no
+        longer the one at that place, the one that is there now is taken instead. An
+        index that is gone has none, and that is the error."""
+        path = os.path.join(self.path, LOCK_FILE)
+        while True:
+            try:
+                handle = open(path, "a+")
+            except FileNotFoundError:
+                # No folder: the index was deleted, perhaps while this waited.
+                raise EngineError("index %r not found" % (self.name,), status=404)
+            except OSError as err:
+                raise EngineError("chunk engine: cannot lock the index %s: %s"
+                                  % (self.name, err))
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except OSError:
+                handle.close()
+                if wait:
+                    raise EngineError("chunk engine: cannot lock the index %s" % (self.name,))
+                return None
+            try:
+                same = os.path.samestat(os.fstat(handle.fileno()), os.stat(path))
+            except OSError:
+                same = False
+            if same:
+                return handle
+            handle.close()     # which gives the lock of the old file back
+
+    # -- segments ----------------------------------------------------------------
+
+    def _entries(self) -> Tuple[List[str], List[Tuple[int, str]],
+                                Dict[str, Tuple[str, int, str, int]]]:
+        """One listing of the folder: the names of the segment files, in order; the
+        commit records as `(number, name)`, in order; and the receipts by their names,
+        each as `(segment id, size, identity, receipt length)`."""
+        try:
+            names = os.listdir(self.path)
+        except FileNotFoundError:
+            raise EngineError("index %r not found" % (engine_index_id(self.name),), status=404)
+        except OSError as err:
+            raise EngineError("chunk engine: cannot list the index %s: %s" % (self.name, err))
+        records: List[Tuple[int, str]] = []
+        receipts: Dict[str, Tuple[str, int, str, int]] = {}
+        for name in names:
+            number = number_of(name)
+            if number is not None:
+                records.append((number, name))
+                continue
+            read = receipt_parts(name)
+            if read is not None:
+                try:
+                    length = os.path.getsize(os.path.join(self.path, name))
+                except FileNotFoundError:
+                    continue     # a commit retired it while this listing was read
+                except OSError as err:
+                    raise EngineError("chunk engine: cannot inspect receipt %s: %s" % (name, err))
+                receipts[name] = read + (length,)
+        return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
+                receipts)
+
+    def _listed(self) -> List[str]:
+        return self._entries()[0]
+
+    def segments(self) -> List[Segment]:
+        """Every segment of the index, replaced ones included, oldest first. Not among
+        them: a segment file that was written for another index of this name
+        (`strangers`), one that replaces others and that no commit record names, and
+        one of new events without a receipt in an index that goes by them
+        (`Survey.loose`)."""
+        return self.survey().found
+
+    def strangers(self) -> List[Segment]:
+        """The segment files in the folder that were written for another index of this
+        name: one that was deleted, of which they are what could not be removed or what
+        a writer that outlived it wrote. They are in nobody's way; `sweep` removes
+        them."""
+        return list(self.survey().strange)
+
+    def survey(self, go_on: bool = False) -> Survey:
+        """Look at the index: its segments, sorted by what the newest commit record
+        and the receipts say of them (`Survey`).
+
+        A segment the record or a receipt names and that is not stored, or not with
+        the size it says, means the index is damaged, and this raises: answering with
+        the rest would be an answer that lacks events and does not say so. So does an
+        index that goes by records and has none. With `go_on` (`repair`) the look
+        comes back and says what is lost."""
+        try:
+            meta = self.meta()
+        except EngineError as err:
+            if err.status != 404:
+                raise
+            self._entries()       # a 404 of its own when there is no folder either
+            self._strange, self._loose, self._spare = [], [], []
+            return Survey([], [], [], (), None, (), None)   # no settings: no index
+        uid, strict, gated = uid_of(meta), by_record(meta), by_receipt(meta)
+        suspect: Any = None
+        for _ in range(8):
+            try:
+                every, sizes, records, receipts = self._stored()
+                record, unread = self._record_of(records, uid, go_on)
+            except Vanished:
+                continue          # rewritten since it was listed: look again
+            found = self._sorted(every, sizes, record, unread, records, uid, strict,
+                                 receipts, gated)
+            if (found.lost or found.resized or found.unread) and not go_on:
+                # Once more before the index is called damaged: the listing may be
+                # from before the record, or the segment from before a newer record
+                # took it away.
+                mark = (found.record.number if found.record else 0, found.lost, found.resized)
+                if suspect == mark:
+                    raise self._damaged(found)
+                suspect = mark
+                self._look_again()
+                continue
+            return self._looked(found)
+        raise EngineError("chunk engine: the segments of the index %s keep changing"
+                          % (self.name,))
+
+    def _stored(self) -> Tuple[List[Segment], Dict[str, int], List[Tuple[int, str]],
+                               Dict[str, Tuple[str, int, str, int]]]:
+        """Every segment file in the folder, opened, oldest first, whatever it was
+        written for; the size of each by its id; the commit records; and the
+        receipts (`_entries`)."""
+        found, records, receipts = self._every()
+        return (found, dict((segment.id, segment.size) for segment in found), records,
+                receipts)
+
+    def _look_again(self) -> None:
+        """Before the next look of `survey`: forget what was kept of the last one."""
+        self._record_kept = None
+
+    def _looked(self, found: Survey) -> Survey:
+        self._strange, self._loose, self._gone = found.strange, found.loose, found.removed
+        self._spare = found.spare + found.stray
+        self._unacked = frozenset(segment.id for segment in found.unacked)
+        if self._base is None and self._holder == threading.get_ident():
+            # The first look of the one that holds the lock: what it rewrites is the
+            # index as this record has it, and its own record is the next one.
+            self._base = found.newest
+        return found
+
+    def _sorted(self, every: Sequence[Segment], sizes: Dict[str, int],
+                record: Optional[Commit], unread: bool, records: Sequence[Tuple[int, str]],
+                uid: Optional[str], strict: bool,
+                receipts: Optional[Dict[str, Tuple[str, int, str, int]]] = None,
+                gated: bool = False) -> Survey:
+        """`_judge`, for an index that may have lost its record. One that goes by
+        records (`strict`) and has none, or none that can be read, has nothing that
+        tells which segments are part of it: the look says so (`Survey.unread`), and
+        its segments are sorted by what they say of each other, which is what `repair`
+        goes on with when it is told to."""
+        if strict and record is None:
+            unread = True
+        found = self._judge(every, sizes, record, records, uid, strict and not unread,
+                            receipts, gated)
+        found.unread = unread
+        return found
+
+    def _judge(self, every: Sequence[Segment], sizes: Dict[str, int],
+               record: Optional[Commit], records: Sequence[Tuple[int, str]],
+               uid: Optional[str], strict: bool = False,
+               receipts: Optional[Dict[str, Tuple[str, int, str, int]]] = None,
+               gated: bool = False) -> Survey:
+        """Sort the segments that are stored by what the record and the receipts say.
+        `sizes` is every segment that is stored, by its id, whether or not it was
+        opened. `strict`: the index has gone by records since it was created
+        (`by_record`), so that without a record no segment that replaces others is
+        part of it. `gated`: it goes by receipts (`by_receipt`), so that a segment of
+        new events is part of it only when a receipt or the record names it. Without
+        a record that cannot be told: a segment the record named has no receipt any
+        more, so every segment of new events is taken, which is what `repair` goes on
+        with when it is told to go on without the record."""
+        strange = [segment for segment in every if segment.index_uid != uid]
+        mine = [segment for segment in every if segment.index_uid == uid]
+        named: Dict[str, int] = record.segments if record is not None else {}
+        removed: Any = record.removed if record is not None else frozenset()
+        own = tag_of(uid)
+        acks: Dict[str, int] = {}
+        names: Dict[str, str] = {}
+        spare: List[str] = []
+        stray: List[str] = []
+        voids: List[str] = []
+        voided = set()
+        publishing: Dict[str, str] = {}
+        for name, (segment_id, size, tag, length) in sorted((receipts or {}).items()):
+            if not gated or tag != own:
+                stray.append(name)
+            elif length:
+                if length == len(PENDING):
+                    publishing[segment_id] = name
+                else:
+                    voids.append(name)
+                voided.add(segment_id)
+            elif segment_id in named or segment_id in removed:
+                spare.append(name)       # the record speaks for the segment
+            else:
+                acks[segment_id] = size
+                names[segment_id] = name
+        pending = self._pending if self._mine() else ()
+        loose: List[Segment] = []
+        if record is not None or strict:
+            loose = [segment for segment in mine
+                     if segment.replaces and segment.id not in named
+                     and segment.id not in removed and segment.id not in pending]
+        unacked: List[Segment] = []
+        if gated and record is not None:
+            bare = [segment for segment in mine
+                    if not segment.replaces and segment.id not in named
+                    and segment.id not in removed and segment.id not in acks]
+            loose += bare
+            unacked = [segment for segment in bare if segment.id not in voided]
+        if loose:
+            apart = set(segment.id for segment in loose)
+            mine = [segment for segment in mine if segment.id not in apart]
+        found = Survey(mine, strange, loose, removed, record, records, uid)
+        found.acks, found.receipts = acks, names
+        found.spare, found.stray, found.voids = spare, stray, voids
+        found.unacked = unacked
+        found.publishing = publishing
+        found.lost = sorted([key for key in named if key not in sizes]
+                            + [key for key in acks if key not in sizes])
+        found.resized = sorted(
+            [key for key, size in named.items() if key in sizes and sizes[key] != size]
+            + [key for key, size in acks.items() if key in sizes and sizes[key] != size])
+        return found
+
+    def _damaged(self, found: Survey) -> EngineError:
+        if found.unread:
+            return EngineError(
+                "chunk engine: the index %s is damaged: its commit record is not stored. "
+                "Without it nothing says which segments are part of the index, so a "
+                "search is not run. Put the record back from a copy. To go on without "
+                "it, see: trailgrep engine repair --index %s" % (self.name, self.name))
+        if found.lost:
+            what = ("%d of its segments are in its commit record or have a receipt and "
+                    "are not stored (%s)" % (
+                        len(found.lost), ", ".join(found.lost[:3])
+                        + (" and %d more" % (len(found.lost) - 3)
+                           if len(found.lost) > 3 else "")))
+        else:
+            what = ("%d of its segments are not of the size its commit record or their "
+                    "receipt says (%s)" % (len(found.resized), ", ".join(found.resized[:3])))
+        return EngineError(
+            "chunk engine: the index %s is damaged: %s. A search would answer without "
+            "their events, so it is not run. Put the segments back, or go on without "
+            "them: trailgrep engine repair --index %s" % (self.name, what, self.name))
+
+    def _record_of(self, records: Sequence[Tuple[int, str]], uid: Optional[str],
+                   go_on: bool = False) -> Tuple[Optional[Commit], bool]:
+        """The commit record the index is read by, given the records that are stored:
+        the newest that is for this index. One for another index of the name (what a
+        deleted index left) is passed over, whatever its number: by its name when
+        that carries an identity, and else by what it says. `(record or None, whether
+        one could not be read)`. `Vanished` when a record went between the listing
+        and now."""
+        own = tag_of(uid)
+        for number, name in sorted(records, reverse=True):
+            tag = (parts_of(name) or (0, ""))[1]
+            if tag and tag != own:
+                continue
+            path = os.path.join(self.path, name)
+            try:
+                with open(path, "rb") as handle:
+                    state = os.fstat(handle.fileno())
+                    key = (name, state.st_ino, state.st_size, state.st_mtime_ns)
+                    kept = self._record_kept
+                    if kept is not None and kept[0] == key:
+                        record = kept[1]
+                    else:
+                        record = Commit.read(handle.read())
+                        self._record_kept = (key, record)
+            except FileNotFoundError:
+                raise Vanished("chunk engine: the commit record %s is gone" % (path,))
+            except (OSError, ValueError) as err:
+                if go_on:
+                    return None, True
+                raise self._unreadable(path, err)
+            if record.index == uid:
+                return record, False
+        return None, False
+
+    def _unreadable(self, where: str, err: Any) -> EngineError:
+        return EngineError("chunk engine: the commit record of the index %s cannot be "
+                           "read (%s): %s. To go on with the segments that are stored: "
+                           "trailgrep engine repair --index %s"
+                           % (self.name, where, err, self.name))
+
+    def _every(self) -> Tuple[List[Segment], List[Tuple[int, str]],
+                              Dict[str, Tuple[str, int, str, int]]]:
+        """Every segment file in the folder, oldest first, whatever it was written
+        for, with the commit records and the receipts, from one listing."""
+        for _ in range(8):
+            names, records, receipts = self._entries()
+            listed = set(names)
+            found: List[Segment] = []
+            vanished = False
+            with self._guard:
+                for name in names:
+                    segment = self._open.get(name)
+                    if segment is None:
+                        path = os.path.join(self.path, name)
+                        try:
+                            segment = Segment(path, self.formats.open_index,
+                                              sliced=self.formats.sliced)
+                        except EngineError:
+                            if os.path.exists(path):
+                                raise
+                            vanished = True  # merged away since the folder was listed
+                            break
+                        self._open[name] = segment
+                    found.append(segment)
+                if not vanished:
+                    for name in [name for name in self._open if name not in listed]:
+                        del self._open[name]  # the map is closed when nothing reads it
+                    return found, records, receipts
+        raise EngineError("chunk engine: the segments of the index %s keep changing"
+                          % (self.name,))
+
+    def read_view(self) -> Survey:
+        """The segments and any publication gaps from one listing."""
+        return self.survey()
+
+    def live(self) -> List[Segment]:
+        """The segments a search reads: those no other segment replaces and the commit
+        record does not say are removed."""
+        return self.read_view().live()
+
+    def missing_receipt(self, segment: Segment) -> bool:
+        """Recheck a publication gap after the search. A writer can finish storing
+        the receipt while the reader searches its pre-publication snapshot."""
+        name = receipt_name(segment.id, segment.size, segment.index_uid)
+        return not os.path.exists(os.path.join(self.path, name))
+
+    def write(self, segment_id: str, chunks: Sequence[Tuple[ChunkInfo, bytes]],
+              token_index: bytes, kinds: Dict[str, int], replaces: Sequence[str] = (),
+              opstamp: int = 0, created: Optional[float] = None,
+              index_uid: Any = CURRENT, receipt: Optional[bool] = None,
+              before_receipt: Optional[Callable[[str, int], None]] = None) -> str:
+        """Write a new segment (`segment.pack_segment`) and return where it is.
+        `index_uid` is the identity of the index the segment is for. A merge and a
+        rewrite, which hold the lock, leave it out and get the index as it is now; the
+        writer of new events, which holds none and may take long, names the one it
+        started with. `receipt`: whether that index goes by receipts, for a segment of
+        new events; such a segment is part of the index when this returns, by its
+        receipt (`receipt.py`), and when the receipt cannot be written this raises and
+        the segment is part of nothing. Left out, the settings are asked."""
+        uid, acked = self._writing(index_uid, receipt, replaces)
+
+        def reserve(size: int) -> None:
+            if not self._create_receipt(receipt_name(segment_id, size, uid), PENDING):
+                raise FileExistsError("the segment already has a receipt")
+
+        path = write_segment(self.path, segment_id, chunks, token_index, kinds, replaces,
+                             opstamp, created, self.formats.index_end(token_index), uid,
+                             reserve if acked and fcntl is not None else None)
+        self._wrote(segment_id, replaces)
+        if acked:
+            try:
+                size = os.path.getsize(path)
+            except OSError as err:
+                raise EngineError("chunk engine: cannot look at %s: %s" % (path, err))
+            if before_receipt is not None:
+                try:
+                    before_receipt(segment_id, size)
+                except Exception:
+                    # No receipt was sent. Do not leave a stored but unpublished
+                    # segment looking like an event whose receipt was lost.
+                    self._refuse(segment_id, size, uid)
+                    raise
+            self._acknowledge(segment_id, size, uid)
+        return path
+
+    def _writing(self, index_uid: Any, receipt: Optional[bool],
+                 replaces: Sequence[str]) -> Tuple[Optional[str], bool]:
+        """For `write`: the identity the segment names, and whether it gets a receipt.
+        Only a segment of new events does: one that replaces others is part of the
+        index by the commit record that names it."""
+        gated = receipt
+        if index_uid is CURRENT:
+            index_uid, asked = self.identity()
+            gated = asked if gated is None else gated
+        elif gated is None and not replaces:
+            gated = self.identity()[1]
+        return index_uid, bool(gated) and not replaces
+
+    def _acknowledge(self, segment_id: str, size: int, uid: Optional[str]) -> None:
+        """Write the receipt of a segment of new events that was just stored
+        (`receipt.py`): from here on it is part of the index. The segment is in its
+        place for good before its receipt is made, so that no failure leaves a receipt
+        without a segment."""
+        try:
+            name = receipt_name(segment_id, size, uid)
+            if fcntl is None:  # no conditional replacement, keep exclusive creation
+                done = self._create_receipt(name, b"")
+            else:
+                done = self._finish_receipt(name, b"")
+        except (OSError, ValueError) as err:
+            error = EngineError("chunk engine: cannot confirm receipt %s: %s" % (segment_id, err))
+            error.unknown = True
+            error.pending = {"kind": "receipt", "segment": segment_id, "size": size,
+                             "written": time.time()}
+            raise error
+        if not done:
+            self._check_prior_receipt(segment_id, size, uid)
+
+    def _check_prior_receipt(self, segment_id: str, size: int, uid: Optional[str]) -> None:
+        """A worker resolving a checkpoint can win the race to this name with a
+        void receipt. The original writer must not report that as a successful add."""
+        verdict = self.acknowledged(segment_id, size, uid)
+        if verdict is True:
+            return
+        if verdict is False:
+            raise EngineError("chunk engine: publication of segment %s was cancelled "
+                              "during recovery" % segment_id, status=409)
+        error = EngineError("chunk engine: cannot confirm the existing receipt of segment "
+                            "%s" % segment_id, status=503)
+        error.unknown = True
+        error.pending = {"kind": "receipt", "segment": segment_id, "size": size,
+                         "written": time.time()}
+        raise error
+
+    def _create_receipt(self, name: str, data: bytes) -> bool:
+        """Install the complete receipt exclusively, without an empty-file window."""
+        target = os.path.join(self.path, name)
+        if os.path.exists(target):
+            return False
+        temporary = "%s.%s.tmp" % (target, os.urandom(8).hex())
+        try:
+            with open(temporary, "xb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                return False
+            sync_folder(self.path)
+            return True
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+    def _finish_receipt(self, name: str, data: bytes) -> bool:
+        """Only a pending receipt can change. The inode lock serializes the
+        writer and recovery without taking the whole index's maintenance lock.
+        Empty means committed, so cancellation never truncates to zero."""
+        path = os.path.join(self.path, name)
+        try:
+            with open(path, "r+b") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                if not os.path.samestat(os.fstat(handle.fileno()), os.stat(path)) \
+                        or handle.read(len(PENDING) + 1) != PENDING:
+                    return False
+                if data:
+                    handle.seek(0)
+                    handle.write(data)
+                    handle.flush()
+                handle.truncate(len(data))
+                os.fsync(handle.fileno())
+                return True
+        except FileNotFoundError:
+            return False
+
+    def _cancel(self, name: str) -> None:
+        if not self._create_receipt(name, VOID) and fcntl is not None:
+            self._finish_receipt(name, VOID)
+
+    def _refuse(self, segment_id: str, size: int, uid: Optional[str]) -> None:
+        """Keep proof of cancellation if the checkpoint was saved but its answer
+        lost. On failure, leave the input available for inspection."""
+        try:
+            self._cancel(receipt_name(segment_id, size, uid))
+        except (EngineError, OSError, ValueError):
+            pass
+
+    def acknowledged(self, segment_id: str, size: int, uid: Optional[str],
+                     written: float = 0.0) -> Optional[bool]:
+        """Settle an interrupted publication before its caller sends anything again."""
+        try:
+            name = receipt_name(segment_id, size, uid)
+            if fcntl is not None:
+                # Absence can mean a lost committed receipt. Never turn that
+                # evidence gap into an apparent cancellation.
+                self._finish_receipt(name, VOID)
+            else:
+                self._cancel(name)
+            found = self.survey()
+        except (EngineError, OSError, ValueError) as err:
+            return False if getattr(err, "status", None) == 404 else None
+        if found.uid != uid:
+            return False
+        if found.confirms([segment_id]):
+            return True
+        if name in found.voids and any(segment.id == segment_id and segment.size == size
+                                       for segment in found.loose):
+            return False
+        return None
+
+    def _wrote(self, segment_id: str, replaces: Sequence[str]) -> None:
+        """A segment was written. One that replaces others is part of the index for
+        its writer from now, and for everyone else from the commit record that names
+        it (`remove`, `retire`)."""
+        if replaces and self._mine():
+            self._pending.add(segment_id)
+
+    def discard(self, segment_ids: Sequence[str]) -> None:
+        """Remove segments this process has just written, by their ids, without asking
+        what the index holds: they turned out to be for an index that is gone, or are
+        a rewrite that was not committed. Their receipts go first. What cannot be
+        removed stays; it is not read (`strangers`, `Survey.loose`)."""
+        wanted = set(segment_ids)
+        try:
+            receipts = self._entries()[2]
+        except EngineError:
+            receipts = {}
+        kept = set()
+        for name, parts in receipts.items():
+            if parts[0] in wanted:
+                try:
+                    os.unlink(os.path.join(self.path, name))
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    kept.add(parts[0])      # then its segment stays as well
+        for segment_id in segment_ids:
+            if segment_id in kept:
+                continue
+            try:
+                os.unlink(os.path.join(self.path, segment_id + SUFFIX))
+            except OSError:
+                pass
+
+    def retire(self, segments: Sequence[Segment]) -> None:
+        """Take away segments that a merge has just replaced. A search that still has
+        such a file open goes on reading it; in a bucket the objects stay for a while
+        instead (`IndexBucket.retire`)."""
+        self.remove(segments)
+
+    # -- the commit record ---------------------------------------------------------
+
+    def commit(self, removing: Sequence[Segment] = (), found: Optional[Survey] = None) -> bool:
+        """Write the next commit record: the index as whoever holds the lock has made
+        it, without the segments in `removing`. What this holder wrote in the place of
+        other segments is part of the index from here on, and what it replaced or
+        removes is not, for every reader. False when the record would say what the
+        newest one says already, and nothing was written.
+
+        The record gets the number after the one this holder's rewrite started from
+        and is written only if no record has that number. When one has, somebody else
+        rewrote the index meanwhile: this holder lost the lock without noticing (a
+        lease that ran out), and must not publish a rewrite of an index that is no
+        longer as it read it. It raises, and nothing it wrote is part of the index."""
+        found = self.survey() if found is None else found
+        base = self._base if self._base is not None and self._mine() else found.newest
+        if found.newest > base:
+            raise self._overtaken()
+        replaced = set(name for segment in found.found for name in segment.replaces)
+        dead = replaced | set(segment.id for segment in removing) | found.removed
+        stored = dict((segment.id, segment.size) for segment in found.found)
+        record = Commit(base + 1, found.uid,
+                        dict((key, size) for key, size in stored.items() if key not in dead),
+                        (key for key in dead if key in stored), time.time(), self._owner)
+        old = found.record
+        if old is not None and not found.lost and not found.resized and not found.unread \
+                and old.segments == record.segments and old.removed == record.removed:
+            return False
+        if not self._publish(record):
+            raise self._overtaken()
+        if self._mine():
+            self._base = record.number
+            self._pending = set()
+        # The record speaks for every segment a receipt stood for: the receipts go,
+        # before anything else is removed.
+        self._settle(list(found.receipts.values()) + found.spare)
+        self._drop_records([name for number, name in found.records if number < record.number])
+        return True
+
+    def _settle(self, names: Sequence[str]) -> None:
+        """Remove receipts that have done their work, by their names: a commit record
+        names their segments, or says they are out of the index. It is an error when
+        one cannot be removed, because a segment must not be removed while its
+        receipt stands; the index is as the record says, and `sweep` tries again."""
+        for name in names:
+            try:
+                os.unlink(os.path.join(self.path, name))
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                raise EngineError("chunk engine: cannot remove the receipt %s of the index "
+                                  "%s: %s" % (name, self.name, err))
+
+    def start(self, uid: Optional[str]) -> None:
+        """With the lock held, before the settings of a new index are written: write
+        its first commit record, which names no segment. From its first moment the
+        index has a record, so that one found without a record is known to have lost
+        it. What an index of the name that is gone left of records is removed."""
+        records = self._records()
+        record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
+                        self._owner)
+        if not self._publish(record):
+            raise self._overtaken()
+        self._drop_records([name for _, name in records])
+
+    def _records(self) -> List[Tuple[int, str]]:
+        """The commit records that are stored now, as `(number, name)`, in order."""
+        return self._entries()[1]
+
+    def _overtaken(self) -> EngineError:
+        return EngineError(
+            "chunk engine: the index %s was rewritten by another writer while this one "
+            "was rewriting it: the lock or the lease of this one ended before it was "
+            "done. Nothing of this rewrite is part of the index. Run it again: it starts "
+            "from the index as it is now." % (self.name,), status=409)
+
+    def _publish(self, record: Commit) -> bool:
+        """Store a commit record under its name, which is its number and the index it
+        is for, only when nothing has that name. False when something has."""
+        final = os.path.join(self.path, name_of(record.number, record.index))
+        temporary = "%s.%d.%s.tmp" % (final, os.getpid(), os.urandom(4).hex())
+        try:
+            with open(temporary, "wb") as out:
+                out.write(record.pack())
+                out.flush()
+                os.fsync(out.fileno())
+            try:
+                os.link(temporary, final)      # fails when the name is taken
+            except FileExistsError:
+                return False
+            finally:
+                os.unlink(temporary)
+            sync_folder(self.path)
+        except OSError as err:
+            raise EngineError("chunk engine: cannot write the commit record of the index "
+                              "%s: %s" % (self.name, err))
+        return True
+
+    def _drop_records(self, names: Sequence[str]) -> None:
+        """Remove commit records a newer one has taken the place of, by their names:
+        the oldest first, and none after one that could not be removed, so that the
+        numbers of the records that are stored never have a gap. With that, a record
+        is the newest exactly when the next number is not stored."""
+        for name in sorted(names, key=lambda name: (number_of(name) or 0, name)):
+            try:
+                os.unlink(os.path.join(self.path, name))
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return
+
+    def seal_due(self, found: Survey, force: bool = False) -> bool:
+        """Whether `seal` has something to write: a segment of new events that no
+        commit record names and that is `SEAL_SECONDS` old (`seal_wait` when that is
+        not set), or any with `force`."""
+        fresh = found.unsealed()
+        if not fresh:
+            return False
+        wait = self.seal_wait if SEAL_SECONDS is None else SEAL_SECONDS
+        return force or time.time() - min(segment.created for segment in fresh) >= wait
+
+    def seal(self, force: bool = False) -> bool:
+        """With the lock held: name the segments of new events in a commit record,
+        when that is due (`seal_due`). True when a record was written."""
+        found = self.survey()
+        return self.seal_due(found, force) and self.commit(found=found)
+
+    def repair(self, without_record: bool = False,
+               unacknowledged: Optional[str] = None,
+               prepare: Optional[Callable[[List[Segment]], List[Segment]]] = None
+               ) -> Tuple[List[str], bool, List[Segment]]:
+        """With the lock held: go on without the segments the commit record or a
+        receipt names and that are not stored, and with the ones whose size is not
+        what it says as they are now. Returns the ids of the lost ones. Their events
+        are gone from the index; nothing else is changed. What a lost segment had
+        replaced is not taken back into the index, even where it is still stored: the
+        record does not say which segment replaced which.
+
+        When the record itself is gone or cannot be read, nothing says which of the
+        stored segments are part of the index, and this refuses: a segment that was
+        written in the place of others may be a merge or a deletion that was never
+        completed, or one that was, and taking the wrong one brings back events that
+        were deleted or has events there twice. With `without_record` it goes on all
+        the same: the segments are taken by what they say of each other (and those of
+        new events by their receipts, where the index has them), and a new record is
+        written of that.
+
+        `unacknowledged`: what to do with the segments of new events that have no
+        receipt of any kind and are not being written just now (`Survey.unacked`,
+        `UNACKED_AFTER`). They are not part of the index. For `ADOPT`, `prepare`
+        stages replacements that omit deleted and expired events. A single record
+        takes in the surviving events. `DROP` removes the segments. Left out, they
+        stay as they are, to be looked at.
+
+        Returns `(the ids of the lost segments, whether a record was written, the
+        segments without a receipt that were found)`."""
+        if unacknowledged not in (None, ADOPT, DROP):
+            raise EngineError("chunk engine: what to do with segments that have no receipt "
+                              "is %s or %s, not %r" % (ADOPT, DROP, unacknowledged), status=400)
+        found = self.survey(go_on=True)
+        if found.unread and not without_record:
+            raise self._recordless(found)
+        wrote = False
+        if found.lost or found.resized or found.unread:
+            wrote = self.commit(found=found)
+        bare = self._older(found.unacked, UNACKED_AFTER)
+        if bare and unacknowledged == ADOPT:
+            if prepare is None:
+                raise EngineError("chunk engine: adoption requires a deletion and retention check")
+            changed = prepare(bare)
+            # Do not write receipts first. Even one would expose the original
+            # segment before its filtered replacement had been committed.
+            self._look_again()
+            current = self.survey()
+            pending = {segment.id for segment in current.unacked}
+            if current.uid != found.uid or any(segment.id not in pending for segment in bare):
+                raise self._overtaken()
+            current.found.extend(bare)
+            wrote = self.commit(removing=changed, found=current) or wrote
+            if changed:
+                self._delete(changed)
+                self._look_again()
+        elif bare and unacknowledged == DROP:
+            self._delete(bare)
+            self._look_again()
+        return list(found.lost), bool(wrote), bare
+
+    def _recordless(self, found: Survey) -> EngineError:
+        """Why `repair` does not go on by itself when the commit record is gone."""
+        rewritten = len([segment for segment in found.found if segment.replaces])
+        return EngineError(
+            "chunk engine: the commit record of the index %s is not stored or cannot be "
+            "read, so nothing says which of its %d stored segments are part of it. %d of "
+            "them were written in the place of others (a merge or a deletion); whether "
+            "that was ever completed, and what a deletion took out, was in the record. "
+            "Nothing was changed. Put the record back from a copy. Or go on without "
+            "it, with the segments taken by what they say of each other, which can "
+            "bring back events that were deleted and have merged events there twice: "
+            "trailgrep engine repair --index %s --without-record"
+            % (self.name, len(found.found), rewritten, self.name), status=409)
+
+    def footers_due(self, found: Sequence[Segment], force: bool = False) -> bool:
+        """Whether `write_footers` has something to write. Never in a folder."""
+        return False
+
+    def write_footers(self, force: bool = False) -> bool:
+        """In a bucket, write the object that holds the footers of the segments once
+        more, for readers that have none of them (`IndexBucket.write_footers`). A
+        folder has no such object: its files are at hand."""
+        return False
+
+    def refresh(self) -> None:
+        """Forget what was kept of the last look at the index. A folder keeps nothing."""
+
+    def overdue(self, found: Sequence[Segment]) -> bool:
+        """Whether `sweep` has something to remove now, given what `segments` has just
+        returned. In a folder a merge removes what it replaced at once, so that is
+        what was written for another index of this name, and a rewrite that was never
+        committed and is old."""
+        return bool(self._strange) or bool(self._stale(self._loose)) or bool(self._spare)
+
+    def _stale(self, loose: Sequence[Segment]) -> List[Segment]:
+        """Of some segments no commit record names, those written `STALE_SECONDS` ago:
+        nobody is about to commit them. The ones without a receipt of any kind
+        (`Survey.unacked`) are kept for `UNACKED_SECONDS`: one of them may be a
+        segment that lost its receipt, and `repair` can take it in."""
+        held = self._unacked
+        return self._older([segment for segment in loose if segment.id not in held],
+                           STALE_SECONDS) \
+            + self._older([segment for segment in loose if segment.id in held],
+                          UNACKED_SECONDS)
+
+    def _abandoned(self, looked: Survey) -> List[Segment]:
+        # Pending markers can become real receipts after listing. A sweep must
+        # fence the writer first, then remove data on a later, fresh look.
+        return self._stale([item for item in looked.loose if item.id not in looked.publishing])
+
+    def _older(self, segments: Sequence[Segment], seconds: float) -> List[Segment]:
+        """Of some segments, those that were written more than `seconds` ago."""
+        now = time.time()
+        old = []
+        for segment in segments:
+            try:
+                if now - os.stat(segment.path).st_mtime > seconds:
+                    old.append(segment)
+            except OSError:
+                pass
+        return old
+
+    def remove(self, segments: Sequence[Segment]) -> None:
+        """Take segments out of the index: say so in a commit record, then remove
+        them. What the holder of the lock wrote in their place is part of the index
+        from that record on."""
+        self.commit(segments)
+        self._delete(segments)
+
+    def _delete(self, segments: Sequence[Segment]) -> None:
+        """Remove segment files that are not part of the index."""
+        for segment in segments:
+            try:
+                os.unlink(segment.path)
+            except FileNotFoundError:
+                pass
+            except OSError as err:
+                raise EngineError("chunk engine: cannot remove %s: %s" % (segment.path, err))
+
+    def sweep(self) -> None:
+        """Remove what a finished or dead writer left: replaced and removed segments,
+        segments that were written for another index of this name, rewrites that were
+        never committed and are old, commit records a newer one took the place of,
+        and old temporary files. Call it with the lock held."""
+        looked = self.survey()
+        found = looked.found
+        replaced = set(name for segment in found for name in segment.replaces)
+        # Receipts nothing needs go before any segment does.
+        self._settle(looked.spare + looked.stray)
+        self._delete([segment for segment in found
+                      if segment.id in replaced or segment.id in looked.removed]
+                     + looked.strange + self._abandoned(looked))
+        self._drop_records(_others(looked))
+        self._strange, self._loose, self._spare = [], [], []
+        now = time.time()
+        try:
+            names = os.listdir(self.path)
+        except OSError:
+            return
+        for name in looked.publishing.values():
+            try:
+                if now - os.stat(os.path.join(self.path, name)).st_mtime > STALE_SECONDS:
+                    self._finish_receipt(name, VOID)
+            except OSError:
+                pass
+        for name in names:
+            if not name.endswith(".tmp") and name not in looked.voids:
+                continue
+            path = os.path.join(self.path, name)
+            try:
+                if now - os.stat(path).st_mtime > STALE_SECONDS:
+                    os.unlink(path)
+            except OSError:
+                pass

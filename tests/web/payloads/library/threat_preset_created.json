@@ -1,0 +1,41 @@
+{
+ "allow_http": false,
+ "allow_private": false,
+ "expire_after_seconds": null,
+ "format": "cisa_kev",
+ "has_bearer_token": false,
+ "has_password": false,
+ "headers": {},
+ "id": "cisa_kev",
+ "indicators": {
+  "by_kind": {},
+  "total": 0
+ },
+ "last_change": null,
+ "last_error": null,
+ "last_refresh": {
+  "at": null,
+  "changed": null,
+  "wrote_table_at": null
+ },
+ "licence": "CC0 1.0 Universal",
+ "managed_by": "api",
+ "max_age_seconds": null,
+ "name": "cisa_kev",
+ "options": {},
+ "preset": true,
+ "schedule": {
+  "every": "1d",
+  "interval_seconds": 86400,
+  "next_refresh_at": "2026-12-20T12:00:00Z"
+ },
+ "source": "CISA KEV",
+ "status": "never_fetched",
+ "table": "cisa_kev",
+ "terms_url": "https://www.cisa.gov/sites/default/files/licenses/kev/license.txt",
+ "title": "CISA Known Exploited Vulnerabilities catalog",
+ "type": "json",
+ "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+ "url_has_credentials": false,
+ "username": null
+}

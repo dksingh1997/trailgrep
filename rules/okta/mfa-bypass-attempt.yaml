@@ -1,0 +1,54 @@
+id: okta.mfa-bypass-attempt
+name: Attempt to bypass an MFA factor
+description: >
+  Okta logged an attempt to skip a required factor. The event is rare in normal use and appears
+  when a client tampers with the authentication flow or replays a stale state token.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.mfa.attempt_bypass
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.credential-access, attack.defense-evasion, attack.t1556.006, account-takeover]
+alert:
+  title: "MFA bypass attempt for {{ actor.alternateId }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Result, value: "{{ outcome.result }}"}
+false_positives:
+  - "Outdated client integrations that mishandle the factor step."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/mfa/about-mfa.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: bypass attempt
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: user.mfa.attempt_bypass,
+         actor: {id: "00u2bcdeFGHIjklmn6e8", type: User, alternateId: bob@example.com,
+         displayName: Bob Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: normal MFA
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.authentication.auth_via_mfa, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

@@ -1,0 +1,316 @@
+id: network.flow.transit-gateway-admin-port-fanout
+name: One host reached administrative ports in many places through the transit gateway
+description: >
+  A source address sent flows to SSH, RDP, SMB or WinRM ports on fifteen or more hosts in other VPCs
+  through a transit gateway within ten minutes. The transit gateway joins environments that are
+  meant to be separate, so this is movement between them.
+severity: high
+status: active
+data_sources: ["aws:tgwflow"]
+query: |
+  _type=aws:tgwflow log-status=OK dstport=(22 445 3389 5985 5986)
+  | stats dc(dstaddr) as hosts, dc(`tgw-dst-vpc-id`) as vpcs, count() as flows by srcaddr
+  | where hosts >= 15
+window: 10m
+every: 1m
+group_by: [srcaddr]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1021, attack.discovery, attack.t1046]
+alert:
+  title: "{{ srcaddr }} reached administrative ports on {{ hosts }} hosts across {{ vpcs }} VPCs"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+    - {label: "VPCs", value: "{{ vpcs }}"}
+    - {label: "Flows", value: "{{ flows }}"}
+false_positives:
+  - "Central bastion, patching and monitoring hosts."
+investigation:
+  - "Where the source went: _type=aws:tgwflow log-status=OK srcaddr={{ srcaddr }} | stats count() as
+    flows, sum(bytes) as bytes by tgw-dst-vpc-id, dstaddr, dstport"
+  - "The source address in other sources: ecs.source.ip={{ srcaddr }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+  - "Which instance owns the address: _type=aws:cloudtrail eventName=(RunInstances
+    CreateNetworkInterface AttachNetworkInterface) | table _time, userIdentity.arn,
+    requestParameters, responseElements"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/tgw/tgw-flow-logs.html"
+  - "https://attack.mitre.org/techniques/T1021/"
+  - "https://attack.mitre.org/techniques/T1046/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on eighteen hosts in other VPCs"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.10", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:02:00Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:55Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.11", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:55Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.12", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:50Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:45Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.13", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:45Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.14", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:40Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:35Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.15", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:35Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.16", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:30Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:25Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.17", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:25Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.18", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:20Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:15Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.19", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:15Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.20", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:10Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:05Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.21", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:05Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.22", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:01:00Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:00:55Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.23", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:00:55Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:00:50Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.24", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:00:50Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:00:45Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.25", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:00:45Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.26", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:00:40Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+      - {"_time": "2026-12-20T10:00:35Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.27", "srcport": 51822, "dstport": 22,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:00:35Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for one database connection"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:tgwflow", "version": 6,
+         "resource-type": "TransitGateway", "account-id": "111122223333",
+         "tgw-id": "tgw-0a1b2c3d4e5f60718", "tgw-attachment-id": "tgw-attach-0a1b2c3d4e5f60718",
+         "tgw-src-vpc-account-id": "111122223333", "tgw-dst-vpc-account-id": "111122223333",
+         "tgw-src-vpc-id": "vpc-0a1b2c3d4e5f60718", "tgw-dst-vpc-id": "vpc-0f9e8d7c6b5a40312",
+         "tgw-src-subnet-id": "subnet-0a1b2c3d4e5f60718",
+         "tgw-dst-subnet-id": "subnet-0f9e8d7c6b5a40312", "tgw-src-eni": "eni-0a1b2c3d4e5f60718",
+         "tgw-dst-eni": "eni-0f9e8d7c6b5a40312", "tgw-src-az-id": "use1-az1",
+         "tgw-dst-az-id": "use1-az2", "tgw-pair-attachment-id": "tgw-attach-0f9e8d7c6b5a40312",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.2.0.14", "srcport": 51822, "dstport": 5432,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": "2026-12-20T10:02:00Z",
+         "end": 1797764460, "log-status": "OK", "type": "IPv4", "packets-lost-no-route": 0,
+         "packets-lost-blackhole": 0, "packets-lost-mtu-exceeded": 0, "packets-lost-ttl-expired": 0,
+         "tcp-flags": 18, "region": "us-east-1", "flow-direction": "ingress"}
+    expect: {alerts: 0}

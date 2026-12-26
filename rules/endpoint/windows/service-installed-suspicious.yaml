@@ -1,0 +1,68 @@
+id: endpoint.windows.service-installed-suspicious-binary
+name: Windows service installed with a shell command or user-writable path
+description: >
+  Event 4697 shows a new service whose binary path runs a shell or script host, lives in a
+  user-writable folder or points at the ADMIN$ share. That is what PsExec-style tools and
+  persistence implants install.
+severity: high
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=service-installed (ServiceFileName:(powershell pwsh cmd comspec mshta rundll32 regsvr32 temp appdata programdata public perflogs "admin$" http https) or **.ServiceFileName:(powershell pwsh cmd comspec mshta rundll32 regsvr32 temp appdata programdata public perflogs "admin$" http https))
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.persistence, attack.t1543.003, attack.execution, attack.t1569.002]
+alert:
+  title: "Suspicious service installed on {{ ecs.resource.name }} by {{ ecs.user.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Management agents that install from ProgramData."
+investigation:
+  - "Logons to the computer beforehand: _type=windows:security ecs.event.action=logon
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name, ecs.source.ip,
+    ecs.event.outcome"
+  - "What the account did on other computers: _type=windows:security ecs.user.name=\"{{
+    ecs.user.name }}\" | stats count() as events by ecs.resource.name, ecs.event.action,
+    ecs.source.ip"
+  - "Every service installed on the computer today: _type=windows:security
+    ecs.event.action=service-installed ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time,
+    ecs.user.name"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1543/003/"
+  - "https://attack.mitre.org/techniques/T1569/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a service that runs from ADMIN$"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4697",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "administrator", "ServiceName": "PSEXESVC",
+         "ServiceFileName": "%SystemRoot%\\PSEXESVC.exe -accepteula cmd /c whoami",
+         "ServiceType": "0x10", "ServiceStartType": "3", "ServiceAccount": "LocalSystem"}},
+         "ecs": {"event": {"action": "service-installed",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a vendor service in Program Files"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4697",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "administrator", "ServiceName": "ExampleAgent",
+         "ServiceFileName": "\"C:\\Program Files\\Example\\agent.exe\""}},
+         "ecs": {"event": {"action": "service-installed",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,78 @@
+{
+ "job_id": "job_0004",
+ "status": "done",
+ "progress": 1.0,
+ "query": "_type=aws:cloudtrail | stats count() as events by eventName | sort -events | head 8",
+ "start": "2026-12-23T12:00:15Z",
+ "end": "2026-12-24T12:00:15Z",
+ "max_rows": 10000,
+ "total_rows": 8,
+ "more": false,
+ "error": null,
+ "created_at": "2026-12-24T12:00:15Z",
+ "started_at": "2026-12-24T12:00:15Z",
+ "finished_at": "2026-12-24T12:00:15Z",
+ "expires_at": "2026-12-24T13:00:15Z",
+ "offset": 0,
+ "limit": 100,
+ "result": {
+  "columns": [
+   "eventName",
+   "events"
+  ],
+  "rows": [
+   [
+    "PutObject",
+    7
+   ],
+   [
+    "BatchGetImage",
+    5
+   ],
+   [
+    "GetObject",
+    4
+   ],
+   [
+    "GetAuthorizationToken",
+    3
+   ],
+   [
+    "ConsoleLogin",
+    2
+   ],
+   [
+    "DescribeAlarms",
+    2
+   ],
+   [
+    "DescribeInstances",
+    2
+   ],
+   [
+    "GenerateDataKey",
+    2
+   ]
+  ],
+  "events": null,
+  "meta": {
+   "exact": true,
+   "pushdown": true,
+   "approximate": false,
+   "partial": false,
+   "more": false,
+   "matched": 41,
+   "scanned": 0,
+   "engine_queries": 3,
+   "engine_ms": 0,
+   "total_ms": 0,
+   "notes": [],
+   "indexes": [
+    "demo-cloud",
+    "demo-endpoint",
+    "demo-identity",
+    "demo-network"
+   ]
+  }
+ }
+}

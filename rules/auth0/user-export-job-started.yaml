@@ -1,0 +1,59 @@
+id: auth0.user-export-job-started
+name: Auth0 bulk user export started
+description: >
+  A job to export the tenant's users was started through the Management API. The export is the
+  full user list with profile data, in one file.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=sapi (data.details.request.method=(post) or details.request.method=(post)) (data.details.request.path:"jobs users exports" or details.request.path:"jobs users exports")
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.collection, attack.t1213, attack.t1087.004, attack.exfiltration, data-exposure]
+alert:
+  title: "Auth0 user export started from {{ ecs.source.ip }}"
+  fields:
+    - {label: Changed by, value: "{{ data.details.request.auth.user.email }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Operation, value: "{{ data.description }}"}
+    - {label: Path, value: "{{ data.details.request.path }}"}
+false_positives:
+  - "Planned migrations and analytics exports."
+investigation:
+  - "Management API changes in the same period: _type=auth0:logs ecs.event.action=(sapi
+    mgmt_api_read) | table _time, ecs.user.name, data.description, ecs.source.ip"
+  - "Everything from the same address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.event.action, data.description"
+  - "Failed Management API calls before the change: _type=auth0:logs ecs.event.action=fapi | table
+    _time, data.description, ecs.source.ip"
+references:
+  - https://auth0.com/docs/api/management/v2
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user export job created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sapi, description: Create export users job,
+         connection: Username-Password-Authentication, ip: "203.0.113.80",
+         location_info: {country_code: NL}, details: {request: {method: post,
+         path: "/api/v2/jobs/users-exports", auth: {user: {email: admin@example.com,
+         name: Erin Admin}, strategy: jwt}}, response: {statusCode: 200}}},
+         ecs: {event: {action: sapi, outcome: success, provider: auth0},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: job status read
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: mgmt_api_read, description: Get a job, connection: Username-Password-Authentication,
+         ip: "198.51.100.24", location_info: {country_code: IE}, details: {request: {method: get,
+         path: "/api/v2/jobs/job_0000000000000001"}}}, ecs: {event: {action: mgmt_api_read,
+         outcome: unknown, provider: auth0}, source: {ip: "198.51.100.24",
+         geo: {country_iso_code: IE}}}}
+    expect: {alerts: 0}

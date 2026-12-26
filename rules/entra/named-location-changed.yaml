@@ -1,0 +1,64 @@
+id: entra.named-location-changed
+name: "Conditional Access named location added, changed or deleted"
+description: >
+  A named location was created, edited or removed. Policies often skip MFA for trusted
+  locations, so adding an attacker's address range to one quietly exempts it.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Add named location" "Update named location" "Delete named location") result=success
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1556.009, attack.t1562.007, policy-weakened]
+alert:
+  title: "Named location {{ targetResources.displayName }} changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Location, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Activity, value: "{{ activityDisplayName }}"}
+    - {label: New value, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Office moves and new VPN egress ranges."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: trusted range added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update named location, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: NamedLocation, displayName: Office egress,
+         modifiedProperties: [{displayName: NamedLocation,
+         oldValue: "{\"ipRanges\":[\"198.51.100.0/24\"],\"isTrusted\":true}",
+         newValue: "{\"ipRanges\":[\"198.51.100.0/24\",\"203.0.113.0/24\"],\"isTrusted\":true}"}]}]}
+    expect: {alerts: 1, groups: [Office egress]}
+  - name: policy added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add conditional access policy, category: Policy, result: success,
+         loggedByService: Conditional Access,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Policy, displayName: Require MFA for admins,
+         modifiedProperties: [{displayName: ConditionalAccessPolicy, oldValue: null,
+         newValue: "{\"id\":\"0b6f7c1e-9d2a-4c55-8e1f-3a4b5c6d7e8f\",\"displayName\":\"Require MFA for admins\",\"state\":\"enabled\",\"conditions\":{\"users\":{\"includeRoles\":[\"62e90394-69f5-4237-9190-012177145e10\"]}},\"grantControls\":{\"operator\":\"OR\",\"builtInControls\":[\"mfa\"]}}"}]}]}
+    expect: {alerts: 0}

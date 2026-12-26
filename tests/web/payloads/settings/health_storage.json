@@ -1,0 +1,20 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "data_dir": "/var/lib/trailgrep/data",
+ "data_dir_bytes": 3476912,
+ "data_dir_counted": true,
+ "detail": "452.4 GB free of 994.7 GB (45%) for /var/lib/trailgrep/data; the data directory holds 3.5 MB, the store 3.4 MB",
+ "fix": null,
+ "free_bytes": 452378148864,
+ "free_fraction": 0.4548,
+ "history": [],
+ "id": "storage",
+ "level": "ok",
+ "name": "Storage",
+ "path": "/settings/health",
+ "since": "2026-12-24T10:00:00Z",
+ "status": "ok",
+ "store_bytes": 3361736,
+ "summary": "452.4 GB free of 994.7 GB (45%) for /var/lib/trailgrep/data; the data directory holds 3.5 MB, the store 3.4 MB",
+ "total_bytes": 994662584320
+}

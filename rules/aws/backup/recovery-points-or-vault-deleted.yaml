@@ -1,0 +1,200 @@
+id: aws.backup.recovery-points-or-vault-deleted
+name: Backup recovery points, vault or vault lock deleted
+description: >
+  One principal deleted five or more recovery points in 15 minutes, or deleted a backup vault, a
+  vault lock or a backup plan. AWS Backup is the last line of recovery for many services at
+  once, which makes it the first target of anyone preparing a destructive or ransom attack.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=backup.amazonaws.com not errorCode:* not userIdentity.invokedBy:*
+    eventName:(DeleteRecoveryPoint DeleteBackupVault DeleteBackupVaultLockConfiguration
+    DeleteBackupPlan)
+  | stats count() as deletions, count(eventName != "DeleteRecoveryPoint") as structural,
+      values(eventName) as actions, values(requestParameters.backupVaultName) as vaults,
+      values(sourceIPAddress) as source_ips by userIdentity.arn
+  | where deletions >= 5 or structural >= 1
+window: 15m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 2h
+tags: [attack.impact, attack.t1490, attack.t1485]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} deleted backups ({{ actions }}, {{ deletions }} calls)"
+  fields:
+    - {label: Principal, value: "{{ userIdentity.arn }}"}
+    - {label: Operations, value: "{{ actions }}"}
+    - {label: Vaults, value: "{{ vaults }}"}
+    - {label: Calls, value: "{{ deletions }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Removing the backup plan of a decommissioned system.
+investigation:
+  - |-
+    Which vaults and recovery points were touched?
+    _type=aws:cloudtrail eventSource=backup.amazonaws.com userIdentity.arn="{{ userIdentity.arn }}" readOnly=false | table _time, eventName, requestParameters.backupVaultName, requestParameters.recoveryPointArn
+  - |-
+    What did this principal change (write calls only)?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" readOnly=false not errorCode:* | table _time, eventSource, eventName, awsRegion, sourceIPAddress
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/aws-backup/latest/APIReference/API_DeleteRecoveryPoint.html
+  - https://docs.aws.amazon.com/aws-backup/latest/APIReference/API_DeleteBackupVault.html
+  - https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a vault lock is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteBackupVaultLockConfiguration, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod},
+         responseElements: null, eventID: cfb33481-a486-4955-a556-e2b7525b0fe5, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteBackupVaultLockConfiguration,
+         outcome: success, provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: fires on five deleted recovery points
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:50:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60710"},
+         responseElements: null, eventID: "3fc0ec59-2967-48fd-aec1-44ed21e5ddd0", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:51:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:51:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60711"},
+         responseElements: null, eventID: "217f443a-e0c2-4a53-a476-29e93dd7bf82", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60712"},
+         responseElements: null, eventID: c1b983be-7884-4ba9-a0c3-c345e34214fd, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60713"},
+         responseElements: null, eventID: "486dd72d-5809-43d3-abe5-b3fc28fc8327", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60714"},
+         responseElements: null, eventID: c3cc3d24-6660-4468-ae9b-71c729518c43, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet for one deleted recovery point
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: backup.amazonaws.com,
+         eventName: DeleteRecoveryPoint, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {backupVaultName: prod,
+         recoveryPointArn: "arn:aws:ec2:us-east-1::snapshot/snap-0a1b2c3d4e5f60718"},
+         responseElements: null, eventID: c347a695-7bdb-4127-a9fe-3266c0856997, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteRecoveryPoint, outcome: success,
+         provider: backup.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

@@ -1,0 +1,214 @@
+/* Cases: the list and the case page. Colours come from tokens.css. */
+
+.cases-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.cases-filters .field {
+  margin: 0;
+  min-width: 150px;
+}
+
+.cases-summary {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.cases-title {
+  display: block;
+  font-weight: 600;
+}
+
+.cases-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--s-3);
+}
+
+.cases-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-4);
+}
+
+.cases-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+
+.cases-main,
+.cases-side {
+  min-width: 0;
+}
+
+.cases-description,
+.cases-note-text,
+.cases-pin-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.cases-alerts,
+.cases-pins,
+.cases-notes,
+.cases-tasks,
+.cases-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cases-alerts > li,
+.cases-pins > li,
+.cases-tasks > li {
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.cases-alerts > li:first-child,
+.cases-pins > li:first-child,
+.cases-tasks > li:first-child {
+  border-top: 0;
+}
+
+.cases-row,
+.cases-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.cases-row-main {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cases-pin p {
+  margin: var(--s-1) 0 0;
+}
+
+.cases-pin-query,
+.cases-pin-digest code {
+  overflow-wrap: anywhere;
+}
+
+.cases-pin-name {
+  font-weight: 600;
+}
+
+.cases-task.is-done label {
+  text-decoration: line-through;
+  color: var(--text-3);
+}
+
+.cases-note {
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.cases-note + .cases-note {
+  margin-top: var(--s-2);
+}
+
+.cases-note p {
+  margin: 0;
+}
+
+.cases-note-head {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.cases-note-actions {
+  display: flex;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
+
+.cases-timeline-item {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: var(--s-3);
+  padding: var(--s-1) 0 var(--s-1) var(--s-3);
+  border-left: 2px solid var(--border-strong);
+}
+
+.cases-timeline-item time {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.cases-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+
+@media (max-width: 1180px) {
+  .cases-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- case figures above the filters (pages/cases/metrics.js) -------------------------- */
+
+.cases-metrics {
+  margin: 0 0 var(--s-4);
+}
+
+.cases-metrics-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--s-3);
+}
+
+.cases-metrics-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-6);
+}
+
+.cases-metrics-open .cases-metrics-sub {
+  margin: 0 0 var(--s-1);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+.cases-metrics-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.cases-metrics-count {
+  font-weight: 650;
+}
+
+.cases-metrics-fold summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  margin-bottom: var(--s-2);
+}
+
+.cases-metrics-fold > p,
+.cases-metrics-note {
+  margin: var(--s-2) 0 0;
+}

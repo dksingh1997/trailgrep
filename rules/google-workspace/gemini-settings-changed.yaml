@@ -1,0 +1,56 @@
+id: google-workspace.gemini-settings-changed
+name: Gemini or AI feature settings changed
+description: >
+  A setting or service toggle for Gemini in Workspace was changed. These settings decide which
+  users may send mail, documents and chat content to the assistant and whether conversation
+  history is kept.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(CHANGE_APPLICATION_SETTING CREATE_APPLICATION_SETTING TOGGLE_SERVICE_ENABLED) events.parameters.value:gemini
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, attack.t1567, ai-admin-change]
+alert:
+  title: "{{ actor.email }} changed a Gemini setting ({{ events.parameters.value }})"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Approved roll-out of AI features."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-application-settings
+  - https://knowledge.workspace.google.com/admin/generative-ai/workspace-with-gemini/google-workspace-with-gemini
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: Gemini app turned on
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: APPLICATION_SETTINGS, name: TOGGLE_SERVICE_ENABLED,
+         parameters: [{name: SERVICE_NAME, value: Gemini app}, {name: ORG_UNIT_NAME, value: "/"},
+         {name: NEW_VALUE, value: "true"}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: Calendar setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: APPLICATION_SETTINGS, name: CHANGE_APPLICATION_SETTING,
+         parameters: [{name: APPLICATION_NAME, value: Calendar}, {name: SETTING_NAME,
+         value: SHARING}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

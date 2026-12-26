@@ -1,0 +1,59 @@
+id: atlassian.ai-feature-settings-changed
+name: Atlassian Rovo or Atlassian Intelligence settings changed
+description: >
+  Rovo or Atlassian Intelligence was activated, deactivated or reconfigured for a product or the
+  organisation. The assistant searches and summarizes whatever the connected products and
+  third-party connectors expose to it.
+severity: low
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit attributes.action:(rovo intelligence "ai")
+window: 5m
+every: 1m
+group_by: [attributes.actor.email]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, attack.collection, attack.t1213, ai-admin-change]
+alert:
+  title: "Atlassian AI feature setting changed by {{ attributes.actor.email }} ({{ attributes.action }})"
+  fields:
+    - {label: Changed by, value: "{{ attributes.actor.email }}"}
+    - {label: Action, value: "{{ attributes.action }}"}
+    - {label: Object, value: "{{ attributes.context.attributes.name }}"}
+    - {label: Source IP, value: "{{ attributes.location.ip }}"}
+false_positives:
+  - "Planned roll-out of AI features."
+investigation:
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Other administrative changes in the organisation: _type=atlassian:audit not
+    attributes.action=(user_login user_login_failed) | stats count() by attributes.action,
+    attributes.actor.email"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: Atlassian Intelligence activated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: atlassian_intelligence_activated,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: sites,
+         attributes: {name: example}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: group created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: group_created, actor: {name: Erin Admin,
+         email: admin@example.com}, context: [{type: groups, attributes: {name: design-team}}],
+         container: [{type: organizations, attributes: {name: Example Corp}}],
+         location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

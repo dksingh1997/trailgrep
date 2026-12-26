@@ -1,0 +1,59 @@
+id: okta.custom-admin-role-expanded
+name: Custom admin role created or given more permissions
+description: >
+  A custom admin role was created, gained permissions, or was bound to a resource set. Custom
+  roles can hold the same sensitive permissions as built-in ones under a harmless name, so this
+  is how privilege is added without a standard role grant.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(iam.role.create iam.role.permissions.add iam.resourceset.bindings.add iam.resourceset.resources.add) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor.alternateId }} expanded custom admin role {{ target.displayName }}"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Role or resource set, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Role design work by the identity team."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/administrators-admin-comparison.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: permissions added to a role
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: iam.role.permissions.add,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: CustomRole, displayName: Report viewers}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: permission removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: iam.role.permissions.delete, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: CustomRole, displayName: Report viewers}]}
+    expect: {alerts: 0}

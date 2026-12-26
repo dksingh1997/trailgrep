@@ -1,0 +1,24 @@
+{
+ "active": true,
+ "auth": "none",
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "display_name": null,
+ "effective_roles": [
+  "reader"
+ ],
+ "email": "new@example.com",
+ "id": "usr_01makqwh80vcdbvqtmkwgpwj9a",
+ "invite_sent": false,
+ "last_seen_at": null,
+ "locked": false,
+ "name": "new@example.com",
+ "roles": [
+  "reader"
+ ],
+ "source": "local",
+ "status": "invited",
+ "type": "human",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "username": "new@example.com",
+ "version": 1
+}

@@ -1,0 +1,35 @@
+{
+ "breaker": "closed",
+ "config": {
+  "mention": [
+   "channel"
+  ],
+  "mention_min_severity": "critical",
+  "webhook_url": {
+   "has_secret": true,
+   "redacted": "********",
+   "source": "inline"
+  }
+ },
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "enabled": true,
+ "failures_24h": 0,
+ "id": "snk_01makqwh80ec25khetgv5pm40k",
+ "kind": "slack",
+ "last_delivery_at": "2026-12-24T10:00:00.000Z",
+ "last_error": null,
+ "last_error_at": null,
+ "min_severity": "high",
+ "name": "Security alerts",
+ "routes": [
+  {
+   "severity": [
+    "critical",
+    "high"
+   ]
+  }
+ ],
+ "status": "healthy",
+ "type": "slack",
+ "updated_at": "2026-12-24T10:00:00.000000Z"
+}

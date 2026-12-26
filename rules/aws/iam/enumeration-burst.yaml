@@ -1,0 +1,298 @@
+id: aws.iam.enumeration-burst
+name: Burst of IAM enumeration by one principal
+description: >
+  One principal called at least 12 different IAM read operations in 10 minutes. That breadth is
+  typical of enumeration scripts that map users, roles, groups and policies after a credential
+  is stolen, and unusual for people, who look at one thing at a time.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com readOnly=true not userIdentity.invokedBy:*
+    not userIdentity.sessionContext.sessionIssuer.userName=AWSServiceRoleFor*
+  | stats dc(eventName) as actions, count() as calls, count(errorCode) as failures,
+      values(sourceIPAddress) as source_ips, values(userAgent) as user_agents by userIdentity.arn
+  | where actions >= 12
+window: 10m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.discovery, attack.t1087.004, attack.t1069.003]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} ran {{ actions }} different IAM read operations in {{ window }}"
+  fields:
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Distinct operations", value: "{{ actions }}"}
+    - {label: Calls, value: "{{ calls }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+    - {label: "User agents", value: "{{ user_agents }}"}
+false_positives:
+  - Security scanners and inventory jobs. Exclude their roles.
+  - Terraform plans that refresh many IAM resources read fewer distinct operations than this.
+investigation:
+  - |-
+    Which operations were called and which failed?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls by eventName, errorCode | sort -calls
+  - |-
+    Did the principal enumerate other services too?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" readOnly=true | stats dc(eventName) as actions, count() as calls by eventSource | sort -actions
+  - |-
+    What did this principal change (write calls only)?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" readOnly=false not errorCode:* | table _time, eventSource, eventName, awsRegion, sourceIPAddress
+references:
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/security-logging-and-monitoring.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on twelve different IAM read calls
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: iam.amazonaws.com, eventName: ListUsers,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: bb24121e-19b4-448c-ad85-39b1263a8db7, readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListUsers, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:52:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:30Z", eventSource: iam.amazonaws.com, eventName: ListRoles,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "3ba58749-5e39-46d3-a643-5f12bec4362e", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListRoles, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:00Z", eventSource: iam.amazonaws.com, eventName: ListGroups,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: fb5a9696-4190-409b-ada9-f015cf19a001, readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListGroups, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:53:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:30Z", eventSource: iam.amazonaws.com, eventName: ListPolicies,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "075118d3-e51e-452f-a286-8a999a4bf3ba", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListPolicies, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:00Z", eventSource: iam.amazonaws.com,
+         eventName: ListAttachedUserPolicies, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "1362139d-1c9e-4c99-aa9a-b3d783f62828", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListAttachedUserPolicies,
+         outcome: success, provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:54:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:30Z", eventSource: iam.amazonaws.com,
+         eventName: ListUserPolicies, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "445d4e30-9eaf-4b6e-a94b-2d9a93ab405c", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListUserPolicies, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:00Z", eventSource: iam.amazonaws.com, eventName: GetUser,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "295302c0-41ec-4f62-af1d-74ee911a489c", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: GetUser, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:55:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:30Z", eventSource: iam.amazonaws.com,
+         eventName: ListAccessKeys, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "4c2f7e7b-b39d-42e1-a926-eaded0218004", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListAccessKeys, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:56:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:00Z", eventSource: iam.amazonaws.com,
+         eventName: ListMFADevices, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "8bf6fa3a-32b5-4968-a0e8-3d6a27b77e04", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListMFADevices, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:56:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:56:30Z", eventSource: iam.amazonaws.com,
+         eventName: ListAttachedRolePolicies, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: e658e1d4-55b8-473e-a10a-210a06a794e6, readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListAttachedRolePolicies,
+         outcome: success, provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:57:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:57:00Z", eventSource: iam.amazonaws.com,
+         eventName: ListRolePolicies, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: "385d6536-2bbb-41ac-a557-b2e1a620cb05", readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListRolePolicies, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:57:30.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:57:30Z", eventSource: iam.amazonaws.com,
+         eventName: GetAccountSummary, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot}, requestParameters: null,
+         responseElements: null, eventID: d0208e3f-7f43-48f5-a7b5-5a475a1aafba, readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: GetAccountSummary, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ["arn:aws:iam::111122223333:user/deploy-bot"]}
+  - name: quiet for a handful of reads
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:52:00Z", eventSource: iam.amazonaws.com, eventName: ListUsers,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "9343cf2a-fdbf-4907-afbc-874676a19d48", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ListUsers, outcome: success, provider: iam.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:53:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:53:00Z", eventSource: iam.amazonaws.com, eventName: GetUser,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "3aed7e6f-9fad-4199-a4d5-121c936e9f3f", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: GetUser, outcome: success, provider: iam.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:54:00Z", eventSource: iam.amazonaws.com,
+         eventName: ListAccessKeys, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "096c20dc-52f2-4bef-abf2-dcf1fa279c77", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ListAccessKeys, outcome: success, provider: iam.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:55:00Z", eventSource: iam.amazonaws.com, eventName: ListRoles,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "74c8abc3-9cb6-427b-ab65-6daefbb3ca7b", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: ListRoles, outcome: success, provider: iam.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

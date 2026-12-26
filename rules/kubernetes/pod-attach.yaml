@@ -1,0 +1,88 @@
+id: k8s.pod.attach
+name: Attach to a running container
+description: >
+  Someone attached to the main process of a running container. Attach exposes the process's standard
+  input and output, which can leak data the application prints and lets the caller type into an
+  interactive process.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=pods objectRef.subresource=attach responseStatus.code<400
+  not user.username=(system:node:* system:serviceaccount:kube-system:*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.execution, attack.t1609]
+alert:
+  title: "{{ user.username }} attached to pod {{ objectRef.namespace }}/{{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Pod", value: "{{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "kubectl run -it and kubectl attach during debugging."
+  - "CI systems that stream the output of a job pod through attach."
+investigation:
+  - "Every exec, attach and port-forward into the same pod: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=pods objectRef.name=\"{{ objectRef.name }}\" objectRef.subresource=(exec
+    attach portforward ephemeralcontainers) | table _time, user.username, objectRef.subresource,
+    requestURI, responseStatus.code"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/"
+  - "https://attack.mitre.org/techniques/T1609/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a successful attach"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-7c9d8b6f5-x2k4q/attach?stdin=true",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-7c9d8b6f5-x2k4q",
+         "apiVersion": "v1", "subresource": "attach"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for exec, which has its own rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-7c9d8b6f5-x2k4q/exec?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-7c9d8b6f5-x2k4q",
+         "apiVersion": "v1", "subresource": "exec"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}
+  - name: "quiet when attach was refused"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods/api-7c9d8b6f5-x2k4q/attach?command=sh&stdin=true&tty=true",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "name": "api-7c9d8b6f5-x2k4q",
+         "apiVersion": "v1", "subresource": "attach"}, "responseStatus": {"metadata": {},
+         "code": 403, "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}

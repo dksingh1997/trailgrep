@@ -1,0 +1,106 @@
+id: endpoint.jamf.device-records-deleted-burst
+name: Burst of device deletions through the Jamf API
+description: >
+  One actor deleted five or more device records in ten minutes. Deleting a record removes the device
+  from management and policy, which hides a stolen machine or strips controls from many machines at
+  once.
+severity: high
+status: active
+data_sources: ["jamf:audit"]
+query: |
+  _type=jamf:audit requestContext.method=DELETE requestContext.path:(devices computers "computers-inventory" "mobile-devices")
+  | stats count() as deletions, dc(requestContext.path) as records by actor.id
+  | where records >= 5
+window: 10m
+every: 1m
+group_by: [actor.id]
+dedup: 1h
+tags: [attack.impact, attack.t1485, attack.defense-evasion, attack.t1562]
+alert:
+  title: "{{ records }} Jamf device records deleted by {{ actor.id }}"
+  fields:
+    - {label: "Actor", value: "{{ actor.id }}"}
+    - {label: "Records deleted", value: "{{ records }}"}
+    - {label: "Requests", value: "{{ deletions }}"}
+false_positives:
+  - "Asset clean-up scripts that retire old hardware in bulk."
+investigation:
+  - "The records that were deleted: _type=jamf:audit requestContext.method=DELETE actor.id=\"{{
+    actor.id }}\" | table _time, requestContext.path, requestContext.remoteIp"
+  - "Where the actor connected from: _type=jamf:audit actor.id=\"{{ actor.id }}\" | stats count() as
+    requests by requestContext.remoteIp, requestContext.userAgent"
+  - "Creation of API clients or roles before the deletions: _type=jamf:audit
+    requestContext.path:(\"api-integrations\" \"api-roles\" accounts) | table _time, actor.id,
+    requestContext.method, requestContext.path"
+references:
+  - "https://developer.jamf.com/jamf-pro/docs"
+  - "https://attack.mitre.org/techniques/T1485/"
+  - "https://attack.mitre.org/techniques/T1562/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six deleted devices"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000480", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:02:00Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000000",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000000",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000490", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:50Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000001",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000001",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000500", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:40Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000002",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000002",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000510", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:30Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000003",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000003",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000520", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:20Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000004",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000004",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000530", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:01:10Z",
+         "actor": {"id": "49d3ef33-24a9-4936-bda1-000000000003", "kind": "client"},
+         "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000005",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000005",
+         "remoteIp": "203.0.113.19", "userAgent": "example-automation/1.4"}}
+    expect: {alerts: 1, groups: ["49d3ef33-24a9-4936-bda1-000000000003"]}
+  - name: "quiet for one deletion"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "jamf:audit",
+         "auditId": "7d3f9b2a-5c1e-4a8b-9f2d-000000000480", "auditSource": "api-gateway",
+         "auditType": "api.call", "orgId": "org-1a2b3c", "time": "2026-12-20T10:02:00Z",
+         "actor": {"id": "auth0|5f3a2b1c9d8e7f6a5b4c3d2e", "kind": "user",
+         "displayName": "erin@example.com"}, "requestContext": {"method": "DELETE",
+         "path": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000001",
+         "route": "/devices/v1/devices/0f6d5c4b-1111-4222-8333-000000000001",
+         "remoteIp": "198.51.100.42",
+         "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}}
+    expect: {alerts: 0}

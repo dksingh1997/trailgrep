@@ -1,0 +1,73 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh8028jj6jh7abcav4kb",
+  "via": "password"
+ },
+ "csrf_token": "6f613dddc5d0e82142a0b02503b0c691cc25195c96a960d3501db96feb8879bb",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "*",
+     "_detections"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null,
+    "role": "analyst"
+   }
+  ],
+  "indexes": [
+   "*",
+   "_detections"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "alerts:write",
+  "cases:read",
+  "cases:write",
+  "connections:read",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "lookups:read",
+  "query:run",
+  "rules:read",
+  "sinks:read"
+ ],
+ "roles": [
+  {
+   "id": "analyst",
+   "name": "analyst"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh8028jj6jh7abcav4kb"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Ann Analyst",
+  "email": null,
+  "id": "usr_01makqwh80w27esxf8195j0gzk",
+  "name": "Ann Analyst",
+  "source": "local",
+  "type": "human",
+  "username": "ann@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

@@ -1,0 +1,64 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh801qfv62fjc2h72wfe",
+  "via": "password"
+ },
+ "csrf_token": "22c6070038f615a4cf76af73c896ec8b66466e7845fae27e0eba7485ff9900d3",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "*",
+     "_detections"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null,
+    "role": "agent"
+   }
+  ],
+  "indexes": [
+   "*",
+   "_detections"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "indexes:read",
+  "query:run",
+  "rules:read",
+  "rules:write"
+ ],
+ "roles": [
+  {
+   "id": "agent",
+   "name": "agent"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh801qfv62fjc2h72wfe"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Triage Agent",
+  "email": null,
+  "id": "usr_01makqwh80zmdgv0x8ahm8sbtz",
+  "name": "Triage Agent",
+  "source": "local",
+  "type": "human",
+  "username": "agent@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

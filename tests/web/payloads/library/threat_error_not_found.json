@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "not_found",
+   "message": "There is no threat feed named nothing. GET /v1/threat-feeds lists them."
+  }
+ },
+ "status": 404
+}

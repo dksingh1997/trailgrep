@@ -1,0 +1,139 @@
+id: endpoint.wazuh.many-different-alerts-on-agent
+name: Many different Wazuh rules fired on one agent
+description: >
+  Eight or more different Wazuh rules of level 7 or higher fired on one agent within fifteen
+  minutes. A wide spread of medium alerts on one machine is the footprint of an intrusion that no
+  single rule rates as critical.
+severity: high
+status: active
+data_sources: ["wazuh:alerts"]
+query: |
+  _type=wazuh:alerts rule.level>=7
+  | stats dc(rule.id) as rules, count() as alerts, max(rule.level) as top_level by agent.name
+  | where rules >= 8
+window: 15m
+every: 5m
+group_by: [agent.name]
+dedup: 2h
+tags: [attack.execution, attack.t1059, attack.persistence]
+alert:
+  title: "{{ rules }} different Wazuh rules fired on {{ agent.name }}"
+  fields:
+    - {label: "Agent", value: "{{ agent.name }}"}
+    - {label: "Rules", value: "{{ rules }}"}
+    - {label: "Alerts", value: "{{ alerts }}"}
+    - {label: "Highest level", value: "{{ top_level }}"}
+false_positives:
+  - "A vulnerability scan against the host."
+  - "A noisy application upgrade."
+investigation:
+  - "The rules that fired: _type=wazuh:alerts agent.name=\"{{ agent.name }}\" rule.level>=7 | stats
+    count() as alerts by rule.id, rule.description, rule.level"
+  - "Source addresses named in the alerts: _type=wazuh:alerts agent.name=\"{{ agent.name }}\"
+    data.srcip:* | stats count() as alerts by data.srcip"
+  - "File changes on the agent: _type=wazuh:alerts agent.name=\"{{ agent.name }}\"
+    rule.groups=syscheck | table _time, syscheck.path, syscheck.event"
+references:
+  - "https://documentation.wazuh.com/current/user-manual/ruleset/index.html"
+  - "https://attack.mitre.org/techniques/T1059/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on nine different rules"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:00:00.000+0000", "rule": {"level": 8, "description": "Alert 0",
+         "id": "5700", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760800.123456", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:40.000+0000", "rule": {"level": 8, "description": "Alert 1",
+         "id": "5701", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760780.123476", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:20.000+0000", "rule": {"level": 8, "description": "Alert 2",
+         "id": "5702", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760760.123496", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:00.000+0000", "rule": {"level": 8, "description": "Alert 3",
+         "id": "5703", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760740.123516", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:40.000+0000", "rule": {"level": 8, "description": "Alert 4",
+         "id": "5704", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760720.123536", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:20.000+0000", "rule": {"level": 8, "description": "Alert 5",
+         "id": "5705", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760700.123556", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:00.000+0000", "rule": {"level": 8, "description": "Alert 6",
+         "id": "5706", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760680.123576", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:57:40.000+0000", "rule": {"level": 8, "description": "Alert 7",
+         "id": "5707", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760660.123596", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:57:20.000+0000", "rule": {"level": 8, "description": "Alert 8",
+         "id": "5708", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760640.123616", "location": "/var/log/auth.log"}
+    expect: {alerts: 1, groups: ["web-01"]}
+  - name: "quiet for one rule firing nine times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:00:00.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760800.123456", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:40.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760780.123476", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:20.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760760.123496", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:59:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:59:00.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760740.123516", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:40.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760720.123536", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:20.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760700.123556", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:58:00.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760680.123576", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:57:40.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760660.123596", "location": "/var/log/auth.log"}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T09:57:20.000+0000", "rule": {"level": 8, "description": "Alert",
+         "id": "5712", "firedtimes": 1, "groups": ["syslog"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797760640.123616", "location": "/var/log/auth.log"}
+    expect: {alerts: 0}

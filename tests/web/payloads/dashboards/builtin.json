@@ -1,0 +1,182 @@
+{
+ "dashboard": {
+  "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+  "name": "AWS activity",
+  "panels": [
+   {
+    "chart": "line",
+    "description": "",
+    "h": 4,
+    "id": "pnl_01",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | timechart span=1h count()",
+    "range": null,
+    "title": "API calls per hour",
+    "w": 8,
+    "x": 0,
+    "y": 0
+   },
+   {
+    "chart": "stat",
+    "description": "",
+    "h": 4,
+    "id": "pnl_02",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user ecs.event.outcome=failure | count",
+    "range": null,
+    "title": "Failed calls",
+    "w": 4,
+    "x": 8,
+    "y": 0
+   },
+   {
+    "chart": "bar",
+    "description": "",
+    "h": 5,
+    "id": "pnl_03",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | stats count() by eventSource | sort -count | head 15",
+    "range": null,
+    "title": "Calls by service",
+    "w": 6,
+    "x": 0,
+    "y": 4
+   },
+   {
+    "chart": "bar",
+    "description": "",
+    "h": 5,
+    "id": "pnl_04",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | top 10 ecs.user.name",
+    "range": null,
+    "title": "Top callers",
+    "w": 6,
+    "x": 6,
+    "y": 4
+   },
+   {
+    "chart": "table",
+    "description": "",
+    "h": 5,
+    "id": "pnl_05",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user errorCode:* | stats count() as calls, dc(ecs.user.name) as users by errorCode | sort -calls | head 20",
+    "range": null,
+    "title": "Errors",
+    "w": 6,
+    "x": 0,
+    "y": 9
+   },
+   {
+    "chart": "pie",
+    "description": "",
+    "h": 5,
+    "id": "pnl_06",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | stats count() by ecs.cloud.region",
+    "range": null,
+    "title": "Calls by region",
+    "w": 6,
+    "x": 6,
+    "y": 9
+   },
+   {
+    "chart": "table",
+    "description": "",
+    "h": 5,
+    "id": "pnl_07",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user eventName=ConsoleLogin | stats count() as sign_ins, latest() as last_seen by ecs.user.name, ecs.source.ip, ecs.event.outcome | sort -sign_ins | head 25",
+    "range": null,
+    "title": "Console sign-ins",
+    "w": 6,
+    "x": 0,
+    "y": 14
+   },
+   {
+    "chart": "heatmap",
+    "description": "",
+    "h": 5,
+    "id": "pnl_08",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user | timechart span=1h count() by eventSource",
+    "range": null,
+    "title": "Services by hour",
+    "w": 6,
+    "x": 6,
+    "y": 14
+   },
+   {
+    "chart": "map-table",
+    "description": "",
+    "h": 5,
+    "id": "pnl_09",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+    "range": null,
+    "title": "Where calls come from",
+    "w": 6,
+    "x": 0,
+    "y": 19
+   },
+   {
+    "chart": "table",
+    "description": "",
+    "h": 5,
+    "id": "pnl_10",
+    "options": {},
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id=$account ecs.user.name=$user eventSource=iam.amazonaws.com eventName=(CreateUser CreateAccessKey AttachUserPolicy AttachRolePolicy PutUserPolicy PutRolePolicy CreateLoginProfile UpdateAssumeRolePolicy DeleteUser) | stats count() as calls, latest() as last_seen by eventName, ecs.user.name | sort -calls",
+    "range": null,
+    "title": "Identity and access changes",
+    "w": 6,
+    "x": 6,
+    "y": 19
+   }
+  ],
+  "range": {
+   "end": "now",
+   "start": "-24h"
+  },
+  "refresh_seconds": 300,
+  "tags": [
+   "aws",
+   "cloudtrail"
+  ],
+  "variables": [
+   {
+    "all": true,
+    "default": {
+     "all": true
+    },
+    "label": "Account",
+    "multi": true,
+    "name": "account",
+    "query": "_type=aws:cloudtrail ecs.cloud.account.id:* | stats count() by ecs.cloud.account.id | sort -count | fields ecs.cloud.account.id",
+    "type": "query"
+   },
+   {
+    "all": true,
+    "default": null,
+    "label": "User",
+    "multi": false,
+    "name": "user",
+    "type": "text"
+   }
+  ]
+ },
+ "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+ "format": "trailgrep.dashboard/v1",
+ "installed": [],
+ "name": "aws-activity",
+ "panel_count": 10,
+ "tags": [
+  "aws",
+  "cloudtrail"
+ ],
+ "title": "AWS activity",
+ "variables": [
+  "account",
+  "user"
+ ]
+}

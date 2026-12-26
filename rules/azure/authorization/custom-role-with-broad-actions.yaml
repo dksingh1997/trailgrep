@@ -1,0 +1,110 @@
+id: azure.authorization.custom-role-with-broad-actions
+name: Custom role created with wildcard or authorization actions
+description: >
+  A custom role definition was written whose actions include `*` or operations of
+  `Microsoft.Authorization`. Such a role is Owner under another name: it does not show up in a
+  review that looks for the built-in privileged roles.
+severity: medium
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Authorization/roleDefinitions/write"
+    ecs.event.outcome=success
+  | where match(`properties.requestbody`,
+      /(?i)"actions"\s*:\s*\[[^\]]*"(\*|Microsoft\.Authorization\/[^"]*)"/)
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} wrote a custom role with broad actions"
+  fields:
+    - {label: Definition, value: "{{ properties.requestbody }}"}
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Platform teams defining a deployment role, reviewed before use.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/custom-roles
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/role-definitions
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on a role with action *
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/7C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F",
+         operationName: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "203.0.113.80", correlationId: e968f82c-ab41-4409-a1b1-bc3ed2bb1e2d,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         action: "Microsoft.Authorization/roleDefinitions/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         message: "Microsoft.Authorization/roleDefinitions/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"roleName\":\"Support helper\",\"type\":\"CustomRole\",\"permissions\":[{\"actions\":[\"*\"],\"notActions\":[]}],\"assignableScopes\":[\"/subscriptions/00000000-1111-2222-3333-444444444444\"]}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/WRITE", outcome: success,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/7C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F",
+         type: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS"}}}
+    expect: {alerts: 1}
+  - name: quiet on a role with read actions
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/7C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F",
+         operationName: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: e968f82c-ab41-4409-a1b1-bc3ed2bb1e2d,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         action: "Microsoft.Authorization/roleDefinitions/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         message: "Microsoft.Authorization/roleDefinitions/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"roleName\":\"Cost reader\",\"type\":\"CustomRole\",\"permissions\":[{\"actions\":[\"Microsoft.CostManagement/*/read\"],\"notActions\":[]}],\"assignableScopes\":[\"/subscriptions/00000000-1111-2222-3333-444444444444\"]}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/WRITE", outcome: success,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS/7C1D2E3F-4A5B-4C6D-8E7F-9A0B1C2D3E4F",
+         type: "MICROSOFT.AUTHORIZATION/ROLEDEFINITIONS"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,56 @@
+id: endpoint.osquery.new-setuid-binary
+name: New setuid or setgid binary appeared
+description: >
+  A differential result of a suid_bin query shows a setuid or setgid file that was not there before.
+  A setuid-root copy of a shell is a one-line local privilege escalation backdoor.
+severity: high
+status: active
+data_sources: ["osquery:results"]
+query: |
+  _type=osquery:results action=added name:suid columns.path:*
+  not columns.path=(/usr/bin/* /usr/sbin/* /bin/* /sbin/* /usr/lib/* /usr/libexec/* /snap/* /opt/*)
+window: 5m
+every: 1m
+group_by: [hostIdentifier]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1548.001, attack.persistence]
+alert:
+  title: "New setuid binary {{ columns.path }} on {{ hostIdentifier }}"
+  fields:
+    - {label: "Host", value: "{{ hostIdentifier }}"}
+    - {label: "Path", value: "{{ columns.path }}"}
+    - {label: "Owner", value: "{{ columns.username }}"}
+    - {label: "Permissions", value: "{{ columns.permissions }}"}
+false_positives:
+  - "Software installed outside the package manager."
+investigation:
+  - "Processes osquery saw on the host: _type=osquery:results hostIdentifier=\"{{ hostIdentifier
+    }}\" columns.pid:* | table _time, name, columns.path, columns.cmdline, columns.uid"
+  - "Logons to the host: ecs.event.action=ssh.login ecs.resource.name=\"{{ hostIdentifier }}\" |
+    table _time, ecs.user.name, ecs.source.ip, ecs.event.outcome"
+  - "Everything osquery reported for the host: _type=osquery:results hostIdentifier=\"{{
+    hostIdentifier }}\" | stats count() as rows by name, action"
+references:
+  - "https://osquery.readthedocs.io/en/stable/deployment/logging/"
+  - "https://attack.mitre.org/techniques/T1548/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a setuid shell in /tmp"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"path": "/tmp/.x/rootsh", "username": "root", "groupname": "root",
+         "permissions": "S"}, "name": "pack_ossec-rootkit_suid_bin",
+         "hostIdentifier": "web-01.example.com", "unixTime": 1797761220, "counter": 412,
+         "numerics": false}
+    expect: {alerts: 1}
+  - name: "quiet for a packaged setuid binary"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"path": "/usr/bin/newgrp", "username": "root", "groupname": "root",
+         "permissions": "S"}, "name": "pack_ossec-rootkit_suid_bin",
+         "hostIdentifier": "web-01.example.com", "unixTime": 1797761220, "counter": 412,
+         "numerics": false}
+    expect: {alerts: 0}

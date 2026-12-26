@@ -1,0 +1,55 @@
+id: google-workspace.admin-role-assigned
+name: Google Workspace admin role assigned
+description: >
+  An admin role other than super admin was assigned. User management, groups and help desk roles
+  can reset passwords or add members to privileged groups, which is enough to move into other
+  accounts.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=ASSIGN_ROLE not events.parameters.value=_SEED_ADMIN_ROLE
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor.email }} assigned an admin role ({{ events.parameters.value }})"
+  fields:
+    - {label: Granted by, value: "{{ actor.email }}"}
+    - {label: Role and user, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "IT onboarding through the access request process."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Admin changes that name the affected user: _type=google:workspace id.applicationName=admin
+    events.parameters.value=\"<target>\" | table _time, events.name, actor.email, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-delegated-admin-settings
+  - https://knowledge.workspace.google.com/admin/users/prebuilt-administrator-roles
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user management admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: ASSIGN_ROLE, parameters: [{name: ROLE_NAME,
+         value: _USER_MANAGEMENT_ADMIN_ROLE}, {name: USER_EMAIL, value: carol@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: super admin has its own rule
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: ASSIGN_ROLE, parameters: [{name: ROLE_NAME,
+         value: _SEED_ADMIN_ROLE}, {name: USER_EMAIL, value: carol@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

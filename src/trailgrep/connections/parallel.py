@@ -1,0 +1,500 @@
+"""The workers of a backfill.
+
+A backfill hands objects to a bounded number of workers in small chunks. A worker reads
+its objects through the ordinary ingest pipeline and sends the events to the engine
+itself; it reports back, per chunk, the outcome of each object, the engine requests
+that were accepted and any failure. Only the process that runs the backfill writes to
+the record of finished files (`ingest_files`), so that record has one writer and an
+object is marked done only after the engine accepted every event of it.
+
+Three ways to run a chunk, chosen by `Crew`:
+
+    processes  one Python process per worker. Parsing is CPU-bound, so this is what
+               makes a backfill several times faster. Used when the engine can be
+               copied to another process (it says so with `process_safe = True`, as
+               the engine contract describes) and the object store can be rebuilt
+               there from the storage account (no injected transport or factory).
+    threads    the same workers as threads. Downloads, decompression and engine
+               requests overlap; parsing does not. Used when processes cannot be.
+    inline     one worker: the chunk runs in the caller.
+
+The number of workers is the setting `backfill_workers` (`TRAILGREP_BACKFILL_WORKERS`),
+from 1 to 32. Without it a running server uses 4, or the number of CPUs when that is
+smaller.
+
+One large object that is read line by line and stored plain is cut into byte ranges
+(`pieces.py`), and each range is a chunk of its own, so a single 90 MB file is read by
+several workers too.
+
+Detections. With threads or inline the `on_event` hook (`runtime.event_hook`) is
+called in the worker, before the event is indexed, exactly as in live ingest. A worker
+process cannot reach the detection service, so it sends back the events that are young
+enough for the stream matcher to still accept (`relay_since`) and the backfill passes
+those through the same hook.
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import queue
+from concurrent.futures import FIRST_COMPLETED, BrokenExecutor, ThreadPoolExecutor, wait
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+
+from trailgrep.core.timeutil import event_id
+from trailgrep.ingest import FileRecord, IngestRunner, MemoryFileState, RunAborted
+
+from . import pieces
+from . import rejects as rejected
+from .ingestrules import build_rule, compile_checked
+from .metering import MeteredEngine, rfc3339
+
+DEFAULT_WORKERS = 4
+MAX_WORKERS = 32
+CHUNK_OBJECTS = 32                     # objects a worker takes at once, at most
+CHUNK_BYTES = 64 * 1024 * 1024         # stored bytes a worker takes at once, about
+ORDER_WINDOW = 20000                   # tasks put in order of size at a time
+RELAY_MAX_EVENTS = 20000               # young events one chunk may send back for detections
+WINDOW = 2                             # chunks handed out per worker and not yet reported
+PROCESS_POLL_SECONDS = 1.0             # how often a waiting backfill looks for a dead worker
+PROCESS_EXIT_SECONDS = 10.0            # how long a worker gets to exit before it is stopped
+
+Task = Tuple[Any, Optional[FileRecord]]   # (ObjectInfo, the record of an earlier attempt)
+
+
+def worker_count(svc: Any) -> int:
+    """How many workers a backfill of this service uses. See the module text."""
+    config = getattr(svc.app, "config", None) or {}
+    wanted = config.get("backfill_workers")
+    if wanted in (None, ""):
+        wanted = os.environ.get("TRAILGREP_BACKFILL_WORKERS")
+    if wanted in (None, ""):
+        if not getattr(svc, "threaded", False):
+            return 1   # a service that was not started does everything in the caller
+        return max(1, min(DEFAULT_WORKERS, os.cpu_count() or 1))
+    try:
+        number = int(wanted)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(MAX_WORKERS, number))
+
+
+def _engine_is_portable(engine: Any) -> bool:
+    """True when a copy of the engine in a worker process works like this one. The
+    engine says so itself (`process_safe` in `trailgrep.engine.contract`): a client that
+    holds only an address is, an engine that keeps its events in this process is not.
+    An engine that does not say is taken as not portable, and the workers are threads."""
+    return bool(getattr(engine, "process_safe", False))
+
+
+def _clients_are_portable(clients: Any, account: Mapping[str, Any]) -> bool:
+    """True when another process can build the same object store from the account
+    alone: nothing was injected that lives only in this process, and Trailgrep's own
+    store (used when there is no account) has a configured place."""
+    from .clients import Clients
+    if type(clients) is not Clients or any(
+            getattr(clients, name, None) is not None
+            for name in ("object_store_factory", "credentials_factory", "aws_transport",
+                         "sts_transport")):
+        return False
+    return bool(account) or bool(clients.config.get("objstore_url")
+                                 or clients.config.get("data_dir"))
+
+
+def mode_for(svc: Any, account: Mapping[str, Any], workers: int) -> str:
+    """How the chunks of a backfill with this many workers would run: `processes`,
+    `threads` or `inline`."""
+    if workers <= 1:
+        return "inline"
+    if _engine_is_portable(svc.app.engine) and _clients_are_portable(svc.clients, account):
+        return "processes"
+    return "threads"
+
+
+class _Recording(MemoryFileState):
+    """The file state of one chunk: knows the earlier attempts of its objects and keeps
+    every outcome in the order it was recorded."""
+
+    def __init__(self) -> None:
+        MemoryFileState.__init__(self)
+        self.puts: List[FileRecord] = []
+
+    def seed(self, record: FileRecord) -> None:
+        MemoryFileState.put(self, record)
+
+    def put(self, record: FileRecord) -> None:
+        MemoryFileState.put(self, record)
+        self.puts.append(record)
+
+
+def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
+              on_event: Optional[Callable[[Dict[str, Any]], Any]] = None,
+              relay_since: Optional[str] = None, max_rejects: int = 0) -> Dict[str, Any]:
+    """Read the objects of one chunk and send their events to the engine.
+
+    max_rejects: keep this many refused records of each object, with their masked
+    text, and report them as `refused` (see `rejects.refused_of`); at most
+    `rejects.MAX_ENTRIES` of them for the chunk, the others as counts. 0 keeps none.
+
+    Returns `{"records", "batches", "relayed", "relay_dropped", "stopped", "span"}`:
+    the `FileRecord` of each object that settled, in order; one `(index, events, bytes,
+    rejected, newest)` per accepted engine request; the events newer than
+    `relay_since` (only when there is no `on_event`); when the engine or the hook
+    refused, the reason as text; and the oldest and newest `_time` that was read. An object the engine took only part of is recorded
+    `partial` with the number of events it did take, so a retry sends the rest.
+    Raises what the object store raises for a failure that is not about one object.
+    """
+    state = _Recording()
+    for _info, seed in tasks:
+        if seed is not None:
+            state.seed(seed)
+    # A piece of a large object: read only its lines, and number its events from the
+    # piece's first byte so that no two pieces of the object give the same `_id`.
+    piece = pieces.result_piece(tasks)
+    numbered = [0]
+    if piece is not None:
+        store = pieces.PieceStore(store, piece)
+        numbered[0] = int(tasks[0][1].events or 0) if tasks[0][1] is not None else 0
+    batches: List[Tuple[Any, ...]] = []
+    relayed: List[Dict[str, Any]] = []
+    dropped = [0]
+    hook = on_event
+    # `2026-12-20T11:00:00` sorts before every spelling of that second and after
+    # every spelling of the one before it.
+    floor = relay_since.rstrip("Z") if relay_since else ""
+    if hook is None and relay_since is not None:
+        def hook(event: Dict[str, Any]) -> None:
+            when = event.get("_time")
+            if isinstance(when, str) and when >= floor:
+                if len(relayed) < RELAY_MAX_EVENTS:
+                    relayed.append(event)
+                else:
+                    dropped[0] += 1
+    span: List[Optional[str]] = [None, None]
+
+    def seen(event: Dict[str, Any]) -> None:
+        if piece is not None:
+            event["_id"] = event_id(piece.key, piece.start + numbered[0])
+            numbered[0] += 1
+        when = event.get("_time")
+        if isinstance(when, str):
+            if span[0] is None or when < span[0]:
+                span[0] = when
+            if span[1] is None or when > span[1]:
+                span[1] = when
+        if hook is not None:
+            hook(event)
+    metered = MeteredEngine(engine, lambda batch: batches.append(
+        (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest)))
+    runner = IngestRunner(store, metered, [plan], state, on_event=seen,
+                          max_rejects=max_rejects)
+    refused: List[Any] = []
+    if max_rejects:
+        # A piece is kept under its own name: its line numbers count from its start.
+        name = pieces.piece_key(piece.key, piece.start, piece.end) if piece is not None \
+            else None
+        room = [rejected.MAX_ENTRIES]
+
+        def settled(result: Any) -> None:
+            found = rejected.refused_of(result, runner.max_attempts, name)
+            result.rejects, result.more_rejects = [], {}
+            if found is None:
+                return
+            key, etag, kept, more, failure = found
+            for code in [item[0] for item in kept[room[0]:]]:
+                more[code] = more.get(code, 0) + 1
+            kept = kept[:room[0]]
+            room[0] -= len(kept)
+            refused.append((key, etag, kept, more, failure))
+        runner.on_object = settled
+    stopped: Optional[str] = None
+    try:
+        runner.watch(info for info, _seed in tasks)
+    except RunAborted as err:
+        cause = err.__cause__ or err
+        stopped = "%s: %s" % (type(cause).__name__, cause)
+    return {"records": state.puts, "batches": batches, "relayed": relayed,
+            "relay_dropped": dropped[0], "stopped": stopped, "span": (span[0], span[1]),
+            "piece": pieces.as_tuple(piece) if piece is not None else None,
+            "refused": refused}
+
+
+# -- worker processes ------------------------------------------------------------------
+
+_WORKER: Dict[str, Any] = {}
+
+
+def _start_worker(config: Dict[str, Any], environ: Optional[Dict[str, str]],
+                  account: Dict[str, Any], rule_id: str, rule_body: Dict[str, Any],
+                  engine: Any) -> None:
+    """Runs once in each worker process: build the object store from the storage
+    account (a store copied from another process would have lost its role session)
+    and compile the rule."""
+    from trailgrep.core.plugins import load_plugins, plugin_names
+    from .clients import Clients
+    # A worker starts as a new Python process: the deployment's own source types, steps
+    # and object stores are added here as they were in the server.
+    load_plugins(plugin_names(config, os.environ if environ is None else environ))
+    clients = Clients(config, environ=environ)
+    _WORKER["store"] = clients.object_store(account) if account else clients.system_store()
+    _WORKER["plan"] = compile_checked(build_rule(rule_id, rule_body))
+    _WORKER["engine"] = engine
+
+
+def _work(tasks: List[Task], relay_since: Optional[str],
+          max_rejects: int = 0) -> Dict[str, Any]:
+    """One chunk in a worker process. A failure is sent back as plain values: many
+    exception classes cannot be rebuilt in another process."""
+    try:
+        return run_chunk(_WORKER["store"], _WORKER["engine"], _WORKER["plan"], tasks,
+                         None, relay_since, max_rejects)
+    except Exception as err:  # noqa: BLE001 - reported to the backfill, which explains it
+        return {"records": [], "batches": [], "relayed": [], "relay_dropped": 0,
+                "stopped": None, "span": (None, None),
+                "raised": {"type": type(err).__name__, "text": str(err),
+                           "code": str(getattr(err, "code", "") or ""),
+                           "region": getattr(err, "region", None)}}
+
+
+def rebuild_error(raised: Mapping[str, Any]) -> Exception:
+    """An exception that explains like the one a worker process hit: the same class
+    name and the same `code`, which is what the wording is chosen by."""
+    made = type(str(raised.get("type") or "WorkerError"), (Exception,), {})(
+        str(raised.get("text") or ""))
+    made.code = raised.get("code") or ""          # type: ignore[attr-defined]
+    made.region = raised.get("region")            # type: ignore[attr-defined]
+    return made
+
+
+class _Done(object):
+    """A chunk that already ran, shaped like a future."""
+
+    def __init__(self, call: Callable[[], Dict[str, Any]]):
+        self._result: Any = None
+        self._error: Optional[BaseException] = None
+        try:
+            self._result = call()
+        except Exception as err:  # noqa: BLE001 - raised again by result()
+            self._error = err
+
+    def result(self) -> Dict[str, Any]:
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def _process_main(inbox: Any, outbox: Any, setup: Tuple[Any, ...]) -> None:
+    """A worker process: build the store once, then run chunks until told to stop."""
+    problem: Optional[Dict[str, Any]] = None
+    try:
+        _start_worker(*setup)
+    except Exception as err:  # noqa: BLE001 - every chunk is answered with the reason
+        problem = {"type": type(err).__name__, "text": str(err),
+                   "code": str(getattr(err, "code", "") or ""),
+                   "region": getattr(err, "region", None)}
+    while True:
+        job = inbox.get()
+        if job is None:
+            return
+        if problem is not None:
+            outbox.put({"records": [], "batches": [], "relayed": [], "relay_dropped": 0,
+                        "stopped": None, "span": (None, None), "raised": problem})
+        else:
+            outbox.put(_work(*job))
+
+
+class _Processes(object):
+    """A fixed set of worker processes fed from one queue. Started with `spawn`, so a
+    worker shares nothing with this process but what it is handed."""
+
+    def __init__(self, count: int, setup: Tuple[Any, ...]):
+        context = multiprocessing.get_context("spawn")
+        self.inbox = context.Queue()
+        self.outbox = context.Queue()
+        self.members = [context.Process(target=_process_main,
+                                        args=(self.inbox, self.outbox, setup),
+                                        name="trailgrep-backfill-worker-%d" % number,
+                                        daemon=True)
+                        for number in range(count)]
+        for member in self.members:
+            member.start()
+
+    def put(self, job: Any) -> None:
+        self.inbox.put(job)
+
+    def get(self) -> Dict[str, Any]:
+        """The next finished chunk. Raises `BrokenExecutor` when a worker died."""
+        while True:
+            try:
+                return self.outbox.get(timeout=PROCESS_POLL_SECONDS)
+            except queue.Empty:
+                dead = [member for member in self.members if not member.is_alive()]
+                if dead:
+                    raise BrokenExecutor("worker %s exited with code %s"
+                                         % (dead[0].name, dead[0].exitcode))
+
+    def close(self) -> None:
+        for _member in self.members:
+            try:
+                self.inbox.put(None)
+            except (OSError, ValueError):
+                break
+        for member in self.members:
+            member.join(timeout=PROCESS_EXIT_SECONDS)
+            if member.is_alive():
+                member.terminate()
+                member.join(timeout=PROCESS_EXIT_SECONDS)
+        for line in (self.inbox, self.outbox):
+            line.close()
+            line.cancel_join_thread()
+
+
+class Crew(object):
+    """The workers of one backfill. Use as a context manager: `submit` hands a chunk
+    out, `take` waits for the next chunk to come back, `outstanding` says how many are
+    out, and `window` how many may be.
+
+    svc: the connections service. rule: the saved index rule. plan: it compiled.
+    store: the object store of this process. account: the storage account with its
+    secrets ({} for Trailgrep's own store). hook: `runtime.event_hook(detect, plan)`.
+    """
+
+    def __init__(self, svc: Any, rule: Any, plan: Any, store: Any,
+                 account: Mapping[str, Any], hook: Any, workers: int,
+                 relay_since: Optional[float] = None, max_rejects: int = 0):
+        self.svc = svc
+        self.plan = plan
+        self.store = store
+        self.hook = hook
+        self.max_rejects = max_rejects   # see `run_chunk`
+        self.workers = max(1, int(workers))
+        self.relay_since = rfc3339(relay_since) if relay_since is not None else None
+        self.mode = mode_for(svc, account or {}, self.workers)
+        self.outstanding = 0
+        self._pool: Any = None
+        self._ready: List[Any] = []     # inline results, and thread futures
+        self._setup = (dict((name, svc.clients.config[name])
+                            for name in ("objstore_url", "data_dir", "plugins")
+                            if svc.clients.config.get(name)),
+                       dict(svc.clients.environ) if isinstance(svc.clients.environ, dict)
+                       else None,
+                       dict(account or {}), rule.id, dict(rule.body), svc.app.engine)
+
+    def __enter__(self) -> "Crew":
+        if self.mode == "processes":
+            try:
+                self._pool = _Processes(self.workers, self._setup)
+            except Exception as err:  # noqa: BLE001 - no processes here: use threads
+                self.svc.app.log("connections: backfill workers run as threads, because "
+                                 "processes could not be started: %s: %s"
+                                 % (type(err).__name__, err))
+                self.mode = "threads"
+        if self.mode == "threads":
+            self._pool = ThreadPoolExecutor(max_workers=self.workers,
+                                            thread_name_prefix="trailgrep-backfill-worker")
+        return self
+
+    def __exit__(self, *error: Any) -> None:
+        pool, self._pool = self._pool, None
+        if pool is None:
+            return
+        if self.mode == "processes":
+            pool.close()
+        else:
+            pool.shutdown(wait=True)
+
+    @property
+    def window(self) -> int:
+        """How many chunks may be out at once."""
+        return 1 if self.mode == "inline" else self.workers * WINDOW
+
+    def here(self, tasks: List[Task], engine: Any = None) -> Dict[str, Any]:
+        """Run a chunk in this thread, with the real hook."""
+        return run_chunk(self.store, engine or self.svc.app.engine, self.plan, tasks,
+                         self.hook, max_rejects=self.max_rejects)
+
+    def submit(self, tasks: List[Task]) -> None:
+        """Hand a chunk to a worker."""
+        self.outstanding += 1
+        if self.mode == "processes":
+            self._pool.put((tasks, self.relay_since if self.hook else None,
+                            self.max_rejects))
+        elif self.mode == "threads":
+            self._ready.append(self._pool.submit(self.here, tasks))
+        else:
+            self._ready.append(_Done(lambda: self.here(tasks)))
+
+    def take(self) -> Dict[str, Any]:
+        """Wait for a chunk to come back and return what it reports. Raises what the
+        chunk raised, or `BrokenExecutor` when a worker process died."""
+        if not self.outstanding:
+            raise RuntimeError("no chunk is out")
+        self.outstanding -= 1
+        if self.mode == "processes":
+            try:
+                return self._pool.get()
+            except BrokenExecutor:
+                self.outstanding = 0   # nothing more will come back
+                raise
+        if self.mode == "threads":
+            wait(self._ready, return_when=FIRST_COMPLETED)
+            item = [future for future in self._ready if future.done()][0]
+            self._ready.remove(item)
+            return item.result()
+        return self._ready.pop(0).result()
+
+
+def largest_first(tasks: Iterable[Task], window: int = ORDER_WINDOW) -> Iterator[Task]:
+    """The tasks, the largest stored object first.
+
+    A compressed file, a CSV file and a Zeek log are read from start to end by one
+    worker, so a folder of them is done when its slowest worker is. Handing out the
+    large files first lets the small ones fill the gaps at the end, instead of one
+    worker starting the largest file when the others have nothing left to do. Tasks of
+    one size keep the order they were listed in.
+
+    The listing is not held in memory as a whole: `window` tasks are ordered at a time.
+    """
+    held: List[Task] = []
+    for task in tasks:
+        held.append(task)
+        if len(held) >= window:
+            held.sort(key=_weight, reverse=True)
+            for item in held:
+                yield item
+            held = []
+    held.sort(key=_weight, reverse=True)
+    for item in held:
+        yield item
+
+
+def _weight(task: Task) -> int:
+    return int(getattr(task[0], "size", 0) or 0)
+
+
+def chunks(tasks: Iterable[Task], max_objects: int = CHUNK_OBJECTS,
+           max_bytes: int = CHUNK_BYTES) -> Iterator[List[Task]]:
+    """Group tasks so that small objects share a chunk (and so engine requests) and a
+    large object has a chunk to itself."""
+    chunk: List[Task] = []
+    size = 0
+    for task in tasks:
+        if isinstance(task[0], pieces.Piece):     # a piece is always a chunk of its own
+            if chunk:
+                yield chunk
+                chunk, size = [], 0
+            yield [task]
+            continue
+        weight = int(getattr(task[0], "size", 0) or 0)
+        if chunk and (len(chunk) >= max_objects or size + weight > max_bytes):
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(task)
+        size += weight
+    if chunk:
+        yield chunk
+
+
+__all__ = ["CHUNK_BYTES", "CHUNK_OBJECTS", "Crew", "DEFAULT_WORKERS", "MAX_WORKERS",
+           "ORDER_WINDOW", "chunks", "largest_first", "mode_for", "rebuild_error",
+           "run_chunk", "worker_count"]

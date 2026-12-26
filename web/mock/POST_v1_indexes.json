@@ -1,0 +1,11 @@
+{
+ "name": "eu-main",
+ "retention_days": 90,
+ "legal_hold": false,
+ "size_bytes": 0,
+ "events": 0,
+ "earliest_at": "2026-09-25T12:00:00Z",
+ "latest_at": "2026-12-24T11:59:00Z",
+ "sources": [],
+ "builtin": false
+}

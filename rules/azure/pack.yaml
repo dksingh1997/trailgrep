@@ -1,0 +1,13 @@
+id: azure
+name: Microsoft Azure
+description: >
+  Detections over the Azure Activity Log. One subfolder per resource provider. Covers privileged
+  role assignments and elevated access, custom roles, federated credentials, removal of
+  diagnostic settings, alerts, Defender for Cloud plans and Microsoft Sentinel content, network
+  security group and firewall changes, Run Command and VM extensions, disk export links, key
+  listing on storage, Cosmos DB and AI accounts, Key Vault and backup deletion, SQL exposure,
+  and resource hijacking with GPU virtual machines.
+version: 1
+source_types:
+  - "azure:activity"
+maintainer: Trailgrep

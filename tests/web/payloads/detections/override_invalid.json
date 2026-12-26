@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_override",
+  "field": "dedup",
+  "message": "`dedup` must be a duration such as 30m, 6h or 7d, at most 30d."
+ }
+}

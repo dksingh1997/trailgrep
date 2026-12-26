@@ -1,0 +1,106 @@
+id: azure.keyvault.vault-deleted-or-purged
+name: Key vault deleted or purged
+description: >
+  A key vault was deleted, or a soft-deleted vault was purged. A purge is permanent: the keys,
+  secrets and certificates are gone, and so is everything that was encrypted with those keys.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:("Microsoft.KeyVault/vaults/delete"
+    "Microsoft.KeyVault/locations/deletedVaults/purge/action") ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.impact, attack.t1485, attack.t1490]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} deleted or purged a key vault: {{ ecs.resource.name }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Removing the vault of a decommissioned application.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview
+  - https://learn.microsoft.com/en-us/azure/key-vault/general/key-vault-recovery
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a deleted vault is purged
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.KEYVAULT/LOCATIONS/EASTUS/DELETEDVAULTS/KV-PROD",
+         operationName: "MICROSOFT.KEYVAULT/LOCATIONS/DELETEDVAULTS/PURGE/ACTION",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: bc5b9f3a-745c-48ab-aa75-f2f619884ddd,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/kv-prod",
+         action: "Microsoft.KeyVault/locations/deletedVaults/purge/action",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/kv-prod",
+         message: "Microsoft.KeyVault/locations/deletedVaults/purge/action", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.KEYVAULT/LOCATIONS/DELETEDVAULTS/PURGE/ACTION",
+         outcome: success, provider: MICROSOFT.KEYVAULT}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.KEYVAULT/LOCATIONS/EASTUS/DELETEDVAULTS/KV-PROD",
+         type: "MICROSOFT.KEYVAULT/LOCATIONS"}}}
+    expect: {alerts: 1}
+  - name: quiet when a vault is updated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/KV-PROD",
+         operationName: "MICROSOFT.KEYVAULT/VAULTS/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: "107c21d1-caec-45d5-aefa-4a6d87955e40",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.KeyVault/vaults/kv-prod",
+         action: "Microsoft.KeyVault/vaults/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.KeyVault/vaults/kv-prod",
+         message: "Microsoft.KeyVault/vaults/write", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.KEYVAULT/VAULTS/WRITE", outcome: success,
+         provider: MICROSOFT.KEYVAULT}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/KV-PROD",
+         type: "MICROSOFT.KEYVAULT/VAULTS"}}}
+    expect: {alerts: 0}

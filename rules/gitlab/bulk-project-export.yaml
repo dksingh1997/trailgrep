@@ -1,0 +1,65 @@
+id: gitlab.bulk-project-export
+name: Several GitLab projects or groups exported by one account
+description: >
+  One account started exports or direct transfers of three or more projects or groups in an
+  hour. An export contains the repository, issues, merge requests and uploads in one archive.
+severity: high
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(project_export_created group_export_created project_export_file_download_started direct_transfer_relations_export_initiated)
+  | stats dc(details.entity_path) as exported, values(details.entity_path) as paths, values(details.ip_address) as source_ips by details.author_email
+  | where exported >= 3
+window: 1h
+every: 5m
+group_by: [details.author_email]
+dedup: 6h
+tags: [attack.collection, attack.t1213.003, attack.exfiltration, data-exposure]
+alert:
+  title: "{{ details.author_email }} exported {{ exported }} GitLab projects or groups in an hour"
+  fields:
+    - {label: User, value: "{{ details.author_email }}"}
+    - {label: Exported, value: "{{ paths }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Migrations between instances."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three projects exported
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_export_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-0,
+         ip_address: "203.0.113.80", entity_path: example-org/service-0}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_export_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-1,
+         ip_address: "203.0.113.80", entity_path: example-org/service-1}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_export_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-2,
+         ip_address: "203.0.113.80", entity_path: example-org/service-2}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one project exported
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_export_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/billing,
+         ip_address: "198.51.100.24", entity_path: example-org/billing}}
+    expect: {alerts: 0}

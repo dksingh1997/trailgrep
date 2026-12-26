@@ -1,0 +1,556 @@
+/* Connections: the list, the catalog, the setup flow and a connection's page.
+   Colours and spacing come from tokens.css only. */
+
+.conn-loader.is-stale {
+  opacity: 0.6;
+}
+
+.conn-status {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* --- catalog ---------------------------------------------------------------------- */
+
+.conn-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.conn-catalog-bar {
+  align-items: flex-end;
+  gap: var(--s-4);
+}
+
+.conn-catalog-search {
+  min-width: 16rem;
+  max-width: 32rem;
+}
+
+.conn-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-bottom: var(--s-5);
+}
+
+.conn-group-title {
+  font-size: var(--fs-lg);
+  margin: 0;
+}
+
+.conn-cards,
+.conn-accounts,
+.conn-backfills,
+.conn-found,
+.conn-pick-list,
+.conn-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.conn-cards,
+.conn-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--s-3);
+}
+
+.conn-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  min-width: 0;
+}
+
+.conn-card.is-connected {
+  border-color: var(--border-strong);
+}
+
+.conn-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.conn-card-name {
+  font-size: var(--fs-md);
+  margin: 0;
+}
+
+.conn-card-vendor,
+.conn-card-none {
+  margin: 0;
+}
+
+.conn-card-methods {
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.conn-card-connected {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: var(--fs-sm);
+}
+
+.conn-card-actions {
+  margin-top: auto;
+  padding-top: var(--s-2);
+}
+
+/* --- setup flow -------------------------------------------------------------------- */
+
+.conn-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  max-width: 72rem;
+}
+
+.conn-step-body h2 {
+  font-size: var(--fs-xl);
+  margin: 0;
+}
+
+.conn-step-body h3 {
+  font-size: var(--fs-lg);
+  margin: var(--s-3) 0 0;
+}
+
+.conn-step-body h4 {
+  font-size: var(--fs-md);
+  margin: var(--s-2) 0 0;
+}
+
+.conn-step-foot {
+  padding: var(--s-2) 0 var(--s-5);
+}
+
+.conn-pick-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 28rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.conn-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.conn-pick:hover,
+.conn-pick:focus-visible {
+  background: var(--surface-2);
+}
+
+.conn-pick-methods {
+  margin-left: auto;
+  display: inline-flex;
+  gap: var(--s-1);
+}
+
+.conn-methods,
+.conn-profiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--s-3);
+}
+
+.conn-method,
+.conn-profile {
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.conn-profile {
+  flex-direction: column;
+}
+
+.conn-method:has(input:checked),
+.conn-profile:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.conn-method.is-off {
+  cursor: not-allowed;
+  color: var(--text-3);
+}
+
+.conn-method-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.conn-profile-cost {
+  font-size: var(--fs-lg);
+  font-weight: 650;
+}
+
+.conn-needs,
+.conn-assumptions {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  list-style: disc;
+}
+
+/* What you will need, then what it costs: two things, a gap between them. */
+.conn-method-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+/* The source's name, then the way back to the list, set apart from it. */
+.conn-source-head {
+  column-gap: var(--s-3);
+}
+
+.conn-source-change {
+  margin-left: var(--s-3);
+}
+
+/* A form's fields are as wide as what goes in them, not as wide as the page. */
+.conn-step-body .field,
+.conn-step-body .field-secret {
+  max-width: 32.5rem;
+}
+
+.conn-role {
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.conn-checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.conn-check {
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+}
+
+.conn-check.is-pass {
+  border-left-color: var(--ok);
+}
+
+.conn-check.is-fail {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.conn-check-detail,
+.conn-check-fix {
+  margin: var(--s-1) 0 0;
+  font-size: var(--fs-sm);
+}
+
+.conn-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.conn-found-item {
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.conn-found-item.is-match {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.conn-found-prefix {
+  margin: var(--s-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.conn-event-time {
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.conn-panes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+
+.conn-pane {
+  min-width: 0;
+  max-height: 28rem;
+  overflow: auto;
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.conn-pane h4 {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.conn-fields {
+  display: grid;
+  grid-template-columns: minmax(8rem, auto) 1fr;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.conn-fields dt {
+  color: var(--text-2);
+}
+
+.conn-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.conn-files ul {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-5);
+}
+
+/* --- a connection's page ------------------------------------------------------------ */
+
+.conn-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.conn-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+
+.conn-health h2,
+.conn-settings h2,
+.conn-backfill-start h2 {
+  font-size: var(--fs-lg);
+  margin: 0;
+}
+
+.conn-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-6);
+}
+
+.conn-backfills {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.conn-progress {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.conn-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .conn-panes,
+  .conn-charts,
+  .conn-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- the rules that ship for a source, and the wizard's cost calculator -------------- */
+
+.conn-rules-offer {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.conn-quote {
+  margin-top: var(--s-3);
+}
+
+/* --- how to send: the tools, the settings to paste, the wait for the first event ----- */
+
+.conn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.conn-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.conn-tool:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.conn-sender,
+.conn-left {
+  min-width: 0;
+}
+
+.conn-left {
+  padding: var(--s-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.conn-left p {
+  margin: 0 0 var(--s-1);
+}
+
+/* Bring it with an open-source collector: one card per recipe, the recommended first. */
+.conn-recipe {
+  min-width: 0;
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.conn-recipe.is-recommended {
+  border-color: var(--accent);
+}
+
+.conn-recipe-head h4 {
+  margin: 0;
+}
+
+.conn-recipe-steps {
+  list-style: decimal;
+}
+
+.conn-recipes-more summary {
+  cursor: pointer;
+  margin-bottom: var(--s-3);
+}
+
+.conn-wait {
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.conn-wait[data-state="arrived"] {
+  border-color: var(--ok);
+}
+
+.conn-wait-line {
+  margin: 0;
+  font-weight: 650;
+}
+
+/* --- syslog listeners and skipped events ---------------------------------------------- */
+
+.conn-listeners,
+.conn-rejects,
+.conn-reject-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.conn-listener h3 {
+  margin: 0;
+}
+
+.conn-reject-reasons {
+  gap: var(--s-1);
+  align-items: flex-start;
+}
+
+.conn-reject-where,
+.conn-skipped-summary {
+  margin: 0;
+}
+
+.conn-reject-where .mono {
+  overflow-wrap: anywhere;
+}
+
+.conn-skipped-summary {
+  font-weight: 650;
+}
+
+.conn-reject-filter {
+  max-width: 28rem;
+}
+
+.conn-pattern {
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* --- the list: a name over its source, a status over its reason ---------------------- */
+
+.conn-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conn-late {
+  color: var(--warn-text);
+  font-weight: 650;
+}

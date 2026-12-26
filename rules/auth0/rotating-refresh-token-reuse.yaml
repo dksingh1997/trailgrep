@@ -1,0 +1,62 @@
+id: auth0.rotating-refresh-token-reuse
+name: Auth0 rotating refresh token exchange failed
+description: >
+  An exchange of a rotating refresh token failed. With rotation on, each refresh token works
+  once; a failure here usually means a token that was already used has been presented again,
+  which is what a stolen token looks like, and Auth0 revokes the whole token family.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=ferrt
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 2h
+tags: [attack.credential-access, attack.t1528, attack.defense-evasion, attack.t1550.001, account-takeover]
+alert:
+  title: "Refresh token reuse for {{ ecs.user.name }} from {{ ecs.source.ip }}"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Country, value: "{{ ecs.source.geo.country_iso_code }}"}
+    - {label: Application, value: "{{ data.client_name }}"}
+    - {label: Detail, value: "{{ data.description }}"}
+false_positives:
+  - "Clients that retry a refresh after a network error."
+investigation:
+  - "Events for the user: _type=auth0:logs ecs.user.name=\"<user>\" | table _time, ecs.event.action,
+    ecs.source.ip, ecs.source.geo.country_iso_code, data.client_name, data.description"
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+  - "Applications the user signed in to: _type=auth0:logs ecs.event.action=(s seacft ssa)
+    ecs.user.name=\"<user>\" | stats count() by data.client_name, ecs.source.ip"
+references:
+  - https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: refresh token presented twice
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: ferrt, description: Reused rotating refresh token detected,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: bob@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: ferrt, outcome: failure, provider: auth0},
+         user: {name: bob@example.com, email: bob@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal, type: application},
+         error: {message: Reused rotating refresh token detected}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: refresh token exchanged normally
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sertft, description: "", connection: Username-Password-Authentication,
+         client_name: Example Customer Portal, ip: "198.51.100.24", user_name: bob@example.com,
+         location_info: {country_code: IE}}, ecs: {event: {action: sertft, outcome: success,
+         provider: auth0}, user: {name: bob@example.com, email: bob@example.com},
+         source: {ip: "198.51.100.24", geo: {country_iso_code: IE}},
+         resource: {name: Example Customer Portal, type: application}}}
+    expect: {alerts: 0}

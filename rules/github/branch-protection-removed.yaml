@@ -1,0 +1,52 @@
+id: github.branch-protection-removed
+name: Branch protection rule deleted
+description: >
+  A branch protection rule was deleted. Without it anyone with write access can push straight to
+  the branch, rewrite its history or merge without review, which is how unreviewed code reaches
+  a release.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=protected_branch.destroy
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.impact, attack.t1565.001, security-setting]
+alert:
+  title: "{{ actor }} deleted branch protection on {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Branch pattern, value: "{{ name }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Replacing classic branch protection with a ruleset."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Pushes to the repository since the change: _type=github:audit repository=\"<repo>\"
+    action=git.push | table _time, actor, actor_ip, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: rule deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: protected_branch.destroy,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: rule created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: protected_branch.create,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api, name: main}
+    expect: {alerts: 0}

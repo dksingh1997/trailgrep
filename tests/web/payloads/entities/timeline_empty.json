@@ -1,0 +1,12 @@
+{
+ "items": [],
+ "kind": "user",
+ "next": null,
+ "partial": false,
+ "total": 0,
+ "value": "nobody",
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-11-21T12:00:01Z"
+ }
+}

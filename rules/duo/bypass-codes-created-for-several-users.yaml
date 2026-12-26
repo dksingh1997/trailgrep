@@ -1,0 +1,80 @@
+id: duo.bypass-codes-created-for-several-users
+name: Bypass codes created for several users by one administrator
+description: >
+  One administrator created bypass codes for three or more users in an hour. A bypass code
+  replaces the second factor, so a batch of them is a batch of accounts that can be entered with
+  a password.
+severity: high
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=bypass_create
+  | stats dc(ecs.resource.name) as users, values(ecs.resource.name) as for_users, values(ecs.source.ip) as source_ips by ecs.user.name
+  | where users >= 3
+window: 1h
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, account-takeover]
+alert:
+  title: "{{ ecs.user.name }} created Duo bypass codes for {{ users }} users"
+  fields:
+    - {label: Administrator, value: "{{ ecs.user.name }}"}
+    - {label: Users, value: "{{ for_users }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Preparation for a planned phone migration."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Use of bypass codes afterwards: _type=duo:auth factor=bypass_code | table _time, user.name,
+    application.name, access_device.ip, result"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-users
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: codes for three users
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "duo:admin", action: {name: bypass_create,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: bob,
+         details: "{\"bypass_code_count\": 10}"}, ecs: {event: {action: bypass_create,
+         outcome: success, provider: duo}, user: {name: helpdesk@example.com,
+         email: helpdesk@example.com, target: {name: bob}}, source: {ip: "203.0.113.80"},
+         resource: {name: bob, type: user}}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "duo:admin", action: {name: bypass_create,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: carol,
+         details: "{\"bypass_code_count\": 10}"}, ecs: {event: {action: bypass_create,
+         outcome: success, provider: duo}, user: {name: helpdesk@example.com,
+         email: helpdesk@example.com, target: {name: carol}}, source: {ip: "203.0.113.80"},
+         resource: {name: carol, type: user}}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "duo:admin", action: {name: bypass_create,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: user, name: dave,
+         details: "{\"bypass_code_count\": 10}"}, ecs: {event: {action: bypass_create,
+         outcome: success, provider: duo}, user: {name: helpdesk@example.com,
+         email: helpdesk@example.com, target: {name: dave}}, source: {ip: "203.0.113.80"},
+         resource: {name: dave, type: user}}}
+    expect: {alerts: 1, groups: [helpdesk@example.com]}
+  - name: codes for one user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "duo:admin", action: {name: bypass_create,
+         details: null}, actor: {name: helpdesk@example.com, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: {type: user, name: bob,
+         details: "{\"bypass_code_count\": 1}"}, ecs: {event: {action: bypass_create,
+         outcome: success, provider: duo}, user: {name: helpdesk@example.com,
+         email: helpdesk@example.com, target: {name: bob}}, source: {ip: "198.51.100.77"},
+         resource: {name: bob, type: user}}}
+    expect: {alerts: 0}

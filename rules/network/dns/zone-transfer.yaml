@@ -1,0 +1,57 @@
+id: network.dns.zone-transfer-request
+name: DNS zone transfer requested
+description: >
+  Zeek saw an AXFR or IXFR query. A zone transfer returns every record in a zone, a complete map of
+  hostnames and addresses; only secondary name servers should ask for one.
+severity: medium
+status: active
+data_sources: ["zeek:dns"]
+query: |
+  _type=zeek:dns qtype_name=(AXFR IXFR)
+window: 5m
+every: 1m
+group_by: [id.orig_h]
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1590.002, attack.discovery, attack.t1018]
+alert:
+  title: "Zone transfer of {{ query }} requested by {{ id.orig_h }}"
+  fields:
+    - {label: "Client", value: "{{ id.orig_h }}"}
+    - {label: "Server", value: "{{ id.resp_h }}"}
+    - {label: "Zone", value: "{{ query }}"}
+    - {label: "Type", value: "{{ qtype_name }}"}
+    - {label: "Response", value: "{{ rcode_name }}"}
+false_positives:
+  - "Secondary name servers; exclude their addresses."
+investigation:
+  - "Other queries from the client: _type=zeek:dns id.orig_h={{ id.orig_h }} | stats count() as
+    lookups by query, qtype_name, rcode_name"
+  - "Volume returned to the client on port 53: _type=zeek:conn id.orig_h={{ id.orig_h }}
+    id.resp_p=53 | stats sum(resp_bytes) as bytes by id.resp_h, proto"
+  - "What the client connected to afterwards: _type=zeek:conn id.orig_h={{ id.orig_h }} | stats
+    count() as connections by id.resp_h, id.resp_p"
+references:
+  - "https://docs.zeek.org/en/master/logs/dns.html"
+  - "https://attack.mitre.org/techniques/T1590/002/"
+  - "https://attack.mitre.org/techniques/T1018/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on AXFR"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.53", "id.resp_p": 53, "proto": "udp", "query": "example.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "AXFR", "rcode": 0,
+         "rcode_name": "NOERROR"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for an A query"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:dns", "ts": 1797761220.0,
+         "uid": "CtPZjS20MLrsMUOJ00", "id.orig_h": "10.0.1.25", "id.orig_p": 53211,
+         "id.resp_h": "10.0.0.2", "id.resp_p": 53, "proto": "udp", "query": "www.example.com",
+         "qclass": 1, "qclass_name": "C_INTERNET", "qtype": 1, "qtype_name": "A", "rcode": 0,
+         "rcode_name": "NOERROR"}
+    expect: {alerts: 0}

@@ -1,0 +1,108 @@
+id: azure.storage.account-key-regenerated
+name: Storage account key regenerated
+description: >
+  An access key of a storage account was regenerated. Every client that still uses the old key
+  stops working. Rotation is routine; an unplanned regeneration is either an outage in the
+  making or someone cutting off other users of the account.
+severity: medium
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Storage/storageAccounts/regenerateKey/action"
+    ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 6h
+tags: [attack.impact, attack.credential-access, attack.t1531, attack.t1552]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} regenerated a key of {{ ecs.resource.name }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Scheduled key rotation, usually by Key Vault or a pipeline identity.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/storage/common/storage-account-keys-manage
+  - https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log-schema
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a key is regenerated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.STORAGE/STORAGEACCOUNTS/STEXAMPLEDATA",
+         operationName: "MICROSOFT.STORAGE/STORAGEACCOUNTS/REGENERATEKEY/ACTION",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "203.0.113.80",
+         correlationId: "610b27ba-d1d4-4f25-a16a-9a2aba4e378d",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Storage/storageAccounts/stexampledata",
+         action: "Microsoft.Storage/storageAccounts/regenerateKey/action",
+         evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Storage/storageAccounts/stexampledata",
+         message: "Microsoft.Storage/storageAccounts/regenerateKey/action", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.STORAGE/STORAGEACCOUNTS/REGENERATEKEY/ACTION",
+         outcome: success, provider: MICROSOFT.STORAGE}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.STORAGE/STORAGEACCOUNTS/STEXAMPLEDATA",
+         type: "MICROSOFT.STORAGE/STORAGEACCOUNTS"}}}
+    expect: {alerts: 1}
+  - name: quiet when keys are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.STORAGE/STORAGEACCOUNTS/STEXAMPLEDATA",
+         operationName: "MICROSOFT.STORAGE/STORAGEACCOUNTS/LISTKEYS/ACTION",
+         category: Administrative, resultType: Success, resultSignature: Succeeded,
+         durationMs: "412", callerIpAddress: "198.51.100.24",
+         correlationId: "412e1693-777c-423f-a99f-b75249296608",
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Storage/storageAccounts/stexampledata",
+         action: "Microsoft.Storage/storageAccounts/listKeys/action", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg-app/providers/Microsoft.Storage/storageAccounts/stexampledata",
+         message: "Microsoft.Storage/storageAccounts/listKeys/action", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.STORAGE/STORAGEACCOUNTS/LISTKEYS/ACTION",
+         outcome: success, provider: MICROSOFT.STORAGE}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/RESOURCEGROUPS/RG-APP/PROVIDERS/MICROSOFT.STORAGE/STORAGEACCOUNTS/STEXAMPLEDATA",
+         type: "MICROSOFT.STORAGE/STORAGEACCOUNTS"}}}
+    expect: {alerts: 0}

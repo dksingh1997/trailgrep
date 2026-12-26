@@ -1,0 +1,58 @@
+id: m365.transport-rule-copies-or-redirects-mail
+name: Mail flow rule copies or redirects messages
+description: >
+  An organisation-wide mail flow rule was created or changed with an action that blind-copies,
+  copies or redirects messages. One rule can siphon mail from every mailbox in the tenant.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation=("New-TransportRule" "Set-TransportRule")
+    Parameters.Name=(BlindCopyTo CopyTo RedirectMessageTo AddToRecipients)
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 6h
+tags: [attack.collection, attack.t1114.003, attack.exfiltration, attack.t1020, data-exposure]
+alert:
+  title: "Mail flow rule {{ ObjectId }} copies or redirects mail (changed by {{ UserId }})"
+  fields:
+    - {label: Rule, value: "{{ ObjectId }}"}
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Journaling and compliance archiving set up by the messaging team."
+investigation:
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/exchange/security-and-compliance/mail-flow-rules/mail-flow-rules
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: blind copy of finance mail
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-TransportRule,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Name,
+         Value: Compliance journal 2}, {Name: SentToMemberOf, Value: finance@example.com},
+         {Name: BlindCopyTo, Value: journal@example.net}], ObjectId: Compliance journal 2}
+    expect: {alerts: 1, groups: [Compliance journal 2]}
+  - name: disclaimer rule
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-TransportRule,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Name, Value: Disclaimer},
+         {Name: ApplyHtmlDisclaimerText, Value: Confidential}, {Name: FromScope,
+         Value: InOrganization}], ObjectId: Disclaimer}
+    expect: {alerts: 0}

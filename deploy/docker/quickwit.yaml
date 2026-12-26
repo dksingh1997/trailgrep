@@ -1,0 +1,29 @@
+# Quickwit 0.9.3 node config for the Trailgrep Compose stack (one node, all services).
+#
+# Mounted read-only at /quickwit/config/quickwit.yaml. Values written with a dollar sign
+# and braces are filled in by Quickwit from the container environment when it starts;
+# the part after `:-` is the default.
+#
+# Status on 24 December 2026: checked structurally, not run. Quickwit rejects unknown
+# keys, so keep this file to keys from the 0.9 node-config reference.
+version: 0.8
+cluster_id: trailgrep
+listen_address: 0.0.0.0
+data_dir: /quickwit/qwdata
+
+# Local runs: a file-backed metastore and local splits under the data volume.
+# S3 runs: set both to s3://<bucket>/indexes. A file-backed metastore supports exactly one
+# Quickwit node; use a postgres:// URI when you run more than one.
+metastore_uri: ${QW_METASTORE_URI:-/quickwit/qwdata/indexes}
+default_index_root_uri: ${QW_DEFAULT_INDEX_ROOT_URI:-/quickwit/qwdata/indexes}
+
+storage:
+  s3:
+    # MinIO and other S3-compatible stores need path-style requests. The endpoint itself
+    # comes from the QW_S3_ENDPOINT environment variable.
+    force_path_style_access: ${QW_S3_FORCE_PATH_STYLE_ACCESS:-false}
+
+indexer:
+  # Trailgrep sends events through the ingest API. The OTLP endpoint is not used, and it
+  # accepts unauthenticated writes, so it stays off.
+  enable_otlp_endpoint: false

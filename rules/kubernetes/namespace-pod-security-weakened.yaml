@@ -1,0 +1,76 @@
+id: k8s.namespace.pod-security-weakened
+name: Pod Security Admission set to privileged on a namespace
+description: >
+  A namespace was created or relabelled with pod-security.kubernetes.io/enforce set to privileged.
+  That removes every pod security restriction for the namespace, so privileged and host-namespace
+  pods are admitted there; it is the preparation step before a container escape. Needs an audit
+  policy that records request bodies (level Request or RequestResponse) for workload resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=namespaces responseStatus.code<400
+  requestObject.metadata.labels.pod-security.kubernetes.`io/enforce`=privileged
+  not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "{{ user.username }} set pod security to privileged on namespace {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Platform engineers preparing a namespace for a node agent that needs host access."
+investigation:
+  - "Privileged or host-access workloads created in that namespace afterwards: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.name }}\" verb=create objectRef.resource=(pods
+    deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) | table
+    _time, user.username, objectRef.resource, requestObject.metadata.name"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-admission/"
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a namespace is relabelled to privileged"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments", "verb": "patch",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "namespaces", "name": "payments", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestObject": {"metadata": {"labels": {"pod-security.kubernetes.io/enforce": "privileged"}}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|payments"]}
+  - name: "quiet when the level is baseline or restricted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments", "verb": "patch",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "namespaces", "name": "payments", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestObject": {"metadata": {"labels": {"pod-security.kubernetes.io/enforce": "restricted"}}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

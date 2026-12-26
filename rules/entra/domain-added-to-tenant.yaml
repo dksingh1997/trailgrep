@@ -1,0 +1,58 @@
+id: entra.domain-added-to-tenant
+name: Domain added to or verified in the tenant
+description: >
+  A new domain was added or verified. A verified domain can then be federated with an identity
+  provider outside your control, which is the first half of a federation back door.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Add unverified domain" "Add verified domain" "Verify domain") result=success
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.defense-evasion, attack.privilege-escalation, attack.t1484.002, idp-tampering]
+alert:
+  title: "Domain {{ targetResources.displayName }} added to the tenant by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Domain, value: "{{ targetResources.displayName }}"}
+    - {label: Added by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Activity, value: "{{ activityDisplayName }}"}
+false_positives:
+  - "Acquisitions and new brand domains."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: domain added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add unverified domain, category: DirectoryManagement, result: success,
+         loggedByService: Core Directory, initiatedBy: {user: {userPrincipalName: admin@example.com,
+         ipAddress: "203.0.113.80"}}, targetResources: [{type: Other,
+         displayName: login.example.net}]}
+    expect: {alerts: 1, groups: [login.example.net]}
+  - name: domain removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Remove unverified domain, category: DirectoryManagement,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Other, displayName: login.example.net}]}
+    expect: {alerts: 0}

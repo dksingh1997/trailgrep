@@ -1,0 +1,22 @@
+{
+ "body": {
+  "error": {
+   "allowed": [
+    "csv_error",
+    "csv_extra_cells",
+    "empty_object",
+    "engine_rejected",
+    "invalid_json",
+    "line_not_parsed",
+    "not_an_object",
+    "object_unreadable",
+    "record_too_large",
+    "request_refused"
+   ],
+   "code": "invalid_request",
+   "field": "reason",
+   "message": "`reason` must be one of csv_error, csv_extra_cells, empty_object, engine_rejected, invalid_json, line_not_parsed, not_an_object, object_unreadable, record_too_large, request_refused."
+  }
+ },
+ "status": 400
+}

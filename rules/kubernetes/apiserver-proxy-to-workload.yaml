@@ -1,0 +1,75 @@
+id: k8s.apiserver.proxy-to-pod-or-service
+name: API server used as a proxy to a pod or service
+description: >
+  A person or tool sent HTTP requests to a pod or service through the API server's proxy
+  subresource. The request arrives from the API server's address, so it passes network policies and
+  reaches admin endpoints that were never meant to be exposed to users.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) objectRef.resource=(pods services) objectRef.subresource=proxy responseStatus.code<400
+  not user.username=system:*
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1021, attack.command-and-control, attack.t1090]
+alert:
+  title: "{{ user.username }} proxied a request to {{ objectRef.resource }} {{ objectRef.namespace }}/{{
+    objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Target", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Request", value: "{{ requestURI }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+false_positives:
+  - "kubectl proxy sessions used to open the Kubernetes dashboard or an application UI."
+  - "Health checks written against the service proxy path."
+investigation:
+  - "All proxied requests by this identity: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" objectRef.subresource=proxy | stats count() as requests by
+    objectRef.resource, objectRef.namespace, objectRef.name, verb"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster-services/"
+  - "https://attack.mitre.org/techniques/T1021/"
+  - "https://attack.mitre.org/techniques/T1090/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user proxies to a service"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/data/services/redis-admin:8081/proxy/api/keys",
+         "verb": "get", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "services", "namespace": "data", "name": "redis-admin:8081",
+         "apiVersion": "v1", "subresource": "proxy"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for the control plane"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/services/metrics-server:https/proxy",
+         "verb": "get", "user": {"username": "system:kube-controller-manager",
+         "groups": ["developers", "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "services", "namespace": "kube-system",
+         "name": "metrics-server:https", "apiVersion": "v1", "subresource": "proxy"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

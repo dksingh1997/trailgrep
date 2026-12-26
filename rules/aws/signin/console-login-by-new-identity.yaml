@@ -1,0 +1,132 @@
+id: aws.signin.console-login-by-new-identity
+name: Console sign-in by an identity that has not signed in for 30 days
+description: >
+  An identity signed in to the console and had not done so in the last thirty days. Dormant users,
+  break-glass accounts and identities that only ever used the API seldom start using the console;
+  when one does, somebody may have set or guessed its password.
+severity: low
+type: new_value
+query: |
+  _type=aws:cloudtrail eventSource=signin.amazonaws.com eventName=ConsoleLogin
+    responseElements.ConsoleLogin=Success
+fields: [userIdentity.arn]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [userIdentity.arn]
+dedup: 1d
+tags: [attack.initial-access, attack.persistence, attack.t1078.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} signed in to the console for the first time in 30 days"
+  fields:
+    - {label: "Identity", value: "{{ userIdentity.arn }}"}
+    - {label: "Sign-ins in the window", value: "{{ events }}"}
+    - {label: "First seen", value: "{{ first_seen }}"}
+false_positives:
+  - >-
+    New employees, people back from long leave, and a break-glass account used in a drill.
+  - >-
+    The first console sign-ins after single sign-on is set up: every session is a new identity once.
+investigation:
+  - |-
+    How did this identity sign in, and from where?
+    _type=aws:cloudtrail eventName=ConsoleLogin userIdentity.arn="{{ userIdentity.arn }}" | stats count() as logins by sourceIPAddress, userAgent, additionalEventData.MFAUsed
+  - |-
+    Was a password set or changed for it shortly before?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=(CreateLoginProfile UpdateLoginProfile ChangePassword) | stats count() as changes by userIdentity.arn, requestParameters.userName, sourceIPAddress
+  - |-
+    What did it do in the console?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" not eventName=ConsoleLogin | stats count() as calls by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for an identity not seen in the console before
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/alice',
+         accountId: '111122223333', userName: alice}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         alice, id: 'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+      - {_time: '2026-12-17T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-17T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/alice',
+         accountId: '111122223333', userName: alice}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         alice, id: 'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 203.0.113.80, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/bob',
+         accountId: '111122223333', userName: bob}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         bob, id: 'arn:aws:iam::111122223333:user/bob'}, source: {ip: 203.0.113.80}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+    expect: {alerts: 1, groups: ['arn:aws:iam::111122223333:user/bob']}
+  - name: quiet for an identity that signs in regularly
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/alice',
+         accountId: '111122223333', userName: alice}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         alice, id: 'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+      - {_time: '2026-12-17T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-17T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/alice',
+         accountId: '111122223333', userName: alice}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         alice, id: 'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: signin.amazonaws.com, eventName: ConsoleLogin, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X
+         10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', userIdentity:
+         {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn: 'arn:aws:iam::111122223333:user/alice',
+         accountId: '111122223333', userName: alice}, responseElements: {ConsoleLogin: Success},
+         additionalEventData: {MFAUsed: 'Yes', MobileVersion: 'No'}, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: '111122223333', eventCategory: Management, ecs:
+         {event: {action: ConsoleLogin, outcome: success, provider: signin.amazonaws.com}, user: {name:
+         alice, id: 'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent:
+         {original: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like
+         Gecko) Chrome/131.0.0.0 Safari/537.36'}, cloud: {provider: aws, account: {id: '111122223333'},
+         region: us-east-1}}}
+    expect: {alerts: 0}

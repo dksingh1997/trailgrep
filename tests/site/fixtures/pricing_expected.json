@@ -1,0 +1,66 @@
+{
+  "comment": "The price, once, for the site tests. tests/site/test_site_pricing.py asserts that docs/spec/pricing.md, bench/results/costmodel.json, site/pages/data/pricing.yaml and the built pages all agree with this file; tests/site/site_pricing.test.js asserts that the calculator's JavaScript does. `profiles` names the index profiles of the product: the list price has one rate, and the product must charge every one of them that rate. `costs` holds the figures of the cost model the site prints, as the page writes them.",
+  "spec": "docs/spec/pricing.md",
+  "bytes_per_gb": 1000000000,
+  "base_per_month": "20",
+  "rate": "0.10",
+  "retention_rate": "0.005",
+  "free_gb_per_month": "0",
+  "default_profile": "lean",
+  "profiles": ["full", "lean", "compact", "slim"],
+  "retention_months": {"1": 1, "30": 1, "31": 3, "90": 3, "91": 12, "365": 12, "366": 24, "730": 24, "731": 36, "1095": 36, "1825": 60, "2555": 84},
+  "kept_rates": {"30": "0.105", "90": "0.115", "365": "0.16"},
+  "kept_rates_longer": {"730": "0.22", "1095": "0.28", "1825": "0.40", "2555": "0.52"},
+  "kept_rate_sentence": {"retention_days": 365, "rate": "0.16"},
+  "year_examples": {
+    "250": {"month": "780.42", "year": "9,365.04", "year_kept": "14,840.04", "competitor": "50,000"},
+    "500": {"month": "1,540.83", "year": "18,489.96", "year_kept": "29,439.96", "competitor": "95,000"},
+    "2000": {"month": "6,103.33", "year": "73,239.96", "year_kept": "117,039.96", "competitor": "275,000"}
+  },
+  "small_examples": {
+    "1": {"gb": "30.42", "usage": "3.04", "month": "23.04", "year": "276.48"},
+    "10": {"gb": "304.17", "usage": "30.42", "month": "50.42", "year": "605.04"},
+    "50": {"gb": "1,520.83", "usage": "152.08", "month": "172.08", "year": "2,064.96"}
+  },
+  "month_example": {
+    "gb_per_day": "250", "ingested_gb": "7,604.17", "ingested_bytes": "7,604,166,666,667",
+    "rate": "0.10", "usage": "760.42", "base": "20.00", "amount": "780.42", "year": "9,365.04"
+  },
+  "kept_month_example": {
+    "gb_per_day": "250", "retention_days": 365, "rate": "0.16", "usage": "1,216.67",
+    "amount": "1,236.67", "year": "14,840.04"
+  },
+  "month_of_gb": {"0": "20.00", "99": "29.90", "100": "30.00", "101": "30.10"},
+  "costs": {
+    "fixed_monthly": "98.11",
+    "not_covered": "78.11",
+    "workspaces_to_cover_fixed": 5,
+    "datasets": {
+      "aws:cloudtrail": {
+        "bytes_per_event": "1,232", "own_bucket": "0.02866",
+        "kept": {"30": "0.03081", "90": "0.03512", "365": "0.05485"},
+        "margin": {"bucket": "71%", "30": "71%", "90": "69%", "365": "66%"},
+        "break_even": "1,095"
+      },
+      "k8s:audit": {
+        "bytes_per_event": "984", "own_bucket": "0.03276",
+        "kept": {"30": "0.03377", "90": "0.03580", "365": "0.04510"},
+        "margin": {"bucket": "67%", "30": "68%", "90": "69%", "365": "72%"},
+        "break_even": "1,162"
+      },
+      "zeek:dns": {
+        "bytes_per_event": "145", "own_bucket": "0.10189",
+        "kept": {"30": "0.10435", "90": "0.10927", "365": "0.13183"},
+        "margin": {"bucket": "-2%", "30": "1%", "90": "5%", "365": "18%"},
+        "break_even": null
+      },
+      "zeek:http": {
+        "bytes_per_event": "673", "own_bucket": "0.04419",
+        "kept": {"30": "0.04496", "90": "0.04652", "365": "0.05363"},
+        "margin": {"bucket": "56%", "30": "57%", "90": "60%", "365": "66%"},
+        "break_even": "1,400"
+      }
+    }
+  },
+  "competitor_checked": "2026-12-24"
+}

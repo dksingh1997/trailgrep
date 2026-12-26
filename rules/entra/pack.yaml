@@ -1,0 +1,16 @@
+id: entra
+name: "Microsoft Entra ID"
+description: >
+  Detections over Microsoft Entra ID sign-in logs (from Microsoft Graph and as exported by a
+  diagnostic setting, which adds service principal sign-ins) and directory audit logs. Covers
+  password spray, MFA denial followed by approval, impossible travel, risky and legacy-protocol
+  sign-ins, Global Administrator and other privileged role assignments, credentials added to
+  applications and service principals, application consent, federation and domain changes,
+  Conditional Access tampering, authentication method changes, guest and cross-tenant settings,
+  and activity by disabled users.
+version: 1
+source_types:
+  - "entra:signin"
+  - "azure:signin"
+  - "entra:audit"
+maintainer: Trailgrep

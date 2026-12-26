@@ -1,0 +1,11 @@
+{
+ "counts": {
+  "by_kind": {},
+  "listed": 0,
+  "total": 0
+ },
+ "error": "Feed blocklist: https://feeds.example.com/gone.txt answered HTTP 404.",
+ "indicators": [],
+ "ok": false,
+ "shown": 0
+}

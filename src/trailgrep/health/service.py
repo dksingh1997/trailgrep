@@ -1,0 +1,433 @@
+"""The health service: runs the checks, remembers when each one changed, and answers
+the health routes and the Home page.
+
+    health = app.services["health"]
+    health.overall()            # the top-bar dot: status, the reason, each part
+    health.check("sinks")       # one part in full
+    health.tick(now)            # called by the scheduler; keeps the history current
+
+The checks are in `trailgrep.health.checks`. A reading is kept for a few seconds so that a
+page with five panels, or twenty open browser tabs, costs one round of checks. History
+is kept in memory: it starts again when the server restarts.
+
+The lifecycle service (`trailgrep.lifecycle`) has things to say that are not a part of the
+system: the ingest budget is close or used up, a connection reached its daily cap, a
+deletion does not finish. They are read from its `health_items()` when that service is
+there, shown under `lifecycle` in the overall reading and listed on Home. They do not
+change the status: a used-up budget is a decision someone made, not a fault.
+
+The service also owns the platform monitor (`trailgrep.health.platform`), which raises a
+system alert when the server itself is in trouble (the engine cannot be reached, the
+scheduler stalled, the disk is nearly full, audit events are not written) and clears it
+on recovery. It runs on a watchdog thread from `start()` to `stop()` and on every tick.
+"""
+
+import collections
+import threading
+from typing import Any, Deque, Dict, List, Mapping, Optional
+
+from trailgrep.store import timestamp
+
+from .checks import CHECKS, STATUS_WORDS, plural, run_check, worst
+from .platform import PlatformMonitor
+
+__all__ = ["NAME", "TICK_SECONDS", "HealthService", "create"]
+
+NAME = "health"
+TICK_SECONDS = 60
+
+#: A reading younger than this answers a request without running the checks again.
+MAX_AGE_SECONDS = 15
+HISTORY_LIMIT = 200
+ATTENTION_LIMIT = 10
+PAGE = "/settings/health"
+#: What every server process keeps in its own memory, not in the store.
+PER_PROCESS = ("rate_limits", "idempotency_keys", "health_history", "metrics")
+_BRIEF_KEYS = ("id", "name", "status", "level", "summary", "detail", "fix", "since", "path")
+#: The service whose `health_items()` are listed, and who may see each kind of item
+#: beside a caller with `health:read`. A kind that is not named needs `health:read`.
+LIFECYCLE = "lifecycle"
+LIFECYCLE_PERMISSIONS = {
+    "budget_exceeded": ("usage:read",),
+    "budget_warning": ("usage:read",),
+    "connection_cap": ("usage:read", "connections:read"),
+    "deletion_stuck": ("indexes:read",),
+}
+_ITEM_KEYS = ("kind", "severity", "title", "detail", "count", "since", "link", "action")
+
+
+def _stamp(now: float) -> str:
+    return timestamp(now)[:19] + "Z"
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:] if text else text
+
+
+class HealthService(object):
+    """Runs the checks for one app and keeps their recent history."""
+
+    def __init__(self, app: Any, max_age: float = MAX_AGE_SECONDS):
+        self.app = app
+        self.max_age = max_age
+        self._lock = threading.RLock()
+        #: Held by the thread that runs the checks. The readings are not locked while it
+        #: does: a check can take seconds on a busy server, and whoever asks meanwhile
+        #: gets the reading there is.
+        self._reading = threading.Lock()
+        self._checks = {}  # type: Dict[str, Dict[str, Any]]
+        self._overall = None  # type: Optional[Dict[str, Any]]
+        self._read_at = None  # type: Optional[float]
+        self._since = {}  # type: Dict[str, str]
+        self._levels = {}  # type: Dict[str, str]
+        self._history = collections.deque(maxlen=HISTORY_LIMIT)  # type: Deque[Dict[str, Any]]
+        self._lifecycle = None  # type: Optional[Any]   # (read at, items)
+        self.platform = PlatformMonitor(app)
+
+    # -- lifecycle ----------------------------------------------------------------------
+
+    def start(self) -> None:
+        """Start the platform watchdog. Called by the server when it starts."""
+        self.platform.start()
+
+    def stop(self) -> None:
+        self.platform.stop()
+
+    # -- reading ------------------------------------------------------------------------
+
+    def tick(self, now: Optional[float] = None) -> None:
+        """Run every check and note what changed, then raise or clear the platform
+        alerts. The scheduler calls this."""
+        self.refresh(now)
+        try:
+            self.platform.check(now)
+        except Exception as err:  # noqa: BLE001 - the readings above are still good
+            log = getattr(self.app, "log", None)
+            if callable(log):
+                log("health: the platform check failed: %s: %s" % (type(err).__name__, err))
+
+    def refresh(self, now: Optional[float] = None) -> Dict[str, Any]:
+        """Run every check now and return the overall reading."""
+        moment = float(self.app.now() if now is None else now)
+        with self._reading:
+            found = {}
+            for ident, check in CHECKS:
+                result = run_check(ident, check, self.app, moment)
+                result["checked_at"] = _stamp(moment)
+                found[ident] = result
+            with self._lock:
+                for ident, _ in CHECKS:
+                    self._note(ident, found[ident], moment)
+                    found[ident]["since"] = self._since[ident]
+                overall = self._summarise(found, moment)
+                self._note("overall", overall, moment)
+                overall["since"] = self._since["overall"]
+                self._checks, self._overall, self._read_at = found, overall, moment
+                return overall
+
+    def _note(self, ident: str, result: Dict[str, Any], now: float) -> None:
+        """Record a change of level. `since` is when the current level was first seen."""
+        level = result["level"]
+        before = self._levels.get(ident)
+        if before == level:
+            return
+        self._levels[ident] = level
+        self._since[ident] = _stamp(now)
+        if before is None and level in ("ok", "unknown"):
+            return  # the first reading of a healthy part is not news
+        self._history.append({
+            "id": ident, "name": result.get("name"), "at": _stamp(now), "level": level,
+            "status": STATUS_WORDS[level], "previous": before,
+            "summary": result.get("summary")})
+
+    @staticmethod
+    def _summarise(found: Mapping[str, Dict[str, Any]], now: float) -> Dict[str, Any]:
+        order = [ident for ident, _ in CHECKS]
+        level = worst([found[ident]["level"] for ident in order])
+        troubled = [found[ident] for ident in order if found[ident]["level"] == "fail"] + \
+                   [found[ident] for ident in order if found[ident]["level"] == "warn"]
+        unknown = [ident for ident in order if found[ident]["level"] == "unknown"]
+        if troubled:
+            summary = _sentence(", ".join(str(item.get("headline") or item["summary"])
+                                          for item in troubled))
+            fix = troubled[0].get("fix")
+        elif level == "unknown":
+            summary = "Health is not known: none of the checks could run."
+            fix = found[order[0]].get("fix") if order else None
+        else:
+            summary = "All systems normal"
+            fix = None
+            if unknown:
+                summary += "; %s could not be checked (%s)" % (
+                    plural(len(unknown), "part"), ", ".join(unknown))
+        return {
+            "id": "overall", "name": "System health", "status": STATUS_WORDS[level],
+            "level": level, "summary": summary, "reason": summary, "fix": fix,
+            "checked_at": _stamp(now), "unknown": unknown,
+            "components": [],
+        }
+
+    def _stale(self, now: float) -> bool:
+        with self._lock:
+            return (self._read_at is None or now < self._read_at
+                    or now - self._read_at >= self.max_age)
+
+    def _fresh(self, refresh: bool, wait: bool = True) -> bool:
+        """See that there is a reading no older than `max_age`, and say whether there is
+        one to use. While another thread runs the checks, the reading there is is used.
+        With none yet, that thread is waited for, unless `wait` is False.
+
+        Never called with the lock of the readings held: the thread that runs the checks
+        takes that lock when it is done."""
+        now = float(self.app.now())
+        if not refresh:
+            if not self._stale(now):
+                return True
+            if self._reading.locked():
+                with self._lock:
+                    known = self._read_at is not None
+                if known or not wait:
+                    return known
+                with self._reading:     # the first reading is under way
+                    pass
+                if not self._stale(float(self.app.now())):
+                    return True
+        self.refresh(now)
+        return True
+
+    # -- answers ------------------------------------------------------------------------
+
+    @staticmethod
+    def _brief(check: Mapping[str, Any]) -> Dict[str, Any]:
+        return {key: check.get(key) for key in _BRIEF_KEYS}
+
+    def overall(self, refresh: bool = False) -> Dict[str, Any]:
+        """The whole system: status, the reason in words, and each part in brief."""
+        self._fresh(refresh)
+        with self._lock:
+            out = dict(self._overall or {})
+            out["components"] = [self._brief(self._checks[ident]) for ident, _ in CHECKS]
+            out["history"] = self.history(limit=50)
+            out["platform"] = self.platform.status()
+            out["processes"] = self.processes()
+            out["lifecycle"] = {"items": self.lifecycle_items(refresh=refresh)}
+            return out
+
+    def lifecycle_items(self, request: Any = None, refresh: bool = False
+                        ) -> List[Dict[str, Any]]:
+        """What the lifecycle service wants listed: the ingest budget when it is close
+        or used up, a connection at its daily cap, a deletion that does not finish. Each
+        is in the shape of `attention`. Empty when that service is not there, has no
+        `health_items`, or fails; a failure is logged and health still answers.
+
+        With a `request`, only what its caller may see. Like the checks, a reading is
+        kept for `max_age` seconds."""
+        now = float(self.app.now())
+        with self._lock:
+            held = self._lifecycle
+            if refresh or held is None or not 0 <= now - held[0] < self.max_age:
+                held = self._lifecycle = (now, self._read_lifecycle())
+            items = [dict(item) for item in held[1]]
+        if request is None:
+            return items
+        return [item for item in items if self._may(
+            request, "health:read", *LIFECYCLE_PERMISSIONS.get(item.get("kind"), ()))]
+
+    def _read_lifecycle(self) -> List[Dict[str, Any]]:
+        services = getattr(self.app, "services", None)
+        service = services.get(LIFECYCLE) if isinstance(services, Mapping) else None
+        read = getattr(service, "health_items", None)
+        if not callable(read):
+            return []
+        try:
+            found = read()
+        except Exception as err:  # noqa: BLE001 - health answers without them
+            log = getattr(self.app, "log", None)
+            if callable(log):
+                log("health: the lifecycle items could not be read: %s: %s"
+                    % (type(err).__name__, err))
+            return []
+        items = []
+        for item in found if isinstance(found, (list, tuple)) else []:
+            if isinstance(item, Mapping) and item.get("kind") and item.get("title"):
+                shown = {key: item.get(key) for key in _ITEM_KEYS}
+                shown["count"] = shown["count"] if isinstance(shown["count"], int) else 1
+                items.append(shown)
+        return items
+
+    def processes(self) -> Dict[str, Any]:
+        """How many server processes share the data directory and what that means for
+        the things each process keeps in its own memory. `note` is None with one."""
+        coordinator = getattr(self.app, "coordinator", None)
+        rows = []  # type: List[Dict[str, Any]]
+        role = None
+        if coordinator is not None:
+            try:
+                rows = list(coordinator.processes())
+                role = coordinator.role
+            except Exception:  # noqa: BLE001 - health must answer
+                rows = []
+        count = max(1, len(rows))
+        note = None
+        if count > 1:
+            note = ("%d server processes share this data directory. Rate limits, "
+                    "idempotency keys, the health history and the measurements on the "
+                    "metrics page are kept in memory by each process: a caller is allowed "
+                    "each limit once per process, and a repeated request is recognised "
+                    "only by the process that answered the first one. The background "
+                    "work runs in one process, the holder of the worker lease." % count)
+        return {"count": count, "role": role, "per_process": list(PER_PROCESS),
+                "note": note, "items": rows}
+
+    def check(self, ident: str, refresh: bool = False) -> Optional[Dict[str, Any]]:
+        """One part in full, or None when there is no such part. The engine reading
+        carries the ingest lag with it."""
+        self._fresh(refresh)
+        with self._lock:
+            found = self._checks.get(ident)
+            if found is None:
+                return None
+            out = dict(found)
+            out.pop("headline", None)
+            if ident == "engine":
+                ingest = self._checks.get("ingest") or {}
+                out["ingest"] = {key: value for key, value in ingest.items()
+                                 if key not in ("headline", "id", "name", "path")}
+                out["ingest_lag_seconds"] = ingest.get("lag_p95_seconds")
+                if out["level"] == "ok" and ingest.get("level") == "warn":
+                    out["level"], out["status"] = "warn", STATUS_WORDS["warn"]
+                    out["summary"] = "%s; %s" % (out["summary"], ingest.get("summary"))
+                    out["detail"] = out["summary"]
+                    out["fix"] = ingest.get("fix")
+                    out["since"] = ingest.get("since")
+                elif out["level"] == "ok" and ingest.get("level") == "ok":
+                    out["summary"] = "%s; %s" % (out["summary"], ingest.get("summary"))
+                    out["detail"] = out["summary"]
+            out["history"] = self.history(ident, limit=20)
+            return out
+
+    def history(self, ident: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        """Changes of level, newest first: when a problem started and when it ended."""
+        with self._lock:
+            found = [dict(entry) for entry in reversed(self._history)
+                     if ident is None or entry["id"] == ident]
+        return found[:max(0, int(limit))]
+
+    # -- the Home page ------------------------------------------------------------------
+
+    def home_panel(self, name: str, request: Any) -> Optional[Dict[str, Any]]:
+        """Counts and problems for Home and `GET /v1/status` (see trailgrep.server.home).
+        None hands the panel back to the caller's own default. So does a first reading
+        that is still being made: Home and the status answer at once, from what the
+        store says, and are not held up by the checks of a server that just started."""
+        if not self._fresh(False, wait=False):
+            return None
+        if name == "sources":
+            found = self.check("sources") or {}
+            if found.get("level") == "unknown" and not found.get("items"):
+                return None
+            counts = found.get("counts") or {}
+            total = int(found.get("total") or 0)
+            paused = int(counts.get("paused", 0))
+            return {"total": total, "active": total - paused, "paused": paused,
+                    "healthy": int(counts.get("healthy", 0)) + int(counts.get("waiting", 0)),
+                    "delayed": int(counts.get("delayed", 0)),
+                    "quiet": int(counts.get("quiet", 0)),
+                    "failing": int(counts.get("failing", 0))}
+        if name == "sinks":
+            found = self.check("sinks") or {}
+            if found.get("level") == "unknown":
+                return None
+            counts = found.get("counts") or {}
+            return {"total": int(found.get("total") or 0),
+                    "healthy": int(counts.get("healthy", 0)) + int(counts.get("idle", 0)),
+                    "failing": int(counts.get("failing", 0)) + int(counts.get("degraded", 0))}
+        if name == "rules":
+            found = self.check("rules") or {}
+            if found.get("level") == "unknown":
+                return None
+            counts = found.get("counts") or {}
+            return {"errors": int(counts.get("error", 0)), "slow": int(counts.get("slow", 0)),
+                    "never_fired": int(counts.get("never_fired", 0))}
+        if name == "needs_attention":
+            return {"items": self.attention(request)}
+        return None
+
+    @staticmethod
+    def _may(request: Any, *permissions: str) -> bool:
+        access = getattr(request, "access", None)
+        allowed = getattr(access, "allowed", None)
+        if not callable(allowed):
+            return False
+        return any(allowed(permission) for permission in permissions)
+
+    def attention(self, request: Any) -> List[Dict[str, Any]]:
+        """What Home lists under "needs attention", limited to what the caller may see.
+        The engine being down is reported by Home itself, so it is not repeated here."""
+        items = []  # type: List[Dict[str, Any]]
+
+        def link(path: str) -> Dict[str, Any]:
+            return {"path": path, "query": {}}
+
+        if self._may(request, "health:read", "connections:read"):
+            words = {"failing": "is failing", "quiet": "went quiet", "delayed": "is delayed",
+                     "warning": "delivers data that is wrong"}
+            rows = [row for row in (self.check("sources") or {}).get("items") or []
+                    if row.get("status") in words]
+            for row in rows[:ATTENTION_LIMIT]:
+                label = row.get("name") or row.get("connection_id")
+                items.append({
+                    "kind": "source_%s" % row["status"],
+                    "severity": "critical" if row["status"] == "failing" else "warning",
+                    "title": "%s %s" % (label, words[row["status"]]),
+                    "detail": row.get("reason"), "count": 1,
+                    "since": row.get("last_event_at"),
+                    "link": link("/connections/%s" % row.get("connection_id")),
+                    "action": "Open connection"})
+        if self._may(request, "health:read", "rules:read"):
+            rows = [row for row in (self.check("rules") or {}).get("items") or []
+                    if row.get("status") == "error"]
+            for row in rows[:ATTENTION_LIMIT]:
+                items.append({
+                    "kind": "rule_error", "severity": "warning",
+                    "title": "Rule \"%s\" is failing" % (row.get("name") or row.get("rule_id")),
+                    "detail": row.get("last_error"),
+                    "count": int(row.get("errors_24h") or 1),
+                    "since": row.get("last_error_at") or row.get("last_run_at"),
+                    "link": link("/detections/%s" % row.get("rule_id")),
+                    "action": "Fix rule"})
+        if self._may(request, "health:read", "sinks:read"):
+            rows = [row for row in (self.check("sinks") or {}).get("items") or []
+                    if row.get("status") in ("failing", "degraded")]
+            for row in rows[:ATTENTION_LIMIT]:
+                failed = int(row.get("failures_24h") or 0)
+                label = row.get("name") or row.get("sink_id")
+                items.append({
+                    "kind": "sink_failing", "severity": "warning",
+                    "title": "Alert destination \"%s\" is %s" % (
+                        label, "failing" if row["status"] == "failing"
+                        else "losing some deliveries"),
+                    "detail": "%s failed in 24 hours: %s" % (
+                        plural(failed, "delivery", "deliveries"),
+                        row.get("last_error") or "no error text was recorded"),
+                    "count": failed, "since": row.get("last_failure_at"),
+                    "link": link("/settings/sinks/%s" % row.get("sink_id")),
+                    "action": "Fix destination"})
+        if self._may(request, "health:read"):
+            for ident, kind, title in (("storage", "storage_low", "The disk is filling up"),
+                                       ("ingest", "ingest_lag", "Live data is arriving late")):
+                found = self.check(ident) or {}
+                if found.get("level") in ("warn", "fail"):
+                    items.append({
+                        "kind": kind,
+                        "severity": "critical" if found["level"] == "fail" else "warning",
+                        "title": title, "detail": found.get("summary"), "count": 1,
+                        "since": found.get("since"), "link": link(PAGE),
+                        "action": "Open system health"})
+        items.extend(self.lifecycle_items(request)[:ATTENTION_LIMIT])
+        return items
+
+
+def create(app: Any) -> HealthService:
+    return HealthService(app)
+

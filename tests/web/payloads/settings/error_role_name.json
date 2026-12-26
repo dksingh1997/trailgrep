@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "name",
+   "message": "role needs a non-empty name"
+  }
+ },
+ "status": 400
+}

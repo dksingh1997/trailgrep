@@ -1,0 +1,127 @@
+---
+title: Pricing
+description: Trailgrep is free to self-host and open source. The planned hosted Startup plan is a flat monthly fee plus one rate per GB ingested, with a calculator that shows every step of the bill. Enterprise terms are by agreement.
+path: /pricing/
+scripts: [pricing.js]
+---
+<section class="page-hero">
+<div class="wrap">
+<p class="eyebrow">Pricing</p>
+<h1>Free to self-host. Hosted for a flat fee and one rate per GB. Nothing else on the bill.</h1>
+<p class="lead">The open-source platform costs nothing to license. The hosted service does not exist yet, so the hosted prices below are a proposal: they are checked against costs measured on one laptop and public cloud prices, and they are not final until a run on cloud hardware confirms the cost. The hosted service is not open for sign-up yet.</p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="plans-title">
+<div class="wrap">
+<h2 id="plans-title">Plans</h2>
+{{ pricing_plans }}
+<p class="muted">Prices are in US dollars. A GB is 1,000,000,000 bytes. Enterprise has no list price: <a href="@/about/#contact">talk to us</a>.</p>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="rates-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="rates-title">The Startup list price</h2>
+<p>Two things are charged: a base fee for each calendar month of a workspace, and GB ingested. The rate per GB is the same for every index.</p>
+</div>
+{{ pricing_rates }}
+<ul class="check-list">
+<li><strong>The base fee is flat.</strong> {{ price base }} for each calendar month, in UTC, also a month with no ingest. It is charged once for a workspace, however many indexes and sources it has.</li>
+<li><strong>There is no free allowance.</strong> Every GB is charged from the first one.</li>
+<li><strong>One rate for every index.</strong> The profile of an index does not change the price.</li>
+<li><strong>Index in your own bucket:</strong> the rate does not depend on retention. You pay your cloud provider for the storage.</li>
+<li><strong>Index kept by us:</strong> months of retention are counted by tier: 1 month for up to 30 days, 3 for up to 90 days, 12 for up to a year, then 12 for each further year or part of one. An index kept for a year is {{ price rate }} + 12 × {{ price retention_rate }} = {{ price kept 365 }} per GB.</li>
+</ul>
+{{ pricing_kept }}
+<p><a href="@doc:ingestion/index-profiles.md">Index profiles in the docs</a></p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="calc-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="calc-title">Calculator</h2>
+<p>Enter what you ingest in a day and say where the index is kept. The calculator works out one month of the Startup plan, with the base fee as a line of its own, and shows every step, so you can check the bill by hand.</p>
+</div>
+{{ pricing_calculator }}
+<div class="callout callout-note" role="note">
+<p class="callout-title">The bill is deterministic</p>
+<p>The same bytes in give the same bill, to the cent, in any order of input. There is no estimate, no sampling and no usage-dependent discount curve in the formula. The usage page in the product shows the same formula and the same numbers, and <code>GET /v1/usage/estimate</code> returns the lines, the base fee and the total. A deployment with no price table of its own is estimated at this list price, with the index in your bucket. This calculator does the sums in whole numbers. It is a port of the function behind <code>GET /v1/usage/quote</code>, which answers what a steady ingest would cost; a test runs both over the same inputs and fails if they ever differ by a byte or a cent.</p>
+</div>
+<p class="muted">A year here is 365 days in 12 equal months, each billed on its own, so it holds 12 base fees. A real bill covers the bytes ingested in one calendar month, in UTC.</p>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="examples-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="examples-title">Examples</h2>
+<p>Ingest into one index at the Startup list price, the base fee included, beside the examples Scanner publishes.</p>
+</div>
+{{ pricing_examples }}
+<ul class="check-list">
+<li>Scanner's figures are the examples on its public pricing page on {{ checked_date }}: {{ price competitor 250 }} to {{ price competitor 500 }} a year for 250 to 500 GB a day on its multi-tenant plan, and up to {{ price competitor 2000 }} a year for 2,000 GB a day on its single-tenant plan. Its price also leaves the index in the customer's bucket.</li>
+<li>One month at 250 GB a day is {{ price month_usage 250 }} for the GB plus the base fee of {{ price base }}, which is {{ price month 250 }}. The calculator above starts with that month and shows the working.</li>
+<li>Our prices are a proposal for a service that does not exist yet. Scanner's are the published prices of a running service.</li>
+</ul>
+<p class="muted">Source: <a href="https://scanner.dev/pricing" rel="noopener noreferrer">scanner.dev/pricing</a>, checked on {{ checked_date }}. See <a href="@/compare/">how the two compare</a>.</p>
+<h3>At the volumes of a small team</h3>
+<p>Here the base fee is most of the bill.</p>
+{{ pricing_small }}
+</div>
+</section>
+
+<section class="band" aria-labelledby="meter-title">
+<div class="wrap split">
+<div>
+<h2 id="meter-title">What is charged, and what is not</h2>
+<ul class="check-list">
+<li><strong>Charged on the Startup plan:</strong> the base fee of the month, and GB ingested. The bytes of an event are the uncompressed size of its source fields as indexed, before normalized fields are added.</li>
+<li><strong>Not charged:</strong> queries, scanned bytes, users, API calls, rules, alerts, sources, AI agents, dashboards or seats. There is no query meter.</li>
+<li><strong>Self-hosted:</strong> free under the open-source license. You pay your own cloud bill.</li>
+<li><strong>Yours to check:</strong> the meter is written to the <code>_usage</code> index for every batch, so one query adds it up to the number on the invoice.</li>
+</ul>
+</div>
+<div>
+<h2 id="formula-title">How the bill is worked out</h2>
+<p>For each calendar month, in UTC:</p>
+<ol>
+<li>Add up the bytes ingested by index.</li>
+<li>Each index has one rate per GB: the rate of the list price, and of its retention tier when we keep the index.</li>
+<li>The amount of an index is its bytes × rate ÷ 1,000,000,000, in exact decimal arithmetic, rounded to cents, half away from zero.</li>
+<li>The usage amount is the sum of the rounded amounts, so the lines add up to it.</li>
+<li>The total of the month is the base fee plus the usage amount.</li>
+</ol>
+<p>A range that spans months is worked out month by month, and every calendar month it touches counts its base fee whole.</p>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="costs-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="costs-title">What it costs us</h2>
+<p>The shape of the price was chosen first: a flat fee, one rate per GB, no free allowance. It was then checked against what a GB costs us to ingest and search. Part of that cost is measured and part is assumed. The two are kept apart here.</p>
+</div>
+{{ pricing_costs }}
+<p><a href="@doc:operations/usage-and-cost.md">The cost model in the docs</a>, with every table it prints.</p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="questions-title">
+<div class="wrap prose-narrow">
+<h2 id="questions-title">Questions</h2>
+<h3>Why are the hosted prices a proposal?</h3>
+<p>The hosted service does not exist yet. The prices are checked against measurements on one laptop and public cloud prices. They are not final until a run on cloud hardware confirms the cost, and that run has not been done.</p>
+<h3>What does self-hosting cost?</h3>
+<p>Your own compute and storage, paid to your cloud provider, and nothing to us. The product still shows the list-price amount on its usage page, base fee included, as a reference or as a basis for charging teams internally. It is not owed to anyone. An administrator can save a different price table or turn the amounts off.</p>
+<h3>Does the index profile change the price?</h3>
+<p>No. The list price has one rate per GB for every index, whatever its profile. <a href="@doc:ingestion/index-profiles.md">Index profiles in the docs</a> says what a profile changes.</p>
+<h3>What is in the Enterprise plan?</h3>
+<p>Volume pricing, a dedicated deployment, single sign-on and support terms, agreed with you. It has no list price. <a href="@/about/#contact">Talk to us</a>.</p>
+<h3>Can I use the hosted service today?</h3>
+<p>No. Today you can self-host. <a href="@/about/#contact">Tell us</a> if you want to hear when the hosted service opens.</p>
+</div>
+</section>

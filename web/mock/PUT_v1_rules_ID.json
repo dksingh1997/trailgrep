@@ -1,0 +1,56 @@
+{
+ "id": "rul_006",
+ "name": "Many objects read from a sensitive bucket",
+ "severity": "medium",
+ "status": "active",
+ "type": "threshold",
+ "source_types": [
+  "aws:cloudtrail"
+ ],
+ "tags": [
+  "attack.t1530",
+  "attack.collection"
+ ],
+ "techniques": [
+  "T1530"
+ ],
+ "tactics": [
+  "Collection"
+ ],
+ "hits_7d": 4,
+ "last_fired_at": "2026-12-24T09:08:00Z",
+ "errors_24h": 0,
+ "last_error": null,
+ "noise": {
+  "alerts_per_day": 0.6,
+  "false_positive_share": 0.25
+ },
+ "pack_id": "pack_aws",
+ "exceptions_count": 1,
+ "updated_at": "2026-12-21T10:52:00Z",
+ "updated_by": "priya@example.com",
+ "description": "Raises an alert when this happens: many objects read from a sensitive bucket.",
+ "query": "_type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-finance-exports | stats count() as n by ecs.user.name | where n > 20",
+ "window": "15m",
+ "group_by": [
+  "ecs.user.name"
+ ],
+ "schedule": "every 1m",
+ "runbook_url": "https://runbooks.example.com/many-objects-read-from-a-sensitive-bucket",
+ "sinks": [
+  "snk_01"
+ ],
+ "yaml": "id: many-objects-read-from-a-sensitive-bucket\nname: Many objects read from a sensitive bucket\nseverity: medium\nstatus: active\ntype: threshold\nquery: |\n  _type=aws:cloudtrail eventName=GetObject requestParameters.bucketName=example-finance-exports | stats count() as n by ecs.user.name | where n > 20\ntags:\n  - attack.t1530\n",
+ "tests": [
+  {
+   "name": "fires on a matching event",
+   "expect": "alert"
+  },
+  {
+   "name": "ignores an unrelated event",
+   "expect": "no_alert"
+  }
+ ],
+ "created_at": "2026-11-16T12:00:00Z",
+ "created_by": "priya@example.com"
+}

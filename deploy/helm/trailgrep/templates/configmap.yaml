@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trailgrep.fullname" . }}
+  labels:
+    {{- include "trailgrep.labels" . | nindent 4 }}
+data:
+  # Settings of the Trailgrep container. Secrets are not here; they come from the Secret
+  # named in existingSecret.
+  TRAILGREP_DATA_DIR: /var/lib/trailgrep
+  # The engine is the Quickwit container of this pod. Both containers share the pod's
+  # network namespace.
+  TRAILGREP_ENGINE: quickwit
+  TRAILGREP_ENGINE_URL: http://127.0.0.1:7280
+  TRAILGREP_LISTEN: 0.0.0.0:8280
+  TRAILGREP_OBJSTORE_URL: {{ required "objectStoreUrl is required, for example s3://my-bucket/collect" .Values.objectStoreUrl | quote }}
+  # Settings of the Quickwit container. It binds to the loopback address because it has
+  # no authentication: only the Trailgrep container in the same pod can reach it.
+  QW_LISTEN_ADDRESS: 127.0.0.1
+  QW_DEFAULT_INDEX_ROOT_URI: {{ required "quickwit.indexRootUri is required, for example s3://my-bucket/indexes" .Values.quickwit.indexRootUri | quote }}
+  {{- if not .Values.quickwit.metastoreUriSecret.name }}
+  QW_METASTORE_URI: {{ default .Values.quickwit.indexRootUri .Values.quickwit.metastoreUri | quote }}
+  {{- end }}
+  {{- with .Values.quickwit.s3Endpoint }}
+  QW_S3_ENDPOINT: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.awsRegion }}
+  AWS_REGION: {{ . | quote }}
+  {{- end }}

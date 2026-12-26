@@ -1,0 +1,9 @@
+{
+ "error": {
+  "code": "forbidden",
+  "message": "Installing rules as active needs the permission rules:promote. Install them as staging instead.",
+  "needs": [
+   "rules:promote"
+  ]
+ }
+}

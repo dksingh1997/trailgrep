@@ -1,0 +1,16 @@
+{
+ "job_id": "job_0005",
+ "status": "queued",
+ "progress": 0.0,
+ "query": "ecs.source.ip=203.0.113.66 _type=aws:cloudtrail not eventName=GetObject",
+ "start": "2026-12-10T12:00:14Z",
+ "end": "2026-12-24T12:00:14Z",
+ "max_rows": 10000,
+ "total_rows": 0,
+ "more": false,
+ "error": null,
+ "created_at": "2026-12-24T12:00:14Z",
+ "started_at": null,
+ "finished_at": null,
+ "expires_at": null
+}

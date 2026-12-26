@@ -1,0 +1,296 @@
+{
+ "benchmark": "b5_baselines",
+ "dataset": {
+  "by_type": {
+   "aws:cloudtrail": {
+    "bytes": 14033564132,
+    "events": 9234035,
+    "files": 41760,
+    "gzip_bytes": 1406789192
+   },
+   "github:audit": {
+    "bytes": 2001631282,
+    "events": 2723163,
+    "files": 4320,
+    "gzip_bytes": 251774314
+   },
+   "okta:system": {
+    "bytes": 4009222900,
+    "events": 1879088,
+    "files": 8640,
+    "gzip_bytes": 341475137
+   }
+  },
+  "generator": {
+   "cloudtrail_share": 0.7,
+   "days": 30.0,
+   "employees": 400,
+   "end": "2026-12-21T00:00:00Z",
+   "gb": 20.0,
+   "github_share": 0.1,
+   "gzip_level": 6,
+   "min_file_kb": 256,
+   "okta_share": 0.2,
+   "scenario_instances": 1,
+   "seed": 1
+  },
+  "scenario_instances": 10,
+  "time_range": {
+   "end": "2026-12-21T00:00:00Z",
+   "start": "2026-11-21T00:00:00Z"
+  },
+  "totals": {
+   "bytes": 20044418314,
+   "events": 13836286,
+   "files": 54720,
+   "gzip_bytes": 2000038643
+  }
+ },
+ "finished": "2026-12-24T14:04:44Z",
+ "label": "base",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "jobs": 8
+ },
+ "results": {
+  "duckdb": {
+   "skipped": "switched off"
+  },
+  "queries": [
+   {
+    "class": "lookup",
+    "duckdb": null,
+    "id": "lookup-ip-cloudtrail",
+    "query": "_type=aws:cloudtrail sourceIPAddress=198.51.100.19",
+    "rg": {
+     "error": null,
+     "matches": 351,
+     "mb_per_second": 1444.0,
+     "seconds": 13.881,
+     "text": "\"sourceIPAddress\":\"198.51.100.19\""
+    }
+   },
+   {
+    "class": "lookup",
+    "duckdb": null,
+    "id": "lookup-access-key",
+    "query": "userIdentity.accessKeyId=AKIAVXF6TGL37TMGTOVF",
+    "rg": {
+     "error": null,
+     "matches": 104968,
+     "mb_per_second": 2374.1,
+     "seconds": 8.443,
+     "text": "\"accessKeyId\":\"AKIAVXF6TGL37TMGTOVF\""
+    }
+   },
+   {
+    "class": "lookup",
+    "duckdb": null,
+    "id": "lookup-okta-user",
+    "query": "_type=okta:system actor.alternateId=kara.kimura@example.com",
+    "rg": {
+     "error": null,
+     "matches": 37229,
+     "mb_per_second": 2429.3,
+     "seconds": 8.251,
+     "text": "\"alternateId\":\"kara.kimura@example.com\""
+    }
+   },
+   {
+    "class": "lookup",
+    "duckdb": null,
+    "id": "lookup-github-actor",
+    "query": "_type=github:audit actor=kkimura-ex",
+    "rg": {
+     "error": null,
+     "matches": 41344,
+     "mb_per_second": 2330.7,
+     "seconds": 8.6,
+     "text": "\"actor\":\"kkimura-ex\""
+    }
+   },
+   {
+    "class": "lookup",
+    "duckdb": null,
+    "id": "lookup-ip-okta",
+    "query": "client.ipAddress=198.51.100.13",
+    "rg": {
+     "error": null,
+     "matches": 37,
+     "mb_per_second": 2343.3,
+     "seconds": 8.554,
+     "text": "\"ipAddress\":\"198.51.100.13\""
+    }
+   },
+   {
+    "class": "rare_token",
+    "duckdb": null,
+    "id": "rare-new-access-key",
+    "query": "AKIASGGLKLPUV6PX43NJ",
+    "rg": {
+     "error": null,
+     "matches": 3,
+     "mb_per_second": 1915.4,
+     "seconds": 10.465,
+     "text": "AKIASGGLKLPUV6PX43NJ"
+    }
+   },
+   {
+    "class": "rare_token",
+    "duckdb": null,
+    "id": "rare-event-id",
+    "query": "4e5e6530-1cc4-00a2-01fd-1994dd155d58",
+    "rg": {
+     "error": null,
+     "matches": 1,
+     "mb_per_second": 1826.4,
+     "seconds": 10.975,
+     "text": "4e5e6530-1cc4-00a2-01fd-1994dd155d58"
+    }
+   },
+   {
+    "class": "rare_token",
+    "duckdb": null,
+    "id": "rare-okta-user-id",
+    "query": "00uqIi8KNnGhT8jmQ16N",
+    "rg": {
+     "error": null,
+     "matches": 2732,
+     "mb_per_second": 1392.5,
+     "seconds": 14.395,
+     "text": "00uqIi8KNnGhT8jmQ16N"
+    }
+   },
+   {
+    "class": "rare_token",
+    "duckdb": null,
+    "id": "rare-github-document-id",
+    "query": "Pu1HYL5-xGnftYWZDEs2ww",
+    "rg": {
+     "error": null,
+     "matches": 1,
+     "mb_per_second": 2170.7,
+     "seconds": 9.234,
+     "text": "Pu1HYL5-xGnftYWZDEs2ww"
+    }
+   },
+   {
+    "class": "rare_token",
+    "duckdb": null,
+    "id": "rare-new-user-name",
+    "query": "svc-backup-sync-f6",
+    "rg": {
+     "error": null,
+     "matches": 11,
+     "mb_per_second": 2415.9,
+     "seconds": 8.297,
+     "text": "svc-backup-sync-f6"
+    }
+   },
+   {
+    "class": "substring",
+    "duckdb": null,
+    "id": "substring-event-name",
+    "query": "_type=aws:cloudtrail eventName=*AccessKey*",
+    "rg": {
+     "error": null,
+     "matches": 5140,
+     "mb_per_second": 2558.0,
+     "seconds": 7.836,
+     "text": "AccessKey"
+    }
+   },
+   {
+    "class": "substring",
+    "duckdb": null,
+    "id": "substring-user-agent",
+    "query": "userAgent:*terraform*",
+    "rg": {
+     "error": null,
+     "matches": 385782,
+     "mb_per_second": 3015.6,
+     "seconds": 6.647,
+     "text": "Terraform/"
+    }
+   },
+   {
+    "class": "substring",
+    "duckdb": null,
+    "id": "substring-role-in-arn",
+    "query": "userIdentity.arn=*ecs-task-checkout*",
+    "rg": {
+     "error": null,
+     "matches": 452063,
+     "mb_per_second": 2366.2,
+     "seconds": 8.471,
+     "text": "assumed-role/ecs-task-checkout"
+    }
+   },
+   {
+    "class": "substring",
+    "duckdb": null,
+    "id": "substring-error-message",
+    "query": "errorMessage=*svc-snowflake-loader*",
+    "rg": {
+     "error": null,
+     "matches": 731,
+     "mb_per_second": 2018.2,
+     "seconds": 9.932,
+     "text": "user/svc-snowflake-loader is not authorized"
+    }
+   },
+   {
+    "class": "substring",
+    "duckdb": null,
+    "id": "substring-okta-uri",
+    "query": "_type=okta:system debugContext.debugData.requestUri=*/sso/saml*",
+    "rg": {
+     "error": null,
+     "matches": 394696,
+     "mb_per_second": 2433.8,
+     "seconds": 8.236,
+     "text": "/sso/saml\""
+    }
+   },
+   {
+    "class": "entity_timeline",
+    "duckdb": null,
+    "id": "timeline-attacker-ip-anywhere",
+    "query": "198.51.100.13",
+    "rg": {
+     "error": null,
+     "matches": 86,
+     "mb_per_second": 3244.0,
+     "seconds": 6.179,
+     "text": "\"198.51.100.13\""
+    }
+   },
+   {
+    "class": "entity_timeline",
+    "duckdb": null,
+    "id": "timeline-employee-last-day",
+    "query": "kara.kimura@example.com | sort _time | table _time, _type, ecs.event.action, ecs.source.ip, ecs.event.outcome",
+    "rg": {
+     "error": null,
+     "matches": 245000,
+     "mb_per_second": 3199.4,
+     "seconds": 6.265,
+     "text": "kara.kimura@example.com"
+    }
+   }
+  ],
+  "rg": {
+   "files": 54720,
+   "jobs": 8,
+   "skipped": null
+  }
+ },
+ "started": "2026-12-24T14:02:09Z"
+}

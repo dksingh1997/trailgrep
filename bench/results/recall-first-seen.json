@@ -1,0 +1,439 @@
+{
+  "packs": [
+    "aws",
+    "okta",
+    "github",
+    "kubernetes"
+  ],
+  "rule_count": 15,
+  "rules": [
+    "aws.iam.access-key-used-from-new-address",
+    "aws.iam.sensitive-action-first-use-by-role",
+    "aws.iam.sensitive-action-first-use-by-user",
+    "aws.signin.console-login-by-new-identity",
+    "aws.signin.console-login-from-new-country",
+    "aws.sts.role-assumed-new-role",
+    "aws.sts.user-assumed-new-role",
+    "github.activity-from-new-country",
+    "github.programmatic-access-first-used",
+    "k8s.pod.exec-first-in-namespace",
+    "k8s.secret.first-read-by-service-account",
+    "okta.admin-console-from-new-country",
+    "okta.admin-console-from-new-device",
+    "okta.admin-console-from-new-network",
+    "okta.signin-from-new-country"
+  ],
+  "attack_cases": 15,
+  "detected": 15,
+  "extra_alerts_on_attacks": 0,
+  "quiet_cases": 8,
+  "clean": 8,
+  "alerts_on_quiet": 0,
+  "cases": [
+    {
+      "id": "aws-console-new-country",
+      "title": "Console sign-in from Brazil after twenty days from Ireland",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.signin.console-login-from-new-country"
+      ],
+      "fired": {
+        "aws.signin.console-login-from-new-country": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-console-new-identity",
+      "title": "First console sign-in of an identity",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.signin.console-login-by-new-identity"
+      ],
+      "fired": {
+        "aws.signin.console-login-by-new-identity": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-key-new-address",
+      "title": "Long-term key used from another address",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.iam.access-key-used-from-new-address"
+      ],
+      "fired": {
+        "aws.iam.access-key-used-from-new-address": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-user-new-role",
+      "title": "IAM user assumes a role it never assumed",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.sts.user-assumed-new-role"
+      ],
+      "fired": {
+        "aws.sts.user-assumed-new-role": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-role-new-role",
+      "title": "Role session chains to a role never reached from that role",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.sts.role-assumed-new-role"
+      ],
+      "fired": {
+        "aws.sts.role-assumed-new-role": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-user-sensitive-call",
+      "title": "IAM user makes its first CreateAccessKey call",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.iam.sensitive-action-first-use-by-user"
+      ],
+      "fired": {
+        "aws.iam.sensitive-action-first-use-by-user": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-role-sensitive-call",
+      "title": "Deployment role makes its first StopLogging call",
+      "source": "aws:cloudtrail",
+      "events": 21,
+      "rules": 7,
+      "expect": [
+        "aws.iam.sensitive-action-first-use-by-role"
+      ],
+      "fired": {
+        "aws.iam.sensitive-action-first-use-by-role": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "okta-signin-new-country",
+      "title": "Okta sign-in from Brazil after twenty days from Ireland",
+      "source": "okta:system",
+      "events": 21,
+      "rules": 4,
+      "expect": [
+        "okta.signin-from-new-country"
+      ],
+      "fired": {
+        "okta.signin-from-new-country": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "okta-admin-new-country",
+      "title": "Admin Console opened from Brazil",
+      "source": "okta:system",
+      "events": 21,
+      "rules": 4,
+      "expect": [
+        "okta.admin-console-from-new-country"
+      ],
+      "fired": {
+        "okta.admin-console-from-new-country": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "okta-admin-new-device",
+      "title": "Admin Console opened with Windows and Firefox instead of macOS and Chrome",
+      "source": "okta:system",
+      "events": 21,
+      "rules": 4,
+      "expect": [
+        "okta.admin-console-from-new-device"
+      ],
+      "fired": {
+        "okta.admin-console-from-new-device": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "okta-admin-new-network",
+      "title": "Admin Console opened from another autonomous system",
+      "source": "okta:system",
+      "events": 21,
+      "rules": 4,
+      "expect": [
+        "okta.admin-console-from-new-network"
+      ],
+      "fired": {
+        "okta.admin-console-from-new-network": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "github-new-country",
+      "title": "GitHub account active from Brazil",
+      "source": "github:audit",
+      "events": 21,
+      "rules": 2,
+      "expect": [
+        "github.activity-from-new-country"
+      ],
+      "fired": {
+        "github.activity-from-new-country": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "github-new-token-kind",
+      "title": "GitHub account acts through a personal access token for the first time",
+      "source": "github:audit",
+      "events": 21,
+      "rules": 2,
+      "expect": [
+        "github.programmatic-access-first-used"
+      ],
+      "fired": {
+        "github.programmatic-access-first-used": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "k8s-secret-new-namespace",
+      "title": "CI service account lists the secrets of another namespace",
+      "source": "k8s:audit",
+      "events": 21,
+      "rules": 2,
+      "expect": [
+        "k8s.secret.first-read-by-service-account"
+      ],
+      "fired": {
+        "k8s.secret.first-read-by-service-account": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "k8s-exec-new-namespace",
+      "title": "Engineer opens a shell in another team's namespace",
+      "source": "k8s:audit",
+      "events": 21,
+      "rules": 2,
+      "expect": [
+        "k8s.pod.exec-first-in-namespace"
+      ],
+      "fired": {
+        "k8s.pod.exec-first-in-namespace": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "only_expected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "aws-usual",
+      "title": "AWS: what every identity does every day, once more",
+      "source": "aws:cloudtrail",
+      "events": 84,
+      "rules": 7,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "aws-newcomer",
+      "title": "AWS: a user made three days ago does new things",
+      "source": "aws:cloudtrail",
+      "events": 5,
+      "rules": 7,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "okta-usual",
+      "title": "Okta: the usual country, device and network",
+      "source": "okta:system",
+      "events": 42,
+      "rules": 4,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "okta-returning",
+      "title": "Okta: back in a country visited three weeks ago",
+      "source": "okta:system",
+      "events": 26,
+      "rules": 4,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "okta-newcomer",
+      "title": "Okta: a user with two days of history signs in from abroad",
+      "source": "okta:system",
+      "events": 3,
+      "rules": 4,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "github-usual",
+      "title": "GitHub: the usual country and token, and activity on the website",
+      "source": "github:audit",
+      "events": 22,
+      "rules": 2,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "k8s-usual",
+      "title": "Kubernetes: the usual namespaces",
+      "source": "k8s:audit",
+      "events": 42,
+      "rules": 2,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "k8s-refused",
+      "title": "Kubernetes: a read of another namespace's secrets that was refused",
+      "source": "k8s:audit",
+      "events": 21,
+      "rules": 2,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "only_expected": true,
+      "clean": true,
+      "errors": {}
+    }
+  ]
+}

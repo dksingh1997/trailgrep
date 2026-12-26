@@ -1,0 +1,9 @@
+{
+ "error": {
+  "code": "forbidden",
+  "message": "Your role does not allow this. It needs the permission alerts:write.",
+  "needs": [
+   "alerts:write"
+  ]
+ }
+}

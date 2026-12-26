@@ -1,0 +1,61 @@
+id: slack.ai-and-search-connector-settings-changed
+name: Slack AI or enterprise search connector settings changed
+description: >
+  A setting that controls Slack AI features, the workspaces and file types they may use, or the
+  enterprise search connectors to outside systems was changed. These decide which content the
+  assistant can read and which external data it can pull into answers.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=("pref.allow_slack_ai_changed" "pref.slack_ai_allowed_workspaces_changed" "pref.slack_ai_allowed_search_files_changed"
+    "pref.enterprise_search_connectors_changed" "pref.enterprise_search_connectors_config_changed" "pref.enterprise_search_enabled_changed"
+    "pref.agentforce_workspaces_settings_changed" "pref.ml_opt_out" slack_ai_permissions_reset)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, attack.collection, attack.t1213, ai-admin-change]
+alert:
+  title: "Slack AI or search connector setting changed by {{ actor.user.email }} ({{ action }})"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "Planned roll-out of AI features."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: search connectors changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: pref.enterprise_search_connectors_changed, actor: {type: user,
+         user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: [drive], new_value: [drive, tracker,
+         wiki]}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: huddle transcription setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: pref.allow_huddles_transcriptions_changed, actor: {type: user,
+         user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: false, new_value: true}}
+    expect: {alerts: 0}

@@ -1,0 +1,43 @@
+{
+ "checks": [
+  {
+   "detail": "Trailgrep assumed arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea with the external id.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Assume the role",
+   "name": "Assume the role",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "The role may not list s3://logs-example/AWSLogs/.",
+   "fix": "Allow s3:ListBucket on arn:aws:s3:::logs-example for the role. If the role was created for a prefix (LogBucketPrefix), the prefix here must start with it.",
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": false,
+   "status": "fail"
+  },
+  {
+   "detail": "Not checked, because the step before it failed.",
+   "fix": "Fix the step above, then check again.",
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": false,
+   "status": "skipped"
+  },
+  {
+   "detail": "Trailgrep can read the queue. It is empty at the moment.",
+   "fix": null,
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": true,
+   "status": "pass"
+  }
+ ],
+ "method": "s3",
+ "ok": false,
+ "source_type": "aws:cloudtrail"
+}

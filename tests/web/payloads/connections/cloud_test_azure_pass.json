@@ -1,0 +1,47 @@
+{
+ "checks": [
+  {
+   "cause": null,
+   "detail": "The SAS token allows reading and listing until 2036-12-31T00:00:00Z. Azure checks its signature when the container is listed.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Check the SAS token",
+   "name": "Check the SAS token",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": null,
+   "detail": "Found 1 object under https://exampleorglogs.blob.core.windows.net/insights-activity-logs/.",
+   "fix": null,
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": "grows_in_place",
+   "detail": "Read the start of resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/y=2026/m=12/d=20/h=11/m=00/PT1H.json. Azure adds to this blob until its hour is over.",
+   "fix": "Nothing to change. The connection reads each hourly blob once, ten minutes after its hour is over, so these events are searchable 10 to 70 minutes after Azure wrote them. For less delay, stream the logs to an event hub and forward them to a push connection.",
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": null,
+   "detail": "Trailgrep does not read Event Grid notifications for a container. It lists the prefix once a minute.",
+   "fix": null,
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": true,
+   "status": "skipped"
+  }
+ ],
+ "method": "s3",
+ "ok": true,
+ "source_type": "azure:activity"
+}

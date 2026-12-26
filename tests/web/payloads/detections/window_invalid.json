@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_maintenance_window",
+  "field": "reason",
+  "message": "`reason` is required: say why alerts are not wanted then."
+ }
+}

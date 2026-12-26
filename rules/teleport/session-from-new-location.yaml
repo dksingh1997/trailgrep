@@ -1,0 +1,161 @@
+id: teleport.session-from-new-location
+name: Teleport session started from a place not seen for the user in 30 days
+description: >
+  A user who has opened sessions before started one from a country they had not connected from in
+  the previous thirty days. Where events carry no country (GeoIP enrichment is off), the client
+  address stands in for it. A stolen Teleport certificate or a phished login is used from wherever
+  the thief is; the session that follows is interactive access to a server, a database or a
+  cluster.
+severity: medium
+status: active
+data_sources: ["teleport:audit"]
+query: |
+  let pairs = {{ earliest=@start-30d latest=@start _type=teleport:audit event=session.start ecs.source.ip:*
+                | eval pair = concat(user, "|", coalesce(ecs.source.geo.country_iso_code, ecs.source.ip))
+                | stats count() by pair | fields pair }};
+  let seen = {{ earliest=@start-30d latest=@start _type=teleport:audit event=session.start
+               | stats count() by user | fields user }};
+  _type=teleport:audit event=session.start ecs.source.ip:* user in $seen
+  | eval place = coalesce(ecs.source.geo.country_iso_code, ecs.source.ip)
+  | eval pair = concat(user, "|", place)
+  | join type=anti $pairs on pair
+  | stats count() as sessions, values(ecs.source.ip) as source_ips, values(server_hostname) as servers, values(login) as logins by user, place
+window: 1h
+every: 5m
+group_by: [user, place]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078, attack.lateral-movement, attack.t1021.004, account-takeover]
+alert:
+  title: "{{ user }} started a Teleport session from {{ place }} for the first time in 30 days"
+  fields:
+    - {label: "User", value: "{{ user }}"}
+    - {label: "Place", value: "{{ place }}"}
+    - {label: "Client addresses", value: "{{ source_ips }}"}
+    - {label: "Servers", value: "{{ servers }}"}
+    - {label: "Logins", value: "{{ logins }}"}
+    - {label: "Sessions", value: "{{ sessions }}"}
+false_positives:
+  - "Business travel, a new home connection or a new VPN exit. Without GeoIP enrichment every new
+    client address counts as a new place, which is noisy for people on mobile networks."
+investigation:
+  - "What the user did in the sessions: _type=teleport:audit user={{ user }} event=(session.start
+    exec session.command db.session.query kube.request) | table _time, event, server_hostname,
+    login, command, addr.remote"
+  - "How the user logged in before the session: _type=teleport:audit event=user.login
+    user={{ user }} | table _time, method, success, addr.remote, user_agent"
+  - "Other users from the same addresses: _type=teleport:audit ecs.source.ip={{ source_ips }}
+    | stats count() as events by user, event"
+references:
+  - "https://goteleport.com/docs/reference/deployment/monitoring/audit/"
+  - "https://attack.mitre.org/techniques/T1078/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "known user, new country"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-11-30T12:00:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-11-30T12:00:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000001", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "198.51.100.24:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "198.51.100.24", "port": 42146,
+         "geo": {"country_iso_code": "DE"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+      - {"_time": "2026-12-17T12:00:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000002",
+         "time": "2026-12-17T12:00:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000002", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "198.51.100.77:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "198.51.100.77", "port": 42146,
+         "geo": {"country_iso_code": "DE"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+      - {"_time": "2026-12-20T11:48:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:48:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000003", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "203.0.113.80:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "203.0.113.80", "port": 42146,
+         "geo": {"country_iso_code": "BR"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+    expect: {alerts: 1, groups: ["alice@example.com|BR"]}
+  - name: "known user, new address without GeoIP enrichment"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-11-30T12:00:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-11-30T12:00:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000001", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "198.51.100.24:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "198.51.100.24", "port": 42146},
+         "destination": {"ip": "10.5.1.15", "port": 3022}, "resource": {"name": "db-01",
+         "type": "node"}}}
+      - {"_time": "2026-12-20T11:48:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:48:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000003", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "203.0.113.80:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "203.0.113.80", "port": 42146},
+         "destination": {"ip": "10.5.1.15", "port": 3022}, "resource": {"name": "db-01",
+         "type": "node"}}}
+    expect: {alerts: 1, groups: ["alice@example.com|203.0.113.80"]}
+  - name: "quiet for the usual country and for a user never seen before"
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {"_time": "2026-11-30T12:00:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000001",
+         "time": "2026-11-30T12:00:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000001", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "198.51.100.24:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "198.51.100.24", "port": 42146,
+         "geo": {"country_iso_code": "DE"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+      - {"_time": "2026-12-20T11:48:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000003",
+         "time": "2026-12-20T11:48:00Z", "cluster_name": "teleport.example.com",
+         "user": "alice@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000003", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "198.51.100.99:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "alice@example.com", "email": "alice@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "198.51.100.99", "port": 42146,
+         "geo": {"country_iso_code": "DE"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+      - {"_time": "2026-12-20T11:50:00Z", "_type": "teleport:audit", "event": "session.start",
+         "code": "T2000I", "uid": "6a7b8c9d-0e1f-4a2b-8c3d-000000000004",
+         "time": "2026-12-20T11:50:00Z", "cluster_name": "teleport.example.com",
+         "user": "newhire@example.com", "login": "root", "namespace": "default",
+         "server_id": "f84f7386-5e22-45ff-8f7d-b8079742e63f", "server_hostname": "db-01",
+         "sid": "8d3895b6-e9dd-11e6-94de-000000000004", "addr.local": "10.5.1.15:3022",
+         "addr.remote": "203.0.113.80:42146", "size": "80:25", "proto": "ssh",
+         "ecs": {"event": {"action": "session.start", "outcome": "success", "provider": "teleport"},
+         "user": {"name": "newhire@example.com", "email": "newhire@example.com",
+         "target": {"name": "root"}}, "source": {"ip": "203.0.113.80", "port": 42146,
+         "geo": {"country_iso_code": "BR"}}, "destination": {"ip": "10.5.1.15", "port": 3022},
+         "resource": {"name": "db-01", "type": "node"}}}
+    expect: {alerts: 0}

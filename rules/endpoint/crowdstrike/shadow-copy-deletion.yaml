@@ -1,0 +1,92 @@
+id: endpoint.crowdstrike.shadow-copy-deletion
+name: Volume shadow copies or backup catalog deleted
+description: >
+  A command deleted or shrank volume shadow copies, deleted the Windows backup catalog or turned off
+  boot recovery. Ransomware operators run these immediately before encryption so that files cannot
+  be restored locally; there is almost no other reason to run them on a workstation.
+severity: critical
+status: active
+data_sources: ["crowdstrike:fdr"]
+query: |
+  _type=crowdstrike:fdr event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) event_platform=Win
+  ((ImageFileName:"vssadmin.exe" CommandLine:("delete shadows" "resize shadowstorage"))
+   or (ImageFileName:"wmic.exe" CommandLine:shadowcopy CommandLine:delete)
+   or (ImageFileName:"wbadmin.exe" CommandLine:delete CommandLine:(catalog systemstatebackup backup))
+   or (ImageFileName:"bcdedit.exe" CommandLine:(recoveryenabled bootstatuspolicy))
+   or (ImageFileName:"diskshadow.exe" CommandLine:"delete shadows")
+   or (ImageFileName:("powershell.exe" "pwsh.exe") CommandLine:win32_shadowcopy CommandLine:(delete remove*)))
+window: 5m
+every: 1m
+group_by: [aid, UserName]
+dedup: 1h
+tags: [attack.impact, attack.t1490]
+alert:
+  title: "Recovery data deleted by {{ UserName }} on sensor {{ aid }}"
+  fields:
+    - {label: "Sensor ID", value: "{{ aid }}"}
+    - {label: "User", value: "{{ UserName }}"}
+    - {label: "Image", value: "{{ ImageFileName }}"}
+    - {label: "Command line", value: "{{ CommandLine }}"}
+    - {label: "Parent", value: "{{ ParentBaseFileName }}"}
+    - {label: "Sensor address", value: "{{ aip }}"}
+false_positives:
+  - "Backup products that prune shadow copies on servers."
+  - "Disk clean-up scripts on build machines."
+investigation:
+  - "The parent and the children of this process: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) aid={{ aid }} (TargetProcessId={{
+    ParentProcessId }} or ParentProcessId={{ TargetProcessId }}) | table _time, ImageFileName,
+    CommandLine, ParentBaseFileName, UserName"
+  - "Other commands run by this user on the host around the alert: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) aid={{ aid }} UserName=\"{{ UserName
+    }}\" | table _time, ImageFileName, CommandLine, ParentBaseFileName"
+  - "The same commands on other hosts in the last day: _type=crowdstrike:fdr
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) event_platform=Win
+    ImageFileName:(\"vssadmin.exe\" \"wbadmin.exe\" \"bcdedit.exe\") CommandLine:(delete
+    recoveryenabled) | stats count() as runs by aid, UserName"
+references:
+  - "https://github.com/CrowdStrike/FDR"
+  - "https://attack.mitre.org/techniques/T1490/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on vssadmin delete shadows"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\vssadmin.exe",
+         "CommandLine": "vssadmin.exe delete shadows /all /quiet", "ParentBaseFileName": "cmd.exe",
+         "UserName": "alice", "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1}
+  - name: "fires when boot recovery is disabled"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\bcdedit.exe",
+         "CommandLine": "bcdedit.exe /set {default} recoveryenabled No",
+         "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1}
+  - name: "quiet when shadow copies are listed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797761220000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\vssadmin.exe",
+         "CommandLine": "vssadmin.exe list shadows", "ParentBaseFileName": "explorer.exe",
+         "UserName": "alice", "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 0}

@@ -1,0 +1,28 @@
+id: endpoint
+name: "Endpoint"
+description: >
+  Detections over endpoint telemetry and endpoint security products: CrowdStrike Falcon (FDR process
+  telemetry and Event Streams), SentinelOne, Sophos Central, Jamf, Windows Security, Sysmon and
+  Defender event logs, osquery, Linux auditd and syslog, Wazuh and OSSEC. One subfolder per product.
+  Process rules cover execution, credential access, persistence, lateral movement, defence evasion
+  and impact; product rules pass through and escalate what the vendor reports.
+version: 1
+source_types:
+  - "crowdstrike:fdr"
+  - "crowdstrike:events"
+  - "sentinelone:threats"
+  - "sentinelone:activities"
+  - "sophos:alerts"
+  - "sophos:events"
+  - "jamf:audit"
+  - "jamf:inventory"
+  - "windows:security"
+  - "windows:sysmon"
+  - "windows:defender"
+  - "osquery:results"
+  - "linux:auditd"
+  - "syslog:rfc3164"
+  - "syslog:rfc5424"
+  - "wazuh:alerts"
+  - "ossec:alerts"
+maintainer: Trailgrep

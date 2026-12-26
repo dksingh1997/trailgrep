@@ -1,0 +1,105 @@
+id: correlation.endpoint.intrusion-stages-on-one-host
+type: correlation
+name: Three or more intrusion-stage alerts on one host
+description: >
+  Three different CrowdStrike process rules fired on one host within two hours, drawn from
+  execution, persistence, discovery, credential access, lateral movement and defence evasion. One
+  rule firing is a script or an administrator; three stages on one machine is an operator working
+  through an intrusion.
+severity: critical
+status: active
+entity: aid
+within: 2h
+any_of:
+  count: 3
+  rules:
+    - endpoint.crowdstrike.office-spawns-shell
+    - endpoint.crowdstrike.powershell-encoded-command
+    - endpoint.crowdstrike.powershell-download-cradle
+    - endpoint.crowdstrike.lolbin-proxy-execution
+    - endpoint.crowdstrike.certutil-bitsadmin-download
+    - endpoint.crowdstrike.scheduled-task-suspicious
+    - endpoint.crowdstrike.run-key-persistence
+    - endpoint.crowdstrike.service-created-from-user-path
+    - endpoint.crowdstrike.discovery-command-burst
+    - endpoint.crowdstrike.active-directory-recon
+    - endpoint.crowdstrike.lsass-credential-dump
+    - endpoint.crowdstrike.registry-hive-dump
+    - endpoint.crowdstrike.wmic-process-create
+    - endpoint.crowdstrike.psexec-service-execution
+    - endpoint.crowdstrike.defender-tamper
+    - endpoint.crowdstrike.event-log-cleared
+    - endpoint.crowdstrike.local-account-or-admin-added
+    - endpoint.crowdstrike.unix-reverse-shell-or-download-pipe
+    - endpoint.crowdstrike.web-server-spawns-shell
+dedup: 2h
+tags: [attack.execution, attack.t1059, attack.persistence, attack.t1053.005, attack.credential-access, attack.t1003, attack.discovery, attack.t1087]
+alert:
+  title: "Host {{ aid }} triggered {{ count }} intrusion-stage alerts within {{ window }}"
+  fields:
+    - {label: "Host agent ID", value: "{{ aid }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Software deployment and remote management tools that script many of these steps."
+  - "One command line can satisfy two execution rules; three still needs a second action."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(endpoint.crowdstrike.*)
+    \"{{ aid }}\" | table _time, rule_id, severity, title"
+  - "Process activity on the host around the alerts: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) | table _time, UserName,
+    ParentBaseFileName, ImageFileName, CommandLine"
+  - "Network connections and DNS requests from the host: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=(NetworkConnectIP4 DnsRequest) | stats count() as events by RemoteAddressIP4,
+    RemotePort, DomainName | sort -events"
+references:
+  - "https://attack.mitre.org/techniques/T1059/"
+  - "https://attack.mitre.org/techniques/T1053/005/"
+  - "https://attack.mitre.org/techniques/T1003/"
+  - "https://attack.mitre.org/techniques/T1087/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 3 different alerts for one host agent id"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.run-key-persistence",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.active-directory-recon",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+    expect: {alerts: 1, groups: ["a1b2c3d4e5f60718293a4b5c6d7e8f90"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:54:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.powershell-download-cradle",
+         "group": {"aid": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.run-key-persistence",
+         "group": {"aid": "0f9e8d7c6b5a49382716f5e4d3c2b1a0", "UserName": "bob"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "endpoint.crowdstrike.active-directory-recon",
+         "group": {"aid": "0f9e8d7c6b5a49382716f5e4d3c2b1a0", "UserName": "bob"}}
+    expect: {alerts: 0}

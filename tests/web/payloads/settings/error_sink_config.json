@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_sink",
+   "field": "routing_key",
+   "message": "routing_key is required for a pagerduty sink"
+  }
+ },
+ "status": 400
+}

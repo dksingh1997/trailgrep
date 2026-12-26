@@ -1,0 +1,12 @@
+{
+ "error": {
+  "code": "tests_failed",
+  "message": "1 inline test(s) of this rule fail, so it was not promoted.",
+  "tests": [
+   {
+    "message": "expected 0 alert(s), got 1",
+    "name": "fires when the target differs"
+   }
+  ]
+ }
+}

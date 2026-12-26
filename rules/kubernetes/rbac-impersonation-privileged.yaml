@@ -1,0 +1,77 @@
+id: k8s.rbac.privileged-identity-impersonated
+name: Privileged identity impersonated
+description: >
+  A caller impersonated system:masters, a cluster administrator account, a control plane component
+  or a node. This is a direct jump to full control of the cluster through the impersonate
+  permission.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  (impersonatedUser.groups=(system:masters system:nodes)
+   or impersonatedUser.username=(system:admin kubernetes-admin cluster-admin system:kube-controller-manager system:kube-scheduler system:node:*))
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1548, attack.defense-evasion, attack.t1550]
+alert:
+  title: "{{ user.username }} impersonated privileged identity {{ impersonatedUser.username }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Impersonated", value: "{{ impersonatedUser.username }}"}
+    - {label: "Request", value: "{{ verb }} {{ objectRef.resource }}"}
+false_positives:
+  - "Break-glass procedures that use kubectl --as-group system:masters."
+investigation:
+  - "What was done under impersonation: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" impersonatedUser.username:* | table _time, impersonatedUser.username, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name"
+  - "RBAC objects this identity created or changed: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" objectRef.resource=(roles clusterroles rolebindings
+    clusterrolebindings) verb=(create update patch delete) | table _time, verb, objectRef.resource,
+    objectRef.name, objectRef.namespace, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/authentication/#user-impersonation"
+  - "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"
+  - "https://attack.mitre.org/techniques/T1548/"
+  - "https://attack.mitre.org/techniques/T1550/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on impersonation of system:masters"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/secrets", "verb": "list", "user": {"username": "alice@example.com",
+         "groups": ["developers", "system:authenticated"]},
+         "impersonatedUser": {"username": "system:admin", "groups": ["system:masters"]},
+         "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for impersonation of an ordinary user"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/payments/pods", "verb": "list",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "impersonatedUser": {"username": "bob@example.com",
+         "groups": ["developers"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "payments", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

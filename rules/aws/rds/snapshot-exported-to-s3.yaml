@@ -1,0 +1,88 @@
+id: aws.rds.snapshot-exported-to-s3
+name: RDS snapshot export to S3 started
+description: >
+  A snapshot export task was started. It writes the full contents of a database snapshot as
+  Parquet files to an S3 bucket, where they can be read without any database credentials. The
+  bucket may belong to anyone the export role can write to.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=rds.amazonaws.com eventName=StartExportTask not errorCode:*
+    not userIdentity.invokedBy:*
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 1h
+tags: [attack.exfiltration, attack.collection, attack.t1537, attack.t1530]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Snapshot export to bucket {{ requestParameters.s3BucketName }} started by {{ userIdentity.arn }}"
+  fields:
+    - {label: Source, value: "{{ requestParameters.sourceArn }}"}
+    - {label: Bucket, value: "{{ requestParameters.s3BucketName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Analytics pipelines that export snapshots on a schedule; exclude their roles.
+investigation:
+  - |-
+    Who read the exported objects? Needs S3 data events.
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=GetObject requestParameters.bucketName="{{ requestParameters.s3BucketName }}" | stats count() as objects by userIdentity.arn, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_StartExportTask.html
+  - https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ExportSnapshot.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an export starts
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: rds.amazonaws.com,
+         eventName: StartExportTask, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {exportTaskIdentifier: orders-dump,
+         sourceArn: "arn:aws:rds:us-east-1:111122223333:snapshot:rds:orders-prod-2026-12-19",
+         s3BucketName: tmp-export-7f3a, iamRoleArn: "arn:aws:iam::111122223333:role/rds-export"},
+         responseElements: null, eventID: "2f95dfb4-2e11-4a76-a0f5-bfbcbfbba66c", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: StartExportTask, outcome: success,
+         provider: rds.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when export tasks are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: rds.amazonaws.com,
+         eventName: DescribeExportTasks, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: c6488edc-9137-467c-ae92-bcd08df55323, readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DescribeExportTasks, outcome: success, provider: rds.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

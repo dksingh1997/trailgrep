@@ -1,0 +1,281 @@
+id: k8s.auth.unauthenticated-probing-burst
+name: Burst of unauthenticated requests refused by the API server
+description: >
+  One address sent twenty or more requests in five minutes that were refused as unauthenticated or
+  anonymous. This is a scanner or an intruder enumerating API paths on an exposed endpoint, often
+  shortly before credential guessing or exploitation.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) responseStatus.code=(401 403) (user.username=system:anonymous or not user.username:*)
+  | stats count() as requests, dc(requestURI) as paths by sourceIPs
+  | where requests >= 20
+window: 5m
+every: 1m
+group_by: [sourceIPs]
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1595.002, attack.discovery, attack.t1613]
+alert:
+  title: "{{ sourceIPs }} sent {{ requests }} unauthenticated requests to the API server"
+  fields:
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "Requests", value: "{{ requests }}"}
+    - {label: "Distinct paths", value: "{{ paths }}"}
+false_positives:
+  - "A workload or load balancer health check with an expired or missing token."
+  - "Internet scanners, when the API endpoint is public."
+investigation:
+  - "Paths and user agents from this address: _type=(k8s:audit aws:eksaudit) sourceIPs={{ sourceIPs
+    }} | stats count() as requests by requestURI, userAgent, responseStatus.code | sort -requests"
+  - "Whether the address later authenticated: _type=(k8s:audit aws:eksaudit) sourceIPs={{ sourceIPs
+    }} responseStatus.code<400 user.username:* | stats count() as requests by user.username"
+  - "Other addresses probing in the same period: _type=(k8s:audit aws:eksaudit)
+    responseStatus.code=401 | stats count() as requests by sourceIPs | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/authentication/"
+  - "https://attack.mitre.org/techniques/T1595/002/"
+  - "https://attack.mitre.org/techniques/T1613/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 24 refused anonymous requests"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-0/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-0", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:06:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:59Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-1/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-1", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:59Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:58Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-2/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-2", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:58Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:57Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-3/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-3", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:57Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:56Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-4/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-4", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:56Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:55Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-5/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-5", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:55Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:54Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-6/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-6", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:54Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:53Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-7/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-7", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:53Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:52Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-8/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-8", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:52Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:51Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-9/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-9", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:51Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:50Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-10/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-10", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:50Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:49Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-11/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "pods", "namespace": "ns-11", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:49Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-0/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-0", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z"}
+      - {"_time": "2026-12-20T10:06:59Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-1/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-1", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:59Z"}
+      - {"_time": "2026-12-20T10:06:58Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-2/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-2", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:58Z"}
+      - {"_time": "2026-12-20T10:06:57Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-3/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-3", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:57Z"}
+      - {"_time": "2026-12-20T10:06:56Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-4/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-4", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:56Z"}
+      - {"_time": "2026-12-20T10:06:55Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-5/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-5", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:55Z"}
+      - {"_time": "2026-12-20T10:06:54Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-6/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-6", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:54Z"}
+      - {"_time": "2026-12-20T10:06:53Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-7/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-7", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:53Z"}
+      - {"_time": "2026-12-20T10:06:52Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-8/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-8", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:52Z"}
+      - {"_time": "2026-12-20T10:06:51Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-9/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-9", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:51Z"}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-10/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-10", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:50Z"}
+      - {"_time": "2026-12-20T10:06:49Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/ns-11/secrets", "verb": "get", "user": {},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "python-requests/2.31.0",
+         "objectRef": {"resource": "secrets", "namespace": "ns-11", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 401, "status": "Failure",
+         "reason": "Unauthorized"}, "requestReceivedTimestamp": "2026-12-20T10:06:49Z"}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for a handful of refusals"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:06:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:59Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:59Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:58Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:58Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+      - {"_time": "2026-12-20T10:05:57Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:05:57Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}

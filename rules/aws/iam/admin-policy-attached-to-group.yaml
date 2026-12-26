@@ -1,0 +1,86 @@
+id: aws.iam.admin-policy-attached-to-group
+name: Administrator policy attached to an IAM group
+description: >
+  An AWS managed policy that grants administrative control was attached to a group, so every
+  member of the group became an administrator in one call.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=AttachGroupPolicy not errorCode:*
+    requestParameters.policyArn=(arn:aws:iam::aws:policy/AdministratorAccess
+    arn:aws:iam::aws:policy/IAMFullAccess arn:aws:iam::aws:policy/PowerUserAccess
+    arn:aws:iam::aws:policy/AWSOrganizationsFullAccess arn:aws:iam::aws:policy/job-function/Billing)
+window: 5m
+every: 1m
+group_by: [requestParameters.groupName]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ requestParameters.policyArn }} attached to group {{ requestParameters.groupName }}"
+  fields:
+    - {label: "Target group", value: "{{ requestParameters.groupName }}"}
+    - {label: Policy, value: "{{ requestParameters.policyArn }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Initial setup of an administrators group in a new account.
+investigation:
+  - |-
+    Who was added to the group recently?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=AddUserToGroup requestParameters.groupName="{{ requestParameters.groupName }}" | table _time, userIdentity.arn, requestParameters.userName
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    Which other principals and actions came from the same address?
+    _type=aws:cloudtrail sourceIPAddress="{{ sourceIPAddress }}" | stats count() as calls, dc(eventName) as actions, earliest() as first_seen by userIdentity.arn | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_AttachGroupPolicy.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when IAMFullAccess is attached to a group
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: AttachGroupPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: {groupName: developers,
+         policyArn: "arn:aws:iam::aws:policy/IAMFullAccess"}, responseElements: null,
+         eventID: "5df09b7a-33db-401c-a50b-dc008f825e81", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AttachGroupPolicy, outcome: success, provider: iam.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: developers, type: "AWS::IAM::Group"}}}
+    expect: {alerts: 1}
+  - name: quiet for a customer managed policy
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: AttachGroupPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: {groupName: developers,
+         policyArn: "arn:aws:iam::111122223333:policy/developer-boundary"}, responseElements: null,
+         eventID: "26c0bd40-ff63-4e74-a1ed-94a7fe0f4e9f", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AttachGroupPolicy, outcome: success, provider: iam.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: developers, type: "AWS::IAM::Group"}}}
+    expect: {alerts: 0}

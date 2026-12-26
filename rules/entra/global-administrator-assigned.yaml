@@ -1,0 +1,71 @@
+id: entra.global-administrator-assigned
+name: Global Administrator role assigned
+description: >
+  A principal was made Global Administrator, directly or through Privileged Identity Management.
+  The role controls every setting, user and application in the tenant, so each new holder should
+  trace back to an approved request.
+severity: critical
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"member to role" not activityDisplayName:"PIM activation" result=success
+    (targetResources.modifiedProperties.newValue:"Global Administrator" or targetResources.displayName="Global Administrator")
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003, privilege-change]
+alert:
+  title: "Global Administrator assigned to {{ targetResources.userPrincipalName }} by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: New holder, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Assigned by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Activity, value: "{{ activityDisplayName }}"}
+false_positives:
+  - "Planned changes to the small set of break-glass and platform administrators."
+investigation:
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-privileged-accounts
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: bob made Global Administrator
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: bob@example.com,
+         displayName: Bob Example, modifiedProperties: [{displayName: Role.DisplayName,
+         oldValue: null, newValue: "\"Global Administrator\""}, {displayName: Role.ObjectID,
+         oldValue: null, newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null,
+         newValue: "\"GlobalAdministrator\""}]}, {type: Role,
+         id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: bob made Reports Reader
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: bob@example.com,
+         displayName: Bob Example, modifiedProperties: [{displayName: Role.DisplayName,
+         oldValue: null, newValue: "\"Reports Reader\""}, {displayName: Role.ObjectID,
+         oldValue: null, newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null, newValue: "\"ReportsReader\""}]},
+         {type: Role, id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 0}

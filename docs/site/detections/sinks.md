@@ -1,0 +1,458 @@
+---
+title: Sinks
+description: Send alerts to chat, paging, ticketing and automation tools, and control routing, retries, digests and rate limits for each destination.
+order: 60
+---
+
+# Sinks
+
+A sink is a destination for alerts: a Slack channel, a PagerDuty service, a webhook, a
+mailbox. A detection rule names the sinks it alerts, and each sink decides which alerts
+it accepts and how it delivers them. Read this page to set up a destination, to
+understand why an alert did or did not arrive, and to see what Trailgrep does to keep
+secrets and internal addresses safe.
+
+## The shortest example
+
+A sink has a name, a type and the settings of that type:
+
+```yaml
+name: secops-slack
+type: slack
+config:
+  webhook_url: https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXX
+```
+
+A detection rule lists sinks by name:
+
+```yaml
+id: aws.iam.access-key-created-for-another-user
+name: IAM access key created for another user
+severity: high
+query: |
+  _type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*
+  | where `userIdentity.userName` != `requestParameters.userName`
+group_by: [userIdentity.arn]
+sinks: [secops-slack]
+alert:
+  title: "Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: Source IP, value: "{{ sourceIPAddress }}"}
+  runbook: https://example.com/runbooks/iam-keys
+```
+
+Create sinks in the app's sink settings or with the API (`POST /v1/sinks`). The API takes
+the same object as JSON. Each sink has a **Send test alert** action
+(`POST /v1/sinks/{id}/test`).
+
+> **Note** The examples on these pages were checked with the Python functions that the server calls (`validate_sink`, `deliver`, `send_test`). The HTTP API calls themselves were not run for these pages.
+
+## Sink types
+
+| Type | Sends | Resolve |
+|---|---|---|
+| [`email`](sinks/email.md) | Sends a plain-text and HTML email through an SMTP server. | no |
+| [`github`](sinks/github.md) | Opens an issue in a GitHub repository. | no |
+| [`jira`](sinks/jira.md) | Creates an issue in a Jira Cloud project. | no |
+| [`objstore`](sinks/objstore.md) | Writes alerts as JSON lines to object storage. | yes |
+| [`opsgenie`](sinks/opsgenie.md) | Creates and closes alerts through the Opsgenie Alert API. | yes |
+| [`pagerduty`](sinks/pagerduty.md) | Triggers and resolves incidents through the Events API v2. | yes |
+| [`slack`](sinks/slack.md) | Posts a Block Kit message through an incoming webhook or a bot token. | no |
+| [`sns`](sinks/sns.md) | Publishes the detection to an SNS topic. | yes |
+| [`splunk_hec`](sinks/splunk_hec.md) | Sends the detection as an event to a Splunk HTTP Event Collector. | yes |
+| [`syslog`](sinks/syslog.md) | Sends each alert as an RFC 5424 syslog message, in CEF or JSON. | yes |
+| [`teams`](sinks/teams.md) | Posts an adaptive card to a Teams workflow webhook. | no |
+| [`tines`](sinks/tines.md) | Sends the detection to a Tines webhook action. | yes |
+| [`torq`](sinks/torq.md) | Sends the detection to a Torq webhook trigger. | yes |
+| [`webhook`](sinks/webhook.md) | Sends the detection as JSON to any HTTPS endpoint, optionally signed. | yes |
+
+The **Resolve** column says whether the destination is told when an alert is closed. Every
+sink page states that it was tested against the documented request format of its
+destination and not against the live service.
+
+## Sink options
+
+These keys sit next to `name`, `type` and `config`. All are optional except the first
+three.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `name` | | The name rules use in `sinks`. |
+| `type` | | One of the types above. |
+| `config` | | The settings of the type. See the page of the type. |
+| `id` | | Set by the server. Delivery state is kept per ID. |
+| `description` | | Free text for your own notes. |
+| `enabled` | `true` | A disabled sink receives nothing except test alerts. |
+| `min_severity` | none | Accept only alerts at or above this severity. |
+| `include_tags` | none | Accept only alerts with at least one tag that matches one of these patterns. |
+| `exclude_tags` | none | Refuse alerts with a tag that matches one of these patterns. |
+| `rule_ids` | none | Accept only rules whose ID matches one of these patterns. |
+| `exclude_rule_ids` | none | Refuse rules whose ID matches one of these patterns. |
+| `digest_seconds` | `0` | Group alerts for this many seconds into one message. `0` turns digests off. At most 86,400. |
+| `digest_max` | `100` | Send the digest early when it holds this many alerts. 2 to 500. |
+| `digest_bypass_severity` | none | Alerts at or above this severity skip the digest and are sent at once. |
+| `rate_limit_per_minute` | `0` | Send at most this many messages a minute. `0` means no limit. |
+| `max_retries` | `3` | Retries after the first attempt. 0 to 10. |
+| `timeout_seconds` | `10` | Time allowed for one attempt. 1 to 120. |
+| `backoff_seconds` | `1` | Wait before the first retry. It doubles for each further retry. |
+| `backoff_max_seconds` | `30` | The longest wait between two attempts. |
+| `max_retry_after_seconds` | `120` | The longest `Retry-After` wait the sink accepts from a destination. |
+| `breaker_threshold` | `5` | Failed deliveries in a row that open the circuit breaker. |
+| `breaker_cooldown_seconds` | `60` | How long the circuit stays open before one trial delivery. |
+| `send_resolved` | `true` | Send a resolve notification when the destination supports one. |
+| `allow_private` | `false` | Allow a destination on a private, loopback or link-local address. See [Security](#security). |
+| `allow_http` | `false` | Allow plain `http` and unencrypted SMTP. See [Security](#security). |
+| `app_url` | none | The URL of your Trailgrep app, for the link back to the alert, when the server does not know it. |
+
+The server adds `created_at` and `updated_at`. An unknown option is refused, so a typing
+mistake is found when you save the sink and not when an alert is missed.
+
+## Routing
+
+A rule sends each alert to every sink it names. Each sink then applies its own filters,
+in this order: `min_severity`, `include_tags`, `exclude_tags`, `rule_ids`,
+`exclude_rule_ids`. An alert that fails a filter is skipped for that sink only, and the
+delivery record says which filter refused it.
+
+Patterns use `*` for any run of characters and `?` for one character. They are
+case-sensitive.
+
+```yaml
+name: oncall
+type: pagerduty
+config:
+  routing_key: 0123456789abcdef0123456789abcdef
+min_severity: high
+include_tags: ["attack.*"]
+exclude_rule_ids: ["*.staging.*", "lab.*"]
+```
+
+This sink pages only for high and critical alerts that carry an ATT&CK tag, and never
+for rules whose ID contains `.staging.` or starts with `lab.`.
+
+Three kinds of alert never reach a sink: alerts of a rule in `staging` status, alerts that
+the rule's `dedup` setting suppressed, and alerts for a disabled sink.
+
+## Delivery and retries
+
+Each delivery makes one attempt and, when that fails in a way that may pass, up to
+`max_retries` more. With the defaults that is four attempts.
+
+| Outcome of an attempt | What happens |
+|---|---|
+| `2xx` response | Delivered. |
+| `408`, `425`, `429` or `5xx` response | Retried. |
+| Timeout, refused or reset connection | Retried. |
+| Any other `4xx` response | Failed at once. The destination refused the request, and sending it again would not help. |
+| `3xx` response | Failed at once. A sink never follows a redirect. |
+| Address not allowed, certificate not verified | Failed at once. |
+
+The wait before retry number *n* is `backoff_seconds` times 2 to the power *n* minus 1,
+capped at `backoff_max_seconds`. The sink then picks a random wait between half of that
+value and all of it, so that many sinks that failed together do not retry together. With
+the defaults the three waits are at most 1, 2 and 4 seconds.
+
+When a destination answers `429` or `503` with a `Retry-After` header, the sink waits for
+the time the destination asks for instead. If that time is longer than
+`max_retry_after_seconds`, the delivery fails with the reason `retry_after_too_long` and
+the record holds the requested wait.
+
+Some sinks read more than the status. Slack reports errors inside a `200` response, Amazon
+SNS reports throttling inside a `400`, GitHub reports rate limits with a `403`, and SMTP
+reply codes have their own meaning. The page of each sink says what is retried.
+
+## Circuit breaker
+
+Each sink has a circuit breaker so that a destination that is down does not slow down
+every alert.
+
+- After `breaker_threshold` failed deliveries in a row, the circuit opens.
+- While it is open, alerts for that sink are not attempted. Each gets a delivery record
+  with the status `circuit_open`. They are not queued for later.
+- After `breaker_cooldown_seconds` one delivery is let through with a single attempt. If
+  it succeeds the circuit closes. If it fails the circuit opens again for the same time.
+- A `400`, `413` or `422` response does not count. It means one message was refused, not
+  that the destination is unhealthy.
+
+## Duplicates
+
+Every delivery has an idempotency key made from the sink, the detection and the action.
+When an alert was already delivered to a sink, a second delivery of the same alert inside
+24 hours is skipped with the status `duplicate`. The webhook, Tines and Torq sinks also
+send the key in the `Idempotency-Key` header, so a receiver can drop a repeat when a retry
+arrives after a response was lost.
+
+## Digests
+
+A digest groups alerts into one message. Use it for destinations where one message per
+alert is too many, such as email or a busy channel.
+
+```yaml
+name: secops-email-digest
+type: email
+config:
+  smtp_host: smtp.example.com
+  from: Trailgrep <alerts@example.com>
+  to: [secops@example.com]
+digest_seconds: 300
+digest_bypass_severity: critical
+```
+
+- The first alert opens a window of `digest_seconds`. Alerts that arrive during the window
+  are held. Their delivery status is `queued`.
+- When the window is over, the sink sends one message that lists the alerts, most recent
+  last, with the highest severity as the severity of the message.
+- A window that holds one alert sends that alert as it is.
+- A digest that reaches `digest_max` alerts is sent at once.
+- Alerts at or above `digest_bypass_severity` are sent at once and on their own.
+- Resolve notifications are never held.
+
+For three alerts below `critical`, the digest of this sink reads:
+
+```text
+3 Trailgrep alerts, highest severity high
+
+- HIGH Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice (aws.iam.access-key-created-for-another-user)
+- MEDIUM Console sign-in without MFA for bob (aws.console.sign-in-without-mfa)
+- LOW Security group opened to the internet (aws.ec2.security-group-open)
+```
+
+A sink that sends records to a machine, such as the webhook sink, sends the full records
+of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.digest`.
+
+> **Warning** Held alerts are kept in the memory of the Trailgrep process. If the process stops before the window ends, the held alerts are not sent. They stay recorded as detections in Trailgrep.
+
+## Rate limits
+
+`rate_limit_per_minute` caps how many messages a sink sends in a minute. It protects a
+destination, and the people who read it, from a rule that fires far more often than
+expected.
+
+- The first alerts in a minute are sent, up to the limit.
+- Further alerts in that minute are held back. Their delivery status is `rate_limited`.
+- When the minute is over the sink sends one summary that says how many alerts were held
+  back and lists them. The count is exact. The list names at most 200 alerts.
+- The summary counts as the first message of the next minute.
+
+```yaml
+name: secops-slack-limited
+type: slack
+config:
+  webhook_url: https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXX
+rate_limit_per_minute: 20
+```
+
+The summary for two held alerts reads:
+
+```text
+2 Trailgrep alerts were held back by the rate limit
+
+This sink allows a limited number of messages per minute. These alerts were recorded in Trailgrep but not sent one by one:
+
+- CRITICAL Root account used from 203.0.113.9 (aws.root.account-used)
+- LOW Security group opened to the internet (aws.ec2.security-group-open)
+```
+
+Alerts that were held back are still recorded as detections. The limit changes what is
+sent, not what is detected.
+
+## Resolve notifications
+
+When an alert is closed in Trailgrep, sinks that support it tell the destination. PagerDuty
+resolves the incident and Opsgenie closes the alert, both by the deduplication key of the
+alert. Machine destinations receive the record again with the event `alert.resolved`.
+Chat, ticket and email sinks have no such notion and skip the notification, with the
+reason `resolve_not_supported`. Set `send_resolved: false` to turn it off for one sink.
+
+## Test alerts
+
+**Send test alert** delivers a synthetic alert to one sink. It ignores routing, digests,
+rate limits and the circuit breaker, and it retries once at most, so you get an answer
+quickly.
+
+A test alert is marked in three ways so that nobody acts on it: its title starts with
+`[TEST]`, its rule ID is `trailgrep.test`, and machine destinations receive `"test": true`
+with the event `alert.test`. Its text reads:
+
+```text
+[TEST] Test alert from Trailgrep
+
+This is a test alert sent from the sink settings in Trailgrep. No action is needed.
+```
+
+## Delivery records
+
+Every attempt produces one record. This is the record of one successful attempt to
+PagerDuty:
+
+```json
+{
+  "sink_id": "snk_01",
+  "sink_name": "oncall",
+  "sink_type": "pagerduty",
+  "delivery_id": "829a71afa8f6da17890d2e592e566fa4",
+  "time": "2026-12-20T10:05:00.000Z",
+  "attempt": 1,
+  "max_attempts": 4,
+  "action": "trigger",
+  "event": "alert.triggered",
+  "detection_id": "d_01JFM3Z8Q4X7T2V9B6KDNRHW5C",
+  "rule_id": "aws.iam.access-key-created-for-another-user",
+  "status": "delivered",
+  "will_retry": false,
+  "http_status": 200,
+  "latency_ms": 0,
+  "error": null,
+  "response_snippet": "{\"ok\":true}",
+  "request": {"method": "POST", "url": "https://events.pagerduty.com/v2/enqueue", "bytes": 1371}
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `status` | `delivered` or `failed`. |
+| `will_retry` | `true` on a failed attempt that is followed by another attempt. |
+| `attempt`, `max_attempts` | Which attempt this is, and how many are allowed. |
+| `http_status` | The response status, or `null` when no response arrived. For email it is the SMTP reply code. Syslog and object storage have no reply, so it is `200` when the bytes were written. |
+| `latency_ms` | How long the attempt took. |
+| `error` | Why the attempt failed, with secrets removed. |
+| `response_snippet` | The first 500 characters of the response, with secrets removed. |
+| `request` | The method, the URL with secrets removed, and the size of the body. |
+| `retry_in_seconds` | Present when `will_retry` is `true`: the wait before the next attempt. |
+| `delivery_id` | The idempotency key. It is the same for every attempt of one delivery. |
+| `template_errors` | Present when a template of the rule failed and the default was used. |
+
+A decision not to send also produces a record, with `attempt` set to `0`, a `status` and
+a `reason`:
+
+| Status | Reasons |
+|---|---|
+| `skipped` | `sink_disabled`, `staging_rule`, `suppressed`, `below_min_severity`, `no_included_tag`, `excluded_tag`, `rule_not_included`, `rule_excluded`, `resolve_not_supported` |
+| `queued` | `digest` |
+| `rate_limited` | `rate_limit` |
+| `circuit_open` | `circuit_open` |
+| `duplicate` | `already_delivered` |
+| `failed` | `invalid_sink_config`, `unknown_sink_type`, `url_not_allowed`, `build_error`, `invalid_detection` |
+
+A failed delivery that was attempted has one of these reasons: `http_<status>`,
+`transport_error` (nothing came back), `transport_refused` (retrying cannot help),
+`url_not_allowed`, `retry_after_too_long` or `internal_error`.
+
+## Security
+
+A sink is configured by a user and then makes requests from inside your network, with
+content taken from your logs. Trailgrep applies the following rules to every sink.
+
+### Destination addresses
+
+- A URL must use `https`. Set `allow_http: true` on a sink to permit plain `http` or
+  unencrypted SMTP.
+- A URL must not contain a user name or a password.
+- A destination must not be a loopback, link-local, private, carrier-grade NAT, multicast
+  or reserved address, and must not be a name such as `localhost` or a name that ends in
+  `.local` or `.internal`. Set `allow_private: true` on a sink to permit these, for
+  example for a syslog receiver or a webhook inside your network.
+- A cloud metadata service, such as `169.254.169.254` or `metadata.google.internal`, is
+  refused even with `allow_private`. No alert destination lives there, and its answers
+  contain credentials.
+- The check reads addresses in every spelling, including decimal, octal and hexadecimal
+  forms and IPv4 addresses wrapped in IPv6.
+- The host name is resolved and every address it resolves to must pass. The connection is
+  then made to the address that was checked, so a name cannot pass the check and then
+  resolve to another address. TLS still verifies the certificate against the name.
+- A sink never follows a redirect.
+
+```yaml
+name: internal-syslog
+type: syslog
+config:
+  host: syslog.corp.example.com
+  port: 6514
+  protocol: tls
+allow_private: true
+```
+
+Give `allow_private` and `allow_http` only to people you would trust with network access
+from the Trailgrep server. Both are off by default and are set per sink.
+
+### Secrets
+
+- Fields marked as secret on the sink pages are write-only. Reading a sink returns
+  `[redacted]` in their place. For Slack, Teams, Tines and Torq the webhook URL itself is
+  the secret.
+- Secrets never appear in delivery records, in error messages or in the result of a test
+  alert. Known secret values are removed, also in their URL-encoded and Base64 forms, and
+  so is anything that looks like a credential, such as a bearer token that a destination
+  echoes back in an error page.
+- A logged URL has no query string. For sinks whose URL is the secret, the path is hidden
+  as well.
+- A sink reads at most 64 KB of a response and keeps 500 characters of it.
+
+### Event data
+
+Alert text is built from event data, and event data can be chosen by an attacker. A
+value from an event is always escaped for the destination, so it cannot add formatting, a
+link, a mention such as `@here`, an extra header or an extra field. See
+[Alert formatting](alert-formatting.md#escaping) for what each destination receives.
+
+### Signed webhooks
+
+Set `hmac_secret` on a webhook sink and verify the signature in your receiver. The
+signature covers a timestamp, which stops a recorded request from being replayed. See
+[Webhook sink](sinks/webhook.md#verify-the-signature).
+
+## For developers
+
+The server delivers alerts with a few Python functions from `trailgrep.sinks`. This example
+runs as shown. The `transport` function stands in for the network.
+
+```python
+from trailgrep.sinks import deliver, sample_detection, sample_rule
+from trailgrep.sinks.delivery import DeliveryState
+from trailgrep.sinks.model import Response
+
+
+def transport(request):
+    return Response(202, {}, b'{"status":"success"}')
+
+
+sink = {
+    "id": "snk_01",
+    "name": "oncall",
+    "type": "pagerduty",
+    "config": {"routing_key": "0123456789abcdef0123456789abcdef"},
+}
+log = []
+result = deliver(sample_detection(), sink, transport=transport, rule=sample_rule(),
+                 state=DeliveryState(), log=log, now="2026-12-20T10:05:00Z")
+print(result.status, result.http_status, len(result.attempts))
+print(log[0]["request"]["url"])
+```
+
+```text
+delivered 202 1
+https://events.pagerduty.com/v2/enqueue
+```
+
+| Function | Use |
+|---|---|
+| `deliver(detection, sink, transport=None, sleep=None, now=None)` | Deliver one alert to one sink. It never raises; read `result.status`. Pass `rule=` so the rule's `alert` templates are used, and `log=` to store delivery records. |
+| `resolve(detection, sink)` | Send the resolve notification. |
+| `flush_due(sinks)` | Send digests and rate-limit summaries that are due. Call it every few seconds. |
+| `send_test(sink)` | Deliver a marked test alert. |
+| `validate_sink(sink)` | Check a sink before it is saved. Raises `SinkConfigError` that names the field. |
+| `get_sink_type(name)`, `list_sink_types()` | The sink types and the schema of their settings, for a settings form. |
+| `render_preview(rule, sample_detection, sink_type)` | What a rule's alert looks like for a sink type, without sending. |
+| `check_alert_templates(alert)` | Find template mistakes in a rule's `alert` block. |
+
+`deliver` waits between retries, so call it from a worker and not from rule evaluation.
+
+## Limits
+
+- No sink was tested against its live service. The tests check the exact request each sink
+  builds, and the delivery engine with a fake transport and a fake clock.
+- Circuit breaker, rate limit, digest and duplicate state are kept in memory, per process.
+  They start empty after a restart and are not shared between several Trailgrep processes.
+- A sink connects directly. HTTP proxies are not supported.
+- An alert that fails for a sink after its retries is not retried later by the sink. It
+  stays recorded in Trailgrep with its delivery records.

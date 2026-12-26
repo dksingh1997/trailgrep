@@ -1,0 +1,249 @@
+{
+ "_trimmed": "rules cut to 12 for the test payload",
+ "added": [],
+ "changed": [],
+ "description": "Detections over AWS CloudTrail, GuardDuty, Security Hub, Config, S3 server access logs and VPC flow logs. One subfolder per service. Covers sign-in and credential abuse, every common IAM privilege escalation path, tampering with CloudTrail, GuardDuty, Config and flow logs, secret and parameter harvesting, discovery bursts, role chaining, public or cross-account sharing of buckets, snapshots, images and keys, destruction of data and backups, resource hijacking for mining, and abuse of Bedrock and SES.",
+ "id": "aws",
+ "installed_at": null,
+ "installed_version": null,
+ "kept_modified": [],
+ "lookup_tables": [],
+ "maintainer": "Trailgrep",
+ "maintenance_windows": [],
+ "muted": false,
+ "name": "Amazon Web Services",
+ "outdated": [],
+ "removed": [],
+ "rule_count": 221,
+ "rules": [
+  {
+   "description": "An IAM Access Analyzer analyzer was deleted. The analyzer reports resources that are shared outside the account or organization; without it, a newly opened bucket, role or key raises no finding.",
+   "id": "aws.accessanalyzer.analyzer-deleted",
+   "name": "IAM Access Analyzer analyzer deleted",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1562.001"
+   ]
+  },
+  {
+   "description": "The primary contact details or an alternate contact (security, billing, operations) of the account were changed. AWS sends abuse reports and compromise notices to these addresses, and uses them to verify ownership during account recovery.",
+   "id": "aws.account.contact-information-changed",
+   "name": "Account contact or alternate contact changed",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "persistence",
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1098",
+    "T1562"
+   ]
+  },
+  {
+   "description": "A region that is off by default was enabled. Attackers enable regions nobody monitors and run compute there, where region-scoped tools such as GuardDuty and Config are not set up.",
+   "id": "aws.account.region-enabled",
+   "name": "Opt-in region enabled for the account",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1535"
+   ]
+  },
+  {
+   "description": "A certificate and its private key were exported from Certificate Manager. With the key, the holder can impersonate the service the certificate was issued for, or authenticate as it where the certificate is used for mutual TLS.",
+   "id": "aws.acm.certificate-exported",
+   "name": "ACM certificate exported with its private key",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "credential-access"
+   ],
+   "techniques": [
+    "T1552.004",
+    "T1649"
+   ]
+  },
+  {
+   "description": "One principal deleted five or more recovery points in 15 minutes, or deleted a backup vault, a vault lock or a backup plan. AWS Backup is the last line of recovery for many services at once, which makes it the first target of anyone preparing a destructive or ransom attack.",
+   "id": "aws.backup.recovery-points-or-vault-deleted",
+   "name": "Backup recovery points, vault or vault lock deleted",
+   "severity": "high",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "impact"
+   ],
+   "techniques": [
+    "T1490",
+    "T1485"
+   ]
+  },
+  {
+   "description": "A guardrail was deleted or updated. Guardrails filter harmful content, block denied topics and mask personal data in model traffic. Removing or loosening one changes what an application will say and what it lets through, without any change to the application.",
+   "id": "aws.bedrock.guardrail-deleted-or-changed",
+   "name": "Bedrock guardrail deleted or changed",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1562.001"
+   ]
+  },
+  {
+   "description": "The model invocation logging configuration of a region was deleted, or replaced by one that delivers no text. Invocation logs are the only record of the prompts sent and the answers returned; attackers who resell model access remove them first so that the abuse cannot be reviewed.",
+   "id": "aws.bedrock.invocation-logging-removed",
+   "name": "Bedrock model invocation logging removed or emptied",
+   "severity": "high",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1562.008"
+   ]
+  },
+  {
+   "description": "A long-term IAM user key invoked four or more different foundation models in 30 minutes. A service built on Bedrock uses one or two models through a role. A user key cycling through the catalogue fits a proxy that resells access to whichever model its customers ask for.",
+   "id": "aws.bedrock.many-models-invoked-with-long-term-key",
+   "name": "IAM user access key invoked many different Bedrock models",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "impact"
+   ],
+   "techniques": [
+    "T1496.004",
+    "T1078.004"
+   ]
+  },
+  {
+   "description": "A principal asked for access to a foundation model: it accepted a model agreement, set an entitlement or submitted the use-case form. In an account that does not use Bedrock, or from a long-term access key, this is the first step of LLM hijacking, where stolen credentials are used to run someone else's workload on your bill.",
+   "id": "aws.bedrock.model-access-requested",
+   "name": "Access to a Bedrock foundation model requested",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "impact"
+   ],
+   "techniques": [
+    "T1496.004"
+   ]
+  },
+  {
+   "description": "One principal had ten or more model invocations fail with access-denied or validation errors in 10 minutes, or failed on three or more different models. Stolen keys are tested this way: a deliberately invalid request tells the caller whether a model is enabled without paying for an answer.",
+   "id": "aws.bedrock.model-invocation-probing",
+   "name": "Bedrock model invocations denied or rejected in a burst",
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "discovery",
+    "impact"
+   ],
+   "techniques": [
+    "T1526",
+    "T1496.004"
+   ]
+  },
+  {
+   "description": "One principal called model invocation APIs in three or more regions within an hour. An application calls Bedrock in the region it is deployed to. Walking the regions is how a hijacker finds where models are enabled and spreads load across regional quotas.",
+   "id": "aws.bedrock.models-invoked-in-many-regions",
+   "name": "Bedrock models invoked in three or more regions",
+   "severity": "high",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "impact",
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1496.004",
+    "T1535"
+   ]
+  },
+  {
+   "description": "Provisioned throughput was purchased, or a model customization, import or copy job was started. Provisioned throughput is billed by the hour and can carry a commitment of months. Customization jobs read training data from S3 with a passed role and run on expensive capacity.",
+   "id": "aws.bedrock.provisioned-throughput-or-model-job-created",
+   "name": "Bedrock provisioned throughput bought or model customization started",
+   "severity": "high",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "state": "not_installed",
+   "status": null,
+   "tactics": [
+    "impact"
+   ],
+   "techniques": [
+    "T1496.004"
+   ]
+  }
+ ],
+ "source_types": [
+  "aws:cloudtrail",
+  "aws:guardduty",
+  "aws:securityhub",
+  "aws:config",
+  "aws:s3access",
+  "aws:vpcflow"
+ ],
+ "status": "available",
+ "update": {
+  "changed": 0,
+  "new": 0,
+  "removed": 0
+ },
+ "update_available": false,
+ "version": "1"
+}

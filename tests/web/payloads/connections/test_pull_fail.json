@@ -1,0 +1,25 @@
+{
+ "checks": [
+  {
+   "detail": "Every required field is filled in.",
+   "fix": null,
+   "id": "config",
+   "label": "Check the fields",
+   "name": "Check the fields",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "detail": "The vendor rejected the credentials (HTTP 401): they are wrong, expired or revoked.",
+   "fix": "Create a new credential (Okta admin console: Security > API > Tokens) and paste it again. Check for a missing first or last character.",
+   "id": "read",
+   "label": "Read from the vendor",
+   "name": "Read from the vendor",
+   "ok": false,
+   "status": "fail"
+  }
+ ],
+ "method": "pull",
+ "ok": false,
+ "source_type": "okta:system"
+}

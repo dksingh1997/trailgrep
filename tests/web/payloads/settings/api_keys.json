@@ -1,0 +1,52 @@
+{
+ "items": [
+  {
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "created_by": "root@example.com",
+   "expires_at": "2027-03-24T10:00:00.000000Z",
+   "id": "key_01makqwh80ms3c863qjxge0t2d",
+   "last_used_at": null,
+   "last_used_ip": null,
+   "name": "CI rule sync",
+   "owner": "root@example.com",
+   "prefix": "tgk_5ddc",
+   "roles": [
+    "admin"
+   ],
+   "user_id": "usr_01makqwh80web2xg23y7ckr6ad"
+  },
+  {
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "created_by": "root@example.com",
+   "expires_at": null,
+   "id": "key_01makqwh80a9r6vz5hjs0a4hm2",
+   "last_used_at": null,
+   "last_used_ip": null,
+   "name": "Assistant",
+   "owner": "agent@example.com",
+   "prefix": "tgk_665e",
+   "roles": [
+    "agent"
+   ],
+   "user_id": "usr_01makqwh80zmdgv0x8ahm8sbtz"
+  },
+  {
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "created_by": "ann@example.com",
+   "expires_at": null,
+   "id": "key_01makqwh807zhm3kzj5jxnej1m",
+   "last_used_at": null,
+   "last_used_ip": null,
+   "name": "Ann's notebook",
+   "owner": "ann@example.com",
+   "prefix": "tgk_ce07",
+   "roles": [
+    "analyst",
+    "reader"
+   ],
+   "user_id": "usr_01makqwh80w27esxf8195j0gzk"
+  }
+ ],
+ "next": null,
+ "total": 3
+}

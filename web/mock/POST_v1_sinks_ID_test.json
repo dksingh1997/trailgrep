@@ -1,0 +1,7 @@
+{
+ "delivered": true,
+ "status": 200,
+ "took_ms": 212,
+ "detail": "Slack accepted the test message in #sec-alerts.",
+ "fix": null
+}

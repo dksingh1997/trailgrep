@@ -1,0 +1,51 @@
+id: slack.audit-log-exported
+name: Slack audit logs exported
+description: >
+  An export of the organisation's audit logs was started. The export shows an intruder what was
+  recorded about them and what the defenders can see.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=(audit_logs_export_csv_started audit_logs_export_json_started)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.discovery, attack.t1654, attack.collection, audit-tampering]
+alert:
+  title: "Slack audit logs exported by {{ actor.user.email }}"
+  fields:
+    - {label: User, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+false_positives:
+  - "Security staff pulling logs by hand."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: audit log export started
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: audit_logs_export_csv_started,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: member list viewed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: user_login,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

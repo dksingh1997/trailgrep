@@ -1,0 +1,204 @@
+id: endpoint.windows.logon-failure-burst
+name: Burst of failed Windows logons from one address
+description: >
+  One address produced ten or more failed logons (event 4625) on a computer within ten minutes.
+  Against RDP or SMB that is password guessing; the account count tells guessing one account from
+  spraying many.
+severity: medium
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=logon ecs.event.outcome=failure ecs.source.ip:*
+  not ecs.source.ip=(127.0.0.1 ::1)
+  | stats count() as failures, dc(ecs.user.name) as accounts by ecs.source.ip, ecs.resource.name
+  | where failures >= 10
+window: 10m
+every: 1m
+group_by: [ecs.source.ip, ecs.resource.name]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.t1110.003]
+alert:
+  title: "{{ failures }} failed logons from {{ ecs.source.ip }} on {{ ecs.resource.name }}"
+  fields:
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+    - {label: "Accounts tried", value: "{{ accounts }}"}
+false_positives:
+  - "A service account with an expired password."
+  - "Authorised credential scanners."
+investigation:
+  - "Accounts tried and failure codes: _type=windows:security ecs.event.action=logon
+    ecs.event.outcome=failure ecs.source.ip={{ ecs.source.ip }} | stats count() as failures by
+    ecs.user.name, ecs.error.code"
+  - "Successful logons from the address: _type=windows:security ecs.event.action=logon
+    ecs.event.outcome=success ecs.source.ip={{ ecs.source.ip }} | table _time, ecs.user.name,
+    ecs.resource.name"
+  - "Other computers the address tried: _type=windows:security ecs.event.action=logon
+    ecs.source.ip={{ ecs.source.ip }} | stats count() as attempts by ecs.resource.name,
+    ecs.event.outcome"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1110/001/"
+  - "https://attack.mitre.org/techniques/T1110/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:03:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310420,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:50Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:50Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310430,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310440,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:30Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:30Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310450,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310460,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:10Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:10Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310470,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310480,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:50Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310490,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310500,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:30Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310510,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310520,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:10Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310530,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "3", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80|dc01.example.com"]}
+  - name: "quiet for three failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:03:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:03:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310420,
+         "event_data": {"TargetUserName": "alice", "TargetDomainName": "EXAMPLE", "LogonType": "3",
+         "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:50Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:50Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310430,
+         "event_data": {"TargetUserName": "alice", "TargetDomainName": "EXAMPLE", "LogonType": "3",
+         "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+      - {"_time": "2026-12-20T10:02:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4625",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310440,
+         "event_data": {"TargetUserName": "alice", "TargetDomainName": "EXAMPLE", "LogonType": "3",
+         "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0xc000006d",
+         "SubStatus": "0xc000006a"}}, "ecs": {"event": {"action": "logon", "outcome": "failure",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}, "error": {"code": "0xc000006a"}}}
+    expect: {alerts: 0}

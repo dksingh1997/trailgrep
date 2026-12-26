@@ -1,0 +1,656 @@
+{
+  "annual_examples": [
+    {
+      "annual_usd": 50000,
+      "gb_per_day": 250,
+      "note": "multi-tenant, low end of example",
+      "ours_hosted_12m_usd": "14840.04",
+      "ours_usd": "9365.04"
+    },
+    {
+      "annual_usd": 95000,
+      "gb_per_day": 500,
+      "note": "multi-tenant, high end of example",
+      "ours_hosted_12m_usd": "29439.96",
+      "ours_usd": "18489.96"
+    },
+    {
+      "annual_usd": 275000,
+      "gb_per_day": 2000,
+      "note": "single-tenant, high end of example",
+      "ours_hosted_12m_usd": "117039.96",
+      "ours_usd": "73239.96"
+    }
+  ],
+  "assumed": {
+    "compute_headroom": "0.5",
+    "compute_price_factor": "1.0",
+    "fixed_nodes_t4g_medium": "4",
+    "laptop_core_in_c7g_vcpus": "2.5",
+    "s3_gets_per_gb_ingested": "2000",
+    "s3_puts_per_gb_ingested": "40",
+    "search_cpu_per_ingest_cpu": "1.0"
+  },
+  "aws_price_date": "2026-12-24",
+  "base_fee": {
+    "base_per_month": "20",
+    "fixed_monthly_usd": "98.11",
+    "not_covered_usd": "78.11",
+    "workspaces_to_cover_fixed": 5
+  },
+  "builtin_engine": {
+    "datasets": [
+      {
+        "at_50_percent": "0.057",
+        "at_70_percent": "0.096",
+        "at_80_percent": "0.143",
+        "bytes_per_event": "1232",
+        "cost_floor": "0.0287",
+        "cpu_seconds_per_million_events": "234.6",
+        "dedicated_break_even_gb_per_month": "1095",
+        "events": 1939207,
+        "hosted_kept_per_gb": {
+          "1y": "0.05485",
+          "30d": "0.03081",
+          "90d": "0.03512"
+        },
+        "hosted_own_bucket_per_gb": "0.02866",
+        "index_ratio": "0.0949",
+        "ingest_cpu_seconds_per_gb": "190.4",
+        "margin": {
+          "1y": "0.66",
+          "30d": "0.71",
+          "90d": "0.69",
+          "own_bucket": "0.71"
+        },
+        "name": "flaws.cloud CloudTrail (public)",
+        "parts": {
+          "index_storage_per_month": "0.00218",
+          "ingest_compute": "0.00959",
+          "s3_requests": "0.00949",
+          "search_compute": "0.00959"
+        },
+        "raw_bytes": 2389223452,
+        "self_hosted_per_gb": {
+          "1y": "0.05485",
+          "30d": "0.03081",
+          "90d": "0.03512"
+        },
+        "source_type": "aws:cloudtrail"
+      },
+      {
+        "at_50_percent": "0.066",
+        "at_70_percent": "0.109",
+        "at_80_percent": "0.164",
+        "bytes_per_event": "984",
+        "cost_floor": "0.0328",
+        "cpu_seconds_per_million_events": "227.4",
+        "dedicated_break_even_gb_per_month": "1162",
+        "events": 94287,
+        "hosted_kept_per_gb": {
+          "1y": "0.04510",
+          "30d": "0.03377",
+          "90d": "0.03580"
+        },
+        "hosted_own_bucket_per_gb": "0.03276",
+        "index_ratio": "0.0447",
+        "ingest_cpu_seconds_per_gb": "231.1",
+        "margin": {
+          "1y": "0.72",
+          "30d": "0.68",
+          "90d": "0.69",
+          "own_bucket": "0.67"
+        },
+        "name": "Kubernetes audit log (public)",
+        "parts": {
+          "index_storage_per_month": "0.00103",
+          "ingest_compute": "0.01164",
+          "s3_requests": "0.00949",
+          "search_compute": "0.01164"
+        },
+        "raw_bytes": 92794383,
+        "self_hosted_per_gb": {
+          "1y": "0.04510",
+          "30d": "0.03377",
+          "90d": "0.03580"
+        },
+        "source_type": "k8s:audit"
+      },
+      {
+        "at_50_percent": "0.204",
+        "at_70_percent": "0.340",
+        "at_80_percent": "0.509",
+        "bytes_per_event": "145",
+        "cost_floor": "0.1019",
+        "cpu_seconds_per_million_events": "133.1",
+        "dedicated_break_even_gb_per_month": null,
+        "events": 427935,
+        "hosted_kept_per_gb": {
+          "1y": "0.13183",
+          "30d": "0.10435",
+          "90d": "0.10927"
+        },
+        "hosted_own_bucket_per_gb": "0.10189",
+        "index_ratio": "0.1085",
+        "ingest_cpu_seconds_per_gb": "917.6",
+        "margin": {
+          "1y": "0.18",
+          "30d": "0.01",
+          "90d": "0.05",
+          "own_bucket": "-0.02"
+        },
+        "name": "Zeek DNS, MACCDC 2012 (public)",
+        "parts": {
+          "index_storage_per_month": "0.00250",
+          "ingest_compute": "0.04620",
+          "s3_requests": "0.00949",
+          "search_compute": "0.04620"
+        },
+        "raw_bytes": 62075487,
+        "self_hosted_per_gb": {
+          "1y": "0.13183",
+          "30d": "0.10435",
+          "90d": "0.10927"
+        },
+        "source_type": "zeek:dns"
+      },
+      {
+        "at_50_percent": "0.088",
+        "at_70_percent": "0.147",
+        "at_80_percent": "0.221",
+        "bytes_per_event": "673",
+        "cost_floor": "0.0442",
+        "cpu_seconds_per_million_events": "232.1",
+        "dedicated_break_even_gb_per_month": "1400",
+        "events": 2048442,
+        "hosted_kept_per_gb": {
+          "1y": "0.05363",
+          "30d": "0.04496",
+          "90d": "0.04652"
+        },
+        "hosted_own_bucket_per_gb": "0.04419",
+        "index_ratio": "0.0342",
+        "ingest_cpu_seconds_per_gb": "344.6",
+        "margin": {
+          "1y": "0.66",
+          "30d": "0.57",
+          "90d": "0.60",
+          "own_bucket": "0.56"
+        },
+        "name": "Zeek HTTP, MACCDC 2012 (public)",
+        "parts": {
+          "index_storage_per_month": "0.00079",
+          "ingest_compute": "0.01735",
+          "s3_requests": "0.00949",
+          "search_compute": "0.01735"
+        },
+        "raw_bytes": 1379588642,
+        "self_hosted_per_gb": {
+          "1y": "0.05363",
+          "30d": "0.04496",
+          "90d": "0.04652"
+        },
+        "source_type": "zeek:http"
+      }
+    ],
+    "measured": {
+      "datasets": [
+        {
+          "events": 1939207,
+          "index_ratio": 0.0949,
+          "ingest_cpu_seconds_per_gb": 190.4,
+          "name": "flaws.cloud CloudTrail (public)",
+          "raw_bytes": 2389223452,
+          "source_type": "aws:cloudtrail"
+        },
+        {
+          "events": 94287,
+          "index_ratio": 0.0447,
+          "ingest_cpu_seconds_per_gb": 231.1,
+          "name": "Kubernetes audit log (public)",
+          "raw_bytes": 92794383,
+          "source_type": "k8s:audit"
+        },
+        {
+          "events": 427935,
+          "index_ratio": 0.1085,
+          "ingest_cpu_seconds_per_gb": 917.6,
+          "name": "Zeek DNS, MACCDC 2012 (public)",
+          "raw_bytes": 62075487,
+          "source_type": "zeek:dns"
+        },
+        {
+          "events": 2048442,
+          "index_ratio": 0.0342,
+          "ingest_cpu_seconds_per_gb": 344.6,
+          "name": "Zeek HTTP, MACCDC 2012 (public)",
+          "raw_bytes": 1379588642,
+          "source_type": "zeek:http"
+        }
+      ],
+      "date": "2026-12-25",
+      "ingest_requests": {
+        "list": 2913,
+        "put": 1239,
+        "raw_bytes": 2389223452,
+        "what": "The whole CloudTrail set ingested straight into the bucket on the stand-in with 15 ms and 100 MB/s a request, 8 worker processes"
+      },
+      "machine": "Apple M4 Pro, 14 cores, 48 GB RAM, macOS, local SSD; CPython 3.9.6, standard library only"
+    },
+    "name": "chunk",
+    "other_runs_write_requests_per_gb": {
+      "highest": "353.6",
+      "lowest": "283.6",
+      "runs": 4
+    },
+    "request_cost_per_gb": "0.00949",
+    "write_requests_highest_on_record": true,
+    "write_requests_per_gb": "1737.8"
+  },
+  "fixed_monthly_usd": "98.11",
+  "price": {
+    "base_per_month": "20",
+    "free_gb_per_month": "0",
+    "kept_per_gb": {
+      "1y": "0.160",
+      "30d": "0.105",
+      "90d": "0.115"
+    },
+    "per_gb": "0.10",
+    "storage_per_gb_month": "0.005"
+  },
+  "price_table": {
+    "base_per_month": "20",
+    "currency": "USD",
+    "free_gb_per_month": "0",
+    "rates": {
+      "compact": "0.10",
+      "full": "0.10",
+      "lean": "0.10",
+      "slim": "0.10"
+    }
+  },
+  "price_table_hosted_index": {
+    "base_per_month": "20",
+    "currency": "USD",
+    "free_gb_per_month": "0",
+    "rates": {
+      "compact": {
+        "1y": "0.160",
+        "2y": "0.220",
+        "30d": "0.105",
+        "3y": "0.280",
+        "5y": "0.400",
+        "7y": "0.520",
+        "90d": "0.115"
+      },
+      "full": {
+        "1y": "0.160",
+        "2y": "0.220",
+        "30d": "0.105",
+        "3y": "0.280",
+        "5y": "0.400",
+        "7y": "0.520",
+        "90d": "0.115"
+      },
+      "lean": {
+        "1y": "0.160",
+        "2y": "0.220",
+        "30d": "0.105",
+        "3y": "0.280",
+        "5y": "0.400",
+        "7y": "0.520",
+        "90d": "0.115"
+      },
+      "slim": {
+        "1y": "0.160",
+        "2y": "0.220",
+        "30d": "0.105",
+        "3y": "0.280",
+        "5y": "0.400",
+        "7y": "0.520",
+        "90d": "0.115"
+      }
+    }
+  },
+  "quickwit": {
+    "break_even_gb_per_month": {
+      "compact": "909",
+      "full": "922",
+      "lean": "893"
+    },
+    "cost_floor_per_gb": [
+      {
+        "hosted_storage": false,
+        "parts": {
+          "index_storage": "0.00000",
+          "ingest_compute": "0.00710",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00710",
+          "total": "0.01521"
+        },
+        "profile": "full",
+        "retention_days": null,
+        "total_with_cold_tier_after_30d": "0.01521"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.01267",
+          "ingest_compute": "0.00710",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00710",
+          "total": "0.02788"
+        },
+        "profile": "full",
+        "retention_days": 30,
+        "total_with_cold_tier_after_30d": "0.02788"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.03801",
+          "ingest_compute": "0.00710",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00710",
+          "total": "0.05322"
+        },
+        "profile": "full",
+        "retention_days": 90,
+        "total_with_cold_tier_after_30d": "0.03228"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.15415",
+          "ingest_compute": "0.00710",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00710",
+          "total": "0.16935"
+        },
+        "profile": "full",
+        "retention_days": 365,
+        "total_with_cold_tier_after_30d": "0.05248"
+      },
+      {
+        "hosted_storage": false,
+        "parts": {
+          "index_storage": "0.00000",
+          "ingest_compute": "0.00572",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00572",
+          "total": "0.01245"
+        },
+        "profile": "lean",
+        "retention_days": null,
+        "total_with_cold_tier_after_30d": "0.01245"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.00815",
+          "ingest_compute": "0.00572",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00572",
+          "total": "0.02060"
+        },
+        "profile": "lean",
+        "retention_days": 30,
+        "total_with_cold_tier_after_30d": "0.02060"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.02444",
+          "ingest_compute": "0.00572",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00572",
+          "total": "0.03689"
+        },
+        "profile": "lean",
+        "retention_days": 90,
+        "total_with_cold_tier_after_30d": "0.02343"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.09911",
+          "ingest_compute": "0.00572",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00572",
+          "total": "0.11156"
+        },
+        "profile": "lean",
+        "retention_days": 365,
+        "total_with_cold_tier_after_30d": "0.03642"
+      },
+      {
+        "hosted_storage": false,
+        "parts": {
+          "index_storage": "0.00000",
+          "ingest_compute": "0.00651",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00651",
+          "total": "0.01402"
+        },
+        "profile": "compact",
+        "retention_days": null,
+        "total_with_cold_tier_after_30d": "0.01402"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.00604",
+          "ingest_compute": "0.00651",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00651",
+          "total": "0.02006"
+        },
+        "profile": "compact",
+        "retention_days": 30,
+        "total_with_cold_tier_after_30d": "0.02006"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.01813",
+          "ingest_compute": "0.00651",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00651",
+          "total": "0.03215"
+        },
+        "profile": "compact",
+        "retention_days": 90,
+        "total_with_cold_tier_after_30d": "0.02217"
+      },
+      {
+        "hosted_storage": true,
+        "parts": {
+          "index_storage": "0.07353",
+          "ingest_compute": "0.00651",
+          "s3_requests": "0.00100",
+          "search_compute": "0.00651",
+          "total": "0.08755"
+        },
+        "profile": "compact",
+        "retention_days": 365,
+        "total_with_cold_tier_after_30d": "0.03180"
+      }
+    ],
+    "list_price_per_gb": [
+      {
+        "hosted_storage": false,
+        "margin": "0.85",
+        "price": "0.1000",
+        "profile": "full",
+        "retention_days": null
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.73",
+        "price": "0.1050",
+        "profile": "full",
+        "retention_days": 30
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.54",
+        "price": "0.1150",
+        "profile": "full",
+        "retention_days": 90
+      },
+      {
+        "hosted_storage": true,
+        "margin": "-0.06",
+        "price": "0.1600",
+        "profile": "full",
+        "retention_days": 365
+      },
+      {
+        "hosted_storage": false,
+        "margin": "0.88",
+        "price": "0.1000",
+        "profile": "lean",
+        "retention_days": null
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.80",
+        "price": "0.1050",
+        "profile": "lean",
+        "retention_days": 30
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.68",
+        "price": "0.1150",
+        "profile": "lean",
+        "retention_days": 90
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.30",
+        "price": "0.1600",
+        "profile": "lean",
+        "retention_days": 365
+      },
+      {
+        "hosted_storage": false,
+        "margin": "0.86",
+        "price": "0.1000",
+        "profile": "compact",
+        "retention_days": null
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.81",
+        "price": "0.1050",
+        "profile": "compact",
+        "retention_days": 30
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.72",
+        "price": "0.1150",
+        "profile": "compact",
+        "retention_days": 90
+      },
+      {
+        "hosted_storage": true,
+        "margin": "0.45",
+        "price": "0.1600",
+        "profile": "compact",
+        "retention_days": 365
+      }
+    ],
+    "measured": {
+      "dataset": {
+        "compressed_bytes": 2000038643,
+        "events": 13836286,
+        "files": 54720,
+        "name": "generated CloudTrail, Okta System Log and GitHub audit log (bench.gen, 30 days, 400 employees)",
+        "raw_bytes": 20044418314
+      },
+      "date": "2026-12-24",
+      "failed_objects": 0,
+      "index_bytes": {
+        "compact": 5339701978,
+        "full": 11194536124,
+        "lean": 7198341159
+      },
+      "index_ratio": {
+        "compact": 0.2664,
+        "full": 0.5585,
+        "lean": 0.3591
+      },
+      "ingest_cpu_seconds_per_gb": {
+        "compact": 129.3,
+        "full": 141.1,
+        "lean": 113.7
+      },
+      "ingest_cpu_seconds_per_gb_parts": {
+        "compact": {
+          "engine": 79.3,
+          "workers": 50.0
+        },
+        "full": {
+          "engine": 97.0,
+          "workers": 44.1
+        },
+        "lean": {
+          "engine": 67.5,
+          "workers": 46.2
+        }
+      },
+      "ingest_gb_per_hour": {
+        "compact": 168.7,
+        "full": 187.4,
+        "lean": 206.1
+      },
+      "ingest_mb_per_second": {
+        "compact": 46.9,
+        "full": 52.1,
+        "lean": 57.3
+      },
+      "machine": "Apple M4 Pro, 14 cores, 48 GB RAM, macOS, local SSD; Quickwit 0.9.3 single node; CPython 3.9.6",
+      "method": "bench.harness.b1_ingest with 8 worker processes into fresh indexes, one profile after another; CPU seconds = our worker processes + the engine process; index size from bench.harness.b2_index_size after the run",
+      "note": "Second run, on generated data. Measured on one laptop, not on cloud hardware, while other work ran on the same machine and the same engine node, so the engine CPU figures are upper bounds. The price model keeps measured.json as its basis.",
+      "rejected_events": 0,
+      "seconds_until_searchable": {
+        "compact": 6.64,
+        "full": 11.19,
+        "lean": 10.23
+      }
+    },
+    "not_measured": [
+      "slim"
+    ],
+    "price_at_margin": [
+      {
+        "at_50_percent": "0.030",
+        "at_70_percent": "0.051",
+        "at_80_percent": "0.076",
+        "cost_floor": "0.0152",
+        "list_price": "0.10",
+        "profile": "full"
+      },
+      {
+        "at_50_percent": "0.025",
+        "at_70_percent": "0.041",
+        "at_80_percent": "0.062",
+        "cost_floor": "0.0124",
+        "list_price": "0.10",
+        "profile": "lean"
+      },
+      {
+        "at_50_percent": "0.028",
+        "at_70_percent": "0.047",
+        "at_80_percent": "0.070",
+        "cost_floor": "0.0140",
+        "list_price": "0.10",
+        "profile": "compact"
+      }
+    ]
+  },
+  "vcpu_hour_usd": "0.03625"
+}

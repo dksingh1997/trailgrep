@@ -1,0 +1,36 @@
+{
+ "items": [
+  {
+   "access_key_id": "GOOG1EXAMPLEACCESSIDEXAMPLEACCESSIDEXAMPLEACCESSIDEXAMPLE0001",
+   "bucket": "example-org-audit-logs",
+   "created_at": "2026-12-24T12:41:15.484716Z",
+   "id": "sa_01mam13sx5wqqsvapfh12e6vpj",
+   "name": "example-org-audit-logs",
+   "secret_access_key": {
+    "has_secret": true,
+    "redacted": "********",
+    "source": "inline"
+   },
+   "type": "gcs",
+   "updated_at": "2026-12-24T12:41:15.484716Z",
+   "version": 1
+  },
+  {
+   "account": "exampleorglogs",
+   "account_key": {
+    "has_secret": true,
+    "redacted": "********",
+    "source": "inline"
+   },
+   "container": "insights-activity-logs",
+   "created_at": "2026-12-24T12:41:15.645116Z",
+   "id": "sa_01mam13t3wewn3zrj1vff3m1mf",
+   "name": "insights-activity-logs",
+   "type": "azure",
+   "updated_at": "2026-12-24T12:41:15.782472Z",
+   "version": 2
+  }
+ ],
+ "next": null,
+ "total": 2
+}

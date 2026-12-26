@@ -1,0 +1,43 @@
+{
+ "broken": [],
+ "items": [
+  {
+   "errors_24h": 0,
+   "exceptions_count": 0,
+   "hits_7d": 0,
+   "id": "aws.s3.bulk-object-read",
+   "last_error": null,
+   "last_fired_at": null,
+   "last_run_at": "2026-12-20T11:13:00.000Z",
+   "managed_by": null,
+   "mode": "stream",
+   "mode_reason": "stream shape: filter, mergeable stats",
+   "name": "Bulk object reads by one principal",
+   "noise": {
+    "alerts_per_day": 0.0,
+    "false_positive_share": 0.0
+   },
+   "pack_id": null,
+   "severity": "medium",
+   "source_types": [
+    "aws:cloudtrail"
+   ],
+   "status": "staging",
+   "tactics": [
+    "Collection"
+   ],
+   "tags": [
+    "attack.collection",
+    "attack.t1530"
+   ],
+   "techniques": [
+    "T1530"
+   ],
+   "type": "threshold",
+   "updated_at": "2026-12-24T03:59:09.471044Z",
+   "updated_by": "admin-user"
+  }
+ ],
+ "next": null,
+ "total": 1
+}

@@ -1,0 +1,47 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh80dsy5rz17hbm9w087",
+  "via": "password"
+ },
+ "csrf_token": "d4367b3ff40dfe82f050ef72f81c0d494b030d88e0627d4645a41e1eb8b10932",
+ "data_scope": {
+  "grants": [],
+  "indexes": [],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "health:read",
+  "ingest:write"
+ ],
+ "roles": [
+  {
+   "id": "ingest",
+   "name": "ingest"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh80dsy5rz17hbm9w087"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Ingest Only",
+  "email": null,
+  "id": "usr_01makqwh804nww6dyq082t0zb5",
+  "name": "Ingest Only",
+  "source": "local",
+  "type": "human",
+  "username": "ingest@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

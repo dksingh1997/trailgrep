@@ -1,0 +1,13 @@
+id: gcp
+name: Google Cloud
+description: >
+  Detections over Google Cloud audit logs (Admin Activity, Data Access and System Event). One
+  subfolder per service. Covers service account keys and impersonation, role grants and public
+  IAM policies, workload identity federation, organization policy changes, tampering with log
+  sinks, exclusions and audit configuration, public buckets and bulk downloads, firewall and
+  metadata changes on Compute Engine, GKE role bindings and privileged pods, Cloud SQL exposure
+  and exports, key destruction, and resource hijacking on Compute Engine and Vertex AI.
+version: 1
+source_types:
+  - "gcp:audit"
+maintainer: Trailgrep

@@ -1,0 +1,317 @@
+id: slack.file-download-burst
+name: Many Slack files downloaded by one account
+description: >
+  One account downloaded fifty or more distinct files in ten minutes. That is a copy of shared
+  files being taken, by the user or by someone holding their session or token.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=file_downloaded
+  | stats dc(entity.file.id) as files, values(context.ip_address) as source_ips, values(context.ua) as user_agents by actor.user.email
+  | where files >= 50
+window: 10m
+every: 2m
+group_by: [actor.user.email]
+dedup: 2h
+tags: [attack.collection, attack.t1213, attack.t1530, attack.exfiltration, data-exposure]
+alert:
+  title: "{{ actor.user.email }} downloaded {{ files }} Slack files in ten minutes"
+  fields:
+    - {label: User, value: "{{ actor.user.email }}"}
+    - {label: Files, value: "{{ files }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: User agents, value: "{{ user_agents }}"}
+false_positives:
+  - "Backup integrations running with a user token."
+investigation:
+  - "Files the account downloaded or shared: _type=slack:audit action=(file_downloaded file_shared
+    file_public_link_created) actor.user.email=\"<user>\" | stats count() by action,
+    context.location.name"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fifty files in ten minutes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE000, name: export-000.csv, filetype: csv,
+         title: export-000}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE001, name: export-001.csv, filetype: csv,
+         title: export-001}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE002, name: export-002.csv, filetype: csv,
+         title: export-002}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE003, name: export-003.csv, filetype: csv,
+         title: export-003}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE004, name: export-004.csv, filetype: csv,
+         title: export-004}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE005, name: export-005.csv, filetype: csv,
+         title: export-005}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE006, name: export-006.csv, filetype: csv,
+         title: export-006}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE007, name: export-007.csv, filetype: csv,
+         title: export-007}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE008, name: export-008.csv, filetype: csv,
+         title: export-008}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE009, name: export-009.csv, filetype: csv,
+         title: export-009}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE010, name: export-010.csv, filetype: csv,
+         title: export-010}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE011, name: export-011.csv, filetype: csv,
+         title: export-011}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE012, name: export-012.csv, filetype: csv,
+         title: export-012}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE013, name: export-013.csv, filetype: csv,
+         title: export-013}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE014, name: export-014.csv, filetype: csv,
+         title: export-014}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE015, name: export-015.csv, filetype: csv,
+         title: export-015}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE016, name: export-016.csv, filetype: csv,
+         title: export-016}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE017, name: export-017.csv, filetype: csv,
+         title: export-017}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE018, name: export-018.csv, filetype: csv,
+         title: export-018}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE019, name: export-019.csv, filetype: csv,
+         title: export-019}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE020, name: export-020.csv, filetype: csv,
+         title: export-020}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE021, name: export-021.csv, filetype: csv,
+         title: export-021}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE022, name: export-022.csv, filetype: csv,
+         title: export-022}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE023, name: export-023.csv, filetype: csv,
+         title: export-023}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE024, name: export-024.csv, filetype: csv,
+         title: export-024}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE025, name: export-025.csv, filetype: csv,
+         title: export-025}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE026, name: export-026.csv, filetype: csv,
+         title: export-026}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE027, name: export-027.csv, filetype: csv,
+         title: export-027}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE028, name: export-028.csv, filetype: csv,
+         title: export-028}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE029, name: export-029.csv, filetype: csv,
+         title: export-029}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE030, name: export-030.csv, filetype: csv,
+         title: export-030}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE031, name: export-031.csv, filetype: csv,
+         title: export-031}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE032, name: export-032.csv, filetype: csv,
+         title: export-032}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE033, name: export-033.csv, filetype: csv,
+         title: export-033}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE034, name: export-034.csv, filetype: csv,
+         title: export-034}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE035, name: export-035.csv, filetype: csv,
+         title: export-035}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE036, name: export-036.csv, filetype: csv,
+         title: export-036}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE037, name: export-037.csv, filetype: csv,
+         title: export-037}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE038, name: export-038.csv, filetype: csv,
+         title: export-038}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE039, name: export-039.csv, filetype: csv,
+         title: export-039}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE040, name: export-040.csv, filetype: csv,
+         title: export-040}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE041, name: export-041.csv, filetype: csv,
+         title: export-041}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE042, name: export-042.csv, filetype: csv,
+         title: export-042}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE043, name: export-043.csv, filetype: csv,
+         title: export-043}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE044, name: export-044.csv, filetype: csv,
+         title: export-044}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE045, name: export-045.csv, filetype: csv,
+         title: export-045}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:26:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE046, name: export-046.csv, filetype: csv,
+         title: export-046}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE047, name: export-047.csv, filetype: csv,
+         title: export-047}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:28:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE048, name: export-048.csv, filetype: csv,
+         title: export-048}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+      - {_time: "2026-12-20T10:29:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE049, name: export-049.csv, filetype: csv,
+         title: export-049}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80", ua: python-requests/2.31.0}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: four files
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE000, name: export-000.csv, filetype: csv,
+         title: export-000}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE001, name: export-001.csv, filetype: csv,
+         title: export-001}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE002, name: export-002.csv, filetype: csv,
+         title: export-002}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "slack:audit", action: file_downloaded,
+         actor: {type: user, user: {id: W0EXAMPLE03, name: Bob Example, email: bob@example.com}},
+         entity: {type: file, file: {id: F0EXAMPLE003, name: export-003.csv, filetype: csv,
+         title: export-003}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

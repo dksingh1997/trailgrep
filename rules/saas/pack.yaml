@@ -1,0 +1,13 @@
+id: saas
+name: "Other SaaS"
+description: >
+  Detections over SaaS audit logs that have no pack of their own: the OpenAI organisation audit
+  log (sign-ins, owner and role grants, API keys, service accounts, settings, access controls and
+  rate limits) and the Tailscale configuration audit log (subnet routes, key expiry, logging,
+  approval requirements, user roles and refused changes). Changes to the Tailscale access policy
+  and new API or auth keys are in the Network pack.
+version: 1
+source_types:
+  - "openai:audit"
+  - "tailscale:audit"
+maintainer: Trailgrep

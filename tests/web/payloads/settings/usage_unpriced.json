@@ -1,0 +1,57 @@
+{
+ "basis": "unpriced",
+ "by": "day",
+ "by_index": [],
+ "currency": "USD",
+ "end": "2026-12-24T00:00:00Z",
+ "formula": "sum over indexes (GB ingested this month x rate for that index's retention)",
+ "items": [
+  {
+   "bytes_collected": 0,
+   "bytes_indexed": 0,
+   "bytes_ingested": 0,
+   "bytes_scanned": 0,
+   "day": "2026-12-24",
+   "events_collected": 0,
+   "events_ingested": 0,
+   "events_scanned": 63,
+   "queries_run": 22
+  }
+ ],
+ "not_metered": [
+  "queries",
+  "scanned bytes",
+  "users",
+  "API calls",
+  "rules",
+  "alerts",
+  "sources",
+  "agents"
+ ],
+ "note": "No price table is set, so there is no amount. Save one in the `pricing` setting to see amounts.",
+ "rates": [],
+ "series": [
+  {
+   "by_index": {},
+   "by_source": {},
+   "bytes_collected": 0,
+   "bytes_ingested": 0,
+   "bytes_scanned": 0,
+   "day": "2026-12-24T00:00:00Z",
+   "events": 0,
+   "events_scanned": 63,
+   "queries": 22
+  }
+ ],
+ "start": "2026-11-25T00:00:00Z",
+ "totals": {
+  "amount": null,
+  "bytes_collected": 0,
+  "bytes_ingested": 0,
+  "bytes_scanned": 0,
+  "events": 0,
+  "events_scanned": 63,
+  "gb_ingested": 0.0,
+  "queries": 22
+ }
+}

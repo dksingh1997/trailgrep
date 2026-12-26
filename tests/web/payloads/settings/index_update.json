@@ -1,0 +1,19 @@
+{
+ "builtin": false,
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "description": "Cloud audit trail.",
+ "earliest_at": "2026-12-24T09:52:00Z",
+ "events": 8,
+ "latest_at": "2026-12-24T09:59:00Z",
+ "legal_hold": false,
+ "name": "aws-cloudtrail",
+ "notes": [
+  "The new retention period is saved, but this search engine cannot change it on an existing index, so it is not enforced yet."
+ ],
+ "profile": "full",
+ "retention_days": 90,
+ "size_bytes": null,
+ "sources": [
+  "aws:cloudtrail"
+ ]
+}

@@ -1,0 +1,872 @@
+"""What an ingest node (`cluster.ingestnode`) does when what it wrote down is not true
+any more, and when a node that was held up writes late.
+
+Each test says what must never happen. They came out of a review of failure modes: a
+job reported success and ingested nothing into an index that had been deleted and
+created again, a node that wrote to another engine skipped every file, a late write of
+a former holder took back what the next holder had written down, and a file was
+recorded as done on the word of an answer that did not account for its events. A
+second review added: the content that replaced a file between its listing and its
+read was ingested for the etag of the listing, and then again for its own.
+"""
+
+import json
+import os
+import sys
+import threading
+
+import pytest
+
+from trailgrep.cluster import ingestnode
+from trailgrep.cluster.ingestnode import Claimer, job_status, partition_of
+from trailgrep.engine import EngineError, open_engine
+from trailgrep.engine.fake import FakeEngine
+from trailgrep.ingest import DONE, FAILED, PARTIAL, FileRecord
+from trailgrep.objstore import LocalStore
+from trailgrep.objstore.lease import Lease
+
+from test_cluster_ingest import (BATCH, INDEX, PER_OBJECT, RULE, Clock, Counting, Killed,
+                                 engine_of, fill, killed_claimer, one_part, sequences,
+                                 settings_of)
+from test_ingest_support import cloudtrail_file, sample_event
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.join(os.path.dirname(HERE), "cli"))     # for `cli_testlib`
+
+JOB = "trail-job"
+
+
+def apart(tmp_path, **changes):
+    """Settings of a job that is kept in a store of its own, for an engine in memory."""
+    return settings_of(tmp_path, state="file://" + str(tmp_path / "state"), **changes)
+
+
+def run(settings, engine=None, **options):
+    return Claimer(settings, threading.Event(), engine=engine, **options).run()
+
+
+def job_folder(tmp_path, where="state"):
+    folder = "ingest" if where == "state" else "_ingest"
+    return os.path.join(str(tmp_path / where), folder, JOB)
+
+
+def job_of(tmp_path, where="state"):
+    with open(os.path.join(job_folder(tmp_path, where), "job.json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def state_files(tmp_path, where="state"):
+    """The state objects of the job: name to what it holds, as bytes."""
+    root = os.path.join(job_folder(tmp_path, where), "parts")
+    found = {}
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if name.endswith(".state.json"):
+            with open(os.path.join(root, name), "rb") as handle:
+                found[name] = handle.read()
+    return found
+
+
+def numbers(engine):
+    """The `sequence` of every event of the index, sorted; [] when there is no index."""
+    if not engine.index_exists(INDEX):
+        return []
+    found = engine.search([INDEX], {"query": {"match_all": {}}, "size": 10000,
+                                    "track_total_hits": True})
+    return sorted(hit["_source"]["sequence"] for hit in found["hits"]["hits"])
+
+
+def refused(report, *words):
+    """The report of a node that ingested nothing and said why."""
+    assert report["ok"] is False and report["events"] == 0 and report["objects"] == 0, report
+    assert report["errors"], report
+    for word in words:
+        assert word in report["errors"][0], report["errors"][0]
+    return report["errors"][0]
+
+
+class Blind(Counting):
+    """An engine that cannot tell an index from one created again under its name:
+    it has no `index_uid`."""
+
+    index_uid = None
+
+
+class Silent(Counting):
+    """An engine whose `index_uid` answers that it cannot tell."""
+
+    def index_uid(self, name):
+        if not self.engine.index_exists(name):
+            raise EngineError("index %r not found" % (name,), status=404)
+        return None
+
+
+# ----------------------------------------------------- the identity of an index (contract)
+
+
+def test_the_engine_in_memory_gives_every_creation_of_an_index_another_identity():
+    engine = FakeEngine()
+    engine.create_index("trail")
+    first = engine.index_uid("trail")
+    assert isinstance(first, str) and first and engine.index_uid("trail") == first
+    engine.ingest("trail", [{"_time": "2026-12-20T10:00:00Z", "_id": "1"}])
+    assert engine.index_uid("trail") == first, "events do not change what the index is"
+    engine.delete_index("trail")
+    with pytest.raises(EngineError) as caught:
+        engine.index_uid("trail")
+    assert caught.value.status == 404
+    engine.create_index("trail")
+    assert engine.index_uid("trail") != first, "created again: another index"
+    other = FakeEngine()
+    other.add("trail", [])
+    assert other.index_uid("trail") not in (first, engine.index_uid("trail"))
+
+
+# ------------------------------------------------------- C01: the index was deleted
+
+
+def test_a_job_does_not_report_success_for_an_index_that_is_gone(tmp_path):
+    """Never: `ok` with nothing ingested, and a new, empty index, when the index the
+    job wrote down its files for was deleted."""
+    wanted = fill(tmp_path, objects=3)
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["events"] == len(wanted)
+    before = (job_of(tmp_path), state_files(tmp_path))
+    engine.delete_index(INDEX)
+
+    said = refused(run(settings, engine), "StaleJob", "does not exist", "--forget", JOB)
+    assert INDEX in said
+    assert not engine.index_exists(INDEX), "no empty index is made for the job"
+    assert (job_of(tmp_path), state_files(tmp_path)) == before, "nothing is written"
+    status = job_status(settings, engine=engine)
+    assert (status["done"], status["left"]) == (3, 0), "the status can still be read"
+
+
+def test_a_job_does_not_trust_what_it_wrote_down_for_an_index_created_again(tmp_path):
+    """Never: the files of a job left out of an index that was deleted and created
+    again under the same name, with the job saying all is well."""
+    wanted = fill(tmp_path, objects=3)
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["events"] == len(wanted)
+    assert job_of(tmp_path)["index_uid"] == engine.index_uid(INDEX)
+    engine.delete_index(INDEX)
+    engine.create_index(INDEX)
+    before = (job_of(tmp_path), state_files(tmp_path))
+
+    refused(run(settings, engine), "StaleJob", "is not the one the job has ingested into",
+            "--forget")
+    assert numbers(engine) == [] and (job_of(tmp_path), state_files(tmp_path)) == before
+
+
+def test_the_chunk_engine_job_of_an_index_that_was_deleted(tmp_path):
+    """The check of the review, on the engine a deployment has by default."""
+    wanted = fill(tmp_path, objects=1, per_object=3)
+    settings = settings_of(tmp_path)
+    assert run(settings)["events"] == len(wanted)
+    engine_of(tmp_path).delete_index(INDEX)
+    refused(run(settings), "StaleJob", "does not exist")
+    assert not engine_of(tmp_path).index_exists(INDEX)
+    status = job_status(settings)
+    assert (status["done"], status["left"]) == (1, 0)
+
+
+def test_the_chunk_engine_job_of_an_index_that_was_created_again(tmp_path):
+    """Never: a chunk index that was deleted and created again taken for the one the
+    job ingested into. Runs once the chunk engine can tell them apart."""
+    engine = engine_of(tmp_path)
+    if not callable(getattr(engine, "index_uid", None)):
+        pytest.skip("the chunk engine has no index_uid: it cannot tell yet")
+    wanted = fill(tmp_path, objects=2, per_object=3)
+    settings = settings_of(tmp_path)
+    assert run(settings)["events"] == len(wanted)
+    first = engine.index_uid(INDEX)
+    assert first is not None and job_of(tmp_path, "chunks")["index_uid"] == first
+    engine.delete_index(INDEX)
+    engine.create_index(INDEX)
+    assert engine_of(tmp_path).index_uid(INDEX) != first
+    refused(run(settings), "StaleJob", "--forget")
+    assert sequences(tmp_path) == []
+    ingestnode.forget_job(settings)
+    assert run(settings)["events"] == len(wanted) and sequences(tmp_path) == wanted
+
+
+def test_the_chunk_engine_job_and_an_index_of_the_same_name_under_another_root(tmp_path):
+    """Never: an index of the same name in another folder taken for the one the job
+    ingested into. Runs once the chunk engine can tell them apart."""
+    if not callable(getattr(engine_of(tmp_path), "index_uid", None)):
+        pytest.skip("the chunk engine has no index_uid: it cannot tell yet")
+    wanted = fill(tmp_path, objects=2, per_object=3)
+    state = "file://" + str(tmp_path / "state")
+    assert run(settings_of(tmp_path, state=state))["events"] == len(wanted)
+    elsewhere = str(tmp_path / "second")
+    other = open_engine("chunk", elsewhere, scan_workers=0, search_nodes=())
+    other.create_index(INDEX)
+    refused(run(settings_of(tmp_path, state=state, engine_url=elsewhere)))
+    found = other.search([INDEX], {"query": {"match_all": {}}, "size": 0,
+                                   "track_total_hits": True})
+    assert found["hits"]["total"]["value"] == 0
+
+
+@pytest.mark.parametrize("kind", [Blind, Silent])
+def test_an_engine_that_cannot_tell_still_refuses_an_index_that_is_gone(tmp_path, kind):
+    """Never: success for a missing index, whatever the engine can tell. An engine
+    that cannot tell one creation from another is trusted while the index exists:
+    that is what it was before, and is said in the contract."""
+    wanted = fill(tmp_path, objects=3)
+    inner = FakeEngine()
+    engine = kind(inner)
+    settings = apart(tmp_path)
+    assert run(settings, engine)["events"] == len(wanted)
+    assert job_of(tmp_path)["index_uid"] is None
+    inner.delete_index(INDEX)
+    refused(run(settings, engine), "StaleJob", "does not exist")
+    assert not inner.index_exists(INDEX)
+    inner.create_index(INDEX)
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == 0, "it cannot know"
+
+
+def test_a_job_that_has_ingested_nothing_gets_its_index_made_again(tmp_path):
+    """Refusing is for what is written down as done. A job without that loses nothing
+    when the index is made again, and takes the new one for its own."""
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["ok"] is True          # no file yet: nothing written down
+    first = job_of(tmp_path)["index_uid"]
+    engine.delete_index(INDEX)
+    wanted = fill(tmp_path, objects=3)
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert numbers(engine) == wanted
+    assert job_of(tmp_path)["index_uid"] == engine.index_uid(INDEX) != first
+
+
+def test_an_index_that_is_replaced_while_a_node_runs_stops_the_node(tmp_path):
+    """Never: a node that goes on taking parts after the index was replaced under it.
+    It looks each time it takes a part, and stops at once: trying again finds the same."""
+    fill(tmp_path, objects=12)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=4, batch_events=10000)
+    keys = [info.key for info in LocalStore(str(tmp_path / "source")).list("trail/")]
+    assert len(set(partition_of(key, 4) for key in keys)) >= 2
+
+    def replace():
+        engine.delete_index(INDEX)
+        engine.create_index(INDEX)
+
+    counting = Counting(engine, after={1: replace})
+    report = run(settings, counting)
+    assert report["ok"] is False and report["parts"] == 1, report
+    assert len(report["errors"]) == 1 and "StaleJob" in report["errors"][0]
+    assert "is not the one the job has ingested into" in report["errors"][0]
+    assert counting.requests == 1 and numbers(engine) == []
+
+    # And an index that is deleted and not made again.
+    ingestnode.forget_job(settings, engine=engine)
+    counting = Counting(engine, after={1: lambda: engine.delete_index(INDEX)})
+    report = run(settings, counting)
+    assert report["ok"] is False and "does not exist any more" in report["errors"][0]
+    assert counting.requests == 1 and not engine.index_exists(INDEX)
+
+
+# ------------------------------------------------- state written before this was known
+
+
+def make_old(tmp_path):
+    """Turn the job in the state store into one as the release before wrote it: no
+    index, no destination and no mark in `job.json`, one `pNNNN.state.json` a part."""
+    root = job_folder(tmp_path)
+    job = job_of(tmp_path)
+    old = dict((name, job[name]) for name in ("partitions", "source", "prefix", "rule",
+                                                "created"))
+    old["v"] = 1
+    with open(os.path.join(root, "job.json"), "w", encoding="utf-8") as handle:
+        json.dump(old, handle)
+    for name, body in state_files(tmp_path).items():
+        said = json.loads(body.decode("utf-8"))
+        del said["epoch"]
+        said["v"] = 1
+        os.unlink(os.path.join(root, "parts", name))
+        with open(os.path.join(root, "parts", name.split(".")[0] + ".state.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(said, handle)
+
+
+def test_a_job_of_the_release_before_goes_on_and_learns_its_index(tmp_path):
+    """Never: a job that was running before the upgrade ingested twice, or refused."""
+    wanted = fill(tmp_path, objects=6)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=2)
+    assert run(settings, engine)["events"] == len(wanted)
+    make_old(tmp_path)
+    assert sorted(state_files(tmp_path)) == ["p0000.state.json", "p0001.state.json"]
+
+    report = run(settings, engine)
+    assert report["ok"] is True and (report["events"], report["parts"]) == (0, 0)
+    job = job_of(tmp_path)
+    assert job["v"] == 2 and job["index_uid"] == engine.index_uid(INDEX)
+    assert job["destination"].startswith("chunk ")
+    status = job_status(settings, engine=engine)
+    assert (status["done"], status["left"], status["events"]) == (6, 0, len(wanted))
+
+    # What it wrote down then is read by the holder that goes on, and replaced by its own.
+    more = fill(tmp_path, objects=6, start=6)
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == len(more)
+    assert numbers(engine) == wanted + more
+    assert all(".g0" in name for name in state_files(tmp_path)), sorted(state_files(tmp_path))
+    assert job_status(settings, engine=engine)["done"] == 12
+
+    # From now on it is held to the index it has learnt.
+    engine.delete_index(INDEX)
+    engine.create_index(INDEX)
+    refused(run(settings, engine), "StaleJob")
+
+
+def test_a_job_of_the_release_before_whose_index_is_gone_is_refused(tmp_path):
+    wanted = fill(tmp_path, objects=3)
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["events"] == len(wanted)
+    make_old(tmp_path)
+    engine.delete_index(INDEX)
+    refused(run(settings, engine), "StaleJob", "does not exist")
+    assert job_of(tmp_path)["v"] == 1 and not engine.index_exists(INDEX)
+
+
+def test_a_job_of_a_later_release_is_left_alone(tmp_path):
+    fill(tmp_path, objects=2)
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["ok"] is True
+    job = dict(job_of(tmp_path), v=3)
+    with open(os.path.join(job_folder(tmp_path), "job.json"), "w", encoding="utf-8") as handle:
+        json.dump(job, handle)
+    refused(run(settings, engine), "another release")
+
+
+# ------------------------------------------------------------------- starting over
+
+
+def test_forgetting_a_job_is_the_way_to_ingest_everything_again(tmp_path):
+    wanted = fill(tmp_path, objects=6)
+    engine = FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, engine)["events"] == len(wanted)
+    old = job_of(tmp_path)
+    engine.delete_index(INDEX)
+    refused(run(settings, engine), "--forget")
+
+    found = ingestnode.forget_job(settings, engine=engine)
+    assert found == {"job": JOB, "states": len(set(
+        partition_of(info.key, 8) for info in LocalStore(str(tmp_path / "source")).list()))}
+    assert state_files(tmp_path) == {}
+    assert not os.path.exists(os.path.join(job_folder(tmp_path), "job.json"))
+    assert not engine.index_exists(INDEX), "the index is not its business"
+
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert numbers(engine) == wanted
+    new = job_of(tmp_path)
+    assert new["epoch"] and new["epoch"] != old["epoch"]
+    assert new["index_uid"] == engine.index_uid(INDEX) != old["index_uid"]
+    # Forgetting what is not there is fine.
+    assert ingestnode.forget_job(apart(tmp_path, job="never"), engine=engine)["states"] == 0
+
+
+def test_a_job_is_not_forgotten_while_a_node_works_on_it(tmp_path):
+    """Never: the progress of a job removed under a node that is writing it."""
+    fill(tmp_path, objects=3)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["ok"] is True
+    before = (job_of(tmp_path), state_files(tmp_path))
+    store = LocalStore(str(tmp_path / "state"))
+    lease = Lease(store, "ingest/%s/parts/p0000" % JOB, "a-node-at-work")
+    assert lease.take()
+    with pytest.raises(ValueError) as caught:
+        ingestnode.forget_job(settings, engine=engine)
+    assert "a-node-at-work" in str(caught.value) and "stop every node" in str(caught.value)
+    assert (job_of(tmp_path), state_files(tmp_path)) == before
+    lease.release()
+    assert ingestnode.forget_job(settings, engine=engine)["states"] == 1
+
+
+def test_what_a_held_up_node_writes_after_the_job_was_forgotten_is_not_read(tmp_path):
+    """Never: files left out of the index because a node that was held up wrote its
+    old progress back after the job was forgotten."""
+    wanted = fill(tmp_path, objects=6)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["events"] == len(wanted)
+    late = state_files(tmp_path)
+    assert len(late) == 1
+    engine.delete_index(INDEX)
+    ingestnode.forget_job(settings, engine=engine)
+    for name, body in late.items():         # the write that was on its way arrives
+        with open(os.path.join(job_folder(tmp_path), "parts", name), "wb") as handle:
+            handle.write(body)
+
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert numbers(engine) == wanted
+    left = state_files(tmp_path)
+    assert len(left) == 1, "the holder removed what the old job had written"
+    assert json.loads(list(left.values())[0].decode("utf-8"))["epoch"] == \
+        job_of(tmp_path)["epoch"]
+
+
+def test_a_node_that_was_left_running_when_its_job_was_forgotten_stops(tmp_path):
+    """Never: a node that knows the job as it was removes or ignores what the nodes
+    of the job as it is now wrote down, and ingests the files again."""
+    wanted = fill(tmp_path, objects=6)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=2)
+    left_running = Claimer(settings, threading.Event(), engine=engine)
+    left_running.open()
+    ingestnode.forget_job(settings, engine=engine)
+    assert run(settings, engine)["events"] == len(wanted)       # the job as it is now
+    before = state_files(tmp_path)
+
+    with pytest.raises(ingestnode.StaleJob) as caught:
+        left_running._pass(ingestnode._new_report())
+    assert "was forgotten" in str(caught.value) and "Start the node again" in str(caught.value)
+    assert state_files(tmp_path) == before and numbers(engine) == wanted
+    # Started again it reads the job as it is now, and finds nothing left to do.
+    report = left_running.run()
+    assert report["ok"] is True and report["events"] == 0
+
+
+def test_the_command_line_says_how_to_start_over_and_does_it(tmp_path):
+    from cli_testlib import Cli, one_error
+    from trailgrep.cli.context import _default_engine
+
+    folder = tmp_path / "logs"
+    from test_ingest_support import cloudtrail_file, sample_event
+    for number in range(4):
+        path = folder / ("file-%03d.json.gz" % number)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(cloudtrail_file([sample_event(number * 10 + offset)
+                                          for offset in range(10)]))
+    cli = Cli(tmp_path, engine_factory=_default_engine)
+    cli.env.update({"TRAILGREP_ENGINE": "chunk", "TRAILGREP_CHUNK_SCAN_WORKERS": "0",
+                    "TRAILGREP_INGEST_WORKERS": "1"})
+    words = ("node", "ingest", str(folder), "--source", "aws:cloudtrail", "--index", "trail",
+             "--all-files")
+
+    def count():
+        engine = open_engine("chunk", os.path.join(cli.data_dir, "chunks"), scan_workers=0,
+                             search_nodes=())
+        if not engine.index_exists("trail"):
+            return None
+        return engine.search(["trail"], {"query": {"match_all": {}}, "size": 0,
+                                         "track_total_hits": True})["hits"]["total"]["value"]
+
+    assert "Ingested 4 files, 40 events" in cli.ok(*words).out and count() == 40
+    open_engine("chunk", os.path.join(cli.data_dir, "chunks"), scan_workers=0,
+                search_nodes=()).delete_index("trail")
+    said = one_error(cli.run(*words), 1, "The node stopped: the index trail does not exist",
+                     "--forget")
+    assert "start the node again to go on" not in said, "it would find the same"
+    assert count() is None, "no empty index is made"
+
+    result = cli.ok(*(words + ("--forget",)))
+    assert "Forgot what the job" in result.out and "Nothing was ingested" in result.out
+    assert count() is None, "--forget ingests nothing"
+    assert "Ingested 4 files, 40 events" in cli.ok(*words).out and count() == 40
+    # With nothing wrong, --forget still only forgets: the files are read again after it.
+    forgot = cli.ok(*(words + ("--forget", "--json"))).json()
+    assert forgot["states"] >= 1 and forgot["index"] == "trail" and count() == 40
+
+
+# ------------------------------------------------- C02: a node that writes elsewhere
+
+
+def test_a_node_that_writes_to_another_engine_does_not_share_the_job(tmp_path):
+    """Never: a node that was pointed at another engine skips every file because the
+    job wrote them down as done for the first one."""
+    wanted = fill(tmp_path, objects=3)
+    first, second = FakeEngine(), FakeEngine()
+    settings = apart(tmp_path)
+    assert run(settings, first)["events"] == len(wanted)
+    before = (job_of(tmp_path), state_files(tmp_path))
+
+    # The index is not there at all.
+    refused(run(settings, second), "StaleJob", "does not exist")
+    assert not second.index_exists(INDEX), "nothing is made in the other engine"
+    # An index of that name is there: it is not the one the job ingested into.
+    second.create_index(INDEX)
+    refused(run(settings, second), "StaleJob", "is not the one the job has ingested into")
+    assert numbers(second) == [] and (job_of(tmp_path), state_files(tmp_path)) == before
+    # The first engine is still the job's.
+    report = run(settings, first)
+    assert report["ok"] is True and report["events"] == 0
+
+
+def test_the_chunk_engine_job_and_a_node_with_another_folder(tmp_path):
+    """The check of the review: the same state, another address of the chunk engine."""
+    wanted = fill(tmp_path, objects=1, per_object=3)
+    state = "file://" + str(tmp_path / "state")
+    assert run(settings_of(tmp_path, state=state))["events"] == len(wanted)
+    elsewhere = str(tmp_path / "second")
+    refused(run(settings_of(tmp_path, state=state, engine_url=elsewhere)), "StaleJob")
+    assert not os.path.isdir(os.path.join(elsewhere, INDEX)), "no index is made there"
+
+
+@pytest.mark.parametrize("kind", [Blind, Silent])
+def test_where_a_node_writes_is_part_of_what_the_nodes_agree_on(tmp_path, kind):
+    """Never: two nodes with two engine addresses on one job, when the engine cannot
+    say that both reach the same index."""
+    wanted = fill(tmp_path, objects=3)
+    first, second = FakeEngine(), FakeEngine()
+    second.create_index(INDEX)
+    assert run(apart(tmp_path), kind(first))["events"] == len(wanted)
+    assert job_of(tmp_path)["destination"] == "chunk " + str(tmp_path / "chunks")
+    report = run(apart(tmp_path, engine_url=str(tmp_path / "other")), kind(second))
+    said = refused(report, "another destination", "--job")
+    assert "ValueError" in said and numbers(second) == []
+    # Another kind of engine at the same address is another destination too.
+    report = run(apart(tmp_path, engine="quickwit", engine_url="http://search.example:7280"),
+                 kind(second))
+    refused(report, "another destination")
+
+
+def test_the_address_does_not_matter_when_the_engine_says_it_is_the_same_index(tmp_path):
+    """Two nodes may reach one engine at two addresses. Never: a node refused although
+    the engine says its index is the one the job ingested into."""
+    wanted = fill(tmp_path, objects=3)
+    engine = FakeEngine()
+    assert run(apart(tmp_path), engine)["events"] == len(wanted)
+    more = fill(tmp_path, objects=2, start=3)
+    report = run(apart(tmp_path, engine_url=str(tmp_path / "the-same-by-another-name")),
+                 engine)
+    assert report["ok"] is True and report["events"] == len(more)
+    assert job_of(tmp_path)["destination"] == "chunk " + str(tmp_path / "chunks")
+
+
+def test_what_is_written_of_the_destination_holds_no_secret(tmp_path):
+    settings = apart(tmp_path, engine="quickwit",
+                     engine_url="https://writer:a-secret@Search.Example:7280/?token=abc")
+    assert ingestnode._destination(settings) == "quickwit https://search.example:7280"
+    settings = apart(tmp_path, engine_url="s3://bucket/chunks/?region=eu-west-1")
+    assert ingestnode._destination(settings) == "chunk s3://bucket/chunks"
+
+
+def test_a_node_with_other_settings_makes_no_index(tmp_path):
+    """The settings are compared before anything is made: never an index left behind
+    by a node that was refused."""
+    fill(tmp_path, objects=2)
+    engine = FakeEngine()
+    assert run(apart(tmp_path), engine)["ok"] is True
+    report = run(apart(tmp_path, rule=dict(RULE, index="other")), engine)
+    refused(report, "another rule", "--job")
+    assert engine.list_indexes() == [INDEX]
+
+
+# ------------------------------------------------ C06: a write that arrives late
+
+
+def part_state(store, generation=0, key="parts/p0000.state.json"):
+    return ingestnode._PartState(store, key, "r1", generation=generation)
+
+
+class Held(object):
+    """A store whose next `put` arrives only after `first` has happened: the write of
+    a holder that was held up between deciding to write and the store taking it."""
+
+    def __init__(self, store):
+        self.store = store
+        self.first = None
+
+    def put(self, key, data):
+        first, self.first = self.first, None
+        if first is not None:
+            first()
+        return self.store.put(key, data)
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+
+def test_a_late_write_cannot_take_back_what_was_written_after_it(tmp_path):
+    """The check of the review, as it stands there: two writers of one part without a
+    lease between them. Never: progress of 20 events read as 10 afterwards."""
+    store = Held(LocalStore(str(tmp_path / "state")))
+    old = ingestnode._PartState(store, "part.json", "r")
+    new = ingestnode._PartState(store, "part.json", "r")
+    store.first = lambda: new.progress([("object", "etag", 20)])
+    old.progress([("object", "etag", 10)])
+    seen = ingestnode._PartState(store, "part.json", "r").load()
+    assert seen.get("r", "object", "etag").events == 20
+
+
+@pytest.mark.parametrize("order", ["the old write last", "the new write last"])
+def test_a_former_holder_cannot_undo_the_next_holder(tmp_path, order):
+    """Never: what the holder of a part wrote down replaced by what the holder before
+    it knew, when that one's write arrives late. In both orders."""
+    plain = LocalStore(str(tmp_path / "state"))
+    store = Held(plain)
+    old = part_state(store, 1).load()
+    old.progress([("a", "e1", 10)])                 # written while it had the lease
+    new = part_state(plain, 2).load()               # the next holder starts from there
+    assert new.get("r1", "a", "e1").events == 10
+
+    def next_holder():
+        new.put(FileRecord(rule_id="r1", key="a", etag="e1", status=DONE, events=30))
+        new.put(FileRecord(rule_id="r1", key="b", etag="e2", status=DONE, events=5))
+        new.progress([("c", "e3", 7)])
+
+    if order == "the old write last":
+        store.first = next_holder
+        old.progress([("a", "e1", 20)])             # on its way when the lease ran out
+    else:
+        old.progress([("a", "e1", 20)])
+        next_holder()
+
+    seen = part_state(plain).load()
+    assert (seen.get("r1", "a", "e1").status, seen.get("r1", "a", "e1").events) == (DONE, 30)
+    assert seen.get("r1", "b", "e2").status == DONE, "a file the old holder never knew of"
+    assert seen.get("r1", "c", "e3").events == 7
+    # Each wrote its own object. The new holder removed the old one's once its own
+    # held what it had read there; a late write puts it back, beside the new one.
+    names = [info.key.split("/")[-1] for info in plain.list("parts/")]
+    late = ["p0000.g0000000001.state.json"] if order == "the old write last" else []
+    assert names == late + ["p0000.g0000000002.state.json"]
+    # The next holder to come reads what is there, and leaves one object: its own.
+    third = part_state(plain, 3).load()
+    third.progress([("c", "e3", 9)])
+    assert [info.key for info in plain.list("parts/")] == ["parts/p0000.g0000000003.state.json"]
+    seen = part_state(plain).load()
+    assert seen.get("r1", "a", "e1").status == DONE and seen.get("r1", "c", "e3").events == 9
+
+
+def test_a_holder_that_lost_its_lease_writes_nothing(tmp_path):
+    store = LocalStore(str(tmp_path / "state"))
+    old = part_state(store, 1).load()
+    old.writable = lambda: False
+    old.progress([("a", "e1", 10)])
+    assert list(store.list("parts/")) == []
+
+
+def test_what_two_holders_wrote_of_one_file_is_the_further_of_the_two():
+    def record(status, events, attempts=0, etag="e1", updated=100.0):
+        return FileRecord(rule_id="r1", key="a", etag=etag, status=status, events=events,
+                          attempts=attempts, updated_at=updated)
+
+    further = ingestnode._further
+    done, partial = record(DONE, 30), record(PARTIAL, 40, updated=200.0)
+    assert further(done, partial) is done and further(partial, done) is done
+    assert further(record(PARTIAL, 10), record(PARTIAL, 20)).events == 20
+    assert further(record(PARTIAL, 20), record(PARTIAL, 10)).events == 20
+    # A failed attempt after the same events is later than the attempt before it,
+    # and the attempt that follows a failure is later than the failure.
+    assert further(record(PARTIAL, 20, 1), record(FAILED, 20, 2)).status == FAILED
+    assert further(record(FAILED, 20, 1), record(PARTIAL, 20, 1)).status == PARTIAL
+    # Another version of the file: the record that was written later.
+    newer = record(PARTIAL, 3, etag="e2", updated=200.0)
+    assert further(done, newer) is newer and further(newer, done) is newer
+
+
+def test_a_state_object_that_cannot_be_read_is_an_error_and_not_an_empty_part(tmp_path):
+    """Never: a part read from its first file again because one of its state objects
+    is damaged."""
+    store = LocalStore(str(tmp_path / "state"))
+    part_state(store, 1).load().progress([("a", "e1", 10)])
+    store.put("parts/p0000.g0000000002.state.json", b"{ not json")
+    with pytest.raises(ValueError):
+        part_state(store, 3).load()
+
+
+def test_each_holder_of_a_part_writes_a_state_object_of_its_own(tmp_path):
+    wanted = fill(tmp_path)
+    clock = Clock()
+    claimer, engine, _ = killed_claimer(tmp_path, clock, before=[4])
+    claimer.open()
+    with pytest.raises(Killed):
+        claimer._pass(ingestnode._new_report())
+    assert sorted(state_files(tmp_path, "chunks")) == ["p0000.g0000000001.state.json"]
+    clock.now += 70
+    report = run(one_part(tmp_path), clock=clock)
+    assert report["ok"] is True and report["events"] == len(wanted) - 3 * BATCH
+    assert sorted(state_files(tmp_path, "chunks")) == ["p0000.g0000000002.state.json"]
+    assert sequences(tmp_path) == wanted
+
+
+def test_a_node_that_died_and_writes_late_does_not_make_the_job_ingest_twice(tmp_path):
+    """Never: files ingested a second time because the state a former holder wrote
+    arrived after the next holder had finished the part."""
+    wanted = fill(tmp_path)
+    clock = Clock()
+    claimer, engine, _ = killed_claimer(tmp_path, clock, before=[4])
+    claimer.open()
+    with pytest.raises(Killed):
+        claimer._pass(ingestnode._new_report())
+    late = state_files(tmp_path, "chunks")          # what the first holder last wrote
+    clock.now += 70
+    assert run(one_part(tmp_path), clock=clock)["ok"] is True
+    assert sequences(tmp_path) == wanted
+
+    for name, body in late.items():                 # ... arrives now
+        with open(os.path.join(job_folder(tmp_path, "chunks"), "parts", name), "wb") as handle:
+            handle.write(body)
+    status = job_status(one_part(tmp_path), clock=clock)
+    assert (status["done"], status["partial"], status["left"]) == (24, 0, 0)
+    report = run(one_part(tmp_path), clock=clock)
+    assert report["ok"] is True and (report["events"], report["parts"]) == (0, 0)
+    assert sequences(tmp_path) == wanted, "nothing twice"
+
+
+# ------------------------------------------- S01: what the engine says of a request
+
+
+def test_an_answer_that_accounts_for_nothing_is_not_written_down_as_done(tmp_path, monkeypatch):
+    """Never: a file written down as done by a node when the engine did not say what
+    became of its events."""
+    wanted = fill(tmp_path, objects=3)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+
+    class Mute(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            return {"ingested": 0, "rejected": 0}
+
+    settings = apart(tmp_path, partitions=1)
+    engine = FakeEngine()
+    report = run(settings, Mute(engine))
+    assert report["ok"] is False and report["objects"] == 0
+    assert "accounts for 0" in report["errors"][0]
+    status = job_status(settings, engine=engine)
+    assert (status["done"], status["left"]) == (0, 3)
+    # With an engine that answers, the same job ingests every file.
+    report = run(settings, engine)
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert numbers(engine) == wanted
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_node_asks_an_engine_that_was_busy_again(tmp_path, monkeypatch, status):
+    """Never: a file written down as done, or left for good, because the engine
+    refused one request under load."""
+    wanted = fill(tmp_path, objects=4)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+
+    class Busy(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if self.requests == 2:
+                raise EngineError("the engine is busy", status=status)
+            return self.engine.ingest(index, events)
+
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    report = run(settings, Busy(engine))
+    assert report["ok"] is True, "the pass after the failure went through"
+    assert len(report["errors"]) == 1 and "the engine is busy" in report["errors"][0]
+    assert report["events"] == len(wanted) and numbers(engine) == wanted
+    assert job_status(settings, engine=engine)["done"] == 4
+
+
+def test_a_node_goes_on_after_the_events_the_engine_took_before_it_failed(tmp_path, monkeypatch):
+    """Never: events the engine said it had stored sent again by the node."""
+    wanted = fill(tmp_path, objects=4)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+
+    class Cut(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if self.requests != 2:
+                return self.engine.ingest(index, events)
+            self.engine.ingest(index, events[:15])
+            error = EngineError("the engine went away", status=503)
+            error.accepted = 15
+            raise error
+
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    report = run(settings, Cut(engine))
+    assert report["ok"] is True and report["events"] == len(wanted)
+    assert numbers(engine) == wanted, "every event once"
+    assert PER_OBJECT * 4 == len(wanted)
+
+
+# ------------------------------------------------ a file that changed after it was listed
+#
+# Second review, item 6.
+
+
+class Replacing(LocalStore):
+    """A folder in which files are replaced right after they were listed: the listing
+    still says what they were."""
+
+    def __init__(self, root):
+        LocalStore.__init__(self, root)
+        self.after_listing = {}
+
+    def list(self, prefix=""):
+        for info in LocalStore.list(self, prefix):
+            data = self.after_listing.pop(info.key, None)
+            if data is not None:
+                self.put(info.key, data)
+            yield info
+
+
+class Unheld(object):
+    """A source that cannot hold a read to a listing: an `open` of its own, and every
+    other name handed on to the store it wraps."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
+
+    def open(self, key):
+        return self._store.open(key)
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["a folder", "a source that cannot hold"])
+@pytest.mark.parametrize("list_seconds", [0.0, 3600.0], ids=["listed again", "listing kept"])
+def test_a_file_replaced_after_the_node_listed_it_is_ingested_once(tmp_path, held,
+                                                                   list_seconds):
+    """Never: a node ingests the content that replaced a file for the etag of its
+    listing, writes that etag down as done, and ingests the content a second time
+    when the next listing shows it. And never does the node try the file again and
+    again as what it was, or stop over it."""
+    wanted = fill(tmp_path, objects=3)
+    key = "trail/2026/12/01/file-001.json.gz"
+    others = [number for number in wanted if not PER_OBJECT <= number < 2 * PER_OBJECT]
+    source = Replacing(str(tmp_path / "source"))
+    source.after_listing[key] = cloudtrail_file(
+        [sample_event(1000 + number) for number in range(7)])
+    said = []
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1, list_seconds=list_seconds)
+
+    report = run(settings, engine, source=source if held else Unheld(source),
+                 notice=said.append)
+    assert (report["ok"], report["failed"], report["errors"]) == (True, 0, [])
+    if list_seconds:
+        # The node keeps its listing for a while: the file waits for the next one.
+        assert numbers(engine) == others, "nothing of the file that changed"
+        assert (report["objects"], report["events"]) == (2, len(others))
+        status = job_status(settings, engine=engine)
+        assert (status["done"], status["left"]) == (2, 1)
+        assert said[0].endswith("Start the node again to ingest what is there now.")
+        again = run(settings, engine)
+        assert (again["ok"], again["changed"], again["objects"]) == (True, 0, 1)
+    else:
+        assert report["objects"] == 3
+    assert numbers(engine) == sorted(others + list(range(1000, 1007))), "every event once"
+    status = job_status(settings, engine=engine)
+    assert (status["done"], status["left"]) == (3, 0)
+    assert report["changed"] == 1
+    assert len(said) == 1 and "1 file under " in said[0]
+    assert "was replaced or written to after the source was listed" in said[0]
+
+
+def test_the_files_a_node_left_out_are_counted_over_its_worker_processes():
+    one = dict(ingestnode._new_report(), changed=2, ok=True)
+    other = dict(ingestnode._new_report(), changed=1, ok=True)
+    assert ingestnode._summed([one, other], 1.0, 2)["changed"] == 3
+

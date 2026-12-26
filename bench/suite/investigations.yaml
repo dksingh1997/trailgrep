@@ -1,0 +1,312 @@
+# Investigation questions for the agent benchmark (B7): twenty questions an analyst
+# would ask of the generated dataset, with ground-truth answers taken from the dataset's
+# answer_key.json through `{{ dotted.path }}` placeholders (see bench/suite/__init__.py).
+#
+# Fields of an entry:
+#
+#   id          unique name
+#   scenario    the attack scenario the question is about
+#   difficulty  easy (one search), medium (a few searches), hard (several sources or steps)
+#   question    what the agent is asked; it names a date or an entity, never the answer
+#   answer      mapping of fact name to expected value; bench.suite.grade compares a reply
+#               with it, as a mapping with the same keys or as free text
+#   accept      optional other values that also count, per fact
+#   tolerance   optional numeric tolerance per fact (seconds for timestamps)
+#   evidence    event names the answer rests on, for reviewing an agent's reasoning
+#   techniques  MITRE ATT&CK technique ids of the scenario
+
+investigations:
+
+  - id: inv-01-stolen-key-owner
+    scenario: stolen_key_exfil
+    difficulty: medium
+    question: >-
+      On {{ scenario.stolen_key_exfil.date }} an IAM access key in AWS account
+      {{ scenario.stolen_key_exfil.entities.account_id }} was used from an address it had
+      never been used from before. Which access key id was it, which IAM user owns it,
+      and what was the new address?
+    answer:
+      access_key_id: "{{ scenario.stolen_key_exfil.entities.access_key_id }}"
+      user_name: "{{ scenario.stolen_key_exfil.entities.user_name }}"
+      source_ip: "{{ scenario.stolen_key_exfil.entities.attacker_ip }}"
+    evidence: [GetCallerIdentity, ListUsers, ListBuckets]
+    techniques: "{{ scenario.stolen_key_exfil.techniques }}"
+
+  - id: inv-02-stolen-key-objects
+    scenario: stolen_key_exfil
+    difficulty: medium
+    question: >-
+      How many S3 objects did access key {{ scenario.stolen_key_exfil.entities.access_key_id }}
+      read (GetObject) from address {{ scenario.stolen_key_exfil.entities.attacker_ip }},
+      and from which bucket?
+    answer:
+      objects_read: "{{ scenario.stolen_key_exfil.facts.objects_read }}"
+      bucket: "{{ scenario.stolen_key_exfil.entities.bucket }}"
+    evidence: [GetObject, ListObjects]
+    techniques: "{{ scenario.stolen_key_exfil.techniques }}"
+
+  - id: inv-03-stolen-key-denied
+    scenario: stolen_key_exfil
+    difficulty: medium
+    question: >-
+      Which API calls made with access key {{ scenario.stolen_key_exfil.entities.access_key_id }}
+      from address {{ scenario.stolen_key_exfil.entities.attacker_ip }} were denied?
+      List the event names.
+    answer:
+      denied_calls: "{{ scenario.stolen_key_exfil.facts.denied_calls }}"
+    evidence: [ListUsers, ListRoles, GetAccountAuthorizationDetails, DescribeInstances, ListSecrets]
+    techniques: "{{ scenario.stolen_key_exfil.techniques }}"
+
+  - id: inv-04-access-key-for-another-user
+    scenario: iam_persistence
+    difficulty: medium
+    question: >-
+      Which principal created an access key for another user on
+      {{ scenario.iam_persistence.date }} in AWS account
+      {{ scenario.iam_persistence.entities.account_id }}, and for which user?
+    answer:
+      principal: "{{ scenario.iam_persistence.entities.actor_arn }}"
+      target_user: "{{ scenario.iam_persistence.entities.new_user_name }}"
+    accept:
+      principal: ["{{ scenario.iam_persistence.entities.actor_email }}"]
+    evidence: [CreateUser, CreateAccessKey]
+    techniques: "{{ scenario.iam_persistence.techniques }}"
+
+  - id: inv-05-new-user-policy
+    scenario: iam_persistence
+    difficulty: easy
+    question: >-
+      A new IAM user was created in AWS account {{ scenario.iam_persistence.entities.account_id }}
+      on {{ scenario.iam_persistence.date }}. What is its name, and which managed policy
+      was attached to it?
+    answer:
+      user_name: "{{ scenario.iam_persistence.entities.new_user_name }}"
+      policy_arn: "{{ scenario.iam_persistence.entities.policy_arn }}"
+    accept:
+      policy_arn: [AdministratorAccess]
+    evidence: [CreateUser, AttachUserPolicy]
+    techniques: "{{ scenario.iam_persistence.techniques }}"
+
+  - id: inv-06-new-key-used
+    scenario: iam_persistence
+    difficulty: hard
+    question: >-
+      Access key {{ scenario.iam_persistence.entities.new_access_key_id }} was created on
+      {{ scenario.iam_persistence.date }}. From which address was it used afterwards,
+      and which API calls did it make?
+    answer:
+      source_ip: "{{ scenario.iam_persistence.entities.second_ip }}"
+      calls: "{{ scenario.iam_persistence.facts.new_key_calls }}"
+    evidence: [CreateAccessKey, GetCallerIdentity, ListBuckets]
+    techniques: "{{ scenario.iam_persistence.techniques }}"
+
+  - id: inv-07-trail-tampering
+    scenario: cloudtrail_tampering
+    difficulty: easy
+    question: >-
+      On {{ scenario.cloudtrail_tampering.date }} CloudTrail logging was stopped and a
+      trail deleted. In which AWS account, which trail, and which principal did it?
+    answer:
+      account_id: "{{ scenario.cloudtrail_tampering.entities.account_id }}"
+      trail_name: "{{ scenario.cloudtrail_tampering.entities.trail_name }}"
+      principal: "{{ scenario.cloudtrail_tampering.entities.actor_arn }}"
+    accept:
+      account_id: ["{{ scenario.cloudtrail_tampering.entities.account_name }}"]
+      principal: ["{{ scenario.cloudtrail_tampering.entities.user_name }}"]
+    evidence: [StopLogging, DeleteTrail]
+    techniques: "{{ scenario.cloudtrail_tampering.techniques }}"
+
+  - id: inv-08-stop-logging-time
+    scenario: cloudtrail_tampering
+    difficulty: easy
+    question: >-
+      At what time (UTC) was StopLogging called on trail
+      {{ scenario.cloudtrail_tampering.entities.trail_name }} in AWS account
+      {{ scenario.cloudtrail_tampering.entities.account_id }} on
+      {{ scenario.cloudtrail_tampering.date }}, and from which address?
+    answer:
+      time: "{{ scenario.cloudtrail_tampering.facts.stop_logging_time }}"
+      source_ip: "{{ scenario.cloudtrail_tampering.entities.attacker_ip }}"
+    tolerance:
+      time: 60
+    evidence: [StopLogging]
+    techniques: "{{ scenario.cloudtrail_tampering.techniques }}"
+
+  - id: inv-09-public-bucket
+    scenario: s3_public_bucket
+    difficulty: medium
+    question: >-
+      Which S3 bucket was made readable by anyone on {{ scenario.s3_public_bucket.date }},
+      and who changed its policy?
+    answer:
+      bucket: "{{ scenario.s3_public_bucket.entities.bucket }}"
+      actor: "{{ scenario.s3_public_bucket.entities.actor_email }}"
+    accept:
+      actor: ["{{ scenario.s3_public_bucket.entities.actor_arn }}"]
+    evidence: [PutBucketPublicAccessBlock, PutBucketPolicy]
+    techniques: "{{ scenario.s3_public_bucket.techniques }}"
+
+  - id: inv-10-anonymous-reads
+    scenario: s3_public_bucket
+    difficulty: hard
+    question: >-
+      After bucket {{ scenario.s3_public_bucket.entities.bucket }} became public on
+      {{ scenario.s3_public_bucket.date }}, how many objects were read without
+      credentials, and from which address?
+    answer:
+      anonymous_reads: "{{ scenario.s3_public_bucket.facts.anonymous_reads }}"
+      source_ip: "{{ scenario.s3_public_bucket.entities.anonymous_ip }}"
+    evidence: [PutBucketPolicy, ListObjects, GetObject]
+    techniques: "{{ scenario.s3_public_bucket.techniques }}"
+
+  - id: inv-11-root-login
+    scenario: root_console_login
+    difficulty: easy
+    question: >-
+      In which AWS account did the root user sign in to the console on
+      {{ scenario.root_console_login.date }}, and from which address?
+    answer:
+      account_id: "{{ scenario.root_console_login.entities.account_id }}"
+      source_ip: "{{ scenario.root_console_login.entities.attacker_ip }}"
+    accept:
+      account_id: ["{{ scenario.root_console_login.entities.account_name }}"]
+    evidence: [ConsoleLogin]
+    techniques: "{{ scenario.root_console_login.techniques }}"
+
+  - id: inv-12-root-login-attempts
+    scenario: root_console_login
+    difficulty: medium
+    question: >-
+      How many failed console sign-ins as root came from address
+      {{ scenario.root_console_login.entities.attacker_ip }} before the one that
+      succeeded, and did the successful sign-in use MFA?
+    answer:
+      failed_attempts: "{{ scenario.root_console_login.facts.failed_attempts }}"
+      mfa_used: "{{ scenario.root_console_login.facts.mfa_used }}"
+    accept:
+      mfa_used: [false]
+    evidence: [ConsoleLogin]
+    techniques: "{{ scenario.root_console_login.techniques }}"
+
+  - id: inv-13-mfa-fatigue-user
+    scenario: okta_mfa_fatigue_sso
+    difficulty: medium
+    question: >-
+      On {{ scenario.okta_mfa_fatigue_sso.date }} one Okta user rejected a long run of
+      push notifications before one was approved. Who was it, and how many pushes did
+      they reject?
+    answer:
+      user: "{{ scenario.okta_mfa_fatigue_sso.entities.user_email }}"
+      push_denied: "{{ scenario.okta_mfa_fatigue_sso.facts.push_denied }}"
+    evidence: [system.push.send_factor_verify_push, user.mfa.okta_verify.deny_push, user.authentication.auth_via_mfa]
+    techniques: "{{ scenario.okta_mfa_fatigue_sso.techniques }}"
+
+  - id: inv-14-mfa-fatigue-aws
+    scenario: okta_mfa_fatigue_sso
+    difficulty: hard
+    question: >-
+      After {{ scenario.okta_mfa_fatigue_sso.entities.user_email }} approved a push on
+      {{ scenario.okta_mfa_fatigue_sso.date }}, from which country did the new Okta
+      session come, and which AWS account and permission set did it then reach through
+      single sign-on?
+    answer:
+      country: "{{ scenario.okta_mfa_fatigue_sso.entities.attacker_country_name }}"
+      aws_account_id: "{{ scenario.okta_mfa_fatigue_sso.entities.aws_account_id }}"
+      permission_set: "{{ scenario.okta_mfa_fatigue_sso.entities.permission_set }}"
+    accept:
+      country: ["{{ scenario.okta_mfa_fatigue_sso.entities.attacker_country }}"]
+      aws_account_id: ["{{ scenario.okta_mfa_fatigue_sso.entities.aws_account_name }}"]
+    evidence: [user.session.start, user.authentication.sso, Federate, AssumeRoleWithSAML]
+    techniques: "{{ scenario.okta_mfa_fatigue_sso.techniques }}"
+
+  - id: inv-15-secrets-read
+    scenario: okta_mfa_fatigue_sso
+    difficulty: hard
+    question: >-
+      Which Secrets Manager secrets did {{ scenario.okta_mfa_fatigue_sso.entities.user_email }}'s
+      AWS session from address {{ scenario.okta_mfa_fatigue_sso.entities.attacker_ip }}
+      read on {{ scenario.okta_mfa_fatigue_sso.date }}?
+    answer:
+      secrets: "{{ scenario.okta_mfa_fatigue_sso.facts.secrets_read }}"
+    evidence: [ListSecrets, GetSecretValue]
+    techniques: "{{ scenario.okta_mfa_fatigue_sso.techniques }}"
+
+  - id: inv-16-okta-admin-grant
+    scenario: okta_admin_grant
+    difficulty: easy
+    question: >-
+      Who was given an Okta administrator role on {{ scenario.okta_admin_grant.date }},
+      which role, and who granted it?
+    answer:
+      target: "{{ scenario.okta_admin_grant.entities.target_email }}"
+      role: "{{ scenario.okta_admin_grant.entities.privilege }}"
+      granted_by: "{{ scenario.okta_admin_grant.entities.actor_email }}"
+    accept:
+      role: [Super admin, SUPER_ADMIN]
+    evidence: [user.account.privilege.grant]
+    techniques: "{{ scenario.okta_admin_grant.techniques }}"
+
+  - id: inv-17-okta-api-token
+    scenario: okta_admin_grant
+    difficulty: medium
+    question: >-
+      What did {{ scenario.okta_admin_grant.entities.target_email }} create in Okta
+      shortly after becoming an administrator on {{ scenario.okta_admin_grant.date }},
+      what is it called, and from which address was it done?
+    answer:
+      created: API token
+      name: "{{ scenario.okta_admin_grant.entities.api_token_name }}"
+      source_ip: "{{ scenario.okta_admin_grant.entities.attacker_ip }}"
+    evidence: [user.session.start, system.api_token.create]
+    techniques: "{{ scenario.okta_admin_grant.techniques }}"
+
+  - id: inv-18-mass-clone
+    scenario: github_token_mass_clone
+    difficulty: medium
+    question: >-
+      On {{ scenario.github_token_mass_clone.date }} one GitHub user's personal access
+      token cloned far more repositories than usual. Which user, how many distinct
+      repositories, and from which address?
+    answer:
+      actor: "{{ scenario.github_token_mass_clone.entities.actor }}"
+      repos_cloned: "{{ scenario.github_token_mass_clone.facts.repos_cloned }}"
+      source_ip: "{{ scenario.github_token_mass_clone.entities.attacker_ip }}"
+    accept:
+      actor: ["{{ scenario.github_token_mass_clone.entities.user_email }}"]
+    evidence: [git.clone]
+    techniques: "{{ scenario.github_token_mass_clone.techniques }}"
+
+  - id: inv-19-protection-disabled
+    scenario: github_protection_disabled
+    difficulty: easy
+    question: >-
+      On which repository were branch protection and secret scanning switched off on
+      {{ scenario.github_protection_disabled.date }}, and by which GitHub user?
+    answer:
+      repository: "{{ scenario.github_protection_disabled.entities.repository }}"
+      actor: "{{ scenario.github_protection_disabled.entities.actor }}"
+    accept:
+      actor: ["{{ scenario.github_protection_disabled.entities.user_email }}"]
+    evidence: [protected_branch.destroy, repository_secret_scanning.disable,
+               repository_secret_scanning_push_protection.disable]
+    techniques: "{{ scenario.github_protection_disabled.techniques }}"
+
+  - id: inv-20-impossible-travel
+    scenario: impossible_travel
+    difficulty: hard
+    question: >-
+      Which Okta user signed in from two countries too far apart to travel between on
+      {{ scenario.impossible_travel.date }}? Name the user, both countries and the
+      number of minutes between the two sign-ins.
+    answer:
+      user: "{{ scenario.impossible_travel.entities.user_email }}"
+      first_country: "{{ scenario.impossible_travel.entities.first_country_name }}"
+      second_country: "{{ scenario.impossible_travel.entities.attacker_country_name }}"
+      minutes_apart: "{{ scenario.impossible_travel.facts.minutes_apart }}"
+    accept:
+      first_country: ["{{ scenario.impossible_travel.entities.first_country }}"]
+      second_country: ["{{ scenario.impossible_travel.entities.attacker_country }}"]
+    tolerance:
+      minutes_apart: 1.5
+    evidence: [user.session.start]
+    techniques: "{{ scenario.impossible_travel.techniques }}"

@@ -1,0 +1,12 @@
+{
+ "body": {
+  "error": {
+   "code": "forbidden",
+   "message": "Your role does not allow this. It needs the permission audit:read.",
+   "needs": [
+    "audit:read"
+   ]
+  }
+ },
+ "status": 403
+}

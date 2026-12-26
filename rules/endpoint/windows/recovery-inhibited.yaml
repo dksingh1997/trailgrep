@@ -1,0 +1,83 @@
+id: endpoint.windows.recovery-inhibited-or-logs-wiped
+name: "Command deletes shadow copies, disables recovery or clears logs"
+description: >
+  A process command line deletes volume shadow copies, removes the backup catalog, disables boot
+  recovery or clears event logs. These are the last commands run before ransomware starts
+  encrypting.
+severity: critical
+status: active
+data_sources: ["windows:security", "windows:sysmon"]
+query: |
+  _type=(windows:security windows:sysmon) ecs.event.action=(process-created ProcessCreate)
+  (CommandLine:("delete shadows" "shadowcopy delete" "delete catalog" "recoveryenabled no" "resize shadowstorage" "wevtutil cl" "clear-eventlog") or **.CommandLine:("delete shadows" "shadowcopy delete" "delete catalog" "recoveryenabled no" "resize shadowstorage" "wevtutil cl" "clear-eventlog"))
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.impact, attack.t1490, attack.defense-evasion, attack.t1070.001]
+alert:
+  title: "Recovery data or logs removed by {{ ecs.user.name }} on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Process", value: "{{ ecs.resource.name }}"}
+false_positives:
+  - "Storage administrators resizing shadow storage."
+investigation:
+  - "Processes started by the user around the alert: _type=(windows:security windows:sysmon)
+    ecs.event.action=(process-created ProcessCreate) ecs.user.name=\"{{ ecs.user.name }}\" | table
+    _time, ecs.resource.name"
+  - "Logons by the user beforehand: _type=windows:security ecs.event.action=logon ecs.user.name=\"{{
+    ecs.user.name }}\" | table _time, ecs.resource.name, ecs.source.ip, ecs.event.outcome"
+  - "Network connections Sysmon recorded for the user: _type=windows:sysmon
+    ecs.event.action=NetworkConnect ecs.user.name=\"{{ ecs.user.name }}\" | stats count() as
+    connections by ecs.resource.name, ecs.destination.ip, ecs.destination.port"
+references:
+  - "https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon"
+  - "https://attack.mitre.org/techniques/T1490/"
+  - "https://attack.mitre.org/techniques/T1070/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on vssadmin delete shadows (Sysmon)"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "1",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Windows\\System32\\vssadmin.exe",
+         "CommandLine": "vssadmin.exe delete shadows /all /quiet",
+         "ParentImage": "C:\\Windows\\System32\\cmd.exe", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "ProcessCreate", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Windows\\System32\\vssadmin.exe",
+         "type": "process"}}}
+    expect: {alerts: 1, groups: ["ws-0142.example.com"]}
+  - name: "fires on wevtutil cl (Security 4688, NXLog layout)"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "EventTime": "2026-12-20T10:07:00Z", "Hostname": "dc01.example.com", "EventID": 4688,
+         "SourceName": "Microsoft-Windows-Security-Auditing", "Channel": "Security",
+         "RecordNumber": 310180, "SubjectUserName": "bob",
+         "NewProcessName": "C:\\Windows\\System32\\wevtutil.exe",
+         "CommandLine": "wevtutil cl Security", "ecs": {"event": {"action": "process-created",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob"},
+         "resource": {"name": "C:\\Windows\\System32\\wevtutil.exe", "type": "process"}}}
+    expect: {alerts: 1, groups: ["dc01.example.com"]}
+  - name: "quiet for a shadow listing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "1",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Windows\\System32\\vssadmin.exe",
+         "CommandLine": "vssadmin.exe list shadows", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "ProcessCreate", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Windows\\System32\\vssadmin.exe",
+         "type": "process"}}}
+    expect: {alerts: 0}

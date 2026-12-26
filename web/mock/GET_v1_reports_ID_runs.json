@@ -1,0 +1,39 @@
+{
+ "items": [
+  {
+   "bytes": 8292,
+   "delivery": null,
+   "error": null,
+   "errors": 0,
+   "files": [
+    {
+     "bytes": 8292,
+     "content_type": "text/html; charset=utf-8",
+     "name": "weekly-sign-in-review-20261224-1200.html",
+     "sha256": "token_0012"
+    }
+   ],
+   "finished_at": "2026-12-24T12:00:39Z",
+   "format": "html",
+   "id": "rrun_0001",
+   "period": {
+    "end": "2026-12-24T12:00:39Z",
+    "start": "2026-12-17T12:00:39Z"
+   },
+   "ran_as": "admin@example.com",
+   "range": null,
+   "report_id": "rep_0002",
+   "report_name": "Weekly sign-in review",
+   "scheduled_for": null,
+   "skipped": [],
+   "started_at": "2026-12-24T12:00:39Z",
+   "status": "succeeded",
+   "trigger": "manual",
+   "run_id": "rrun_0001",
+   "readable": true,
+   "download": "/v1/reports/rep_0002/runs/rrun_0001/download"
+  }
+ ],
+ "total": 1,
+ "next": null
+}

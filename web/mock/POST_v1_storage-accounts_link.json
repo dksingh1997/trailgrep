@@ -1,0 +1,29 @@
+{
+ "cli": [
+  "aws cloudformation deploy --region us-east-1 --stack-name trailgrep-logs-example-a7ea --template-file deploy/cloudformation/trailgrep-log-access.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides TrailgrepRoleArn=arn:aws:iam::111122223333:role/trailgrep-service ExternalId=0123456789abcdef0123456789abcdef LogBucketName=logs-example LogBucketPrefix=AWSLogs/ CreateQueue=true RoleName=trailgrep-logs-example-a7ea",
+  "aws cloudformation describe-stacks --region us-east-1 --stack-name trailgrep-logs-example-a7ea --query 'Stacks[0].Outputs' --output table",
+  "aws s3api put-bucket-notification-configuration --region us-east-1 --bucket logs-example --notification-configuration '{\"QueueConfigurations\":[{\"QueueArn\":\"<QueueArn output>\",\"Events\":[\"s3:ObjectCreated:*\"]}]}'"
+ ],
+ "cloudformation": {
+  "note": "Opens the AWS console with every parameter filled in. Sign in to the account that owns the bucket, tick the IAM acknowledgement and create the stack.",
+  "template_url": "https://trailgrep-templates.s3.amazonaws.com/trailgrep-log-access.yaml",
+  "url": "https://console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/quickcreate?templateURL=https%3A%2F%2Ftrailgrep-templates.s3.amazonaws.com%2Ftrailgrep-log-access.yaml&stackName=trailgrep-logs-example-a7ea&param_TrailgrepRoleArn=arn%3Aaws%3Aiam%3A%3A111122223333%3Arole%2Ftrailgrep-service&param_ExternalId=0123456789abcdef0123456789abcdef&param_LogBucketName=logs-example&param_LogBucketPrefix=AWSLogs%2F&param_KmsKeyArns=&param_CreateQueue=true&param_RoleName=trailgrep-logs-example-a7ea"
+ },
+ "external_id": "0123456789abcdef0123456789abcdef",
+ "missing": [],
+ "next": "When the stack is complete, copy its RoleArn output into the role ARN field and its QueueUrl output into the queue URL field, then choose Check access. To get new files within seconds, also add an event notification for object-created events from the bucket to the queue (the last CLI command; it replaces the bucket's existing notification settings).",
+ "parameters": {
+  "CreateQueue": "true",
+  "ExternalId": "0123456789abcdef0123456789abcdef",
+  "KmsKeyArns": "",
+  "LogBucketName": "logs-example",
+  "LogBucketPrefix": "AWSLogs/",
+  "TrailgrepRoleArn": "arn:aws:iam::111122223333:role/trailgrep-service",
+  "RoleName": "trailgrep-logs-example-a7ea"
+ },
+ "region": "us-east-1",
+ "role_arn": "arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea",
+ "role_name": "trailgrep-logs-example-a7ea",
+ "stack_name": "trailgrep-logs-example-a7ea",
+ "terraform": "module \"trailgrep_log_access\" {\n  source = \"./deploy/terraform/aws-log-source\"\n\n  name              = \"trailgrep-logs-example-a7ea\"\n  trailgrep_role_arn   = \"arn:aws:iam::111122223333:role/trailgrep-service\"\n  external_id       = \"0123456789abcdef0123456789abcdef\"\n  log_bucket_name   = \"logs-example\"\n  log_bucket_prefix = \"AWSLogs/\"\n  kms_key_arns      = []\n  create_queue      = true\n}\n\noutput \"trailgrep_role_arn\" {\n  value = module.trailgrep_log_access.role_arn\n}\n\noutput \"trailgrep_queue_url\" {\n  value = module.trailgrep_log_access.queue_url\n}\n"
+}

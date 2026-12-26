@@ -1,0 +1,17 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "counts": {},
+ "detail": "No sources are connected yet.",
+ "fix": "Connect a source on the Connections page.",
+ "history": [],
+ "id": "sources",
+ "items": [],
+ "level": "ok",
+ "name": "Sources",
+ "next": null,
+ "path": "/connections",
+ "since": "2026-12-24T10:00:00Z",
+ "status": "ok",
+ "summary": "No sources are connected yet.",
+ "total": 0
+}

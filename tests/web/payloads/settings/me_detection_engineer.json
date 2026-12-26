@@ -1,0 +1,83 @@
+{
+ "auth": {
+  "key_id": null,
+  "kind": "user",
+  "session_id": "ses_01makqwh80fb6khztcfn9ybhan",
+  "via": "password"
+ },
+ "csrf_token": "34e7c010f1445e670ea9f6d0e744fcf1c28b95a0d1fa579b7de41c673d0435a7",
+ "data_scope": {
+  "grants": [
+   {
+    "indexes": [
+     "*",
+     "_audit",
+     "_usage",
+     "_detections"
+    ],
+    "masked_fields": [],
+    "restriction_filter": null,
+    "role": "detection_engineer"
+   }
+  ],
+  "indexes": [
+   "*",
+   "_audit",
+   "_usage",
+   "_detections"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null,
+  "restriction_filters": [],
+  "uniform": true
+ },
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "audit:read",
+  "cases:read",
+  "connections:read",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "keys:read",
+  "lookups:read",
+  "lookups:write",
+  "query:run",
+  "rules:promote",
+  "rules:read",
+  "rules:write",
+  "settings:read",
+  "sinks:read",
+  "usage:read",
+  "users:read"
+ ],
+ "roles": [
+  {
+   "id": "detection_engineer",
+   "name": "detection_engineer"
+  }
+ ],
+ "session": {
+  "expires_at": "2026-12-24T22:00:00.000000Z",
+  "id": "ses_01makqwh80fb6khztcfn9ybhan"
+ },
+ "user": {
+  "auth": "password",
+  "display_name": "Dee Engineer",
+  "email": null,
+  "id": "usr_01makqwh805mjkyzwjj6hgw0vp",
+  "name": "Dee Engineer",
+  "source": "local",
+  "type": "human",
+  "username": "dee@example.com"
+ },
+ "workspace": {
+  "deployment": "self-hosted",
+  "id": "ws_main",
+  "name": "Example Corp",
+  "version": "0.1.0"
+ }
+}

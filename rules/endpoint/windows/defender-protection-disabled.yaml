@@ -1,0 +1,78 @@
+id: endpoint.windows.defender-protection-disabled
+name: Microsoft Defender protection disabled or exclusion added
+description: >
+  Defender recorded that real-time protection, antivirus or antispyware scanning was switched off,
+  or its configuration changed to add an exclusion or disable a feature. Intruders with
+  administrator rights do this before dropping tools.
+severity: high
+status: active
+data_sources: ["windows:defender"]
+query: |
+  _type=windows:defender (ecs.event.action=(MALWAREPROTECTION_RTP_DISABLED MALWAREPROTECTION_ANTISPYWARE_DISABLED MALWAREPROTECTION_ANTIVIRUS_DISABLED)
+   or (ecs.event.action=MALWAREPROTECTION_CONFIG_CHANGED (`New Value`:(exclusions disablerealtimemonitoring disableantispyware disablebehaviormonitoring disableioavprotection) or **.`New Value`:(exclusions disablerealtimemonitoring disableantispyware disablebehaviormonitoring disableioavprotection))))
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "Defender protection weakened on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Another antivirus product registering itself."
+  - "Planned exclusions pushed by policy."
+investigation:
+  - "Defender events on the computer today: _type=windows:defender eval computer =
+    coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer) | where computer ==
+    \"{{ computer }}\" | table _time, ecs.event.action, ecs.resource.name, ecs.user.name"
+  - "The same action on other computers: _type=windows:defender ecs.event.action={{ ecs.event.action
+    }} | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+    | stats count() as events by computer"
+  - "Logons and process creation on the computer: _type=windows:security ecs.resource.name=\"{{
+    computer }}\" | stats count() as events by ecs.event.action, ecs.user.name"
+references:
+  - "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when real-time protection is disabled (NXLog layout)"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:defender",
+         "EventTime": "2026-12-20T10:07:00Z", "Hostname": "ws-0142.example.com", "EventID": 5001,
+         "SourceName": "Microsoft-Windows-Windows Defender",
+         "Channel": "Microsoft-Windows-Windows Defender/Operational", "RecordNumber": 310180,
+         "Message": "Microsoft Defender Antivirus Real-time Protection scanning for malware and other potentially unwanted software was disabled.",
+         "ecs": {"event": {"action": "MALWAREPROTECTION_RTP_DISABLED",
+         "provider": "Microsoft-Windows-Windows Defender"},
+         "resource": {"name": "ws-0142.example.com", "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "fires on a new path exclusion"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:defender",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Windows Defender/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "5007",
+         "provider_name": "Microsoft-Windows-Windows Defender", "record_id": 310180,
+         "event_data": {"New Value": "HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Users\\Public = 0x0",
+         "Old Value": ""}}, "ecs": {"event": {"action": "MALWAREPROTECTION_CONFIG_CHANGED",
+         "provider": "Microsoft-Windows-Windows Defender"},
+         "resource": {"name": "ws-0142.example.com", "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a signature update"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:defender",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Windows Defender/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "2000",
+         "provider_name": "Microsoft-Windows-Windows Defender", "record_id": 310180,
+         "event_data": {}}, "ecs": {"event": {"action": "MALWAREPROTECTION_SIGNATURE_UPDATED",
+         "provider": "Microsoft-Windows-Windows Defender"},
+         "resource": {"name": "ws-0142.example.com", "type": "host"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,157 @@
+{
+ "items": [
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:10:50.000Z",
+   "change": "event",
+   "detail": {
+    "pin_id": "pin_01ma9fmce0k05ea1cfzc0knn39",
+    "pinned_at": "2026-12-20T10:23:20.000000Z"
+   },
+   "kind": "pin",
+   "ref": "pin_01ma9fmce0k05ea1cfzc0knn39",
+   "text": "Pinned event: aws:cloudtrail (The first key.)"
+  },
+  {
+   "actor": null,
+   "at": "2026-12-20T10:12:00.000Z",
+   "change": "alert",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "severity": "high"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert fired: Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice (high)"
+  },
+  {
+   "actor": null,
+   "at": "2026-12-20T10:12:00.000Z",
+   "change": "alert",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "severity": "high"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc07rygsdf3rgm01sdm",
+   "text": "Alert fired: Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob (high)"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "case_opened",
+   "detail": {
+    "severity": "high",
+    "status": "open",
+    "title": "Access keys created for deploy-bot"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Case opened"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert linked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:16:40.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc07rygsdf3rgm01sdm",
+   "text": "Alert linked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:18:20.000Z",
+   "change": "note",
+   "detail": {
+    "note_id": "note_01ma9fb7f0adycwnsna6q296zy"
+   },
+   "kind": "note",
+   "ref": "note_01ma9fb7f0adycwnsna6q296zy",
+   "text": "Note: Both keys were made from the office address. The platform team confirmed a rotation."
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:20:00.000Z",
+   "change": "task_added",
+   "detail": {
+    "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe9408sy1gz3pwse1q2rg",
+   "text": "Task added: Confirm the rotation ticket"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:20:00.000Z",
+   "change": "task_added",
+   "detail": {
+    "task_id": "task_01ma9fe940k90fqc2cf6wwd4jw"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe940k90fqc2cf6wwd4jw",
+   "text": "Task added: Revoke the keys if nobody owns them"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:21:40.000Z",
+   "change": "task_done",
+   "detail": {
+    "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg",
+    "title": "Confirm the rotation ticket"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe9408sy1gz3pwse1q2rg",
+   "text": "Task done: Confirm the rotation ticket"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:23:20.000Z",
+   "change": "pin",
+   "detail": {
+    "pin_id": "pin_01ma9fmce06jvdvd3r9953baxy"
+   },
+   "kind": "pin",
+   "ref": "pin_01ma9fmce06jvdvd3r9953baxy",
+   "text": "Pinned query: eventName=CreateAccessKey requestParameters.userName=deploy-bot"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "status_changed",
+   "detail": {
+    "from": "open",
+    "to": "in_progress"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Status changed from open to in_progress"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "note_edited",
+   "detail": {
+    "note_id": "note_01ma9fb7f0adycwnsna6q296zy"
+   },
+   "kind": "note",
+   "ref": "note_01ma9fb7f0adycwnsna6q296zy",
+   "text": "Note edited"
+  }
+ ],
+ "next": null
+}

@@ -1,0 +1,40 @@
+{
+ "counts": {
+  "by_kind": {
+   "cidr": 1,
+   "domain": 1,
+   "ip": 1
+  },
+  "listed": 3,
+  "total": 3
+ },
+ "error": null,
+ "indicators": [
+  {
+   "confidence": null,
+   "first_seen": "2026-12-20T12:00:00.000Z",
+   "indicator": "198.51.100.7",
+   "last_seen": "2026-12-20T12:00:00.000Z",
+   "tags": [],
+   "type": "ip"
+  },
+  {
+   "confidence": null,
+   "first_seen": "2026-12-20T12:00:00.000Z",
+   "indicator": "198.51.100.0/28",
+   "last_seen": "2026-12-20T12:00:00.000Z",
+   "tags": [],
+   "type": "cidr"
+  },
+  {
+   "confidence": null,
+   "first_seen": "2026-12-20T12:00:00.000Z",
+   "indicator": "bad.example.com",
+   "last_seen": "2026-12-20T12:00:00.000Z",
+   "tags": [],
+   "type": "domain"
+  }
+ ],
+ "ok": true,
+ "shown": 3
+}

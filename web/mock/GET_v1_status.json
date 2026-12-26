@@ -1,0 +1,268 @@
+{
+ "status": "ok",
+ "version": "0.1.0",
+ "time": "2026-12-24T12:02:49.000000Z",
+ "uptime_seconds": 0,
+ "engine": {
+  "status": "ok",
+  "url": "/var/lib/trailgrep/data/chunks",
+  "provider": "chunk",
+  "index_prefix": "trailgrep-",
+  "version": null,
+  "indexes": 4,
+  "error": null
+ },
+ "sources": {
+  "total": 10,
+  "active": 10,
+  "paused": 0,
+  "healthy": 10,
+  "delayed": 0,
+  "quiet": 0,
+  "failing": 0
+ },
+ "rules": {
+  "active": 698,
+  "staging": 0,
+  "paused": 0,
+  "errors": 0,
+  "slow": 0,
+  "never_fired": 0
+ },
+ "sinks": {
+  "total": 1,
+  "healthy": 0,
+  "failing": 0
+ },
+ "store": {
+  "schema_version": 5,
+  "audit_backlog": 171,
+  "secret_key_set": true
+ },
+ "services": {
+  "running": [
+   "agent",
+   "cases",
+   "compliance",
+   "connections",
+   "dashboards",
+   "detect",
+   "entities",
+   "health",
+   "intake",
+   "lifecycle",
+   "lookups",
+   "mcp",
+   "queryapi",
+   "reports",
+   "respond",
+   "sysindex"
+  ],
+  "missing": []
+ },
+ "routes": {
+  "loaded": [
+   "admin",
+   "agent",
+   "auth",
+   "cases",
+   "collect",
+   "compliance",
+   "connections",
+   "core",
+   "dashboards",
+   "demo",
+   "detections",
+   "entities",
+   "health",
+   "indexes",
+   "intake",
+   "lifecycle",
+   "lookups",
+   "mcp",
+   "playbooks",
+   "query",
+   "reports",
+   "rulepacks",
+   "saved",
+   "sysindex",
+   "translate"
+  ],
+  "skipped": []
+ },
+ "scheduler": {
+  "running": false,
+  "jobs": [
+   {
+    "name": "sysindex",
+    "every_seconds": 5.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "lookups",
+    "every_seconds": 60.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "queryapi",
+    "every_seconds": 60.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "lifecycle",
+    "every_seconds": 60.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "connections",
+    "every_seconds": 10.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "intake",
+    "every_seconds": 5.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "detect",
+    "every_seconds": 15.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "health",
+    "every_seconds": 60.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "reports",
+    "every_seconds": 60.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "respond",
+    "every_seconds": 30.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "housekeeping.sessions",
+    "every_seconds": 300.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "housekeeping.audit",
+    "every_seconds": 5.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "housekeeping.usage",
+    "every_seconds": 5.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   },
+   {
+    "name": "housekeeping.cases",
+    "every_seconds": 5.0,
+    "runs": 0,
+    "failures": 0,
+    "skipped": 0,
+    "already_run": 0,
+    "running": false,
+    "last_started": null,
+    "last_error": null
+   }
+  ]
+ },
+ "process": {
+  "id": "h_0001",
+  "role": "inactive",
+  "mode": "auto",
+  "holds_lease": false,
+  "runs_background_work": false,
+  "api_open": true,
+  "lease": {
+   "timeout_seconds": 30.0,
+   "renew_seconds": 5.0,
+   "holder": null
+  },
+  "processes": [],
+  "error": null
+ },
+ "reasons": {}
+}

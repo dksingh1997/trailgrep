@@ -1,0 +1,28 @@
+{
+ "builtin": true,
+ "can_rollback": false,
+ "checksum": "02bab4c68c308c6d9fc7a02a51f26dcf6eb37d8454174872ac2503f45abfdb64",
+ "columns": [
+  "tactic_id",
+  "name",
+  "shortname",
+  "order",
+  "url"
+ ],
+ "content_version": "builtin-02bab4c68c308c6d",
+ "description": "MITRE ATT&CK Enterprise tactic ids, names and short names, in matrix order.",
+ "format": "csv",
+ "key_column": "tactic_id",
+ "key_type": "ci",
+ "licence": "(c) The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. ATT&CK terms of use: https://attack.mitre.org/resources/legal-and-branding/terms-of-use/",
+ "name": "attack_tactics",
+ "previous_version": null,
+ "references": [],
+ "refresh": null,
+ "rows": 14,
+ "size_bytes": 1152,
+ "source": "MITRE ATT&CK Enterprise tactics, https://attack.mitre.org/tactics/enterprise/, as of ATT&CK v17.",
+ "updated_at": null,
+ "updated_by": "trailgrep",
+ "version": 1
+}

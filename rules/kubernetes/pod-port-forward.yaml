@@ -1,0 +1,75 @@
+id: k8s.pod.port-forward
+name: Port forward opened into a pod
+description: >
+  A port-forward session tunnels a local port to a port inside a pod through the API server. It
+  reaches services that are not exposed outside the cluster (databases, admin consoles, metadata
+  proxies) and bypasses network policy for ingress, so attackers use it to move from stolen
+  kubeconfig credentials to internal data stores.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=pods objectRef.subresource=portforward responseStatus.code<400
+  not user.username=(system:node:* system:serviceaccount:kube-system:*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1572, attack.lateral-movement]
+alert:
+  title: "{{ user.username }} opened a port forward to {{ objectRef.namespace }}/{{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Pod", value: "{{ objectRef.name }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Developers reaching a database or dashboard in a test cluster."
+  - "IDE and local development tools that forward ports automatically."
+investigation:
+  - "Every exec, attach and port-forward into the same pod: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=pods objectRef.name=\"{{ objectRef.name }}\" objectRef.subresource=(exec
+    attach portforward ephemeralcontainers) | table _time, user.username, objectRef.subresource,
+    requestURI, responseStatus.code"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/"
+  - "https://attack.mitre.org/techniques/T1572/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a port forward"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/data/pods/postgres-0/portforward?ports=5432",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "data", "name": "postgres-0",
+         "apiVersion": "v1", "subresource": "portforward"}, "responseStatus": {"metadata": {},
+         "code": 101}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|data"]}
+  - name: "quiet when the request was forbidden"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/data/pods/postgres-0/portforward?ports=5432",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "data", "name": "postgres-0",
+         "apiVersion": "v1", "subresource": "portforward"}, "responseStatus": {"metadata": {},
+         "code": 403, "status": "Failure", "reason": "Forbidden"},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}

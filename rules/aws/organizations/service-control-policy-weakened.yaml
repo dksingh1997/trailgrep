@@ -1,0 +1,94 @@
+id: aws.organizations.service-control-policy-weakened
+name: Service control policy detached, deleted or edited
+description: >
+  A service control policy was detached from a target, deleted, rewritten, or the policy type
+  was disabled. SCPs are the guardrails that even account administrators cannot cross; removing
+  one lifts restrictions for every account below the target.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=organizations.amazonaws.com not errorCode:*
+    not userIdentity.invokedBy:* eventName:(DetachPolicy DeletePolicy UpdatePolicy DisablePolicyType)
+window: 5m
+every: 1m
+group_by: [requestParameters.policyId]
+dedup: 1h
+tags: [attack.defense-evasion, attack.privilege-escalation, attack.t1484, attack.t1562.001]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} on policy {{ requestParameters.policyId }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: Policy, value: "{{ requestParameters.policyId }}"}
+    - {label: Target, value: "{{ requestParameters.targetId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Guardrail releases by the platform team's pipeline. Exclude its role.
+  - Changes to tag, backup or AI opt-out policies, which use the same API calls.
+investigation:
+  - |-
+    What else changed in the organization?
+    _type=aws:cloudtrail eventSource=organizations.amazonaws.com readOnly=false | table _time, userIdentity.arn, eventName, requestParameters.accountId, requestParameters.policyId, sourceIPAddress, errorCode
+  - |-
+    What did accounts below the target do after the guardrail came off?
+    _type=aws:cloudtrail eventName:(StopLogging DeleteTrail DeleteDetector LeaveOrganization CreateUser CreateAccessKey) | table _time, recipientAccountId, userIdentity.arn, eventName
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/organizations/latest/APIReference/API_DetachPolicy.html
+  - https://docs.aws.amazon.com/organizations/latest/APIReference/API_UpdatePolicy.html
+  - https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when an SCP is detached from the root
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: organizations.amazonaws.com,
+         eventName: DetachPolicy, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAPVPS62A7JVEXAMPLE:carol@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/OrgAdmin/carol@example.com",
+         accountId: "111122223333", accessKeyId: ASIANXJRKHISEEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAPVPS62A7JVEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/OrgAdmin", accountId: "111122223333",
+         userName: OrgAdmin}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {policyId: p-examplepolicyid111,
+         targetId: r-examplerootid111}, responseElements: null,
+         eventID: "714d0a81-d4ab-4431-a57c-19a685490c6f", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DetachPolicy, outcome: success,
+         provider: organizations.amazonaws.com}, user: {name: "carol@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/OrgAdmin/carol@example.com",
+         email: "carol@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when a policy is attached
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: organizations.amazonaws.com,
+         eventName: AttachPolicy, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {policyId: p-examplepolicyid111,
+         targetId: ou-examplerootid111-exampleouid111}, responseElements: null,
+         eventID: "9dd6acbf-d37e-4a9c-a978-4639091ece6b", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: AttachPolicy, outcome: success,
+         provider: organizations.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

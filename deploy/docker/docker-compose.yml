@@ -1,0 +1,124 @@
+# Trailgrep on one machine: Quickwit 0.9.3 plus the Trailgrep server.
+#
+#   cp env.example .env        # then set TRAILGREP_SECRET_KEY and TRAILGREP_ADMIN_API_KEY
+#   docker compose up -d --build
+#   docker compose --profile minio up -d --build     # with S3-compatible storage
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build   # HTTPS
+#
+# Needs Docker Compose v2.20 or later (for `depends_on.required`).
+# Status on 24 December 2026: checked structurally (tests/deploy), not run.
+
+name: trailgrep
+
+services:
+  quickwit:
+    image: quickwit/quickwit:0.9.3
+    command: ["run"]
+    restart: unless-stopped
+    environment:
+      QW_METASTORE_URI: ${QW_METASTORE_URI:-/quickwit/qwdata/indexes}
+      QW_DEFAULT_INDEX_ROOT_URI: ${QW_DEFAULT_INDEX_ROOT_URI:-/quickwit/qwdata/indexes}
+      QW_S3_FORCE_PATH_STYLE_ACCESS: ${QW_S3_FORCE_PATH_STYLE_ACCESS:-false}
+      # The names below have no value on purpose: Compose passes each one through from
+      # .env when it is set there and leaves it unset otherwise.
+      QW_S3_ENDPOINT:
+      AWS_REGION:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+    volumes:
+      - quickwit-data:/quickwit/qwdata
+      - ./quickwit.yaml:/quickwit/config/quickwit.yaml:ro
+    ports:
+      # Quickwit has no authentication. It is published on the loopback address only,
+      # for its own UI and for `trailgrep` commands run on the host.
+      - "127.0.0.1:7280:7280"
+    healthcheck:
+      # The image has no curl, so the check speaks HTTP through bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/7280
+          && printf 'GET /health/livez HTTP/1.0\r\n\r\n' >&3
+          && grep -q ' 200 ' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      minio:
+        condition: service_started
+        required: false
+
+  trailgrep:
+    image: trailgrep:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command: ["serve"]
+    restart: unless-stopped
+    environment:
+      TRAILGREP_DATA_DIR: /var/lib/trailgrep
+      TRAILGREP_ENGINE: quickwit
+      TRAILGREP_ENGINE_URL: http://quickwit:7280
+      TRAILGREP_LISTEN: 0.0.0.0:8280
+      TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see env.example}
+      TRAILGREP_ADMIN_API_KEY: ${TRAILGREP_ADMIN_API_KEY:?set TRAILGREP_ADMIN_API_KEY in .env, see env.example}
+      TRAILGREP_OBJSTORE_URL: ${TRAILGREP_OBJSTORE_URL:-file:///var/lib/trailgrep/objects}
+      # Passed through from .env only when set there: the address people use, whether a
+      # reverse proxy is in front, the request rates, the token of GET /metrics, the
+      # format of the log, the prefix of the index names in the engine and the earlier
+      # secret keys while the secret key is rotated.
+      TRAILGREP_PUBLIC_URL:
+      TRAILGREP_TRUST_PROXY:
+      TRAILGREP_RATE_LIMIT:
+      TRAILGREP_METRICS_TOKEN:
+      TRAILGREP_LOG_FORMAT:
+      TRAILGREP_ENGINE_INDEX_PREFIX:
+      TRAILGREP_SECRET_KEY_OLD:
+      AWS_REGION:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+    volumes:
+      - trailgrep-data:/var/lib/trailgrep
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8280:8280"
+    depends_on:
+      quickwit:
+        condition: service_healthy
+      minio:
+        condition: service_started
+        required: false
+
+  # Optional S3-compatible storage for a laptop. Started only with `--profile minio`.
+  minio:
+    profiles: ["minio"]
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
+    restart: unless-stopped
+    entrypoint: ["sh", "-c"]
+    # MinIO treats each top-level folder of its data directory as a bucket, so creating
+    # the folder before the server starts creates the bucket without a client tool.
+    command:
+      - >-
+        : "$${MINIO_ROOT_USER:?set AWS_ACCESS_KEY_ID in .env}"
+        "$${MINIO_ROOT_PASSWORD:?set AWS_SECRET_ACCESS_KEY in .env}"
+        && mkdir -p "/data/$${MINIO_BUCKET}"
+        && exec minio server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-}
+      MINIO_BUCKET: ${MINIO_BUCKET:-trailgrep}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+
+volumes:
+  # Trailgrep metadata (trailgrep.db), collect buffers and, by default, object storage.
+  trailgrep-data:
+  # Quickwit write-ahead log, caches and, for local runs, the index itself.
+  quickwit-data:
+  # Buckets of the optional MinIO service.
+  minio-data:

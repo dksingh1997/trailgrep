@@ -1,0 +1,315 @@
+// Alerts: the triage queue. Filters live in the URL (see model.js), rows are selected
+// for bulk actions, and the list is worked from the keyboard: Up and Down (or k and j)
+// move, Enter opens the alert, x selects it.
+
+import { h } from "../../lib/dom.js";
+import { formatNumber, plural } from "../../lib/format.js";
+import { apiRange } from "../../lib/time.js";
+import { button, checkbox, chip, emptyState, input, select, segmented, severityPill, table } from "../../components/index.js";
+import { alertStatus, areaNav, entityHref, loadFailure, moreButton, noAccess, pageHead, patchedQuery, stateSlot, timeAgo, words } from "./kit.js";
+import { ALERT_SEVERITIES, TIME_PRESETS, apiParams, emptyWords, filterChips, filtersFromQuery, myName, statusValue, timeValue } from "./model.js";
+import { addToCaseDialog, assignDialog, bulkChange, closeDialog } from "./bulk.js";
+import { metricsStrip, slaBadge } from "./sla.js";
+
+export function alertsNav(ctx, current) {
+  return areaNav(
+    "Alerts, cases and playbooks",
+    [
+      ctx.can("alerts:read") ? { id: "alerts", label: "Alerts", href: ctx.href("/alerts") } : null,
+      ctx.can("cases:read") ? { id: "cases", label: "Cases", href: ctx.href("/alerts/cases") } : null,
+      // Reading playbooks needs settings:read, or alerts:write to be able to start one.
+      ctx.can(["settings:read", "alerts:write"]) ? { id: "playbooks", label: "Playbooks", href: ctx.href("/alerts/playbooks") } : null,
+    ],
+    current,
+  );
+}
+
+export function render(context) {
+  let ctx = context;
+  const head = pageHead({ title: "Alerts", subtitle: "What the detection rules raised. Work the queue from the top." });
+  const el = h("div", { class: "page alerts-page" }, head, alertsNav(ctx, "alerts"));
+  if (!ctx.can("alerts:read")) {
+    el.appendChild(noAccess(ctx, { what: "see alerts", needs: "alerts:read", action: ctx.can("cases:read") ? { label: "Open cases", href: ctx.href("/alerts/cases") } : null }));
+    return el;
+  }
+
+  const canWrite = ctx.can("alerts:write");
+  const canCase = ctx.can("cases:write");
+  const canSelect = canWrite || canCase;
+  const me = ctx.store.get("me");
+  const selected = new Set();
+  let filters = filtersFromQuery(ctx.query);
+  let key = JSON.stringify(filters);
+  let rows = [];
+  let tableEl = null;
+
+  // Filters
+  const statusPick = segmented({
+    label: "Status",
+    value: statusValue(filters),
+    options: [
+      { value: "open", label: "Open" },
+      { value: "acknowledged", label: "Acknowledged" },
+      { value: "closed", label: "Closed" },
+      { value: "all", label: "All" },
+    ],
+    onChange: (value) => apply({ status: value === "open" ? null : value }),
+  });
+  const severityPick = select({
+    label: "Severity",
+    name: "severity",
+    options: [{ value: "any", label: "Any severity" }].concat(ALERT_SEVERITIES.map((s) => ({ value: s, label: words(s) })), [{ value: "critical,high", label: "Critical and high" }]),
+    onChange: (value) => apply({ severity: value === "any" ? null : value }),
+  });
+  const assigneePick = select({
+    label: "Assigned to",
+    name: "assignee",
+    options: [
+      { value: "any", label: "Anyone" },
+      { value: "me", label: "Me" },
+      { value: "none", label: "Nobody" },
+    ],
+    onChange: (value) => apply({ assignee: value === "any" ? null : value }),
+  });
+  const timePick = select({
+    label: "Raised",
+    name: "time",
+    options: [{ value: "any", label: "Any time" }].concat(TIME_PRESETS, [{ value: "custom", label: "The selected time range" }]),
+    onChange: (value) => {
+      if (value === "any") apply({ start: null, end: null });
+      else if (value === "custom") {
+        // The alerts route takes times, not the word "all".
+        const range = apiRange(ctx.store.get("timeRange") || { start: "-24h", end: "now" });
+        apply({ start: range.start, end: range.end });
+      } else apply({ start: value, end: "now" });
+    },
+  });
+  const slaPick = select({
+    label: "Response time",
+    name: "sla",
+    options: [
+      { value: "any", label: "Any" },
+      { value: "breached", label: "Missed a target" },
+      { value: "at_risk", label: "Close to a target" },
+    ],
+    onChange: (value) => apply({ sla: value === "any" ? null : value }),
+  });
+  const rulePick = input({ label: "Rule", name: "rule", placeholder: "Rule id", mono: true, onChange: (value) => apply({ rule: value.trim() }) });
+  const chips = h("div", { class: "alerts-chips", role: "group", "aria-label": "Active filters" });
+  const filterBar = h("div", { class: "alerts-filters", role: "group", "aria-label": "Filters" }, h("div", { class: "alerts-filter-status" }, statusPick), severityPick, assigneePick, slaPick, timePick, rulePick);
+
+  // Bulk actions on the selection
+  const count = h("strong", { class: "alerts-bulk-count", "aria-live": "polite" });
+  const bulk = h("div", { class: "alerts-bulk", role: "group", "aria-label": "Actions on the selected alerts", hidden: true }, count);
+  if (canWrite) {
+    bulk.append(
+      button({ label: "Assign to me", size: "sm", onClick: (event) => run(event, "assign", { assignee: myName(me) }, "Assigned") }),
+      button({ label: "Assign", size: "sm", onClick: () => assignDialog(ctx, { ids: ids(), onDone: done }) }),
+      button({ label: "Acknowledge", size: "sm", onClick: (event) => run(event, "acknowledge", { status: "acknowledged" }, "Acknowledged") }),
+      button({ label: "Close", size: "sm", onClick: () => closeDialog(ctx, { ids: ids(), onDone: done }) }),
+    );
+  }
+  if (canCase) bulk.append(button({ label: "Add to case", size: "sm", onClick: () => addToCaseDialog(ctx, { ids: ids(), alerts: rows.filter((r) => selected.has(r.id)), onDone: done }) }));
+  bulk.append(button({ label: "Clear selection", size: "sm", variant: "ghost", onClick: () => setSelection([]) }));
+
+  const selectAll = checkbox({ label: "Select all shown", name: "select_all", onChange: (on) => setSelection(on ? rows.map((r) => r.id) : []) });
+  const summary = h("p", { class: "alerts-summary muted", "aria-live": "polite" });
+  const toolbar = h("div", { class: "alerts-toolbar" }, canSelect ? selectAll : null, summary, h("p", { class: "alerts-keys muted" }, "Keys: Up and Down or k and j move, Enter opens, ", canSelect ? "x selects." : "Home and End jump."));
+  const slot = stateSlot({ class: "alerts-list" });
+  const more = moreButton({ load: (cursor) => load(cursor) });
+  // How the team answers alerts, above the queue; it loads and fails by itself.
+  const metrics = typeof ctx.api.getAlertMetrics === "function" ? metricsStrip(ctx) : null;
+  if (metrics) el.append(metrics);
+  el.append(filterBar, chips, bulk, toolbar, slot, h("div", { class: "alerts-more" }, more));
+
+  function ids() {
+    return Array.from(selected);
+  }
+
+  function setSelection(list) {
+    selected.clear();
+    for (const id of list) selected.add(id);
+    drawSelection();
+    if (tableEl) tableEl.refresh();
+  }
+
+  function drawSelection() {
+    for (const id of Array.from(selected)) if (!rows.some((r) => r.id === id)) selected.delete(id);
+    bulk.hidden = selected.size === 0;
+    count.textContent = selected.size + " selected";
+    selectAll.setValue(rows.length > 0 && selected.size === rows.length);
+  }
+
+  async function run(event, what, change, done_word) {
+    const result = await bulkChange(ctx, event.currentTarget, what, ids(), change, done_word);
+    if (result) done();
+  }
+
+  function done() {
+    setSelection([]);
+    load(null);
+  }
+
+  const columns = [
+    canSelect
+      ? {
+          key: "select",
+          label: "Select",
+          labelHidden: true,
+          width: 40,
+          render: (row) => {
+            const box = h("input", { type: "checkbox", class: "alerts-check", "aria-label": "Select " + row.title });
+            box.checked = selected.has(row.id);
+            box.addEventListener("change", () => {
+              if (box.checked) selected.add(row.id);
+              else selected.delete(row.id);
+              drawSelection();
+            });
+            return box;
+          },
+        }
+      : null,
+    { key: "severity", label: "Severity", width: 100, render: (row) => severityPill(row.severity) },
+    { key: "title", label: "Alert", primary: true, minWidth: 200, render: (row) => h("a", { class: "alerts-title truncate", href: ctx.href("/alerts/" + encodeURIComponent(row.id)), title: row.title }, row.title || row.rule_name || row.id) },
+    { key: "rule_name", label: "Rule", width: 140, optional: 1, render: (row) => h("a", { class: "truncate", href: ctx.href("/alerts", patchedQuery(ctx.query, { rule: row.rule_id })), title: "Show only alerts of " + (row.rule_name || row.rule_id) }, row.rule_name || row.rule_id) },
+    {
+      key: "entity",
+      label: "Entity",
+      width: 130,
+      render: (row) => {
+        const entity = (row.entities || [])[0];
+        // A group value the caller's role masks is withheld by the server: say so.
+        if (!entity && (row.redacted || []).includes("group")) return h("span", { class: "muted", title: row.redacted_note || "Hidden because your role hides fields the rule uses." }, "Hidden by your role");
+        if (!entity) return h("span", { class: "dim" }, row.group_value || "\u2013");
+        const href = entityHref(ctx, entity.kind, entity.value);
+        return href ? h("a", { class: "truncate mono", href, title: entity.value }, entity.value) : h("span", { class: "truncate mono", title: String(entity.value) }, String(entity.value));
+      },
+    },
+    { key: "status", label: "Status", width: 104, render: (row) => h("span", { class: "alerts-status" }, alertStatus(row.status), row.resolution ? h("span", { class: "muted" }, " " + words(row.resolution)) : null) },
+    // Late or due: what the server says about the alert's response target. Nothing for a
+    // severity without a target, or an alert that was answered in time.
+    { key: "sla", label: "Response", width: 112, optional: 2, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
+    { key: "assignee", label: "Assignee", width: 104, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
+    { key: "count", label: "Events", width: 64, align: "right", render: (row) => formatNumber(row.count || 0) },
+    { key: "created_at", label: "Raised", width: 96, render: (row) => timeAgo(row.created_at) },
+  ].filter(Boolean);
+
+  function draw() {
+    drawSelection();
+    summary.textContent = rows.length ? plural(rows.length, "alert", "alerts") + " shown" + (more.hidden ? "" : ", more to load") : "";
+    toolbar.hidden = rows.length === 0;
+    if (rows.length === 0) {
+      tableEl = null;
+      const text = emptyWords(filters);
+      const filtered = filterChips(filters).length > 0;
+      slot.show(
+        emptyState({
+          icon: "bell",
+          title: text.title,
+          body: text.body,
+          action: filtered ? { label: "Clear filters", onClick: () => apply({ severity: null, rule: null, assignee: null, tag: null, sla: null, start: null, end: null }) } : statusValue(filters) === "all" ? { label: "Turn on a rule pack", href: ctx.href("/detections", { tab: "packs" }) } : { label: "See all alerts", onClick: () => apply({ status: "all" }) },
+        }),
+      );
+      return;
+    }
+    if (!tableEl) {
+      tableEl = table({ columns, rows, rowKey: "id", label: "Alerts", onRowClick: (row) => ctx.navigate("/alerts/" + encodeURIComponent(row.id)) });
+      tableEl.addEventListener("keydown", onKey);
+      slot.show(tableEl);
+    } else {
+      tableEl.setRows(rows);
+      slot.show(tableEl);
+    }
+  }
+
+  // j and k move like the arrows; x selects the row that has focus.
+  function onKey(event) {
+    const tr = event.target && event.target.closest ? event.target.closest("tr[data-index]") : null;
+    if (!tr || event.target !== tr || event.ctrlKey || event.metaKey || event.altKey) return;
+    const index = Number(tr.dataset.index);
+    if (event.key === "j" || event.key === "k") {
+      event.preventDefault();
+      tableEl.setActive(index + (event.key === "j" ? 1 : -1));
+    } else if (event.key === "x" && canSelect) {
+      event.preventDefault();
+      const row = tableEl.getRows()[index];
+      if (selected.has(row.id)) selected.delete(row.id);
+      else selected.add(row.id);
+      drawSelection();
+      tableEl.setActive(index);
+    }
+  }
+
+  function drawFilters() {
+    statusPick.setValue(statusValue(filters));
+    severityPick.setValue(filters.severity.join(",") || "any");
+    assigneePick.setValue(["me", "none"].includes(filters.assignee) ? filters.assignee : "any");
+    timePick.setValue(timeValue(filters) || "any");
+    slaPick.setValue(filters.sla || "any");
+    rulePick.setValue(filters.rule);
+    chips.replaceChildren(...filterChips(filters).map((c) => chip(c.label, { onRemove: () => apply(c.patch) })));
+    chips.hidden = chips.childNodes.length === 0;
+  }
+
+  async function load(cursor) {
+    if (!cursor) slot.loading();
+    try {
+      const page = await ctx.api.listAlerts(apiParams(filters, me, cursor), { cancelKey: "alerts" });
+      const items = (page && page.items) || [];
+      rows = cursor ? rows.concat(items) : items;
+      more.setNext(page && page.next);
+      draw();
+      return page;
+    } catch (err) {
+      if (err.cancelled) return null;
+      if (cursor) throw err;
+      rows = [];
+      tableEl = null;
+      toolbar.hidden = true;
+      more.setNext(null);
+      drawSelection();
+      slot.fail(loadFailure(ctx, { error: err, what: "Could not load alerts", forbidden: "see alerts", needs: "alerts:read", onRetry: () => load(null) }));
+      return null;
+    }
+  }
+
+  function sync(query) {
+    filters = filtersFromQuery(query);
+    const next = JSON.stringify(filters);
+    drawFilters();
+    if (next === key) return;
+    key = next;
+    selected.clear();
+    load(null);
+  }
+
+  function apply(patch) {
+    const next = patchedQuery(ctx.query, patch);
+    ctx.setQuery(patch, { push: true });
+    sync(next);
+  }
+
+  // The global time range filters the queue once the user changes it here.
+  const unsubscribe = ctx.store.subscribe("timeRange", (picked) => {
+    if (!picked) return;
+    const range = apiRange(picked);
+    if (range.start === filters.start && range.end === (filters.end || "now")) return;
+    apply({ start: range.start, end: range.end });
+  });
+
+  drawFilters();
+  load(null);
+
+  return {
+    el,
+    update(next) {
+      ctx = next;
+      sync(ctx.query);
+    },
+    destroy() {
+      unsubscribe();
+      ctx.api.cancel("alerts");
+      ctx.api.cancel("alert-metrics");
+    },
+  };
+}

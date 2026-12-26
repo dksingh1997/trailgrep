@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "index",
+   "message": "`index` must start with a lowercase letter and hold only lowercase letters, digits and hyphens, at most 63 characters, for example aws-cloudtrail."
+  }
+ },
+ "status": 400
+}

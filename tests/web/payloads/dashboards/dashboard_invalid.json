@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "invalid_resource",
+  "field": "name",
+  "message": "name is required"
+ }
+}

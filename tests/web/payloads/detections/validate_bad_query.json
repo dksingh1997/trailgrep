@@ -1,0 +1,13 @@
+{
+ "errors": [
+  {
+   "field": "query",
+   "message": "does not parse: expected a value after `=`, found `|` (at character 11)",
+   "position": 11
+  }
+ ],
+ "plan": null,
+ "rule": null,
+ "valid": false,
+ "warnings": []
+}

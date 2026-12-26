@@ -1,0 +1,55 @@
+id: slack.private-channel-made-public
+name: Private Slack channel converted to public
+description: >
+  A private channel was made public. Its whole history becomes readable and searchable by every
+  member of the workspace.
+severity: medium
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=private_channel_converted_to_public
+window: 5m
+every: 1m
+group_by: [entity.channel.name]
+dedup: 1d
+tags: [attack.collection, attack.t1213, attack.exfiltration, data-exposure]
+alert:
+  title: "Private channel {{ entity.channel.name }} made public by {{ actor.user.email }}"
+  fields:
+    - {label: Channel, value: "{{ entity.channel.name }}"}
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+false_positives:
+  - "A project channel opened at launch."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other accounts active from the address: _type=slack:audit context.ip_address=\"<ip>\" | stats
+    count() by actor.user.email, action"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: private channel opened up
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: private_channel_converted_to_public, actor: {type: user, user: {id: W0EXAMPLE03,
+         name: Bob Example, email: bob@example.com}}, entity: {type: channel,
+         channel: {id: C0EXAMPLE77, name: incident-2026-12, privacy: public}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [incident-2026-12]}
+  - name: public channel made private
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: public_channel_converted_to_private, actor: {type: user, user: {id: W0EXAMPLE03,
+         name: Bob Example, email: bob@example.com}}, entity: {type: channel,
+         channel: {id: C0EXAMPLE77, name: incident-2026-12, privacy: private}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

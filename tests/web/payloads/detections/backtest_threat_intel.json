@@ -1,0 +1,168 @@
+{
+ "error": null,
+ "finished_at": "2026-12-17T12:00:25.000Z",
+ "id": "bt_b734ba89b3f06170",
+ "request": {
+  "end": "2026-12-17T12:00:25.000Z",
+  "index": null,
+  "notify": false,
+  "open_alerts": false,
+  "rules": 2,
+  "selection": "threat_intel",
+  "start": "2026-11-17T12:00:25.000Z",
+  "threat_tables": [
+   "cisa_kev",
+   "feodo_tracker",
+   "tor_exit_nodes"
+  ]
+ },
+ "rules": [
+  {
+   "approximate": false,
+   "engine_queries": 0,
+   "error": null,
+   "evaluations": 0,
+   "events_matched": null,
+   "events_read": null,
+   "first_at": null,
+   "group_count": 0,
+   "groups": [],
+   "last_at": null,
+   "lower_bound": false,
+   "mode": "waiting",
+   "name": "Internal host connected to a known botnet controller",
+   "notes": [
+    "Not evaluated: the lookup table `feodo_tracker` does not exist. The rule starts by itself once the table has rows."
+   ],
+   "pack": "cross-source",
+   "partial": false,
+   "queries": 0,
+   "rule_id": "cross.threat-intel.connection-to-botnet-controller",
+   "screen": null,
+   "severity": "critical",
+   "source_types": [
+    "aws:vpcflow",
+    "aws:tgwflow",
+    "gcp:vpcflow",
+    "zeek:conn",
+    "zeek:ssl",
+    "suricata:eve",
+    "tailscale:network",
+    "windows:sysmon"
+   ],
+   "status": "active",
+   "suppressed": 0,
+   "suppressed_is_lower_bound": false,
+   "took_ms": 1,
+   "waiting": {
+    "note": "Not evaluated: the lookup table `feodo_tracker` does not exist. The rule starts by itself once the table has rows.",
+    "tables": [
+     {
+      "name": "feodo_tracker",
+      "state": "missing"
+     }
+    ]
+   },
+   "would_raise": 0
+  },
+  {
+   "approximate": false,
+   "engine_queries": 0,
+   "error": null,
+   "evaluations": 0,
+   "events_matched": null,
+   "events_read": null,
+   "first_at": null,
+   "group_count": 0,
+   "groups": [],
+   "last_at": null,
+   "lower_bound": false,
+   "mode": "waiting",
+   "name": "Successful sign-in from a Tor exit node",
+   "notes": [
+    "Not evaluated: the lookup table `tor_exit_nodes` does not exist. The rule starts by itself once the table has rows."
+   ],
+   "pack": "cross-source",
+   "partial": false,
+   "queries": 0,
+   "rule_id": "cross.threat-intel.sign-in-from-tor-exit-node",
+   "screen": null,
+   "severity": "high",
+   "source_types": [
+    "okta:system",
+    "entra:signin",
+    "azure:signin",
+    "google:workspace",
+    "duo:auth",
+    "duo:admin",
+    "auth0:logs",
+    "1password:events",
+    "m365:audit",
+    "aws:cloudtrail",
+    "atlassian:audit",
+    "slack:audit",
+    "snowflake:login",
+    "teleport:audit",
+    "openai:audit",
+    "crowdstrike:events",
+    "windows:security",
+    "linux:auditd",
+    "syslog:rfc3164",
+    "syslog:rfc5424"
+   ],
+   "status": "active",
+   "suppressed": 0,
+   "suppressed_is_lower_bound": false,
+   "took_ms": 1,
+   "waiting": {
+    "note": "Not evaluated: the lookup table `tor_exit_nodes` does not exist. The rule starts by itself once the table has rows.",
+    "tables": [
+     {
+      "name": "tor_exit_nodes",
+      "state": "missing"
+     }
+    ]
+   },
+   "would_raise": 0
+  }
+ ],
+ "rules_done": 2,
+ "rules_fired": 0,
+ "rules_total": 2,
+ "started_at": "2026-12-17T12:00:25.000Z",
+ "started_by": "admin@example.com",
+ "state": "done",
+ "summary": {
+  "by_severity": {},
+  "cancelled": false,
+  "end": "2026-12-17T12:00:25.000Z",
+  "engine_queries": 0,
+  "events_read": 0,
+  "first_at": null,
+  "index": null,
+  "last_at": null,
+  "notify": false,
+  "open_alerts": false,
+  "partial": false,
+  "rules_failed": 0,
+  "rules_fired": 0,
+  "rules_over_limit": 0,
+  "rules_partial": 0,
+  "rules_run": 2,
+  "rules_screened": 0,
+  "rules_selected": 2,
+  "rules_waiting": 2,
+  "rules_without_events": 0,
+  "selection": "threat_intel",
+  "start": "2026-11-17T12:00:25.000Z",
+  "threat_tables": [
+   "cisa_kev",
+   "feodo_tracker",
+   "tor_exit_nodes"
+  ],
+  "took_ms": 2,
+  "unknown_rule_ids": [],
+  "would_raise": 0
+ },
+ "would_raise": 0
+}

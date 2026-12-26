@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "name",
+   "message": "Give the token a name, for example the identity provider it is for."
+  }
+ },
+ "status": 400
+}

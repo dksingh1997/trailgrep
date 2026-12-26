@@ -1,0 +1,1488 @@
+{
+ "items": [
+  {
+   "name": "add_alert_note",
+   "label": "Add a note to the alert",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Adds a note to the thread of the alert the run is for.",
+   "needs_alert": true,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "note",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the text of the note"
+    }
+   ]
+  },
+  {
+   "name": "add_to_lookup",
+   "label": "Add a row to a lookup table",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Appends one row to a CSV or JSON lines lookup table, for example a block list.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "lookup",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the name of the lookup table"
+    },
+    {
+     "name": "row",
+     "kind": "map",
+     "required": true,
+     "secret": false,
+     "help": "column name to value; each value is a template"
+    }
+   ]
+  },
+  {
+   "name": "aws.ec2.isolate_instance",
+   "label": "AWS EC2: isolate an instance",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Replaces the security groups of an instance with one quarantine group you name, and keeps the groups it had on the run so that they can be put back. It is not repeated after a failure: a second try would read the quarantine group as the groups to remember.",
+   "needs_alert": false,
+   "undo": "aws.ec2.restore_instance",
+   "outputs": [
+    "instance_id",
+    "previous_security_groups",
+    "quarantine_group"
+   ],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "region",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the AWS region, such as us-east-1"
+    },
+    {
+     "name": "instance_id",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the instance, for example {{ alert.group_value }} or {{ input.instance_id }}"
+    },
+    {
+     "name": "quarantine_group",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of a security group with no rules that let traffic in or out"
+    }
+   ]
+  },
+  {
+   "name": "aws.ec2.restore_instance",
+   "label": "AWS EC2: give an instance its security groups back",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Sets the security groups of an instance: the ones you list, or the ones an earlier run of aws.ec2.isolate_instance kept for that instance.",
+   "needs_alert": false,
+   "undo": "aws.ec2.isolate_instance",
+   "outputs": [
+    "instance_id",
+    "security_groups"
+   ],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "region",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the AWS region, such as us-east-1"
+    },
+    {
+     "name": "instance_id",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the instance, for example {{ input.instance_id }}"
+    },
+    {
+     "name": "security_groups",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the group ids, separated by commas, for example {{ input.security_groups }}"
+    },
+    {
+     "name": "isolation_run",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the id of the run that isolated the instance, for example {{ input.run }}"
+    }
+   ]
+  },
+  {
+   "name": "aws.iam.attach_deny_all",
+   "label": "AWS: attach the deny-all policy",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Attaches the AWS managed policy AWSDenyAll to an IAM user or role. An explicit deny wins over every allow, so the identity can do nothing until the policy is detached.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "user_name",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the IAM user to block"
+    },
+    {
+     "name": "role_name",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the IAM role to block"
+    }
+   ]
+  },
+  {
+   "name": "aws.iam.deactivate_access_key",
+   "label": "AWS: deactivate an access key",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Sets an IAM access key to Inactive. The key is kept, so it can be switched on again in IAM.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "access_key",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the access key id to deactivate, for example {{ alert.group.access_key }}"
+    },
+    {
+     "name": "user_name",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the IAM user that owns the key; needed unless the key belongs to the signing user"
+    }
+   ]
+  },
+  {
+   "name": "aws.iam.revoke_role_sessions",
+   "label": "AWS: revoke the active sessions of a role",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Puts the inline policy AWSRevokeOlderSessions on a role: it denies every action to credentials issued before the moment the step runs, which is how AWS documents revoking a role's sessions. Sessions started afterwards work. To take it back, delete that inline policy from the role.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [
+    "role",
+    "issued_before"
+   ],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "role_name",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the IAM role, for example {{ alert.group_value }} or {{ input.role }}"
+    }
+   ]
+  },
+  {
+   "name": "aws.waf.block_ip",
+   "label": "AWS WAF: add an address to an IP set",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Adds one address or range to a WAF v2 IP set. Whether that blocks it depends on the rule of your web ACL that uses the set. An address the set already holds is left as it is.",
+   "needs_alert": false,
+   "undo": "aws.waf.unblock_ip",
+   "outputs": [
+    "address",
+    "ip_set_name"
+   ],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "region",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the AWS region, such as us-east-1"
+    },
+    {
+     "name": "scope",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "CLOUDFRONT for a set used by a CloudFront distribution; its region is us-east-1",
+     "choices": [
+      "REGIONAL",
+      "CLOUDFRONT"
+     ],
+     "default": "REGIONAL"
+    },
+    {
+     "name": "ip_set_name",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the name of the IP set"
+    },
+    {
+     "name": "ip_set_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of the IP set"
+    },
+    {
+     "name": "address",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the address or range, for example {{ alert.group_value }} or {{ input.address }}"
+    }
+   ]
+  },
+  {
+   "name": "aws.waf.unblock_ip",
+   "label": "AWS WAF: take an address out of an IP set",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Takes one address or range out of a WAF v2 IP set.",
+   "needs_alert": false,
+   "undo": "aws.waf.block_ip",
+   "outputs": [
+    "address",
+    "ip_set_name"
+   ],
+   "params": [
+    {
+     "name": "access_key_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the access key id Trailgrep signs with"
+    },
+    {
+     "name": "secret_access_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "its secret access key"
+    },
+    {
+     "name": "session_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "for temporary credentials"
+    },
+    {
+     "name": "region",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the AWS region, such as us-east-1"
+    },
+    {
+     "name": "scope",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "CLOUDFRONT for a set used by a CloudFront distribution; its region is us-east-1",
+     "choices": [
+      "REGIONAL",
+      "CLOUDFRONT"
+     ],
+     "default": "REGIONAL"
+    },
+    {
+     "name": "ip_set_name",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the name of the IP set"
+    },
+    {
+     "name": "ip_set_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of the IP set"
+    },
+    {
+     "name": "address",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the address or range, for example {{ alert.group_value }} or {{ input.address }}"
+    }
+   ]
+  },
+  {
+   "name": "close_alert",
+   "label": "Close the alert",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": true,
+   "about": "Closes the alert the run is for. An alert that is already closed is left alone.",
+   "needs_alert": true,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "resolution",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "",
+     "choices": [
+      "true_positive",
+      "false_positive",
+      "benign",
+      "duplicate"
+     ]
+    },
+    {
+     "name": "note",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "a note added when the alert is closed"
+    }
+   ]
+  },
+  {
+   "name": "cloudflare.block_ip",
+   "label": "Cloudflare: block an address",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Adds an IP access rule with the mode block for one address or range, for an account or for one zone. An address that already has a block rule is left as it is.",
+   "needs_alert": false,
+   "undo": "cloudflare.unblock_ip",
+   "outputs": [
+    "address",
+    "rule_id"
+   ],
+   "params": [
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an API token that may edit firewall access rules"
+    },
+    {
+     "name": "account_id",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "block for every zone of this account"
+    },
+    {
+     "name": "zone_id",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "or for this zone only"
+    },
+    {
+     "name": "address",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the address or range; a template, for example {{ alert.group_value }} or {{ input.address }}"
+    },
+    {
+     "name": "note",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "kept on the rule; the playbook and the run when left out"
+    }
+   ]
+  },
+  {
+   "name": "cloudflare.unblock_ip",
+   "label": "Cloudflare: remove the block of an address",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Finds the block rules for one address or range and deletes them. An address with no block rule is left as it is.",
+   "needs_alert": false,
+   "undo": "cloudflare.block_ip",
+   "outputs": [
+    "address",
+    "rule_id"
+   ],
+   "params": [
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an API token that may edit firewall access rules"
+    },
+    {
+     "name": "account_id",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "block for every zone of this account"
+    },
+    {
+     "name": "zone_id",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "or for this zone only"
+    },
+    {
+     "name": "address",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the address or range; a template, for example {{ alert.group_value }} or {{ input.address }}"
+    }
+   ]
+  },
+  {
+   "name": "create_case",
+   "label": "Open a case",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Opens a case and, when the run has an alert, links the alert to it. An alert that is already in a case is not moved: a note is added to that case instead.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "title",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the title of the case"
+    },
+    {
+     "name": "description",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": ""
+    },
+    {
+     "name": "severity",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "the alert's when left out",
+     "choices": [
+      "info",
+      "low",
+      "medium",
+      "high",
+      "critical"
+     ]
+    },
+    {
+     "name": "tags",
+     "kind": "strings",
+     "required": false,
+     "secret": false,
+     "help": ""
+    },
+    {
+     "name": "link_alert",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "link the run's alert; true when left out"
+    }
+   ]
+  },
+  {
+   "name": "crowdstrike.host.contain",
+   "label": "CrowdStrike: contain a host",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Network-contains a host through the Falcon device actions API. The host keeps its connection to CrowdStrike and loses every other one until the containment is lifted.",
+   "needs_alert": false,
+   "undo": "crowdstrike.host.lift_containment",
+   "outputs": [
+    "device_id"
+   ],
+   "params": [
+    {
+     "name": "cloud",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "the Falcon cloud your tenant is in",
+     "choices": [
+      "us-1",
+      "us-2",
+      "eu-1",
+      "us-gov-1"
+     ],
+     "default": "us-1"
+    },
+    {
+     "name": "client_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of an API client with the Hosts write scope"
+    },
+    {
+     "name": "client_secret",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "the secret of that API client"
+    },
+    {
+     "name": "device_id",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the device (agent) id, 32 hex characters, for example {{ input.device_id }}"
+    },
+    {
+     "name": "hostname",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the host name; the device id is looked up, and the step stops unless exactly one device has that name"
+    }
+   ]
+  },
+  {
+   "name": "crowdstrike.host.lift_containment",
+   "label": "CrowdStrike: lift the containment of a host",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Gives a contained host its network back.",
+   "needs_alert": false,
+   "undo": "crowdstrike.host.contain",
+   "outputs": [
+    "device_id"
+   ],
+   "params": [
+    {
+     "name": "cloud",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "the Falcon cloud your tenant is in",
+     "choices": [
+      "us-1",
+      "us-2",
+      "eu-1",
+      "us-gov-1"
+     ],
+     "default": "us-1"
+    },
+    {
+     "name": "client_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of an API client with the Hosts write scope"
+    },
+    {
+     "name": "client_secret",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "the secret of that API client"
+    },
+    {
+     "name": "device_id",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the device (agent) id, 32 hex characters, for example {{ input.device_id }}"
+    },
+    {
+     "name": "hostname",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the host name; the device id is looked up, and the step stops unless exactly one device has that name"
+    }
+   ]
+  },
+  {
+   "name": "entra.user.disable",
+   "label": "Entra ID: disable a user",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Sets accountEnabled to false, which blocks new sign-ins for the user.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "tenant_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the directory (tenant) id"
+    },
+    {
+     "name": "client_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the application (client) id"
+    },
+    {
+     "name": "client_secret",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a client secret of that application"
+    },
+    {
+     "name": "user",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the object id or user principal name; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    }
+   ]
+  },
+  {
+   "name": "entra.user.revoke_sessions",
+   "label": "Entra ID: revoke a user's sessions",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Invalidates the refresh tokens and session cookies issued to the user.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "tenant_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the directory (tenant) id"
+    },
+    {
+     "name": "client_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the application (client) id"
+    },
+    {
+     "name": "client_secret",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a client secret of that application"
+    },
+    {
+     "name": "user",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the object id or user principal name; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    }
+   ]
+  },
+  {
+   "name": "github.create_issue",
+   "label": "GitHub: create an issue",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Creates an issue in a repository and gives its number and address back to the run.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [
+    "key",
+    "url",
+    "id"
+   ],
+   "params": [
+    {
+     "name": "owner",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the user or organization that owns the repository"
+    },
+    {
+     "name": "repo",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the repository"
+    },
+    {
+     "name": "token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a token that may write issues in the repository"
+    },
+    {
+     "name": "title",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the title of the issue"
+    },
+    {
+     "name": "body",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the text of the issue, in Markdown"
+    },
+    {
+     "name": "labels",
+     "kind": "strings",
+     "required": false,
+     "secret": false,
+     "help": ""
+    },
+    {
+     "name": "assignees",
+     "kind": "strings",
+     "required": false,
+     "secret": false,
+     "help": "logins to assign"
+    },
+    {
+     "name": "api_url",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "for GitHub Enterprise Server, such as https://github.example.com/api/v3"
+    },
+    {
+     "name": "allow_private",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "permit a private address, for a server inside your network"
+    }
+   ]
+  },
+  {
+   "name": "github.org.remove_member",
+   "label": "GitHub: remove an organization member",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Removes a user from a GitHub organization. GitHub answers 404 for someone who is not a member, so it is not repeated.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "org",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the organization's login"
+    },
+    {
+     "name": "token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a token of an organization owner"
+    },
+    {
+     "name": "username",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the member's login; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    },
+    {
+     "name": "api_url",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "for GitHub Enterprise Server, such as https://github.example.com/api/v3"
+    }
+   ]
+  },
+  {
+   "name": "google.user.suspend",
+   "label": "Google Workspace: suspend a user",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Suspends a Google Workspace user through the Admin SDK. It signs in with an OAuth client and a refresh token of an administrator; a service account key is not supported.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "client_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the OAuth client id"
+    },
+    {
+     "name": "client_secret",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "the OAuth client secret"
+    },
+    {
+     "name": "refresh_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a refresh token with the admin.directory.user scope"
+    },
+    {
+     "name": "user",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the primary email or the user id; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    }
+   ]
+  },
+  {
+   "name": "jira.create_issue",
+   "label": "Jira: create an issue",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Creates an issue in a Jira project and gives its key and address back to the run.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [
+    "key",
+    "url",
+    "id"
+   ],
+   "params": [
+    {
+     "name": "base_url",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "your Jira address, such as https://example.atlassian.net"
+    },
+    {
+     "name": "project",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the project key, such as SEC"
+    },
+    {
+     "name": "issue_type",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "the issue type name; Task when left out"
+    },
+    {
+     "name": "email",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "the account the token belongs to (Jira Cloud); leave out to send the token as a bearer token"
+    },
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an API token, or a personal access token"
+    },
+    {
+     "name": "summary",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the title of the issue"
+    },
+    {
+     "name": "description",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the text of the issue"
+    },
+    {
+     "name": "labels",
+     "kind": "strings",
+     "required": false,
+     "secret": false,
+     "help": "labels; a label has no spaces"
+    },
+    {
+     "name": "priority",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "a priority name of your Jira, such as High"
+    },
+    {
+     "name": "allow_private",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "permit a private address, for a Jira inside your network"
+    }
+   ]
+  },
+  {
+   "name": "notify",
+   "label": "Send a message through a sink",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Sends a title and a message to one of your sinks, such as Slack or email.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "sink",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id or the name of a sink"
+    },
+    {
+     "name": "message",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the text to send"
+    },
+    {
+     "name": "title",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the headline; the playbook name when left out"
+    },
+    {
+     "name": "severity",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "the alert's when left out",
+     "choices": [
+      "info",
+      "low",
+      "medium",
+      "high",
+      "critical"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "okta.user.clear_sessions",
+   "label": "Okta: end a user's sessions",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": true,
+   "about": "Ends every Okta session of a user and, on request, revokes their OAuth tokens.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "domain",
+     "kind": "host",
+     "required": true,
+     "secret": false,
+     "help": "your Okta domain, such as example.okta.com"
+    },
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an Okta API token"
+    },
+    {
+     "name": "user",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the Okta user id or login; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    },
+    {
+     "name": "revoke_tokens",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "also revoke OpenID Connect and OAuth tokens"
+    }
+   ]
+  },
+  {
+   "name": "okta.user.suspend",
+   "label": "Okta: suspend a user",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Suspends an active Okta user, who can then no longer sign in. Okta refuses the request for a user who is not active, so it is not repeated.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "domain",
+     "kind": "host",
+     "required": true,
+     "secret": false,
+     "help": "your Okta domain, such as example.okta.com"
+    },
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an Okta API token"
+    },
+    {
+     "name": "user",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the Okta user id or login; a template, for example {{ alert.group.user }} or {{ input.user }}"
+    }
+   ]
+  },
+  {
+   "name": "pagerduty.create_incident",
+   "label": "PagerDuty: create an incident",
+   "risk": "low",
+   "requires_approval": false,
+   "idempotent": false,
+   "about": "Opens an incident on a PagerDuty service, which pages whoever is on call for it, and gives its number and address back to the run.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [
+    "key",
+    "url",
+    "id"
+   ],
+   "params": [
+    {
+     "name": "api_key",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "a REST API key that may write incidents"
+    },
+    {
+     "name": "from_email",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the email address of a PagerDuty user; the incident is opened in their name"
+    },
+    {
+     "name": "service_id",
+     "kind": "text",
+     "required": true,
+     "secret": false,
+     "help": "the id of the service, such as PWIXJZS"
+    },
+    {
+     "name": "title",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "the title of the incident"
+    },
+    {
+     "name": "details",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the text of the incident"
+    },
+    {
+     "name": "urgency",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "the service's own rule when left out",
+     "choices": [
+      "high",
+      "low"
+     ]
+    },
+    {
+     "name": "escalation_policy_id",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "page this policy and not the service's own"
+    },
+    {
+     "name": "region",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "eu for an account in the EU service region",
+     "choices": [
+      "us",
+      "eu"
+     ],
+     "default": "us"
+    }
+   ]
+  },
+  {
+   "name": "sentinelone.agent.disconnect",
+   "label": "SentinelOne: disconnect an agent from the network",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Puts an endpoint in network quarantine. The agent keeps talking to the console and nothing else until it is reconnected.",
+   "needs_alert": false,
+   "undo": "sentinelone.agent.reconnect",
+   "outputs": [
+    "agent"
+   ],
+   "params": [
+    {
+     "name": "console",
+     "kind": "host",
+     "required": true,
+     "secret": false,
+     "help": "your management console, such as example.sentinelone.net"
+    },
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an API token of a user who may run agent actions"
+    },
+    {
+     "name": "agent_id",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the agent id, for example {{ input.agent_id }}"
+    },
+    {
+     "name": "uuid",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the agent's UUID"
+    }
+   ]
+  },
+  {
+   "name": "sentinelone.agent.reconnect",
+   "label": "SentinelOne: reconnect an agent to the network",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Ends the network quarantine of an endpoint.",
+   "needs_alert": false,
+   "undo": "sentinelone.agent.disconnect",
+   "outputs": [
+    "agent"
+   ],
+   "params": [
+    {
+     "name": "console",
+     "kind": "host",
+     "required": true,
+     "secret": false,
+     "help": "your management console, such as example.sentinelone.net"
+    },
+    {
+     "name": "api_token",
+     "kind": "secret",
+     "required": true,
+     "secret": true,
+     "help": "an API token of a user who may run agent actions"
+    },
+    {
+     "name": "agent_id",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the agent id, for example {{ input.agent_id }}"
+    },
+    {
+     "name": "uuid",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "or the agent's UUID"
+    }
+   ]
+  },
+  {
+   "name": "webhook",
+   "label": "Send a webhook",
+   "risk": "high",
+   "requires_approval": true,
+   "idempotent": false,
+   "about": "Sends one HTTP request to an address you choose. The host is fixed text; values from the alert can fill in the path, the query and the body.",
+   "needs_alert": false,
+   "undo": null,
+   "outputs": [],
+   "params": [
+    {
+     "name": "url",
+     "kind": "template",
+     "required": true,
+     "secret": false,
+     "help": "an https address; placeholders only after the host"
+    },
+    {
+     "name": "method",
+     "kind": "choice",
+     "required": false,
+     "secret": false,
+     "help": "",
+     "choices": [
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "GET"
+     ],
+     "default": "POST"
+    },
+    {
+     "name": "headers",
+     "kind": "map",
+     "required": false,
+     "secret": false,
+     "help": "extra headers; a name such as Authorization is stored encrypted"
+    },
+    {
+     "name": "json",
+     "kind": "json",
+     "required": false,
+     "secret": false,
+     "help": "the body as JSON; every text in it is a template"
+    },
+    {
+     "name": "body",
+     "kind": "template",
+     "required": false,
+     "secret": false,
+     "help": "the body as text, when it is not JSON"
+    },
+    {
+     "name": "content_type",
+     "kind": "text",
+     "required": false,
+     "secret": false,
+     "help": "for `body`; text/plain when left out"
+    },
+    {
+     "name": "bearer_token",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "sent as Authorization: Bearer"
+    },
+    {
+     "name": "hmac_secret",
+     "kind": "secret",
+     "required": false,
+     "secret": true,
+     "help": "signs the body, as the webhook sink does"
+    },
+    {
+     "name": "idempotent",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "true when the receiver honors the Idempotency-Key header, which allows a retry"
+    },
+    {
+     "name": "allow_private",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "permit a private or loopback address"
+    },
+    {
+     "name": "allow_http",
+     "kind": "bool",
+     "required": false,
+     "secret": false,
+     "help": "permit plain http"
+    }
+   ]
+  }
+ ],
+ "total": 28,
+ "next": null
+}

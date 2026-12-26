@@ -1,0 +1,106 @@
+id: network.web.script-in-upload-directory-executed
+name: POST to a script inside an upload or media directory succeeded
+description: >
+  A POST to a PHP, JSP or ASP file under an uploads, images, files, media or temp directory returned
+  200. Content directories should hold static files; an executable script there that accepts POSTs
+  is how a web shell is used.
+severity: high
+status: active
+data_sources: ["aws:alb", "aws:cloudfront", "cloudflare:http", "nginx:access", "apache:access", "fastly:http",
+  "zeek:http", "suricata:eve"]
+query: |
+  _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.http.request.method=POST ecs.http.response.status_code=200
+  | where match(ecs.url.path, /\/(uploads?|images?|img|files?|media|tmp|temp|static|assets|cache)\/[^?]*\.(php\d?|phtml|jspx?|aspx?|ashx|cgi)$/i)
+window: 5m
+every: 1m
+group_by: [ecs.url.path]
+dedup: 1h
+tags: [attack.persistence, attack.t1505.003, attack.initial-access, attack.t1190]
+alert:
+  title: "POST to {{ ecs.url.path }} from {{ ecs.source.ip }} succeeded"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Host", value: "{{ ecs.url.domain }}"}
+    - {label: "Path", value: "{{ ecs.url.path }}"}
+    - {label: "Status", value: "{{ ecs.http.response.status_code }}"}
+    - {label: "User agent", value: "{{ ecs.user_agent.original }}"}
+false_positives:
+  - "Content management plugins that place handler scripts under an uploads path."
+investigation:
+  - "First request ever seen for the script: _type=(aws:alb aws:cloudfront cloudflare:http
+    nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.url.path=\"{{ ecs.url.path }}\" | sort _time | head
+    5 | table _time, ecs.source.ip, ecs.http.request.method, ecs.http.response.status_code"
+  - "Other clients requesting the path: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access
+    apache:access fastly:http zeek:http suricata:eve) ecs.url.path=\"{{ ecs.url.path }}\" | stats count() as requests by
+    ecs.source.ip, ecs.http.response.status_code"
+  - "Everything the client requested: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access
+    apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }} | stats count() as requests by
+    ecs.url.path, ecs.http.request.method, ecs.http.response.status_code | sort -requests"
+references:
+  - "https://owasp.org/www-project-web-security-testing-guide/"
+  - "https://attack.mitre.org/techniques/T1505/003/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a POST to a PHP file under uploads"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:alb", "type": "https",
+         "time": "2026-12-20T10:07:00Z", "elb": "app/example-alb/50dc6c495c0c9188",
+         "elb_status_code": 200, "received_bytes": 412, "sent_bytes": 1843,
+         "request": "POST https://www.example.com:443/wp-content/uploads/2026/12/cache.php HTTP/1.1",
+         "user_agent": "curl/8.5.0",
+         "target_group_arn": "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/73e2d6bc24d8a067",
+         "actions_executed": "forward", "client_ip": "203.0.113.80", "client_port": 44321,
+         "request_method": "POST",
+         "request_url": "https://www.example.com:443/wp-content/uploads/2026/12/cache.php",
+         "request_protocol": "HTTP/1.1", "target_status_code": 200, "target_ip": "10.0.0.66",
+         "target_port": 8080, "ecs": {"event": {"action": "POST", "outcome": "success",
+         "provider": "elasticloadbalancing.amazonaws.com"}, "source": {"ip": "203.0.113.80",
+         "port": 44321}, "destination": {"ip": "10.0.0.66", "port": 8080},
+         "user_agent": {"original": "curl/8.5.0"}, "url": {"domain": "www.example.com",
+         "path": "/wp-content/uploads/2026/12/cache.php"}, "http": {"request": {"method": "POST"},
+         "response": {"status_code": 200}}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}, "region": "eu-west-1"},
+         "resource": {"name": "app/example-alb/50dc6c495c0c9188",
+         "type": "AWS::ElasticLoadBalancingV2::LoadBalancer"}}}
+    expect: {alerts: 1, groups: ["/wp-content/uploads/2026/12/cache.php"]}
+  - name: "quiet for an image upload endpoint and a static file"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "nginx:access", "remote_addr": "198.51.100.24",
+         "timestamp": "2026-12-20T10:07:00Z", "request": "POST /api/upload HTTP/1.1",
+         "request_method": "POST", "request_uri": "/api/upload", "server_protocol": "HTTP/1.1",
+         "status": 200, "body_bytes_sent": 5120,
+         "http_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ecs": {"event": {"action": "POST", "outcome": "success", "provider": "nginx"},
+         "source": {"ip": "198.51.100.24"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"path": "/api/upload"}, "http": {"request": {"method": "POST"},
+         "response": {"status_code": 200}}}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "nginx:access", "remote_addr": "198.51.100.24",
+         "timestamp": "2026-12-20T10:08:00Z", "request": "GET /uploads/logo.png HTTP/1.1",
+         "request_method": "GET", "request_uri": "/uploads/logo.png", "server_protocol": "HTTP/1.1",
+         "status": 200, "body_bytes_sent": 5120,
+         "http_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ecs": {"event": {"action": "GET", "outcome": "success", "provider": "nginx"},
+         "source": {"ip": "198.51.100.24"},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"path": "/uploads/logo.png"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 200}}}}
+    expect: {alerts: 0}
+  - name: "fires on a POST to a PHP file under uploads seen by Zeek"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "zeek:http", "ts": 1797761280.0,
+         "uid": "CUM0KZ3MLUfNB0c001", "id.orig_h": "203.0.113.80", "id.orig_p": 40001,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "POST", "host": "shop.example.com",
+         "uri": "/uploads/2026/12/cache.php", "version": "1.1", "user_agent": "curl/8.5.0",
+         "status_code": 200, "status_msg": "OK", "ecs": {"event": {"provider": "zeek",
+         "action": "POST", "outcome": "success"}, "source": {"ip": "203.0.113.80", "port": 40001},
+         "destination": {"ip": "10.0.1.25", "port": 80}, "user_agent": {"original": "curl/8.5.0"},
+         "url": {"domain": "shop.example.com", "path": "/uploads/2026/12/cache.php"},
+         "http": {"request": {"method": "POST"}, "response": {"status_code": 200}},
+         "resource": {"name": "shop.example.com", "type": "host"}}}
+    expect: {alerts: 1, groups: ["/uploads/2026/12/cache.php"]}

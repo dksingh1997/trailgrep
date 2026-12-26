@@ -1,0 +1,64 @@
+id: network.ids.suricata-severity-one-alert
+name: Suricata severity 1 alert
+description: >
+  Suricata raised an alert of severity 1, the highest of its three levels, used for exploit
+  attempts, trojan activity and successful privilege gain. The alert is grouped by source address so
+  that it can be joined with other detections for that host.
+severity: high
+status: active
+data_sources: ["suricata:eve"]
+query: |
+  _type=suricata:eve event_type=alert alert.severity=1
+window: 5m
+every: 1m
+group_by: [src_ip, alert.signature_id]
+dedup: 1h
+tags: [attack.initial-access, attack.t1190, attack.command-and-control, attack.t1071]
+alert:
+  title: "Suricata: {{ alert.signature }} from {{ src_ip }}"
+  fields:
+    - {label: "Signature", value: "{{ alert.signature }}"}
+    - {label: "Category", value: "{{ alert.category }}"}
+    - {label: "Source", value: "{{ src_ip }}"}
+    - {label: "Destination", value: "{{ dest_ip }}"}
+    - {label: "Destination port", value: "{{ dest_port }}"}
+    - {label: "Action", value: "{{ alert.action }}"}
+false_positives:
+  - "Signatures that match your own scanners or software updaters."
+investigation:
+  - "Other alerts for the source: _type=suricata:eve event_type=alert src_ip={{ src_ip }} | stats
+    count() as alerts by alert.signature, alert.severity, dest_ip"
+  - "Other hosts that triggered the signature: _type=suricata:eve event_type=alert
+    alert.signature_id={{ alert.signature_id }} | stats count() as alerts by src_ip, dest_ip"
+  - "Flow records between the two hosts: _type=suricata:eve event_type=flow src_ip={{ src_ip }}
+    dest_ip={{ dest_ip }} | table _time, dest_port, app_proto, flow.bytes_toserver,
+    flow.bytes_toclient"
+references:
+  - "https://docs.suricata.io/en/latest/output/eve/eve-json-format.html"
+  - "https://attack.mitre.org/techniques/T1190/"
+  - "https://attack.mitre.org/techniques/T1071/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a severity 1 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:07:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "203.0.113.80", "src_port": 50096, "dest_ip": "10.0.1.25",
+         "dest_port": 8080, "proto": "TCP", "alert": {"action": "allowed", "gid": 1,
+         "signature_id": 2034647, "rev": 10,
+         "signature": "ET EXPLOIT Possible Apache Log4j RCE Attempt",
+         "category": "Attempted Administrator Privilege Gain", "severity": 1}, "app_proto": "http"}
+    expect: {alerts: 1, groups: ["203.0.113.80|2034647"]}
+  - name: "quiet for a severity 3 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "suricata:eve",
+         "timestamp": "2026-12-20T10:07:00.000000+0000", "flow_id": 586497171462735,
+         "event_type": "alert", "src_ip": "192.168.2.14", "src_port": 50096,
+         "dest_ip": "203.0.113.5", "dest_port": 80, "proto": "TCP", "alert": {"action": "allowed",
+         "gid": 1, "signature_id": 2016149, "rev": 10,
+         "signature": "ET INFO Session Traversal Utilities for NAT", "category": "Misc activity",
+         "severity": 3}, "app_proto": "http"}
+    expect: {alerts: 0}

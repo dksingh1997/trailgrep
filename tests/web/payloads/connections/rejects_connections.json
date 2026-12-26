@@ -1,0 +1,352 @@
+{
+ "items": [
+  {
+   "backfill": null,
+   "collect_rule_id": "cr_01mam13p2j5mf0r19s9p4s6hca",
+   "created_at": "2026-12-24T12:41:11.507260Z",
+   "created_by": "system",
+   "credential": {
+    "expires_at": null,
+    "kind": "push_token",
+    "last_rotated_at": null
+   },
+   "credential_expires_at": null,
+   "events_24h": 0,
+   "expected_cadence": null,
+   "expected_cadence_seconds": null,
+   "gb_24h": 0.0,
+   "health": {
+    "api_errors_24h": 0,
+    "bad_records_24h": 0,
+    "bytes_24h": 0,
+    "delay": null,
+    "events_1h": 0,
+    "events_24h": 0,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "last_arrival_at": null,
+    "last_event_at": null,
+    "reason": "Waiting for the first event. Send one with the sender settings shown for this connection.",
+    "status": "waiting",
+    "throttled_24h": 0,
+    "warnings": []
+   },
+   "id": "con_01mam13p2k4ybawm3cw5f6tmk2",
+   "index": "syslog-rfc5424",
+   "index_rule_id": "ir_01mam13p2kph6t2mqkfhjf7f1d",
+   "interval": "10s",
+   "keep_rejects": true,
+   "kind": "push",
+   "last_event_at": null,
+   "managed_by": "api",
+   "method": "push",
+   "name": "Firewall syslog",
+   "reason": "Waiting for the first event. Send one with the sender settings shown for this connection.",
+   "receiver": {
+    "hec_raw_url": "https://trailgrep.example.com/services/collector/raw",
+    "hec_url": "https://trailgrep.example.com/services/collector/event",
+    "id": "cr_01mam13p2j5mf0r19s9p4s6hca",
+    "limits": {
+     "max_body_bytes": 33554432,
+     "max_event_bytes": 1048576,
+     "max_events": 50000
+    },
+    "rotation_pending": false,
+    "senders": {
+     "curl": {
+      "language": "sh",
+      "text": "curl -sS -X POST 'https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca' \\\n  -H 'Authorization: Bearer <the token shown when this connection was created>' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '{\"message\":\"hello from curl\",\"user\":\"alice\"}'",
+      "title": "curl"
+     },
+     "fluent_bit": {
+      "language": "ini",
+      "text": "[OUTPUT]\n    Name             http\n    Match            *\n    Host             trailgrep.example.com\n    Port             443\n    URI              /v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca\n    Format           json_lines\n    Json_date_key    timestamp\n    Json_date_format iso8601\n    Header           Authorization Bearer <the token shown when this connection was created>\n    Compress         gzip\n    tls              On",
+      "title": "Fluent Bit"
+     },
+     "splunk_hec": {
+      "language": "sh",
+      "text": "curl -sS 'https://trailgrep.example.com/services/collector/event' \\\n  -H 'Authorization: Splunk <the token shown when this connection was created>' \\\n  -d '{\"event\": {\"message\": \"hello from an HEC sender\"}}'",
+      "title": "Splunk HEC-compatible senders (Cribl, Fluent Bit splunk output, Vector splunk_hec_logs, Splunk forwarders)",
+      "token": "<the token shown when this connection was created>",
+      "url": "https://trailgrep.example.com/services/collector/event"
+     },
+     "vector": {
+      "language": "toml",
+      "text": "[sinks.trailgrep]\ntype = \"http\"\ninputs = [\"<your source or transform>\"]\nuri = \"https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca\"\nmethod = \"post\"\ncompression = \"gzip\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nauth.strategy = \"bearer\"\nauth.token = \"<the token shown when this connection was created>\"",
+      "title": "Vector"
+     },
+     "webhook": {
+      "alternative_header": {
+       "X-Trailgrep-Token": "<the token shown when this connection was created>"
+      },
+      "body": "One JSON object, a JSON array of objects, or one JSON object per line. gzip is accepted with Content-Encoding: gzip.",
+      "headers": {
+       "Authorization": "Bearer <the token shown when this connection was created>",
+       "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "title": "Generic webhook",
+      "url": "https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca"
+     }
+    },
+    "token_hint": "oUm8",
+    "token_included": false,
+    "url": "https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca"
+   },
+   "rejects": {
+    "count_24h": 0,
+    "last_at": null,
+    "top_reasons": []
+   },
+   "retention_days": null,
+   "rules": {
+    "active": null,
+    "available": 3,
+    "pack_id": "cross-source",
+    "packs": [
+     {
+      "api": "/v1/rule-packs/cross-source",
+      "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+      "href": "/detections?pack=cross-source",
+      "lookup_tables": [
+       {
+        "name": "feodo_tracker",
+        "provided_by": "threat_feed"
+       },
+       {
+        "name": "tor_exit_nodes",
+        "provided_by": "threat_feed"
+       }
+      ],
+      "name": "Cross-source",
+      "pack_id": "cross-source",
+      "rules_active": 0,
+      "rules_available": 7,
+      "rules_installed": 0,
+      "rules_paused": 0,
+      "rules_staging": 0,
+      "rules_total": 20,
+      "source_types": [
+       "syslog:rfc5424"
+      ],
+      "state": "not_installed",
+      "try_first": {
+       "body": {
+        "status": "staging"
+       },
+       "method": "POST",
+       "needs": [
+        "rules:write"
+       ],
+       "path": "/v1/rule-packs/cross-source/install"
+      },
+      "turn_on": {
+       "body": {
+        "activate": true,
+        "status": "active"
+       },
+       "method": "POST",
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ],
+       "path": "/v1/rule-packs/cross-source/install"
+      },
+      "update_available": false,
+      "version": "1"
+     },
+     {
+      "api": "/v1/rule-packs/endpoint",
+      "description": "Detections over endpoint telemetry and endpoint security products: CrowdStrike Falcon (FDR process telemetry and Event Streams), SentinelOne, Sophos Central, Jamf, Windows Security, Sysmon and Defender event logs, osquery, Linux auditd and syslog, Wazuh and OSSEC. One subfolder per product. Process rules cover execution, credential access, persistence, lateral movement, defence evasion and impact; product rules pass through and escalate what the vendor reports.",
+      "href": "/detections?pack=endpoint",
+      "lookup_tables": [],
+      "name": "Endpoint",
+      "pack_id": "endpoint",
+      "rules_active": 0,
+      "rules_available": 3,
+      "rules_installed": 0,
+      "rules_paused": 0,
+      "rules_staging": 0,
+      "rules_total": 97,
+      "source_types": [
+       "syslog:rfc5424"
+      ],
+      "state": "not_installed",
+      "try_first": {
+       "body": {
+        "status": "staging"
+       },
+       "method": "POST",
+       "needs": [
+        "rules:write"
+       ],
+       "path": "/v1/rule-packs/endpoint/install"
+      },
+      "turn_on": {
+       "body": {
+        "activate": true,
+        "status": "active"
+       },
+       "method": "POST",
+       "needs": [
+        "rules:write",
+        "rules:promote"
+       ],
+       "path": "/v1/rule-packs/endpoint/install"
+      },
+      "update_available": false,
+      "version": "1"
+     }
+    ]
+   },
+   "source_name": "Syslog (RFC 5424)",
+   "source_type": "syslog:rfc5424",
+   "state": "active",
+   "status": "waiting",
+   "storage_account_id": null,
+   "transforms": [],
+   "updated_at": "2026-12-24T12:41:11.507260Z",
+   "vendor": "Syslog",
+   "version": 1,
+   "waiting_for_first_event": true
+  },
+  {
+   "backfill": null,
+   "collect_rule_id": "cr_01mam13shg9hwxfkt68bzyqytw",
+   "created_at": "2026-12-24T12:41:15.060531Z",
+   "created_by": "system",
+   "credential": {
+    "expires_at": null,
+    "kind": "push_token",
+    "last_rotated_at": null
+   },
+   "credential_expires_at": null,
+   "events_24h": 2,
+   "expected_cadence": null,
+   "expected_cadence_seconds": null,
+   "gb_24h": 0.0,
+   "health": {
+    "api_errors_24h": 0,
+    "bad_records_24h": 0,
+    "bytes_24h": 138,
+    "delay": {
+     "basis": "received",
+     "expected_seconds": 900.0,
+     "measured_events": 2,
+     "p50": 0.01,
+     "p95": 0.011,
+     "sustained": false,
+     "window": "15m",
+     "window_start": "2026-12-20T12:00:00Z"
+    },
+    "events_1h": 2,
+    "events_24h": 2,
+    "lag_p50_seconds": 0.01,
+    "lag_p95_seconds": 0.011,
+    "last_arrival_at": "2026-12-20T12:01:00Z",
+    "last_event_at": "2026-12-20T11:00:01Z",
+    "reason": "Events arriving as expected",
+    "status": "healthy",
+    "throttled_24h": 0,
+    "warnings": []
+   },
+   "id": "con_01mam13shmwdw9tjqr7t90tgyd",
+   "index": "custom-json",
+   "index_rule_id": "ir_01mam13shjp1eez7cx0xxhg83n",
+   "interval": "10s",
+   "keep_rejects": true,
+   "kind": "push",
+   "last_event_at": "2026-12-20T11:00:01Z",
+   "managed_by": "api",
+   "method": "push",
+   "name": "App logs",
+   "reason": "Events arriving as expected",
+   "receiver": {
+    "hec_raw_url": "https://trailgrep.example.com/services/collector/raw",
+    "hec_url": "https://trailgrep.example.com/services/collector/event",
+    "id": "cr_01mam13shg9hwxfkt68bzyqytw",
+    "limits": {
+     "max_body_bytes": 33554432,
+     "max_event_bytes": 1048576,
+     "max_events": 50000
+    },
+    "rotation_pending": false,
+    "senders": {
+     "curl": {
+      "language": "sh",
+      "text": "curl -sS -X POST 'https://trailgrep.example.com/v1/collect/http/cr_01mam13shg9hwxfkt68bzyqytw' \\\n  -H 'Authorization: Bearer <the token shown when this connection was created>' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '{\"message\":\"hello from curl\",\"user\":\"alice\"}'",
+      "title": "curl"
+     },
+     "fluent_bit": {
+      "language": "ini",
+      "text": "[OUTPUT]\n    Name             http\n    Match            *\n    Host             trailgrep.example.com\n    Port             443\n    URI              /v1/collect/http/cr_01mam13shg9hwxfkt68bzyqytw\n    Format           json_lines\n    Json_date_key    timestamp\n    Json_date_format iso8601\n    Header           Authorization Bearer <the token shown when this connection was created>\n    Compress         gzip\n    tls              On",
+      "title": "Fluent Bit"
+     },
+     "splunk_hec": {
+      "language": "sh",
+      "text": "curl -sS 'https://trailgrep.example.com/services/collector/event' \\\n  -H 'Authorization: Splunk <the token shown when this connection was created>' \\\n  -d '{\"event\": {\"message\": \"hello from an HEC sender\"}}'",
+      "title": "Splunk HEC-compatible senders (Cribl, Fluent Bit splunk output, Vector splunk_hec_logs, Splunk forwarders)",
+      "token": "<the token shown when this connection was created>",
+      "url": "https://trailgrep.example.com/services/collector/event"
+     },
+     "vector": {
+      "language": "toml",
+      "text": "[sinks.trailgrep]\ntype = \"http\"\ninputs = [\"<your source or transform>\"]\nuri = \"https://trailgrep.example.com/v1/collect/http/cr_01mam13shg9hwxfkt68bzyqytw\"\nmethod = \"post\"\ncompression = \"gzip\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nauth.strategy = \"bearer\"\nauth.token = \"<the token shown when this connection was created>\"",
+      "title": "Vector"
+     },
+     "webhook": {
+      "alternative_header": {
+       "X-Trailgrep-Token": "<the token shown when this connection was created>"
+      },
+      "body": "One JSON object, a JSON array of objects, or one JSON object per line. gzip is accepted with Content-Encoding: gzip.",
+      "headers": {
+       "Authorization": "Bearer <the token shown when this connection was created>",
+       "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "title": "Generic webhook",
+      "url": "https://trailgrep.example.com/v1/collect/http/cr_01mam13shg9hwxfkt68bzyqytw"
+     }
+    },
+    "token_hint": "NmzY",
+    "token_included": false,
+    "url": "https://trailgrep.example.com/v1/collect/http/cr_01mam13shg9hwxfkt68bzyqytw"
+   },
+   "rejects": {
+    "count_24h": 4,
+    "last_at": "2026-12-20T12:00:00Z",
+    "top_reasons": [
+     {
+      "count": 3,
+      "message": "The record is not valid JSON.",
+      "reason": "invalid_json"
+     },
+     {
+      "count": 1,
+      "message": "The record is valid JSON but not an object, so it has no fields.",
+      "reason": "not_an_object"
+     }
+    ]
+   },
+   "retention_days": null,
+   "rules": {
+    "active": null,
+    "available": 0,
+    "pack_id": null,
+    "packs": []
+   },
+   "source_name": "Custom JSON logs",
+   "source_type": "custom:json",
+   "state": "active",
+   "status": "healthy",
+   "storage_account_id": null,
+   "transforms": [],
+   "updated_at": "2026-12-24T12:41:15.060531Z",
+   "vendor": "Custom",
+   "version": 1,
+   "waiting_for_first_event": false
+  }
+ ],
+ "next": null,
+ "total": 2
+}

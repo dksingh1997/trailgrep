@@ -1,0 +1,494 @@
+"""Cases.
+
+    GET    /v1/cases?status=&severity=&owner=&assignee=&tag=&q=&alert_id=&limit=&cursor=     list, newest first
+    POST   /v1/cases                                 open a case
+    GET    /v1/cases/metrics?start=&end=             opened, resolved, open now, time to resolve
+    GET    /v1/cases/{id}                            the case page: everything and the timeline
+    PATCH  /v1/cases/{id}                            title, severity, owner, status, resolution, tags
+    DELETE /v1/cases/{id}
+    POST   /v1/cases/{id}/alerts                     link alerts: {"alerts": ["alr_..."]}
+    DELETE /v1/cases/{id}/alerts/{alert_id}
+    GET    /v1/cases/{id}/suggestions?window=24h&limit=     alerts that share an entity with the case
+    POST   /v1/cases/{id}/notes                      {"text": "Markdown"}
+    PATCH  /v1/cases/{id}/notes/{note_id}            edit; the old text is kept in history
+    DELETE /v1/cases/{id}/notes/{note_id}
+    POST   /v1/cases/{id}/tasks                      {"text", "assignee"?}
+    PATCH  /v1/cases/{id}/tasks/{task_id}            {"done": true}, rename, assign
+    DELETE /v1/cases/{id}/tasks/{task_id}
+    POST   /v1/cases/{id}/pins                       pin an event, a query or a saved query
+    DELETE /v1/cases/{id}/pins/{pin_id}
+    GET    /v1/cases/{id}/timeline
+    GET    /v1/cases/{id}/export?format=markdown|json&download=
+    POST   /v1/cases/{id}/merge                      {"source": "case_..."} merges it into {id}
+
+What comes back: the case routes (create, get, patch, alerts, merge) return the case as
+`GET /v1/cases/{id}` shows it; adding or changing a note, task or pin returns that note,
+task or pin; removing one returns `{"deleted": true, "id": ...}`. Reading needs
+`cases:read`, changing `cases:write`.
+
+A case has one owner, stored as `owner`. `assignee` is another name for it wherever
+`owner` is taken (create, change, the list filter); the case always answers `owner`.
+
+A pinned event is kept as a copy, with the SHA-256 of the copy. Send it under `event`,
+or send `event_id` (and `index`) and the server looks it up as the caller and copies it.
+`kind` may be left out: `event` or `event_id` means an event, `query` a query,
+`saved_query_id` a saved query.
+
+A saved query is pinned only by someone who may see it: one that is private to somebody
+else, or shared with roles the caller does not hold, answers 404 like the saved-query
+routes do. Everywhere a case is read (the page, the timeline, the export) a pinned saved
+query the reader may not see, or that was deleted since, is shown as
+`{"id", "kind", "at", "pinned_by", "hidden": true, "hidden_note"}`: that it is there and
+who pinned it, not its name, text or id. See `trailgrep.cases.pins`.
+
+`export` answers `{"format", "filename", "content"}`; with `download=true` it answers
+the file itself.
+
+`metrics` counts only the cases the caller may see (see the data scope below).
+
+A query parameter or a body field that a route does not know is refused: 400
+`invalid_request` with the name in `field` and the names the route takes in `accepted`.
+"""
+
+import re
+from typing import Any, Dict
+
+from trailgrep.api import ApiError, Response
+from trailgrep.cases import case_metrics, export_json, export_markdown
+from trailgrep.cases.manager import note_view, pin_kind, pin_view, task_view
+from trailgrep.cases.pins import hidden_pins, saved_query_for
+from trailgrep.core.timeutil import TimeError, parse_duration
+from trailgrep.entities.manager import resolve_window
+from trailgrep.entities.quoting import quote
+
+_INDEX = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,254}\Z")
+
+_CASE_FIELDS = ("title", "description", "severity", "owner", "assignee", "status",
+                "resolution", "tags")
+_TASK_FIELDS = ("text", "title", "assignee", "done")
+_PIN_FIELDS = ("kind", "event", "event_id", "index", "origin", "note", "title", "query",
+               "start", "end", "saved_query_id")
+
+
+def register(router: Any) -> None:
+    read, write = "cases:read", "cases:write"
+    router.get("/v1/cases", list_cases, permission=read)
+    router.post("/v1/cases", create_case, permission=write, audit="case.create")
+    router.get("/v1/cases/metrics", get_metrics, permission=read)
+    router.get("/v1/cases/{id}", get_case, permission=read)
+    router.patch("/v1/cases/{id}", update_case, permission=write, audit="case.update")
+    router.delete("/v1/cases/{id}", delete_case, permission=write, audit="case.delete")
+    router.post("/v1/cases/{id}/alerts", link_alerts, permission=write,
+                audit="case.link_alerts")
+    router.delete("/v1/cases/{id}/alerts/{alert_id}", unlink_alert, permission=write,
+                  audit="case.unlink_alert")
+    router.get("/v1/cases/{id}/suggestions", suggest_alerts, permission=read)
+    router.post("/v1/cases/{id}/notes", _scoped(add_note), permission=write, audit="case.add_note")
+    router.patch("/v1/cases/{id}/notes/{note_id}", _scoped(edit_note), permission=write,
+                 audit="case.edit_note")
+    router.delete("/v1/cases/{id}/notes/{note_id}", _scoped(delete_note), permission=write,
+                  audit="case.delete_note")
+    router.post("/v1/cases/{id}/tasks", _scoped(add_task), permission=write, audit="case.add_task")
+    router.patch("/v1/cases/{id}/tasks/{task_id}", _scoped(update_task), permission=write,
+                 audit="case.update_task")
+    router.delete("/v1/cases/{id}/tasks/{task_id}", _scoped(delete_task), permission=write,
+                  audit="case.delete_task")
+    router.post("/v1/cases/{id}/pins", _scoped(add_pin), permission=write, audit="case.add_pin")
+    router.delete("/v1/cases/{id}/pins/{pin_id}", _scoped(delete_pin), permission=write,
+                  audit="case.delete_pin")
+    router.get("/v1/cases/{id}/timeline", get_timeline, permission=read)
+    router.get("/v1/cases/{id}/export", export_case, permission=read, audit="case.export")
+    router.post("/v1/cases/{id}/merge", merge_case, permission=write, audit="case.merge")
+
+
+def _only_query(request: Any, *accepted: str) -> None:
+    """Refuse a query parameter the route does not take, naming it and the ones it does."""
+    for name in request.query:
+        if name not in accepted:
+            raise ApiError.bad_request(
+                "%s is not a query parameter of this route; it accepts: %s."
+                % (name, ", ".join(accepted) or "none"), field=name, accepted=list(accepted))
+
+
+def _only_body(request: Any, *accepted: str) -> Dict[str, Any]:
+    """The JSON object of the body, which the route requires, after refusing a field
+    the route does not take."""
+    body = request.json_object()
+    for name in body:
+        if name not in accepted:
+            raise ApiError.bad_request(
+                "%s is not a field of this request; it accepts: %s."
+                % (name, ", ".join(accepted) or "no fields"), field=str(name),
+                accepted=list(accepted))
+    return body
+
+
+def _owner(body: Dict[str, Any]) -> Dict[str, Any]:
+    """`assignee` is another name for `owner`: the body with the one name the case
+    manager stores. Both may be sent when they say the same."""
+    if "assignee" not in body:
+        return body
+    out = dict(body)
+    assignee = out.pop("assignee")
+    if "owner" in out and out["owner"] != assignee:
+        raise ApiError.bad_request("`owner` and `assignee` are two names for the same field "
+                                   "and they differ; send one of them.", field="assignee",
+                                   accepted=["owner", "assignee"])
+    out["owner"] = assignee
+    return out
+
+
+# --------------------------------------------------------------------------- data scope
+#
+# A case keeps copies of things made from events: its linked alerts and its pinned events.
+# A caller whose roles limit indexes, rows or fields sees a case only when they may see
+# every one of those in full. Otherwise the case is answered as if it did not exist, and
+# is left out of lists and counts. Notes and tasks are written by people; `cases:read`
+# is what grants them.
+
+CASE_SCAN = 5000
+#: How many of the newest cases the metrics read. More than this and the answer says so.
+METRICS_SCAN = 20000
+
+
+def _view(request: Any) -> Any:
+    from trailgrep.server.visibility import Visibility
+    return Visibility.of(request)
+
+
+def _alert_in_full(app: Any, view: Any, alert_id: Any) -> bool:
+    return view.alert_in_full(app.store, alert_id)
+
+
+def _visible(app: Any, view: Any, record: Any) -> bool:
+    return view.case(app.store, record)
+
+
+def _guard(app: Any, request: Any, case_id: Any = None) -> Any:
+    """The caller's view, after checking that the case of this request is theirs to see."""
+    view = _view(request)
+    if not view.unrestricted:
+        case_id = request.params["id"] if case_id is None else case_id
+        if not _visible(app, view, app.service("cases").get(case_id)):
+            raise ApiError.not_found("case")
+    return view
+
+
+def _scoped(handler: Any) -> Any:
+    """A handler for one case's notes, tasks or pins, behind the same check."""
+    def checked(app: Any, request: Any) -> Any:
+        _guard(app, request)
+        return handler(app, request)
+    checked.__name__ = handler.__name__
+    checked.__doc__ = handler.__doc__
+    return checked
+
+
+def _may_link(app: Any, view: Any, ids: Any) -> None:
+    if view.unrestricted:
+        return
+    for alert_id in ids if isinstance(ids, (list, tuple)) else [ids]:
+        if isinstance(alert_id, str) and not _alert_in_full(app, view, alert_id):
+            raise ApiError.not_found("alert")
+
+
+def _shown(app: Any, request: Any, record: Any) -> Any:
+    """The case as this caller may read it: the page, with the pins they may not see
+    withheld (`trailgrep.cases.pins`). Every answer that carries a case goes through here."""
+    return app.service("cases").view(record, hidden=hidden_pins(app, request))
+
+
+def _page(app: Any, request: Any, case_id: str) -> Any:
+    return _shown(app, request, app.service("cases").get(case_id))
+
+
+def list_cases(app: Any, request: Any) -> Any:
+    _only_query(request, "status", "severity", "owner", "assignee", "tag", "q", "alert_id",
+                "limit", "cursor")
+    cases = app.service("cases")
+    owner, assignee = request.str_query("owner"), request.str_query("assignee")
+    if owner is not None and assignee is not None and owner != assignee:
+        raise ApiError.bad_request("`owner` and `assignee` are two names for the same filter "
+                                   "and they differ; send one of them.", field="assignee",
+                                   accepted=["owner", "assignee"])
+    criteria = dict(
+        status=request.list_query("status"), severity=request.list_query("severity"),
+        owner=owner if owner is not None else assignee, tag=request.str_query("tag"),
+        q=request.str_query("q"), alert_id=request.str_query("alert_id"))
+    limit = request.int_query("limit", 50, minimum=1, maximum=500)
+    view = _view(request)
+    if view.unrestricted:
+        items, cursor = cases.list(limit=limit, cursor=request.str_query("cursor"),
+                                   **criteria)
+        return {"items": [cases.brief(record) for record in items],
+                "total": cases.count(**criteria), "next": cursor}
+    # A limited data scope decides case by case: read the matching cases, keep the ones
+    # the caller may see, and page over those. The cursor is the id of the last one shown.
+    visible, cursor, read = [], None, 0
+    while read < CASE_SCAN:
+        items, cursor = cases.list(limit=500, cursor=cursor, **criteria)
+        read += len(items)
+        visible.extend(record for record in items if _visible(app, view, record))
+        if cursor is None:
+            break
+    after = request.str_query("cursor")
+    ids = [record.id for record in visible]
+    start = ids.index(after) + 1 if after in ids else 0
+    page = visible[start:start + limit]
+    more = start + limit < len(visible)
+    return {"items": [cases.brief(record) for record in page], "total": len(visible),
+            "next": page[-1].id if more and page else None}
+
+
+def get_metrics(app: Any, request: Any) -> Any:
+    """Case figures over a period (the last 30 days unless `start` and `end` say
+    otherwise; `start=all` is from the first case): opened, resolved, open now by
+    severity, the median and 90th percentile time to resolve, per owner and per
+    resolution. Only the cases the caller may see are counted. See
+    `trailgrep.cases.metrics`."""
+    _only_query(request, "start", "end")
+    first, last = resolve_window(request.str_query("start"), request.str_query("end"),
+                                 app.now())
+    cases = app.service("cases")
+    view = _view(request)
+    records, cursor, read = [], None, 0
+    while read < METRICS_SCAN:
+        items, cursor = cases.list(limit=500, cursor=cursor)
+        read += len(items)
+        records.extend(record for record in items
+                       if view.unrestricted or _visible(app, view, record))
+        if cursor is None:
+            break
+    found = case_metrics(records, first, last)
+    found["partial"] = cursor is not None
+    found["note"] = ("Only the newest %s cases were read; older cases are not in these "
+                     "figures." % format(read, ",")) if cursor is not None else None
+    return found
+
+
+def create_case(app: Any, request: Any) -> Any:
+    _only_query(request)
+    cases = app.service("cases")
+    body = _owner(_only_body(request, *(_CASE_FIELDS + ("alerts",))))
+    _may_link(app, _view(request), body.get("alerts") or [])
+    record = cases.create(body, actor=request.principal)
+    return Response.created(_shown(app, request, record), "/v1/cases/%s" % record.id)
+
+
+def get_case(app: Any, request: Any) -> Any:
+    _only_query(request)
+    _guard(app, request)
+    return _page(app, request, request.params["id"])
+
+
+def update_case(app: Any, request: Any) -> Any:
+    _only_query(request)
+    cases = app.service("cases")
+    _guard(app, request)
+    changes = dict(_owner(_only_body(request, *(_CASE_FIELDS + ("version",)))))
+    version = changes.pop("version", None)
+    if version is not None and (isinstance(version, bool) or not isinstance(version, int)):
+        raise ApiError.bad_request("`version` must be a whole number.", field="version")
+    record = cases.update(request.params["id"], changes, actor=request.principal,
+                          version=version)
+    return _shown(app, request, record)
+
+
+def delete_case(app: Any, request: Any) -> Any:
+    _only_query(request)
+    case_id = request.params["id"]
+    _guard(app, request)
+    app.service("cases").delete(case_id, actor=request.principal)
+    return {"deleted": True, "id": case_id}
+
+
+def link_alerts(app: Any, request: Any) -> Any:
+    _only_query(request)
+    body = _only_body(request, "alerts", "alert_ids", "alert_id")
+    ids = body.get("alerts") or body.get("alert_ids") or body.get("alert_id")
+    cases = app.service("cases")
+    _may_link(app, _guard(app, request), ids)
+    return _shown(app, request,
+                  cases.link_alerts(request.params["id"], ids, actor=request.principal))
+
+
+def unlink_alert(app: Any, request: Any) -> Any:
+    _only_query(request)
+    cases = app.service("cases")
+    _guard(app, request)
+    return _shown(app, request, cases.unlink_alert(
+        request.params["id"], request.params["alert_id"], actor=request.principal))
+
+
+def suggest_alerts(app: Any, request: Any) -> Any:
+    _only_query(request, "window", "limit")
+    try:
+        window = parse_duration(request.str_query("window", "24h"))
+    except TimeError:
+        raise ApiError.bad_request("`window` must be a duration such as 6h, 24h or 7d.",
+                                   field="window")
+    if not request.access.allowed("alerts:read"):
+        raise ApiError.forbidden("Suggestions list alerts. Your role needs the permission "
+                                 "alerts:read to see them.", needs=["alerts:read"])
+    view = _guard(app, request)
+    found = app.service("cases").suggest_alerts(
+        request.params["id"], window_seconds=window,
+        limit=request.int_query("limit", 20, minimum=1, maximum=100))
+    if not view.unrestricted:       # suggest only alerts the caller may see in full
+        found["items"] = [item for item in found.get("items") or []
+                          if _alert_in_full(app, view, (item.get("alert") or {}).get("id"))]
+    return found
+
+
+def _deleted(ident: str) -> Any:
+    return {"deleted": True, "id": ident}
+
+
+def add_note(app: Any, request: Any) -> Any:
+    _only_query(request)
+    note = app.service("cases").add_note(request.params["id"],
+                                         _only_body(request, "text").get("text"),
+                                         actor=request.principal)
+    return 201, note_view(note)
+
+
+def edit_note(app: Any, request: Any) -> Any:
+    _only_query(request)
+    note = app.service("cases").edit_note(
+        request.params["id"], request.params["note_id"],
+        _only_body(request, "text").get("text"), actor=request.principal)
+    return note_view(note)
+
+
+def delete_note(app: Any, request: Any) -> Any:
+    _only_query(request)
+    app.service("cases").delete_note(request.params["id"], request.params["note_id"],
+                                     actor=request.principal)
+    return _deleted(request.params["note_id"])
+
+
+def add_task(app: Any, request: Any) -> Any:
+    _only_query(request)
+    task = app.service("cases").add_task(request.params["id"],
+                                         _only_body(request, *_TASK_FIELDS),
+                                         actor=request.principal)
+    return 201, task_view(task)
+
+
+def update_task(app: Any, request: Any) -> Any:
+    _only_query(request)
+    task = app.service("cases").update_task(
+        request.params["id"], request.params["task_id"], _only_body(request, *_TASK_FIELDS),
+        actor=request.principal)
+    return task_view(task)
+
+
+def delete_task(app: Any, request: Any) -> Any:
+    _only_query(request)
+    app.service("cases").delete_task(request.params["id"], request.params["task_id"],
+                                     actor=request.principal)
+    return _deleted(request.params["task_id"])
+
+
+def _event_pin(app: Any, request: Any, body: Any) -> Any:
+    """A pin as the case manager takes it, with its kind worked out when the body does
+    not name it. For an event that is the event itself and where it came from: a pin
+    that names only `event_id` gets the event looked up as the caller."""
+    if not isinstance(body, dict):
+        return body
+    body = dict(body, kind=pin_kind(body))
+    if body["kind"] != "event":
+        return body
+    pin = {key: value for key, value in body.items() if key not in ("event_id", "index")}
+    origin = dict(body["origin"]) if isinstance(body.get("origin"), dict) else {}
+    event_id, index = body.get("event_id"), body.get("index")
+    if index is not None:
+        if not isinstance(index, str) or not _INDEX.match(index):
+            raise ApiError.bad_request("`index` is not an index name.", field="index")
+        origin.setdefault("index", index)
+    if event_id is not None:
+        if not isinstance(event_id, str) or not event_id or len(event_id) > 512:
+            raise ApiError.bad_request("`event_id` must be the `_id` of an event.",
+                                       field="event_id")
+        origin.setdefault("event_id", event_id)
+    if not isinstance(pin.get("event"), dict) and event_id is not None:
+        text = "_id=%s" % quote(event_id)
+        if index is not None:
+            text = "_index=%s %s" % (index, text)
+        result = app.query(request, text, limit=1, source=getattr(request, "source", "api"))
+        events = getattr(result, "events", None) or []
+        if not events:
+            raise ApiError.bad_request(
+                "No event with that id was found%s. It may be past its retention, or "
+                "outside what your role may read. Send the event itself under `event` to "
+                "pin it anyway." % (" in the index %s" % index if index else ""),
+                field="event_id")
+        pin["event"] = {key: value for key, value in events[0].items() if key != "_all"}
+    if origin:
+        pin["origin"] = origin
+    return pin
+
+
+def _saved_query(app: Any, request: Any, saved_id: str) -> Any:
+    """The saved query a pin names, as the caller may see it. One they may not see is
+    answered as the saved-query routes answer it: as if there were none."""
+    found = saved_query_for(app, request, saved_id)
+    if found is None:
+        raise ApiError.not_found("saved query")
+    return found
+
+
+def add_pin(app: Any, request: Any) -> Any:
+    _only_query(request)
+    body = _event_pin(app, request, _only_body(request, *_PIN_FIELDS))
+    pin = app.service("cases").add_pin(
+        request.params["id"], body, actor=request.principal,
+        saved_query=lambda saved_id: _saved_query(app, request, saved_id))
+    return 201, pin_view(pin)
+
+
+def delete_pin(app: Any, request: Any) -> Any:
+    _only_query(request)
+    app.service("cases").delete_pin(request.params["id"], request.params["pin_id"],
+                                    actor=request.principal)
+    return _deleted(request.params["pin_id"])
+
+
+def get_timeline(app: Any, request: Any) -> Any:
+    _only_query(request)
+    cases = app.service("cases")
+    _guard(app, request)
+    return {"items": cases.timeline(cases.get(request.params["id"]),
+                                    hidden=hidden_pins(app, request)), "next": None}
+
+
+def export_case(app: Any, request: Any) -> Any:
+    _only_query(request, "format", "download")
+    case_id = request.params["id"]
+    kind = (request.str_query("format", "markdown") or "").lower()
+    if kind not in ("markdown", "md", "json"):
+        raise ApiError.bad_request("`format` must be markdown or json.", field="format")
+    _guard(app, request)
+    view = _page(app, request, case_id)
+    safe = "".join(ch for ch in case_id if ch.isalnum() or ch in "._-") or "case"
+    if kind == "json":
+        text, content_type, name = export_json(view), "application/json", safe + ".json"
+    else:
+        kind = "markdown"
+        text, content_type, name = (export_markdown(view), "text/markdown; charset=utf-8",
+                                    safe + ".md")
+    if request.bool_query("download"):
+        return Response(200, text.encode("utf-8"), content_type,
+                        [("Content-Disposition", 'attachment; filename="%s"' % name)])
+    return {"format": kind, "filename": name, "content": text}
+
+
+def merge_case(app: Any, request: Any) -> Any:
+    _only_query(request)
+    body = _only_body(request, "source", "source_id")
+    cases = app.service("cases")
+    source = body.get("source") or body.get("source_id")
+    if not _guard(app, request).unrestricted and isinstance(source, str):
+        _guard(app, request, source)
+    record = cases.merge(request.params["id"], source, actor=request.principal)
+    return _shown(app, request, record)

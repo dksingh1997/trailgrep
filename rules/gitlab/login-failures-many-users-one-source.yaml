@@ -1,0 +1,98 @@
+id: gitlab.login-failures-many-users-one-source
+name: One address failed GitLab sign-in for many users
+description: >
+  One address had failed sign-ins for eight or more GitLab accounts in fifteen minutes. That is
+  password spraying: a few common passwords tried against many accounts, slowly enough to stay
+  under each account's lockout limit. One success gives the source code and CI secrets the
+  account can reach.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(login_failed_with_standard_authentication login_failed_with_otp_authentication
+    login_failed_with_webauthn_authentication omniauth_login_failed)
+  | stats dc(details.target_details) as users, count() as failures by details.ip_address
+  | where users >= 8
+window: 15m
+every: 1m
+group_by: [details.ip_address]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.003, account-takeover]
+alert:
+  title: "GitLab sign-in failures for {{ users }} users from {{ details.ip_address }}"
+  fields:
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Failures, value: "{{ failures }}"}
+false_positives:
+  - "An office address during an identity provider outage."
+investigation:
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Successes from the address: _type=gitlab:audit details.ip_address=\"<ip>\"
+    event_name=(authenticated_with_password authenticated_with_two_factor) | stats count() by
+    details.author_name"
+  - "What accounts from the address did next: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by event_name, details.author_name"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: eight accounts from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User00 Example, author_email: user00@example.com, target_type: User,
+         target_details: user00, ip_address: "203.0.113.80", entity_path: user00}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User01 Example, author_email: user01@example.com, target_type: User,
+         target_details: user01, ip_address: "203.0.113.80", entity_path: user01}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User02 Example, author_email: user02@example.com, target_type: User,
+         target_details: user02, ip_address: "203.0.113.80", entity_path: user02}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User03 Example, author_email: user03@example.com, target_type: User,
+         target_details: user03, ip_address: "203.0.113.80", entity_path: user03}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User04 Example, author_email: user04@example.com, target_type: User,
+         target_details: user04, ip_address: "203.0.113.80", entity_path: user04}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User05 Example, author_email: user05@example.com, target_type: User,
+         target_details: user05, ip_address: "203.0.113.80", entity_path: user05}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User06 Example, author_email: user06@example.com, target_type: User,
+         target_details: user06, ip_address: "203.0.113.80", entity_path: user06}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication,
+         details: {author_name: User07 Example, author_email: user07@example.com, target_type: User,
+         target_details: user07, ip_address: "203.0.113.80", entity_path: user07}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "one user, a few typos"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "198.51.100.24", entity_path: bob}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "198.51.100.24", entity_path: bob}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "198.51.100.24", entity_path: bob}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "gitlab:audit", entity_type: User,
+         event_name: login_failed_with_standard_authentication, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: User, target_details: bob,
+         ip_address: "198.51.100.24", entity_path: bob}}
+    expect: {alerts: 0}

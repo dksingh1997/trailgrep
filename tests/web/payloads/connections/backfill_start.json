@@ -1,0 +1,44 @@
+{
+ "connection_id": "con_01mak5nqds93xyhcvpm2ephh5h",
+ "created_at": "2026-12-24T04:41:43.047016Z",
+ "estimate": {
+  "assumptions": [
+   "No object could be sampled, so the size assumes 8 bytes of events per stored byte and the time assumes 10 MB of events per second."
+  ],
+  "estimated_bytes": 0,
+  "estimated_duration": "0 seconds",
+  "estimated_events": null,
+  "estimated_gb": 0.0,
+  "estimated_seconds": 0,
+  "index": "aws-cloudtrail",
+  "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+  "newest": null,
+  "objects": 0,
+  "oldest": null,
+  "sampled_objects": 0,
+  "stored_bytes": 0,
+  "truncated": false
+ },
+ "id": "bf_01mak5nqw6m7wwy06mtp88je43",
+ "index": "aws-cloudtrail",
+ "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+ "progress": {
+  "bad_records": 0,
+  "bytes": 0,
+  "bytes_total": null,
+  "error": null,
+  "events": 0,
+  "finished_at": null,
+  "fix": null,
+  "objects_done": 0,
+  "objects_failed": 0,
+  "objects_total": null,
+  "percent": 0,
+  "started_at": null,
+  "warning": null
+ },
+ "since": "2026-12-01T00:00:00Z",
+ "status": "pending",
+ "until": "2026-12-20T00:00:00Z",
+ "updated_at": "2026-12-24T04:41:43.047016Z"
+}

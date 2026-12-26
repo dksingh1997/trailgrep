@@ -1,0 +1,24 @@
+{
+ "items": [
+  {
+   "created_at": "2026-12-24T04:52:19.924224Z",
+   "description": "Who signed in to the console, and from where.",
+   "end": "now",
+   "id": "sq_01mak695tmhxbamnqfjdzehv4m",
+   "name": "Console logins by address",
+   "owner": "analyst-user",
+   "owner_id": "usr_01mak695tkbcahkpegepa790px",
+   "query": "eventName=ConsoleLogin | stats count() by sourceIPAddress",
+   "shared": true,
+   "sharing": "workspace",
+   "start": "-24h",
+   "tags": [
+    "aws"
+   ],
+   "updated_at": "2026-12-24T04:52:19.924224Z",
+   "version": 1
+  }
+ ],
+ "next": null,
+ "total": 1
+}

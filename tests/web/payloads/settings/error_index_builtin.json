@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "builtin_index",
+   "message": "_audit is a built-in index and cannot be deleted."
+  }
+ },
+ "status": 409
+}

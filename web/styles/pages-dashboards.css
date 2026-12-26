@@ -1,0 +1,260 @@
+/* Dashboards: the list, built-ins, the panel grid and the editor. Colours come from
+   tokens.css. */
+
+.dashboards-filters {
+  max-width: 360px;
+  margin-bottom: var(--s-3);
+}
+
+.dashboards-list {
+  margin-bottom: var(--s-5);
+}
+
+.dashboards-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  font-weight: 600;
+}
+
+.dashboards-tags {
+  display: inline-flex;
+  gap: var(--s-1);
+  overflow: hidden;
+}
+
+.dashboards-builtin-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--s-3);
+}
+
+.dashboards-builtin {
+  padding: var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.dashboards-builtin p {
+  margin: 0;
+}
+
+.dashboards-builtin-name {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  margin: 0;
+}
+
+.dashboards-builtin-text {
+  color: var(--text-2);
+}
+
+.dashboards-builtin-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: auto;
+}
+
+/* --- View -------------------------------------------------------------------- */
+
+.dashboards-vars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.dashboards-vars .field {
+  margin: 0;
+  min-width: 160px;
+}
+
+.dashboards-status {
+  margin: 0 0 var(--s-3);
+  font-size: var(--fs-sm);
+}
+
+.dashboards-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 84px;
+  gap: var(--s-3);
+}
+
+.dashboards-panel {
+  padding: var(--s-3);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dashboards-panel-title {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  margin: 0 0 var(--s-2);
+}
+
+.dashboards-panel-text {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.dashboards-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dashboards-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  font-size: var(--fs-xs);
+}
+
+.dashboards-panel-error {
+  padding: var(--s-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.dashboards-panel-error p {
+  margin: var(--s-1) 0 0;
+}
+
+/* --- Editor ------------------------------------------------------------------ */
+
+.dashboards-problems > * {
+  margin-bottom: var(--s-3);
+}
+
+.dashboards-edit-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--s-3);
+  margin-bottom: var(--s-4);
+}
+
+.dashboards-edit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.dashboards-edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+}
+
+.dashboards-edit-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dashboards-edit-query {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dashboards-edit-actions {
+  display: flex;
+  gap: var(--s-1);
+  flex: 0 0 auto;
+}
+
+.dashboards-preview {
+  margin-top: var(--s-3);
+}
+
+/* A count by a field: ranked bars under a line that says what is counted. */
+.dashboards-ranked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.dashboards-ranked-title {
+  margin: 0;
+}
+
+/* "Install all for my sources" above the built-in cards. */
+.dashboards-install-all {
+  column-gap: var(--s-3);
+}
+
+/* --- Sharing: who sees and who changes a dashboard or a saved query ----------- */
+
+.dashboards-sharing {
+  margin-bottom: var(--s-3);
+}
+
+.sharing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  line-height: var(--lh);
+}
+
+.sharing-bar-part {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  min-width: 0;
+}
+
+.sharing-bar-key {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.sharing-bar-text {
+  color: var(--text-2);
+}
+
+/* In a row of a table: the badge shortens, its title says it in full. */
+.sharing-seen {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.sharing-seen .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The roles of a sharing form: one box to tick per role. */
+.sharing-roles-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+}

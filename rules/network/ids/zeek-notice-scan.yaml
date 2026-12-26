@@ -1,0 +1,54 @@
+id: network.ids.zeek-scan-or-password-guessing-notice
+name: "Zeek notice: scanning or password guessing"
+description: >
+  Zeek raised a notice for a port scan, an address scan or password guessing against SSH or FTP.
+  Zeek counts failed handshakes itself, so the notice already represents a threshold being crossed.
+severity: medium
+status: active
+data_sources: ["zeek:notice"]
+query: |
+  _type=zeek:notice note=(Scan::Port_Scan Scan::Address_Scan SSH::Password_Guessing FTP::Bruteforcing SSH::Login_By_Password_Guesser)
+window: 5m
+every: 1m
+group_by: [src]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110, attack.discovery, attack.t1046]
+alert:
+  title: "Zeek {{ note }} for {{ src }}"
+  fields:
+    - {label: "Notice", value: "{{ note }}"}
+    - {label: "Source", value: "{{ src }}"}
+    - {label: "Message", value: "{{ msg }}"}
+false_positives:
+  - "Vulnerability scanners and configuration management."
+investigation:
+  - "Connections from the source: _type=zeek:conn id.orig_h={{ src }} | stats count() as connections
+    by id.resp_h, id.resp_p, conn_state | sort -connections"
+  - "Other notices for the source: _type=zeek:notice src={{ src }} | table _time, note, msg"
+  - "Logins from the source that succeeded: ecs.source.ip={{ src }} ecs.event.outcome=success
+    ecs.event.action=*login* | table _time, _type, ecs.user.name, ecs.resource.name"
+references:
+  - "https://docs.zeek.org/en/master/frameworks/notice.html"
+  - "https://attack.mitre.org/techniques/T1110/"
+  - "https://attack.mitre.org/techniques/T1046/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on SSH password guessing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:notice", "ts": 1797761220.0,
+         "note": "SSH::Password_Guessing",
+         "msg": "203.0.113.80 appears to be guessing SSH passwords (seen in 30 connections).",
+         "src": "203.0.113.80", "actions": ["Notice::ACTION_LOG"]}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for a certificate notice"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:notice", "ts": 1797761220.0,
+         "note": "SSL::Invalid_Server_Cert",
+         "msg": "SSL certificate validation failed with (self signed certificate)",
+         "src": "10.0.1.25", "dst": "203.0.113.80", "id.orig_h": "10.0.1.25",
+         "id.resp_h": "203.0.113.80", "p": 8443, "id.resp_p": 8443,
+         "actions": ["Notice::ACTION_LOG"]}
+    expect: {alerts: 0}

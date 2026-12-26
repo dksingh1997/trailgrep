@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trailgrep.fullname" . }}
+  labels:
+    {{- include "trailgrep.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "trailgrep.selectorLabels" . | nindent 4 }}
+  ports:
+    # Only the Trailgrep API and web app. The Quickwit port is never exposed.
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP

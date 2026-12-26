@@ -1,0 +1,17 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "counts": {},
+ "detail": "No rules are running yet.",
+ "fix": "Enable the starter rules on the Detections page.",
+ "history": [],
+ "id": "rules",
+ "items": [],
+ "level": "ok",
+ "name": "Detection rules",
+ "next": null,
+ "path": "/detections",
+ "since": "2026-12-24T10:00:00Z",
+ "status": "ok",
+ "summary": "No rules are running yet.",
+ "total": 0
+}

@@ -1,0 +1,16 @@
+{
+ "name": "demo-cloud",
+ "legal_hold": {
+  "on": true,
+  "reason": "Kept for the review of case 2026-014.",
+  "reference": "CASE-2026-014",
+  "by": "admin@example.com",
+  "at": "2026-12-24T12:04:07Z",
+  "until": null
+ },
+ "retention": {
+  "days": null,
+  "engine_days": null,
+  "applied": true
+ }
+}

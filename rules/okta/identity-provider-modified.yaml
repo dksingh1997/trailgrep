@@ -1,0 +1,59 @@
+id: okta.identity-provider-modified
+name: Identity provider or its signing key changed
+description: >
+  An existing identity provider was updated or activated, or one of its keys was added, replaced
+  or removed. Swapping the signing certificate or the account-matching rule of a trusted IdP
+  turns it into a login for any account while its name stays familiar.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(system.idp.lifecycle.update system.idp.lifecycle.activate system.idp.key.create system.idp.key.update system.idp.key.delete) outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.defense-evasion, attack.t1484.002, attack.t1556.007, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} changed identity provider {{ target.displayName }} ({{ eventType }})"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Identity provider, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Certificate rotation before expiry."
+investigation:
+  - "History of the object that was changed: _type=okta:system target.displayName=\"<name>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/identity_providers.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: IdP key replaced
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: system.idp.key.create,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{type: IdentityProvider, displayName: corp-adfs}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: IdP deactivated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: system.idp.lifecycle.deactivate, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: IdentityProvider, displayName: corp-adfs}]}
+    expect: {alerts: 0}

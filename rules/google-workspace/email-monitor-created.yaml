@@ -1,0 +1,52 @@
+id: google-workspace.email-monitor-created
+name: "Email monitor created for a user's mailbox"
+description: >
+  An administrator set up an email monitor, which copies a user's incoming, outgoing or draft
+  mail to another address. It is an audit feature, and it is also a silent wiretap on a mailbox
+  that the user cannot see.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=CREATE_EMAIL_MONITOR
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.collection, attack.t1114.003, data-exposure]
+alert:
+  title: "{{ actor.email }} created an email monitor ({{ events.parameters.value }})"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: Mailbox and destination, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "An authorised HR or legal investigation."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Admin changes that name the affected user: _type=google:workspace id.applicationName=admin
+    events.parameters.value=\"<target>\" | table _time, events.name, actor.email, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-event-names
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: monitor created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: EMAIL_SETTINGS,
+         name: CREATE_EMAIL_MONITOR, parameters: [{name: USER_EMAIL, value: carol@example.com},
+         {name: EMAIL_MONITOR_DEST_EMAIL, value: bob@example.com}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: monitor deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: EMAIL_SETTINGS,
+         name: DELETE_EMAIL_MONITOR, parameters: [{name: USER_EMAIL, value: carol@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

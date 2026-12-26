@@ -1,0 +1,12 @@
+id: duo
+name: "Cisco Duo"
+description: >
+  Detections over Duo authentication logs and administrator logs. Covers pushes marked as fraud,
+  push floods and denial followed by approval, weaker factors and bypass codes, unenrolled users
+  let in, sign-ins from two countries, administrator changes, users placed in bypass, policy and
+  single sign-on changes, secret key views, log export, and mass deletion.
+version: 1
+source_types:
+  - "duo:auth"
+  - "duo:admin"
+maintainer: Trailgrep

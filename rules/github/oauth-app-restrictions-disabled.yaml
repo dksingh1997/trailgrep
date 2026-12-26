@@ -1,0 +1,51 @@
+id: github.oauth-app-restrictions-disabled
+name: OAuth app access restrictions disabled
+description: >
+  The organisation stopped restricting third-party OAuth apps. Every app any member has ever
+  authorised regains access to organisation repositories, and new consent phishing works without
+  an owner's approval.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=org.disable_oauth_app_restrictions
+window: 5m
+every: 1m
+group_by: [org]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.001, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "{{ actor }} disabled OAuth app restrictions for {{ org }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "None expected; this setting is rarely changed."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: restrictions off
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: org.disable_oauth_app_restrictions, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: restrictions on
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: org.enable_oauth_app_restrictions, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 0}

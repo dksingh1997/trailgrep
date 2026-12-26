@@ -1,0 +1,54 @@
+{
+ "items": [
+  {
+   "builtin": false,
+   "created_at": null,
+   "description": null,
+   "earliest_at": "2026-12-24T09:52:00Z",
+   "events": 8,
+   "latest_at": "2026-12-24T09:59:00Z",
+   "legal_hold": false,
+   "name": "aws-cloudtrail",
+   "profile": "full",
+   "retention_days": null,
+   "size_bytes": null,
+   "sources": [
+    "aws:cloudtrail"
+   ]
+  },
+  {
+   "builtin": false,
+   "created_at": null,
+   "description": null,
+   "earliest_at": "2026-12-24T09:57:00Z",
+   "events": 6,
+   "latest_at": "2026-12-24T09:59:30Z",
+   "legal_hold": false,
+   "name": "aws-vpcflow",
+   "profile": "lean",
+   "retention_days": null,
+   "size_bytes": null,
+   "sources": [
+    "aws:vpcflow"
+   ]
+  },
+  {
+   "builtin": false,
+   "created_at": null,
+   "description": null,
+   "earliest_at": "2026-12-24T09:54:00Z",
+   "events": 4,
+   "latest_at": "2026-12-24T09:58:30Z",
+   "legal_hold": false,
+   "name": "okta-system",
+   "profile": "full",
+   "retention_days": null,
+   "size_bytes": null,
+   "sources": [
+    "okta:system"
+   ]
+  }
+ ],
+ "next": null,
+ "total": 3
+}

@@ -1,0 +1,58 @@
+id: endpoint.wazuh.high-level-alert
+name: Wazuh alert of level 12 or higher
+description: >
+  Wazuh raised an alert at level 12 or above. The ruleset reserves these levels for high-importance
+  events and successful attacks, so each one deserves a look rather than a dashboard count.
+severity: high
+status: active
+data_sources: ["wazuh:alerts"]
+query: |
+  _type=wazuh:alerts rule.level>=12
+window: 5m
+every: 1m
+group_by: [agent.name, rule.id]
+dedup: 1h
+tags: [attack.execution, attack.t1203]
+alert:
+  title: "Wazuh level {{ rule.level }} alert on {{ agent.name }}: {{ rule.description }}"
+  fields:
+    - {label: "Agent", value: "{{ agent.name }}"}
+    - {label: "Rule", value: "{{ rule.id }}"}
+    - {label: "Description", value: "{{ rule.description }}"}
+    - {label: "Level", value: "{{ rule.level }}"}
+false_positives:
+  - "Custom rules whose level was set too high."
+investigation:
+  - "Alerts for the agent today: _type=wazuh:alerts agent.name=\"{{ agent.name }}\" | stats count()
+    as alerts by rule.id, rule.description, rule.level | sort -rule.level"
+  - "The same rule on other agents: _type=wazuh:alerts rule.id={{ rule.id }} | stats count() as
+    alerts by agent.name"
+  - "Authentication alerts for the agent: _type=wazuh:alerts agent.name=\"{{ agent.name }}\"
+    rule.groups=(authentication_failed authentication_success sshd sudo) | table _time,
+    rule.description, data.srcip, data.dstuser"
+references:
+  - "https://documentation.wazuh.com/current/user-manual/ruleset/index.html"
+  - "https://attack.mitre.org/techniques/T1203/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a level 12 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 12,
+         "description": "Shellshock attack detected", "id": "31168", "firedtimes": 1,
+         "groups": ["web", "accesslog", "attack"]}, "agent": {"id": "001", "name": "web-01",
+         "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"}, "id": "1797761220.123456",
+         "data": {"srcip": "203.0.113.80"}, "location": "/var/log/auth.log"}
+    expect: {alerts: 1, groups: ["web-01|31168"]}
+  - name: "quiet for a level 5 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 5,
+         "description": "sshd: authentication failed.", "id": "5716", "firedtimes": 1,
+         "groups": ["syslog"]}, "agent": {"id": "001", "name": "web-01", "ip": "10.0.1.25"},
+         "manager": {"name": "wazuh-manager"}, "id": "1797761220.123456",
+         "location": "/var/log/auth.log"}
+    expect: {alerts: 0}

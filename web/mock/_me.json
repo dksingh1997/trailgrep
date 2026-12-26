@@ -1,0 +1,368 @@
+{
+ "admin": {
+  "user": {
+   "id": "usr_0001",
+   "username": "admin@example.com",
+   "email": "admin@example.com",
+   "display_name": "Dana Admin",
+   "type": "human",
+   "source": "local",
+   "name": "Dana Admin",
+   "auth": "password"
+  },
+  "auth": {
+   "kind": "user",
+   "via": "password",
+   "key_id": null,
+   "session_id": "ses_0007"
+  },
+  "roles": [
+   {
+    "id": "admin",
+    "name": "admin"
+   }
+  ],
+  "permissions": [
+   "agents:use",
+   "alerts:read",
+   "alerts:write",
+   "audit:read",
+   "cases:read",
+   "cases:write",
+   "connections:read",
+   "connections:write",
+   "dashboards:read",
+   "dashboards:write",
+   "entities:read",
+   "events:delete",
+   "health:read",
+   "indexes:hold",
+   "indexes:read",
+   "ingest:write",
+   "keys:manage",
+   "keys:read",
+   "lookups:read",
+   "lookups:write",
+   "query:run",
+   "rules:promote",
+   "rules:read",
+   "rules:write",
+   "settings:read",
+   "settings:write",
+   "sinks:read",
+   "sinks:write",
+   "usage:read",
+   "users:manage",
+   "users:read",
+   "*"
+  ],
+  "data_scope": {
+   "indexes": [
+    "*",
+    "_audit",
+    "_usage",
+    "_detections"
+   ],
+   "restriction_filters": [],
+   "masked_fields": [],
+   "uniform": true,
+   "grants": [
+    {
+     "role": "admin",
+     "indexes": [
+      "*",
+      "_audit",
+      "_usage",
+      "_detections"
+     ],
+     "restriction_filter": null,
+     "masked_fields": []
+    }
+   ],
+   "restriction_filter": null
+  },
+  "workspace": {
+   "id": "ws_main",
+   "name": "Example Corp",
+   "deployment": "self-hosted",
+   "version": "0.1.0"
+  },
+  "csrf_token": "token_0015",
+  "session": {
+   "id": "ses_0007",
+   "expires_at": "2026-12-25T00:03:06.000000Z"
+  }
+ },
+ "detection_engineer": {
+  "user": {
+   "id": "usr_0006",
+   "username": "demo-detection-engineer",
+   "email": "demo-detection-engineer@example.com",
+   "display_name": "Demo detection engineer",
+   "type": "human",
+   "source": "local",
+   "name": "Demo detection engineer",
+   "auth": "password"
+  },
+  "auth": {
+   "kind": "user",
+   "via": "password",
+   "key_id": null,
+   "session_id": "ses_0008"
+  },
+  "roles": [
+   {
+    "id": "detection_engineer",
+    "name": "detection_engineer"
+   }
+  ],
+  "permissions": [
+   "agents:use",
+   "alerts:read",
+   "audit:read",
+   "cases:read",
+   "connections:read",
+   "dashboards:read",
+   "dashboards:write",
+   "entities:read",
+   "health:read",
+   "indexes:read",
+   "keys:read",
+   "lookups:read",
+   "lookups:write",
+   "query:run",
+   "rules:promote",
+   "rules:read",
+   "rules:write",
+   "settings:read",
+   "sinks:read",
+   "usage:read",
+   "users:read"
+  ],
+  "data_scope": {
+   "indexes": [
+    "*",
+    "_audit",
+    "_usage",
+    "_detections"
+   ],
+   "restriction_filters": [],
+   "masked_fields": [],
+   "uniform": true,
+   "grants": [
+    {
+     "role": "detection_engineer",
+     "indexes": [
+      "*",
+      "_audit",
+      "_usage",
+      "_detections"
+     ],
+     "restriction_filter": null,
+     "masked_fields": []
+    }
+   ],
+   "restriction_filter": null
+  },
+  "workspace": {
+   "id": "ws_main",
+   "name": "Example Corp",
+   "deployment": "self-hosted",
+   "version": "0.1.0"
+  },
+  "csrf_token": "token_0016",
+  "session": {
+   "id": "ses_0008",
+   "expires_at": "2026-12-25T00:03:08.000000Z"
+  }
+ },
+ "analyst": {
+  "user": {
+   "id": "usr_0003",
+   "username": "demo-analyst",
+   "email": "demo-analyst@example.com",
+   "display_name": "Demo analyst",
+   "type": "human",
+   "source": "local",
+   "name": "Demo analyst",
+   "auth": "password"
+  },
+  "auth": {
+   "kind": "user",
+   "via": "password",
+   "key_id": null,
+   "session_id": "ses_0009"
+  },
+  "roles": [
+   {
+    "id": "analyst",
+    "name": "analyst"
+   }
+  ],
+  "permissions": [
+   "agents:use",
+   "alerts:read",
+   "alerts:write",
+   "cases:read",
+   "cases:write",
+   "connections:read",
+   "dashboards:read",
+   "dashboards:write",
+   "entities:read",
+   "health:read",
+   "indexes:read",
+   "lookups:read",
+   "query:run",
+   "rules:read",
+   "sinks:read"
+  ],
+  "data_scope": {
+   "indexes": [
+    "*",
+    "_detections"
+   ],
+   "restriction_filters": [],
+   "masked_fields": [],
+   "uniform": true,
+   "grants": [
+    {
+     "role": "analyst",
+     "indexes": [
+      "*",
+      "_detections"
+     ],
+     "restriction_filter": null,
+     "masked_fields": []
+    }
+   ],
+   "restriction_filter": null
+  },
+  "workspace": {
+   "id": "ws_main",
+   "name": "Example Corp",
+   "deployment": "self-hosted",
+   "version": "0.1.0"
+  },
+  "csrf_token": "token_0017",
+  "session": {
+   "id": "ses_0009",
+   "expires_at": "2026-12-25T00:03:10.000000Z"
+  }
+ },
+ "reader": {
+  "user": {
+   "id": "usr_0004",
+   "username": "demo-reader",
+   "email": "demo-reader@example.com",
+   "display_name": "Demo reader",
+   "type": "human",
+   "source": "local",
+   "name": "Demo reader",
+   "auth": "password"
+  },
+  "auth": {
+   "kind": "user",
+   "via": "password",
+   "key_id": null,
+   "session_id": "ses_0010"
+  },
+  "roles": [
+   {
+    "id": "reader",
+    "name": "reader"
+   }
+  ],
+  "permissions": [
+   "alerts:read",
+   "cases:read",
+   "connections:read",
+   "dashboards:read",
+   "entities:read",
+   "health:read",
+   "indexes:read",
+   "lookups:read",
+   "query:run",
+   "rules:read",
+   "sinks:read"
+  ],
+  "data_scope": {
+   "indexes": [
+    "*",
+    "_detections"
+   ],
+   "restriction_filters": [],
+   "masked_fields": [],
+   "uniform": true,
+   "grants": [
+    {
+     "role": "reader",
+     "indexes": [
+      "*",
+      "_detections"
+     ],
+     "restriction_filter": null,
+     "masked_fields": []
+    }
+   ],
+   "restriction_filter": null
+  },
+  "workspace": {
+   "id": "ws_main",
+   "name": "Example Corp",
+   "deployment": "self-hosted",
+   "version": "0.1.0"
+  },
+  "csrf_token": "token_0018",
+  "session": {
+   "id": "ses_0010",
+   "expires_at": "2026-12-25T00:03:12.000000Z"
+  }
+ },
+ "ingest": {
+  "user": {
+   "id": "usr_0009",
+   "username": "demo-ingest-operator",
+   "email": "demo-ingest-operator@example.com",
+   "display_name": "Demo ingest operator",
+   "type": "human",
+   "source": "local",
+   "name": "Demo ingest operator",
+   "auth": "password"
+  },
+  "auth": {
+   "kind": "user",
+   "via": "password",
+   "key_id": null,
+   "session_id": "ses_0011"
+  },
+  "roles": [
+   {
+    "id": "ingest",
+    "name": "ingest"
+   }
+  ],
+  "permissions": [
+   "health:read",
+   "ingest:write"
+  ],
+  "data_scope": {
+   "indexes": [],
+   "restriction_filters": [],
+   "masked_fields": [],
+   "uniform": true,
+   "grants": [],
+   "restriction_filter": null
+  },
+  "workspace": {
+   "id": "ws_main",
+   "name": "Example Corp",
+   "deployment": "self-hosted",
+   "version": "0.1.0"
+  },
+  "csrf_token": "token_0019",
+  "session": {
+   "id": "ses_0011",
+   "expires_at": "2026-12-25T00:03:14.000000Z"
+  }
+ }
+}

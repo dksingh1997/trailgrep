@@ -1,0 +1,99 @@
+id: duo.failures-many-users-one-source
+name: One address failed Duo authentication for many users
+description: >
+  One access device address had denied or failed Duo authentications for eight or more users in
+  fifteen minutes. Someone holds a list of valid passwords and is working through the second
+  factor.
+severity: medium
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth result=(denied failure fraud)
+  | stats dc(user.name) as users, count() as attempts, values(reason) as reasons by access_device.ip
+  | where users >= 8
+window: 15m
+every: 1m
+group_by: [access_device.ip]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.004, attack.t1621, account-takeover]
+alert:
+  title: "Duo failures for {{ users }} users from {{ access_device.ip }}"
+  fields:
+    - {label: Source IP, value: "{{ access_device.ip }}"}
+    - {label: Users, value: "{{ users }}"}
+    - {label: Attempts, value: "{{ attempts }}"}
+    - {label: Reasons, value: "{{ reasons }}"}
+false_positives:
+  - "A shared egress address during a Duo or phone network outage."
+investigation:
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+  - "Successes from the address: _type=duo:auth access_device.ip=\"<ip>\" result=success | stats
+    count() by user.name, application.name, factor"
+  - "Applications targeted from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by application.name, result"
+references:
+  - https://duo.com/docs/adminapi
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: eight users from one address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user00, key: DUEXAMPLEUSER00}, email: user00@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user01, key: DUEXAMPLEUSER01}, email: user01@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user02, key: DUEXAMPLEUSER02}, email: user02@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user03, key: DUEXAMPLEUSER03}, email: user03@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user04, key: DUEXAMPLEUSER04}, email: user04@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user05, key: DUEXAMPLEUSER05}, email: user05@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user06, key: DUEXAMPLEUSER06}, email: user06@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: user07, key: DUEXAMPLEUSER07}, email: user07@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "one user, several attempts"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:17:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:18:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:19:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: bob, key: DUEXAMPLEBOB}, email: bob@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 0}

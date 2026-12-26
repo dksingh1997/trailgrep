@@ -1,0 +1,478 @@
+{
+  "note": "Measured on one laptop, not on cloud hardware. The chunk engine (provider 'chunk'), chunk format version 2, final code of 25 Dec 2026. Each entry says what was run. 'format_version_1' in an entry is the same measurement before the columns of a chunk were compressed apart, earlier the same day.",
+  "machine": "Apple M4 Pro, 14 cores, 48 GB RAM, macOS, local SSD; CPython 3.9.6, standard library only",
+  "date": "2026-12-25",
+  "method": "ingest: 8 worker processes parse, normalize and write chunks into a fresh index folder; CPU seconds = those processes and the merge (getrusage); index size = every byte in the index folder after merges; raw bytes = the uncompressed source records. queries: the query executor against the CloudTrail index over its whole time range, limit 100, exact totals; best of 2 runs (one process) or 3 runs (8 scan workers, and Quickwit 0.9.3 with the lean profile on the same events, warm). All four data sets were ingested and every query was timed on a quiet machine. The Kubernetes and Zeek sets are one file each, read by one worker.",
+  "datasets": [
+    {
+      "name": "flaws.cloud CloudTrail (public)",
+      "source_type": "aws:cloudtrail",
+      "events": 1939207,
+      "raw_bytes": 2389223452,
+      "index_bytes": 226696858,
+      "event_bytes": 195555065,
+      "token_index_bytes": 31089580,
+      "footer_bytes": 52213,
+      "index_ratio": 0.0949,
+      "chunks": 221,
+      "segments": 5,
+      "ingest_mb_per_second": 13.7,
+      "ingest_cpu_seconds_per_gb": 190.4,
+      "failed_objects": 0,
+      "rejected_events": 0,
+      "quiet_machine": true,
+      "format_version_1": {
+        "index_bytes": 222752021,
+        "index_ratio": 0.0932,
+        "ingest_mb_per_second": 13.7,
+        "ingest_cpu_seconds_per_gb": 199.2,
+        "quiet_machine": true
+      }
+    },
+    {
+      "name": "Kubernetes audit log (public)",
+      "source_type": "k8s:audit",
+      "events": 94287,
+      "raw_bytes": 92794383,
+      "index_bytes": 4147557,
+      "event_bytes": 2785910,
+      "token_index_bytes": 1359976,
+      "footer_bytes": 1671,
+      "index_ratio": 0.0447,
+      "chunks": 13,
+      "segments": 1,
+      "ingest_mb_per_second": 4.5,
+      "ingest_cpu_seconds_per_gb": 231.1,
+      "failed_objects": 0,
+      "rejected_events": 0,
+      "quiet_machine": true,
+      "format_version_1": {
+        "index_bytes": 3994552,
+        "index_ratio": 0.043,
+        "ingest_mb_per_second": 4.0,
+        "ingest_cpu_seconds_per_gb": 245.8,
+        "quiet_machine": false
+      }
+    },
+    {
+      "name": "Zeek DNS, MACCDC 2012 (public)",
+      "source_type": "zeek:dns",
+      "events": 427935,
+      "raw_bytes": 62075487,
+      "index_bytes": 6737466,
+      "event_bytes": 4573213,
+      "token_index_bytes": 2160467,
+      "footer_bytes": 3786,
+      "index_ratio": 0.1085,
+      "chunks": 54,
+      "segments": 1,
+      "ingest_mb_per_second": 1.1,
+      "ingest_cpu_seconds_per_gb": 917.6,
+      "failed_objects": 0,
+      "rejected_events": 0,
+      "quiet_machine": true,
+      "format_version_1": {
+        "index_bytes": 6787245,
+        "index_ratio": 0.1093,
+        "ingest_mb_per_second": 0.9,
+        "ingest_cpu_seconds_per_gb": 1051.9,
+        "quiet_machine": false
+      }
+    },
+    {
+      "name": "Zeek HTTP, MACCDC 2012 (public)",
+      "source_type": "zeek:http",
+      "events": 2048442,
+      "raw_bytes": 1379588642,
+      "index_bytes": 47177786,
+      "event_bytes": 34816652,
+      "token_index_bytes": 12340461,
+      "footer_bytes": 20673,
+      "index_ratio": 0.0342,
+      "chunks": 257,
+      "segments": 5,
+      "ingest_mb_per_second": 2.9,
+      "ingest_cpu_seconds_per_gb": 344.6,
+      "failed_objects": 0,
+      "rejected_events": 0,
+      "quiet_machine": true,
+      "format_version_1": {
+        "index_bytes": 45669616,
+        "index_ratio": 0.0331,
+        "ingest_mb_per_second": 2.3,
+        "ingest_cpu_seconds_per_gb": 396.9,
+        "quiet_machine": false
+      }
+    }
+  ],
+  "gzip_source_ratio_cloudtrail": 0.1053,
+  "queries_cloudtrail": [
+    {
+      "label": "rare word",
+      "query": "_index=cloud CreateKeyPair",
+      "matched": 4500,
+      "chunk_one_process_ms": 4066.6,
+      "chunk_8_workers_ms": 894.9,
+      "quickwit_lean_ms": 61.6,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 7781.9,
+        "chunk_8_workers_ms": 1554.2
+      }
+    },
+    {
+      "label": "ip address",
+      "query": "_index=cloud 5.205.62.253",
+      "matched": 1321919,
+      "chunk_one_process_ms": 8617.3,
+      "chunk_8_workers_ms": 1300.9,
+      "quickwit_lean_ms": 46.1,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 12368.4,
+        "chunk_8_workers_ms": 1773.6
+      }
+    },
+    {
+      "label": "field value",
+      "query": "_index=cloud eventName=RunInstances userIdentity.userName=backup",
+      "matched": 640767,
+      "chunk_one_process_ms": 3537.9,
+      "chunk_8_workers_ms": 700.3,
+      "quickwit_lean_ms": 53.2,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 9145.9,
+        "chunk_8_workers_ms": 1499.2
+      }
+    },
+    {
+      "label": "common word, newest 100",
+      "query": "_index=cloud AccessDenied",
+      "matched": 120988,
+      "chunk_one_process_ms": 2534.3,
+      "chunk_8_workers_ms": 634.9,
+      "quickwit_lean_ms": 40.2,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 6238.2,
+        "chunk_8_workers_ms": 1115.9
+      }
+    },
+    {
+      "label": "phrase",
+      "query": "_index=cloud \"not authorized to perform\"",
+      "matched": 435426,
+      "chunk_one_process_ms": 6042.8,
+      "chunk_8_workers_ms": 1184.6,
+      "quickwit_lean_ms": 40.9,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 19259.9,
+        "chunk_8_workers_ms": 3008.8
+      }
+    },
+    {
+      "label": "count of a filter",
+      "query": "_index=cloud errorCode=AccessDenied | stats count()",
+      "matched": 120988,
+      "chunk_one_process_ms": 891.5,
+      "chunk_8_workers_ms": 131.9,
+      "quickwit_lean_ms": 5.7,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 4904.5,
+        "chunk_8_workers_ms": 657.3
+      }
+    },
+    {
+      "label": "top values of a filter",
+      "query": "_index=cloud errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+      "matched": 120988,
+      "chunk_one_process_ms": 1892.7,
+      "chunk_8_workers_ms": 298.0,
+      "quickwit_lean_ms": 9.9,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 6914.2,
+        "chunk_8_workers_ms": 994.5
+      }
+    },
+    {
+      "label": "count everything",
+      "query": "_index=cloud | stats count()",
+      "matched": 1939207,
+      "chunk_one_process_ms": 0.6,
+      "chunk_8_workers_ms": 0.5,
+      "quickwit_lean_ms": 3.8,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 0.7,
+        "chunk_8_workers_ms": 0.6
+      }
+    },
+    {
+      "label": "top values, all events",
+      "query": "_index=cloud | stats count() as n by eventName | sort -n | head 10",
+      "matched": 1939207,
+      "chunk_one_process_ms": 2387.3,
+      "chunk_8_workers_ms": 450.1,
+      "quickwit_lean_ms": 10.5,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 8582.0,
+        "chunk_8_workers_ms": 2091.9
+      }
+    },
+    {
+      "label": "distinct count, all events",
+      "query": "_index=cloud | stats dc(sourceIPAddress) as ips by eventSource | sort -ips | head 10",
+      "matched": 1939207,
+      "chunk_one_process_ms": 3421.7,
+      "chunk_8_workers_ms": 612.0,
+      "quickwit_lean_ms": 8.2,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 11129.2,
+        "chunk_8_workers_ms": 2993.9
+      }
+    },
+    {
+      "label": "timechart, all events",
+      "query": "_index=cloud | timechart span=1d count()",
+      "matched": 1939207,
+      "chunk_one_process_ms": 3966.2,
+      "chunk_8_workers_ms": 672.7,
+      "quickwit_lean_ms": 7.6,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 9571.0,
+        "chunk_8_workers_ms": 1611.7
+      }
+    },
+    {
+      "label": "prefix",
+      "query": "_index=cloud eventName=Delete*",
+      "matched": 194,
+      "chunk_one_process_ms": 1752.5,
+      "chunk_8_workers_ms": 308.4,
+      "quickwit_lean_ms": 18.8,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 5607.3,
+        "chunk_8_workers_ms": 960.6
+      }
+    },
+    {
+      "label": "one event by id",
+      "query": "_index=cloud _id=c787d5d7c85ef558",
+      "matched": 1,
+      "chunk_one_process_ms": 22.6,
+      "chunk_8_workers_ms": 22.1,
+      "quickwit_lean_ms": 4.1,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 53.7,
+        "chunk_8_workers_ms": 49.5
+      }
+    },
+    {
+      "label": "short number",
+      "query": "_index=cloud 403",
+      "matched": 2,
+      "chunk_one_process_ms": 84.1,
+      "chunk_8_workers_ms": 85.0,
+      "quickwit_lean_ms": 4.5,
+      "same_count_on_quickwit": true,
+      "format_version_1": {
+        "chunk_one_process_ms": 148.8,
+        "chunk_8_workers_ms": 142.9
+      }
+    }
+  ],
+  "slow_queries_cloudtrail": [
+    {
+      "label": "digit one",
+      "query": "_index=cloud 1",
+      "matched": 1939207,
+      "chunk_one_process_ms": 21394.0,
+      "chunk_8_workers_ms": 3454.3
+    },
+    {
+      "label": "year",
+      "query": "_index=cloud 2019",
+      "matched": 1555710,
+      "chunk_one_process_ms": 10807.2,
+      "chunk_8_workers_ms": 1567.7
+    },
+    {
+      "label": "few",
+      "query": "_index=cloud 443",
+      "matched": 119,
+      "chunk_one_process_ms": 209.0,
+      "chunk_8_workers_ms": 191.3
+    }
+  ],
+  "time_ranges_cloudtrail_8_workers": [
+    {
+      "range": "one day",
+      "query": "rare word",
+      "best_ms": 673.1,
+      "matched": 1536,
+      "scanned": 100
+    },
+    {
+      "range": "one day",
+      "query": "common word",
+      "best_ms": 406.6,
+      "matched": 28,
+      "scanned": 28
+    },
+    {
+      "range": "one day",
+      "query": "count by a field",
+      "best_ms": 471.9,
+      "matched": 421560,
+      "scanned": 0
+    },
+    {
+      "range": "seven days",
+      "query": "rare word",
+      "best_ms": 910.7,
+      "matched": 4377,
+      "scanned": 100
+    },
+    {
+      "range": "seven days",
+      "query": "common word",
+      "best_ms": 552.9,
+      "matched": 61,
+      "scanned": 61
+    },
+    {
+      "range": "seven days",
+      "query": "count by a field",
+      "best_ms": 728.2,
+      "matched": 1324052,
+      "scanned": 0
+    },
+    {
+      "range": "thirty days",
+      "query": "rare word",
+      "best_ms": 937.2,
+      "matched": 4377,
+      "scanned": 100
+    },
+    {
+      "range": "thirty days",
+      "query": "common word",
+      "best_ms": 601.6,
+      "matched": 4592,
+      "scanned": 100
+    },
+    {
+      "range": "thirty days",
+      "query": "count by a field",
+      "best_ms": 742.5,
+      "matched": 1347650,
+      "scanned": 0
+    },
+    {
+      "range": "one year",
+      "query": "rare word",
+      "best_ms": 932.6,
+      "matched": 4442,
+      "scanned": 100
+    },
+    {
+      "range": "one year",
+      "query": "common word",
+      "best_ms": 602.3,
+      "matched": 39980,
+      "scanned": 100
+    },
+    {
+      "range": "one year",
+      "query": "count by a field",
+      "best_ms": 784.8,
+      "matched": 1555361,
+      "scanned": 0
+    }
+  ],
+  "pattern_queries_cloudtrail": [
+    {
+      "label": "contains",
+      "query": "_index=cloud userAgent=*Boto3*",
+      "matched": 1625629,
+      "matched_is_exact": true,
+      "chunk_one_process_ms": 4074.1,
+      "chunk_8_workers_ms": 1075.2,
+      "before_the_long_value_shortcut_8_workers_ms": 45206.4
+    },
+    {
+      "label": "ends with",
+      "query": "_index=cloud eventName=*Instances",
+      "matched": 1347349,
+      "matched_is_exact": true,
+      "chunk_one_process_ms": 4428.8,
+      "chunk_8_workers_ms": 1026.1,
+      "before_the_long_value_shortcut_8_workers_ms": 47657.2
+    },
+    {
+      "label": "field prefix",
+      "query": "_index=cloud userAgent=Boto3*",
+      "matched": 1561172,
+      "matched_is_exact": true,
+      "chunk_one_process_ms": 1611.2,
+      "chunk_8_workers_ms": 623.9,
+      "before_the_long_value_shortcut_8_workers_ms": 727.6
+    },
+    {
+      "label": "contains, long field",
+      "query": "_index=cloud errorMessage=*authorized*",
+      "matched": 100,
+      "matched_is_exact": false,
+      "chunk_one_process_ms": 16692.2,
+      "chunk_8_workers_ms": 2550.4,
+      "before_the_long_value_shortcut_8_workers_ms": 35205.3
+    }
+  ],
+  "pattern_queries_note": "Patterns on one field, limit 100. 'before' is the code as it was when the tables above were measured: a pattern with a leading wildcard read every row, because the compiled query also asks for events with a value of 255 bytes or more in the field. After: which events hold such a value is read from the columns. 8 workers: best of 3 after, one run before; one process: one run. 'matched_is_exact' false: the query layer checks the pattern itself and the count is of candidates.",
+  "pattern_under_stats_cloudtrail": {
+    "query": "_index=cloud errorMessage=*authorized* | stats count()",
+    "what": "A count under a pattern on a field that holds long values: the query layer reads every event the engine lets through, page by page. One run, 8 scan workers, final code. 'before': every page after the first was read by one process, which built every matching row of a chunk. 'matched' is the number of events that passed the check.",
+    "finished": true,
+    "chunk_8_workers_ms": 110435.5,
+    "matched": 434488,
+    "events_read_to_check": 434499,
+    "before_later_pages_used_the_workers_ms": 455731.5
+  },
+  "final_code_check_8_workers": [
+    {
+      "label": "rare word",
+      "matched": 4500,
+      "chunk_8_workers_ms": 908.1,
+      "in_the_table_above_ms": 894.9
+    },
+    {
+      "label": "count of a filter",
+      "matched": 120988,
+      "chunk_8_workers_ms": 122.5,
+      "in_the_table_above_ms": 131.9
+    },
+    {
+      "label": "top values, all events",
+      "matched": 1939207,
+      "chunk_8_workers_ms": 442.5,
+      "in_the_table_above_ms": 450.1
+    },
+    {
+      "label": "phrase",
+      "matched": 435426,
+      "chunk_8_workers_ms": 1203.7,
+      "in_the_table_above_ms": 1184.6
+    }
+  ],
+  "final_code_check_note": "queries_cloudtrail, slow_queries_cloudtrail and time_ranges were measured before the changes to patterns on long values and to the later pages of a paged search; none of them takes those paths. Four of them were run again on the final code as a check (best of 3). The pattern searches are of the final code.",
+  "queries_note": "Every count equals Quickwit's. The Quickwit figures are those of the first measurement of the day; Quickwit was not run again."
+}

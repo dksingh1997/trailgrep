@@ -1,0 +1,739 @@
+# Table of contents of the Trailgrep documentation: every page under docs/site/, in reading
+# order. Paths are relative to docs/site/.
+#
+# This file is written from the pages on disk. Do not edit it by hand. After adding,
+# renaming or reordering a page, run:
+#
+#   /usr/bin/python3 tests/docs/test_docs_site_toc.py --write
+#
+# Sections come in the order set in that file. Inside a folder the landing page index.md
+# comes first, then the pages by the `order` of their front matter, then by title.
+# A section with `pages: []` is planned and has no page yet.
+
+home:
+  path: index.md
+  title: "Trailgrep documentation"
+
+sections:
+  - folder: overview
+    title: "Overview"
+    pages:
+      - path: overview/index.md
+        title: "What Trailgrep is"
+      - path: overview/security-data-lake.md
+        title: "Security data lake"
+      - path: overview/how-it-works.md
+        title: "How it works"
+      - path: overview/fast-queries.md
+        title: "Why queries are fast"
+      - path: overview/detection-engine.md
+        title: "The detection engine"
+      - path: overview/boundaries.md
+        title: "Boundaries and plug points"
+      - path: overview/deployment-models.md
+        title: "Deployment models"
+      - path: overview/data-model.md
+        title: "Data model"
+      - path: overview/security-model.md
+        title: "Security model"
+      - path: overview/comparison.md
+        title: "Comparison with other approaches"
+      - path: overview/limits.md
+        title: "Limits and status"
+      - path: overview/glossary.md
+        title: "Glossary"
+
+  - folder: getting-started
+    title: "Getting started"
+    pages:
+      - path: getting-started/index.md
+        title: "Getting started"
+      - path: getting-started/local-quick-start.md
+        title: "Local quick start"
+      - path: getting-started/demo-data.md
+        title: "Demo data"
+      - path: getting-started/docker.md
+        title: "Docker"
+      - path: getting-started/aws-setup.md
+        title: "AWS setup"
+      - path: getting-started/aws-cloudformation.md
+        title: "AWS setup with CloudFormation"
+      - path: getting-started/aws-terraform.md
+        title: "AWS setup with Terraform"
+      - path: getting-started/aws-manual-cli.md
+        title: "AWS setup with the AWS CLI"
+      - path: getting-started/aws-troubleshooting.md
+        title: "AWS troubleshooting"
+      - path: getting-started/first-source.md
+        title: "Connect your first source"
+      - path: getting-started/validate.md
+        title: "Validate your install"
+      - path: getting-started/upgrade-and-backup.md
+        title: "Upgrade and back up"
+      - path: getting-started/sizing.md
+        title: "Sizing"
+
+  - folder: ingestion
+    title: "Ingestion"
+    pages:
+      - path: ingestion/index.md
+        title: "How ingestion works"
+      - path: ingestion/connections.md
+        title: "Connections and the guided setup"
+      - path: ingestion/open-source-collectors.md
+        title: "Open-source collectors"
+      - path: ingestion/index-rules.md
+        title: "Index rules"
+      - path: ingestion/formats.md
+        title: "Formats and compression"
+      - path: ingestion/timestamps.md
+        title: "Timestamps and event time"
+      - path: ingestion/backfill.md
+        title: "Backfill"
+      - path: ingestion/http-push.md
+        title: "HTTP push"
+      - path: ingestion/api-pull.md
+        title: "API pull collectors"
+      - path: ingestion/replay.md
+        title: "Replay and exactly-once"
+      - path: ingestion/landed-objects.md
+        title: "Landed objects"
+      - path: ingestion/index-profiles.md
+        title: "Index profiles"
+      - path: ingestion/custom-sources.md
+        title: "Custom sources"
+      - path: ingestion/threat-feeds.md
+        title: "Threat feeds"
+      - path: ingestion/troubleshooting.md
+        title: "Ingestion troubleshooting"
+      - path: ingestion/rejected-records.md
+        title: "Rejected records"
+      - path: ingestion/source-health.md
+        title: "Source health"
+    groups:
+      - folder: ingestion/forwarders
+        title: "Forwarders"
+        pages:
+          - path: ingestion/forwarders/index.md
+            title: "Forwarders"
+          - path: ingestion/forwarders/syslog.md
+            title: "Syslog"
+          - path: ingestion/forwarders/opentelemetry.md
+            title: "OpenTelemetry"
+          - path: ingestion/forwarders/elastic.md
+            title: "Elasticsearch-compatible"
+      - folder: ingestion/sources
+        title: "Source types"
+        pages:
+          - path: ingestion/sources/index.md
+            title: "Source types"
+          - path: ingestion/sources/aws-guardduty.md
+            title: "Amazon GuardDuty findings"
+          - path: ingestion/sources/aws-rdsaudit.md
+            title: "AWS Aurora and RDS audit logs"
+          - path: ingestion/sources/aws-cloudtrail.md
+            title: "AWS CloudTrail"
+          - path: ingestion/sources/aws-cloudwatch.md
+            title: "AWS CloudWatch Logs"
+          - path: ingestion/sources/aws-config.md
+            title: "AWS Config"
+          - path: ingestion/sources/aws-ecs.md
+            title: "AWS ECS container logs"
+          - path: ingestion/sources/aws-eksaudit.md
+            title: "AWS EKS audit logs"
+          - path: ingestion/sources/aws-lambda.md
+            title: "AWS Lambda logs"
+          - path: ingestion/sources/aws-s3access.md
+            title: "AWS S3 server access logs"
+          - path: ingestion/sources/aws-securityhub.md
+            title: "AWS Security Hub findings"
+          - path: ingestion/sources/azure-activity.md
+            title: "Azure Activity Log"
+          - path: ingestion/sources/gcp-audit.md
+            title: "Google Cloud audit logs"
+          - path: ingestion/sources/k8s-audit.md
+            title: "Kubernetes audit log"
+          - path: ingestion/sources/lacework-alerts.md
+            title: "Lacework alerts"
+          - path: ingestion/sources/lacework-audit.md
+            title: "Lacework audit logs"
+          - path: ingestion/sources/wiz-audit.md
+            title: "Wiz audit log"
+          - path: ingestion/sources/wiz-issues.md
+            title: "Wiz issues"
+          - path: ingestion/sources/1password-events.md
+            title: "1Password events"
+          - path: ingestion/sources/auth0-logs.md
+            title: "Auth0 logs"
+          - path: ingestion/sources/duo-admin.md
+            title: "Cisco Duo administrator activity"
+          - path: ingestion/sources/duo-auth.md
+            title: "Cisco Duo authentication logs"
+          - path: ingestion/sources/google-workspace.md
+            title: "Google Workspace activity"
+          - path: ingestion/sources/google-alerts.md
+            title: "Google Workspace Alert Center"
+          - path: ingestion/sources/entra-audit.md
+            title: "Microsoft Entra ID audit logs"
+          - path: ingestion/sources/entra-signin.md
+            title: "Microsoft Entra ID sign-in logs"
+          - path: ingestion/sources/azure-signin.md
+            title: "Microsoft Entra ID sign-in logs (storage export)"
+          - path: ingestion/sources/okta-system.md
+            title: "Okta System Log"
+          - path: ingestion/sources/teleport-audit.md
+            title: "Teleport audit events"
+          - path: ingestion/sources/github-audit.md
+            title: "GitHub audit log"
+          - path: ingestion/sources/gitlab-audit.md
+            title: "GitLab audit events"
+          - path: ingestion/sources/crowdstrike-fdr.md
+            title: "CrowdStrike Falcon Data Replicator"
+          - path: ingestion/sources/crowdstrike-events.md
+            title: "CrowdStrike Falcon Event Streams"
+          - path: ingestion/sources/falco-alerts.md
+            title: "Falco alerts"
+          - path: ingestion/sources/jamf-audit.md
+            title: "Jamf audit events"
+          - path: ingestion/sources/jamf-inventory.md
+            title: "Jamf Pro computer inventory"
+          - path: ingestion/sources/linux-auditd.md
+            title: "Linux auditd"
+          - path: ingestion/sources/windows-defender.md
+            title: "Microsoft Defender Antivirus events"
+          - path: ingestion/sources/osquery-results.md
+            title: "osquery results"
+          - path: ingestion/sources/ossec-alerts.md
+            title: "OSSEC alerts"
+          - path: ingestion/sources/sentinelone-activities.md
+            title: "SentinelOne activities"
+          - path: ingestion/sources/sentinelone-threats.md
+            title: "SentinelOne threats"
+          - path: ingestion/sources/sophos-alerts.md
+            title: "Sophos Central alerts"
+          - path: ingestion/sources/sophos-events.md
+            title: "Sophos Central events"
+          - path: ingestion/sources/syslog-rfc3164.md
+            title: "Syslog (RFC 3164)"
+          - path: ingestion/sources/syslog-rfc5424.md
+            title: "Syslog (RFC 5424)"
+          - path: ingestion/sources/wazuh-alerts.md
+            title: "Wazuh alerts"
+          - path: ingestion/sources/windows-security.md
+            title: "Windows Security event log"
+          - path: ingestion/sources/windows-sysmon.md
+            title: "Windows Sysmon"
+          - path: ingestion/sources/aws-route53resolver.md
+            title: "Amazon Route 53 Resolver query logs"
+          - path: ingestion/sources/apache-access.md
+            title: "Apache HTTP Server access logs"
+          - path: ingestion/sources/aws-alb.md
+            title: "AWS Application Load Balancer access logs"
+          - path: ingestion/sources/aws-cloudfront.md
+            title: "AWS CloudFront access logs"
+          - path: ingestion/sources/aws-tgwflow.md
+            title: "AWS Transit Gateway Flow Logs"
+          - path: ingestion/sources/aws-vpcflow.md
+            title: "AWS VPC Flow Logs"
+          - path: ingestion/sources/aws-waf.md
+            title: "AWS WAF logs"
+          - path: ingestion/sources/cloudflare-dns.md
+            title: "Cloudflare DNS logs"
+          - path: ingestion/sources/cloudflare-http.md
+            title: "Cloudflare HTTP requests"
+          - path: ingestion/sources/fastly-http.md
+            title: "Fastly request logs"
+          - path: ingestion/sources/gcp-vpcflow.md
+            title: "Google Cloud VPC Flow Logs"
+          - path: ingestion/sources/nginx-access.md
+            title: "nginx access logs"
+          - path: ingestion/sources/suricata-eve.md
+            title: "Suricata EVE"
+          - path: ingestion/sources/tailscale-audit.md
+            title: "Tailscale configuration audit logs"
+          - path: ingestion/sources/tailscale-network.md
+            title: "Tailscale network flow logs"
+          - path: ingestion/sources/zeek-conn.md
+            title: "Zeek connection log"
+          - path: ingestion/sources/zeek-dns.md
+            title: "Zeek DNS log"
+          - path: ingestion/sources/zeek-http.md
+            title: "Zeek HTTP log"
+          - path: ingestion/sources/zeek-notice.md
+            title: "Zeek notices"
+          - path: ingestion/sources/zeek-ssl.md
+            title: "Zeek TLS log"
+          - path: ingestion/sources/atlassian-audit.md
+            title: "Atlassian organization audit log"
+          - path: ingestion/sources/m365-audit.md
+            title: "Microsoft 365 unified audit log"
+          - path: ingestion/sources/notion-audit.md
+            title: "Notion audit log"
+          - path: ingestion/sources/openai-audit.md
+            title: "OpenAI audit logs"
+          - path: ingestion/sources/slack-audit.md
+            title: "Slack audit logs"
+          - path: ingestion/sources/snowflake-access.md
+            title: "Snowflake access history"
+          - path: ingestion/sources/snowflake-login.md
+            title: "Snowflake login history"
+          - path: ingestion/sources/snowflake-query.md
+            title: "Snowflake query history"
+          - path: ingestion/sources/sublime-audit.md
+            title: "Sublime Security audit log"
+          - path: ingestion/sources/sublime-messages.md
+            title: "Sublime Security flagged message groups"
+          - path: ingestion/sources/custom-csv.md
+            title: "Custom CSV logs"
+          - path: ingestion/sources/custom-json.md
+            title: "Custom JSON logs"
+          - path: ingestion/sources/custom-text.md
+            title: "Custom text logs"
+      - folder: ingestion/storage
+        title: "Cloud storage"
+        pages:
+          - path: ingestion/storage/index.md
+            title: "Cloud storage"
+          - path: ingestion/storage/amazon-s3.md
+            title: "Amazon S3"
+          - path: ingestion/storage/s3-compatible.md
+            title: "S3-compatible storage"
+          - path: ingestion/storage/google-cloud-storage.md
+            title: "Google Cloud Storage"
+          - path: ingestion/storage/azure-blob-storage.md
+            title: "Azure Blob Storage"
+      - folder: ingestion/streams
+        title: "Streams"
+        pages:
+          - path: ingestion/streams/index.md
+            title: "Streams"
+          - path: ingestion/streams/kafka.md
+            title: "Kafka"
+          - path: ingestion/streams/amazon-kinesis.md
+            title: "Amazon Kinesis"
+          - path: ingestion/streams/amazon-msk.md
+            title: "Amazon MSK"
+          - path: ingestion/streams/confluent-cloud.md
+            title: "Confluent Cloud"
+          - path: ingestion/streams/redpanda.md
+            title: "Redpanda"
+          - path: ingestion/streams/cribl.md
+            title: "Cribl"
+
+  - folder: transform
+    title: "Transform and enrich"
+    pages:
+      - path: transform/index.md
+        title: "Transform and enrich"
+      - path: transform/steps.md
+        title: "Transform steps"
+      - path: transform/script-language.md
+        title: "The transform language"
+      - path: transform/lookup-tables.md
+        title: "Lookup tables"
+      - path: transform/threat-intelligence.md
+        title: "Threat intelligence"
+      - path: transform/geoip.md
+        title: "GeoIP"
+      - path: transform/redaction.md
+        title: "Redaction"
+      - path: transform/performance.md
+        title: "Performance"
+
+  - folder: query
+    title: "Query language"
+    pages:
+      - path: query/index.md
+        title: "Query language"
+      - path: query/search.md
+        title: "Search text and phrases"
+      - path: query/fields.md
+        title: "Filter on fields"
+      - path: query/boolean.md
+        title: "Boolean logic"
+      - path: query/time.md
+        title: "Time ranges and time functions"
+      - path: query/pipeline.md
+        title: "The pipeline and its stages"
+      - path: query/aggregations.md
+        title: "Aggregation functions"
+      - path: query/functions.md
+        title: "Scalar functions"
+      - path: query/regex.md
+        title: "Regular expressions and extraction"
+      - path: query/lookups.md
+        title: "Lookups and enrichment"
+      - path: query/joins.md
+        title: "Joins, subqueries and let"
+      - path: query/indexes.md
+        title: "Indexes and the built-in indexes"
+      - path: query/saved-and-jobs.md
+        title: "Saved queries, history, export and jobs"
+      - path: query/live-tail.md
+        title: "Live tail"
+      - path: query/performance.md
+        title: "Performance"
+      - path: query/errors.md
+        title: "Limits and errors"
+      - path: query/cookbook.md
+        title: "Query cookbook"
+      - path: query/cheat-sheet.md
+        title: "Query cheat sheet"
+      - path: query/migrating.md
+        title: "Migrate from SPL and Scanner syntax"
+
+  - folder: detections
+    title: "Detections"
+    pages:
+      - path: detections/index.md
+        title: "Detections"
+      - path: detections/writing-rules.md
+        title: "Writing a rule"
+      - path: detections/rule-types.md
+        title: "Rule types"
+      - path: detections/first-seen-rules.md
+        title: "First-seen rules"
+      - path: detections/testing-rules.md
+        title: "Testing rules"
+      - path: detections/retro-hunt.md
+        title: "Check past data against your rules"
+      - path: detections/rule-packs.md
+        title: "Rule packs"
+      - path: detections/tuning-and-exceptions.md
+        title: "Tuning and exceptions"
+      - path: detections/staging-and-promotion.md
+        title: "Staging and promotion"
+      - path: detections/streaming-and-scheduled.md
+        title: "Streaming and scheduled evaluation"
+      - path: detections/deduplication.md
+        title: "Deduplication and alert grouping"
+      - path: detections/attack-coverage.md
+        title: "ATT&CK coverage"
+      - path: detections/alert-formatting.md
+        title: "Alert formatting"
+      - path: detections/alert-response-times.md
+        title: "Alert response times"
+      - path: detections/detection-as-code.md
+        title: "Detection as code"
+      - path: detections/sigma.md
+        title: "Import Sigma rules"
+      - path: detections/sinks.md
+        title: "Sinks"
+      - path: detections/rule-health.md
+        title: "Rule health"
+      - path: detections/recall.md
+        title: "Detection recall"
+    groups:
+      - folder: detections/sinks
+        title: "Sinks"
+        pages:
+          - path: detections/sinks/slack.md
+            title: "Slack sink"
+          - path: detections/sinks/pagerduty.md
+            title: "PagerDuty sink"
+          - path: detections/sinks/webhook.md
+            title: "Webhook sink"
+          - path: detections/sinks/jira.md
+            title: "Jira sink"
+          - path: detections/sinks/teams.md
+            title: "Microsoft Teams sink"
+          - path: detections/sinks/email.md
+            title: "Email sink"
+          - path: detections/sinks/opsgenie.md
+            title: "Opsgenie sink"
+          - path: detections/sinks/splunk_hec.md
+            title: "Splunk HEC sink"
+          - path: detections/sinks/tines.md
+            title: "Tines sink"
+          - path: detections/sinks/torq.md
+            title: "Torq sink"
+          - path: detections/sinks/github.md
+            title: "GitHub issue sink"
+          - path: detections/sinks/sns.md
+            title: "Amazon SNS sink"
+          - path: detections/sinks/objstore.md
+            title: "Object storage sink"
+          - path: detections/sinks/syslog.md
+            title: "Syslog and CEF sink"
+
+  - folder: triage
+    title: "Triage"
+    pages:
+      - path: triage/index.md
+        title: "Triage"
+      - path: triage/alerts.md
+        title: "Alerts"
+      - path: triage/cases.md
+        title: "Cases"
+      - path: triage/entities.md
+        title: "Entities and timelines"
+
+  - folder: dashboards
+    title: "Dashboards"
+    pages:
+      - path: dashboards/index.md
+        title: "Dashboards"
+      - path: dashboards/building.md
+        title: "Building a dashboard"
+      - path: dashboards/panels.md
+        title: "Panels and chart types"
+      - path: dashboards/sharing.md
+        title: "Sharing dashboards and saved queries"
+
+  - folder: reports
+    title: "Reports"
+    pages:
+      - path: reports/index.md
+        title: "Scheduled reports"
+      - path: reports/api.md
+        title: "Reports API"
+
+  - folder: compliance
+    title: "Compliance"
+    pages:
+      - path: compliance/index.md
+        title: "Compliance evidence"
+      - path: compliance/packs.md
+        title: "Writing a compliance pack"
+      - path: compliance/api.md
+        title: "Compliance API"
+
+  - folder: respond
+    title: "Respond"
+    pages:
+      - path: respond/index.md
+        title: "Response playbooks"
+      - path: respond/actions.md
+        title: "Playbook actions"
+      - path: respond/api.md
+        title: "Playbooks API"
+
+  - folder: system-indexes
+    title: "Built-in indexes"
+    pages:
+      - path: system-indexes/index.md
+        title: "Built-in indexes"
+      - path: system-indexes/audit.md
+        title: "The _audit index"
+      - path: system-indexes/usage.md
+        title: "The _usage index"
+      - path: system-indexes/detections.md
+        title: "The _detections index"
+
+  - folder: operations
+    title: "Operations"
+    pages:
+      - path: operations/index.md
+        title: "Operations"
+      - path: operations/production-checklist.md
+        title: "Production checklist"
+      - path: operations/configuration.md
+        title: "Server configuration"
+      - path: operations/search-engines.md
+        title: "Search engines"
+      - path: operations/tls.md
+        title: "TLS and reverse proxies"
+      - path: operations/running-more-than-one.md
+        title: "Running more than one process"
+      - path: operations/health.md
+        title: "Health and self-monitoring"
+      - path: operations/metrics.md
+        title: "Metrics"
+      - path: operations/logs.md
+        title: "Logs"
+      - path: operations/request-limits.md
+        title: "Request limits"
+      - path: operations/openapi.md
+        title: "OpenAPI document"
+      - path: operations/usage-and-cost.md
+        title: "Usage and cost"
+      - path: operations/retention-and-deletion.md
+        title: "Retention and deletion"
+      - path: operations/capacity-planning.md
+        title: "Capacity planning"
+      - path: operations/plugins.md
+        title: "Plugins"
+      - path: operations/backup-and-restore.md
+        title: "Backup and restore"
+      - path: operations/move-engines.md
+        title: "Move to another search engine"
+      - path: operations/chunk-engine.md
+        title: "The chunk engine"
+      - path: operations/several-machines.md
+        title: "Run on several machines"
+      - path: operations/upgrading.md
+        title: "Upgrading"
+      - path: operations/security-hardening.md
+        title: "Security hardening checklist"
+      - path: operations/threat-model.md
+        title: "Threat model"
+
+  - folder: admin
+    title: "Administration"
+    pages:
+      - path: admin/index.md
+        title: "Administration"
+      - path: admin/authentication.md
+        title: "Authentication"
+      - path: admin/sso.md
+        title: "Single sign-on"
+      - path: admin/scim.md
+        title: "SCIM provisioning"
+      - path: admin/roles-and-permissions.md
+        title: "Roles and permissions"
+      - path: admin/data-scope.md
+        title: "Data scope"
+      - path: admin/api-keys.md
+        title: "API keys"
+      - path: admin/service-accounts.md
+        title: "Service accounts"
+      - path: admin/secrets.md
+        title: "Secrets"
+      - path: admin/audit.md
+        title: "Audit log"
+      - path: admin/mfa.md
+        title: "Two-step sign-in"
+      - path: admin/data-lifecycle.md
+        title: "Data lifecycle"
+
+  - folder: ai
+    title: "MCP and AI"
+    pages:
+      - path: ai/index.md
+        title: "MCP and AI security operations"
+      - path: ai/mcp.md
+        title: "MCP server"
+      - path: ai/tools.md
+        title: "Tools"
+      - path: ai/ai-analyst.md
+        title: "AI analyst"
+      - path: ai/skills.md
+        title: "Skills"
+      - path: ai/safety.md
+        title: "Safety"
+
+  - folder: api
+    title: "API"
+    pages:
+      - path: api/index.md
+        title: "API"
+      - path: api/authentication.md
+        title: "API authentication"
+      - path: api/errors.md
+        title: "API errors"
+      - path: api/paging.md
+        title: "Paging"
+      - path: api/rate-limits.md
+        title: "Rate limits"
+      - path: api/idempotency.md
+        title: "Idempotency and safe retries"
+    groups:
+      - folder: api/reference
+        title: "REST API reference"
+        pages:
+          - path: api/reference/index.md
+            title: "REST API reference"
+          - path: api/reference/query.md
+            title: "Query"
+          - path: api/reference/saved.md
+            title: "Saved queries"
+          - path: api/reference/indexes.md
+            title: "Indexes"
+          - path: api/reference/connections.md
+            title: "Connections"
+          - path: api/reference/collect.md
+            title: "Collect and push"
+          - path: api/reference/lookups.md
+            title: "Lookup tables"
+          - path: api/reference/detections.md
+            title: "Rules, alerts and sinks"
+          - path: api/reference/rulepacks.md
+            title: "Rule packs"
+          - path: api/reference/translate.md
+            title: "Translation"
+          - path: api/reference/cases.md
+            title: "Cases"
+          - path: api/reference/entities.md
+            title: "Entities"
+          - path: api/reference/dashboards.md
+            title: "Dashboards"
+          - path: api/reference/reports.md
+            title: "Scheduled reports"
+          - path: api/reference/compliance.md
+            title: "Compliance packs"
+          - path: api/reference/playbooks.md
+            title: "Response playbooks"
+          - path: api/reference/health.md
+            title: "Health"
+          - path: api/reference/sysindex.md
+            title: "Usage"
+          - path: api/reference/admin.md
+            title: "Administration"
+          - path: api/reference/auth.md
+            title: "Sign-in and identity"
+          - path: api/reference/agent.md
+            title: "AI analyst"
+          - path: api/reference/mcp.md
+            title: "MCP endpoint"
+          - path: api/reference/core.md
+            title: "Status and Home"
+          - path: api/reference/demo.md
+            title: "Demo data"
+          - path: api/reference/intake.md
+            title: "Intake"
+          - path: api/reference/lifecycle.md
+            title: "Lifecycle"
+
+  - folder: cli
+    title: "Command line"
+    pages:
+      - path: cli/index.md
+        title: "Command line"
+      - path: cli/server.md
+        title: "Run and check the server"
+      - path: cli/collect.md
+        title: "Collect logs"
+      - path: cli/search.md
+        title: "Search from the terminal"
+      - path: cli/rules.md
+        title: "Detection rules"
+      - path: cli/alerts.md
+        title: "Alerts, cases and sinks"
+      - path: cli/admin.md
+        title: "Lookup tables, users and API keys"
+      - path: cli/tools.md
+        title: "MCP, benchmarks and completion"
+      - path: cli/reference.md
+        title: "Command reference"
+
+  - folder: sdk
+    title: "Python SDK"
+    pages:
+      - path: sdk/index.md
+        title: "Python SDK"
+      - path: sdk/examples.md
+        title: "SDK worked examples"
+
+  - folder: use-cases
+    title: "Use cases"
+    pages:
+      - path: use-cases/index.md
+        title: "Use cases"
+      - path: use-cases/incident-response.md
+        title: "Incident response"
+      - path: use-cases/detection-engineering.md
+        title: "Detection engineering"
+      - path: use-cases/threat-hunting.md
+        title: "Threat hunting"
+      - path: use-cases/siem-augmentation.md
+        title: "SIEM augmentation and cost offload"
+      - path: use-cases/primary-siem.md
+        title: "Primary SIEM for a small team"
+      - path: use-cases/compliance-and-audit.md
+        title: "Cloud audit and compliance evidence"
+      - path: use-cases/insider-and-saas-activity.md
+        title: "Insider and SaaS activity review"
+      - path: use-cases/splunk-offload.md
+        title: "Splunk offload"
+      - path: use-cases/ai-agent-investigations.md
+        title: "AI agent investigations"

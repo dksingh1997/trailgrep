@@ -1,0 +1,54 @@
+id: onepassword.vault-exported
+name: "1Password vault exported"
+description: >
+  A vault was exported. The export file holds every item of the vault outside 1Password's
+  encryption and access control.
+severity: high
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events action=export object_type=vault
+window: 5m
+every: 1m
+group_by: [actor_details.email]
+dedup: 6h
+tags: [attack.credential-access, attack.t1555.005, attack.collection, attack.exfiltration, data-exposure]
+alert:
+  title: "1Password vault {{ object_details.name }} exported by {{ actor_details.email }}"
+  fields:
+    - {label: Vault, value: "{{ object_details.name }}"}
+    - {label: Exported by, value: "{{ actor_details.email }}"}
+    - {label: Source IP, value: "{{ session.ip }}"}
+    - {label: Country, value: "{{ location.country }}"}
+false_positives:
+  - "A planned migration to another password manager."
+investigation:
+  - "Other administrative actions by the actor: _type=1password:events object_type:*
+    actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name,
+    aux_details.email, session.ip"
+  - "Account changes in the same period: _type=1password:events object_type:* | stats count() by
+    action, object_type, actor_details.email"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: vault exported
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: export,
+         object_type: vault, actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, object_details: {name: Production}, session: {ip: "203.0.113.80"},
+         location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: vault renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: updatea,
+         object_type: vault, actor_details: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, object_details: {name: Production},
+         session: {ip: "198.51.100.77"}, location: {country: IE}}
+    expect: {alerts: 0}

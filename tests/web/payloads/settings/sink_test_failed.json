@@ -1,0 +1,10 @@
+{
+ "attempts": 1,
+ "delivered": false,
+ "detail": "The test message to SOAR intake was not delivered: HTTP 403.",
+ "fix": "The destination rejected the credentials. Enter the secret again.",
+ "reason": "http_403",
+ "sent_at": "2026-12-24T10:00:00.000Z",
+ "status": 403,
+ "took_ms": 0
+}

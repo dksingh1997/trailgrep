@@ -1,0 +1,60 @@
+id: okta.user-added-to-admin-group
+name: User added to a group whose name marks it as administrative
+description: >
+  A user was added to a group with admin in its name. Such groups usually carry Okta admin roles
+  or admin access to downstream apps, so membership is a privilege change even though no role
+  event is logged.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=group.user_membership.add outcome.result=SUCCESS target.displayName:*admin*
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098, privilege-change]
+alert:
+  title: "{{ actor.alternateId }} added {{ target.alternateId }} to an admin group"
+  fields:
+    - {label: Added by, value: "{{ actor.alternateId }}"}
+    - {label: User, value: "{{ target.alternateId }}"}
+    - {label: Targets, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Group rules and HR-driven provisioning that add members automatically."
+investigation:
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: added to Production Admins
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: group.user_membership.add,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u2bcdeFGHIjklmn6e8", type: User, alternateId: bob@example.com,
+         displayName: Bob Example}, {type: UserGroup, displayName: Production Admins}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: added to a team group
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: group.user_membership.add,
+         actor: {id: "00u4defgHIJKlmnop8g0", type: User, alternateId: admin@example.com,
+         displayName: Erin Admin}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         target: [{id: "00u2bcdeFGHIjklmn6e8", type: User, alternateId: bob@example.com,
+         displayName: Bob Example}, {type: UserGroup, displayName: Design Team}]}
+    expect: {alerts: 0}

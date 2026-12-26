@@ -1,0 +1,138 @@
+{
+ "benchmark": "b3_freshness",
+ "dataset": null,
+ "finished": "2026-12-24T14:02:09Z",
+ "label": "fresh",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "commit_timeout": 10,
+  "events_per_file": 200,
+  "poll_seconds": 0.25,
+  "rounds": 10,
+  "timeout_seconds": 120.0
+ },
+ "results": {
+  "rounds": [
+   {
+    "commit_wait_seconds": 14.024,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.042,
+    "rejected": 0,
+    "total_seconds": 14.065
+   },
+   {
+    "commit_wait_seconds": 10.832,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.012,
+    "rejected": 0,
+    "total_seconds": 10.844
+   },
+   {
+    "commit_wait_seconds": 10.715,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.014,
+    "rejected": 0,
+    "total_seconds": 10.73
+   },
+   {
+    "commit_wait_seconds": 10.516,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.012,
+    "rejected": 0,
+    "total_seconds": 10.528
+   },
+   {
+    "commit_wait_seconds": 10.789,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.013,
+    "rejected": 0,
+    "total_seconds": 10.802
+   },
+   {
+    "commit_wait_seconds": 10.824,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.017,
+    "rejected": 0,
+    "total_seconds": 10.841
+   },
+   {
+    "commit_wait_seconds": 10.633,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.013,
+    "rejected": 0,
+    "total_seconds": 10.646
+   },
+   {
+    "commit_wait_seconds": 10.619,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.022,
+    "rejected": 0,
+    "total_seconds": 10.641
+   },
+   {
+    "commit_wait_seconds": 10.798,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.016,
+    "rejected": 0,
+    "total_seconds": 10.814
+   },
+   {
+    "commit_wait_seconds": 10.616,
+    "events_sent": 200,
+    "found": true,
+    "ingest_seconds": 0.022,
+    "rejected": 0,
+    "total_seconds": 10.638
+   }
+  ],
+  "summary": {
+   "commit_wait_seconds": {
+    "count": 10,
+    "max": 14.024,
+    "mean": 11.037,
+    "min": 10.516,
+    "p50": 10.752,
+    "p95": 12.588,
+    "p99": 13.737
+   },
+   "found": 10,
+   "ingest_seconds": {
+    "count": 10,
+    "max": 0.042,
+    "mean": 0.018,
+    "min": 0.012,
+    "p50": 0.015,
+    "p95": 0.033,
+    "p99": 0.04
+   },
+   "rounds": 10,
+   "timed_out": 0,
+   "total_seconds": {
+    "count": 10,
+    "max": 14.065,
+    "mean": 11.055,
+    "min": 10.528,
+    "p50": 10.766,
+    "p95": 12.616,
+    "p99": 13.775
+   }
+  }
+ },
+ "started": "2026-12-24T14:00:06Z"
+}

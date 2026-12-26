@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "receiver_id",
+   "message": "There is no push receiver with the id rcv_missing. Create a push connection (POST /v1/connections with \"method\": \"push\") and use the id of its receiver."
+  }
+ },
+ "status": 400
+}

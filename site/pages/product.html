@@ -1,0 +1,221 @@
+---
+title: Product tour
+description: A tour of Trailgrep in four parts. Search logs in object storage, run detections as data arrives, collect from buckets and vendor APIs, and give AI agents safe access.
+path: /product/
+---
+<section class="page-hero">
+<div class="wrap">
+<p class="eyebrow">Product tour</p>
+<h1>Search, detect, collect, and work with AI agents</h1>
+<p class="lead">Trailgrep is one platform with four parts. Each part below shows what it does and a real example in the query language, a rule file or the command line.</p>
+<p class="hero-note">This tour describes the product as it is specified. It is a pre-release: parts are at different stages of being built, and nothing has run outside one machine. <a href="@doc:overview/limits.md">The docs list what is tested and what is not.</a></p>
+<nav class="jump-nav" aria-label="Sections of this page">
+<ul>
+<li><a href="#search">search</a></li>
+<li><a href="#detections">detections</a></li>
+<li><a href="#collect">collect</a></li>
+<li><a href="#agents">AI agents</a></li>
+</ul>
+</nav>
+</div>
+</section>
+
+<section class="band" id="search" aria-labelledby="search-title">
+<div class="wrap">
+<div class="split">
+<div>
+<p class="eyebrow">Search</p>
+<h2 id="search-title">Start with a value. Find it everywhere.</h2>
+<p>Most investigations start with one thing: an IP address, a user, an access key. Type it as a bare word and Trailgrep looks for it in every field of every source, because each event also carries one catch-all text field.</p>
+<ul class="check-list">
+<li><code>field:value</code> matches whole tokens inside a field, without regard to case. <code>field=value</code> matches the whole value exactly.</li>
+<li>Wildcards work in values and in field names. CIDR ranges work on IPv4 and IPv6 addresses.</li>
+<li>A context view shows the events around one event that share the field values you choose.</li>
+<li>Saved queries and dashboards keep the searches you repeat.</li>
+</ul>
+<p><a href="@doc:query/index.md">Query language documentation</a></p>
+</div>
+<div>
+{{ code query "Everything one address did, by source" }}
+198.51.100.23
+| stats count() as events, earliest() as first_seen, latest() as last_seen by _type
+| sort -events
+{{ endcode }}
+{{ code query "Command-line calls from one network, hour by hour" }}
+sourceIPAddress:198.51.100.0/24 userAgent:aws-cli*
+| timechart span=1h count() as calls by eventName
+{{ endcode }}
+</div>
+</div>
+
+<div class="split split-reverse">
+<div>
+<h3>Pipelines that go past counting</h3>
+<p>After the filter, stages turn events into a table. <code>stats</code>, <code>eval</code> and <code>where</code> are there, and so are <code>sort</code>, <code>timechart</code>, <code>top</code>, <code>rare</code> and <code>dedup</code>. A query can bind a subquery or a lookup table with <code>let</code> and filter or join against it.</p>
+<h3>Answers that are checked</h3>
+<p>The search engine underneath is a candidate generator. The compiler marks each query exact or approximate, and an approximate query is re-checked row by row with the same matcher the detection engine uses. What you get back follows the rules in the query language reference, not the quirks of the engine.</p>
+</div>
+<div>
+{{ code query "Privileged users signing in from addresses on a watch list" }}
+let admins = {{ earliest=@start-30d latest=@start _type=okta eventType=user.account.privilege.grant
+                | stats count() by actor.alternateId | fields actor.alternateId }};
+let watched = lookuptable("watch_list", "ip");
+
+_type=okta eventType=user.session.start actor.alternateId in $admins client.ipAddress in $watched
+| stats count() as sign_ins, values(client.ipAddress) as addresses by actor.alternateId
+| sort -sign_ins
+{{ endcode }}
+</div>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" id="detections" aria-labelledby="detections-title">
+<div class="wrap">
+<div class="split">
+<div>
+<p class="eyebrow">Detections</p>
+<h2 id="detections-title">Rules run where the data arrives</h2>
+<p>A detection rule is a query with a schedule. Rules that fit a streaming shape are compiled into a predicate that the ingest workers test against every event before it is indexed. The rest run as scheduled queries. Both kinds write to the same detection store and share deduplication and delivery.</p>
+<ul class="check-list">
+<li>One rule per YAML file, with inline tests. <code>trailgrep rules validate</code> and <code>trailgrep rules test</code> need no running server.</li>
+<li>A rule in <code>staging</code> runs and records detections but delivers to no sink.</li>
+<li>Correlation rules fire when named rules fire for the same entity inside a time window.</li>
+<li><code>trailgrep rules import-sigma</code> converts Sigma rules into Trailgrep rule files with a converter that is part of Trailgrep. It needs no extra package. Not every Sigma rule converts, and a rule that does not is refused with the reason.</li>
+<li>Tags follow the Sigma convention for MITRE ATT&amp;CK tactics and techniques.</li>
+<li>Alerts go to 14 kinds of destination, among them Slack, PagerDuty, Jira, Microsoft Teams, email and a signed webhook. Delivery is retried and never blocks evaluation.</li>
+</ul>
+<p><a href="@doc:detections/index.md">Detections documentation</a></p>
+</div>
+<div>
+{{ code yaml "my-rules/iam-key-created-for-other-user.yaml" }}
+id: docs.aws.iam-key-created-for-other-user
+name: IAM access key created for another user
+severity: high
+status: staging
+query: |
+  _type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*
+  | where `userIdentity.userName` != `requestParameters.userName`
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001]
+sinks: [secops-slack]
+alert:
+  title: "Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+tests:
+  - name: quiet when a user rotates their own key
+    now: "2026-12-20T10:05:00Z"
+    events:
+      - {_time: "2026-12-20T10:01:00Z", _type: "aws:cloudtrail", eventName: CreateAccessKey,
+         userIdentity: {arn: "arn:aws:iam::111122223333:user/alice", userName: alice},
+         requestParameters: {userName: alice}}
+    expect: {alerts: 0}
+{{ endcode }}
+{{ code bash "Check and test rules without a server" }}
+trailgrep rules validate rules/
+trailgrep rules test rules/
+{{ endcode }}
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="collect" aria-labelledby="collect-title">
+<div class="wrap">
+<div class="split">
+<div>
+<p class="eyebrow">Collect</p>
+<h2 id="collect-title">Index the logs you already have</h2>
+<p>Point Trailgrep at a bucket prefix or a local folder and say what is in it. An index rule reads "index files under this prefix, as this source type, into this index". A preview shows which files match and how the first events look after each step.</p>
+<ul class="check-list">
+<li>Reads JSON, CSV, Parquet, plain text and CloudTrail files. Parquet needs an optional package.</li>
+<li>Each event is decoded, parsed, transformed, normalized, given a timestamp and flattened.</li>
+<li>Transform steps are declarative, with Python hooks, lookup tables and GeoIP enrichment.</li>
+<li>Pollers pull from vendor APIs. Push receivers accept JSON over HTTP, including a receiver compatible with the Splunk HTTP Event Collector.</li>
+<li>Backfills index files that are older than the rule. Ingest is idempotent: a file is tracked by its key and ETag.</li>
+</ul>
+<div class="callout callout-warning" role="note">
+<p class="callout-title">Beta</p>
+<p>Local folders are the tested path. The S3 reader has unit tests but has not been run against a live AWS account. Collectors for vendor APIs are tested against recorded fixtures, not against live tenants. Treat both as beta. Google Cloud Storage, with an HMAC key, and Azure Blob Storage, with the account key or a SAS token, can be connected as storage accounts; both are not yet run against a real GCS or Azure account.</p>
+</div>
+<p><a href="@doc:ingestion/index.md">Collection documentation</a></p>
+</div>
+<div>
+{{ code bash "Index a CloudTrail prefix and keep watching it" }}
+trailgrep ingest s3://example-logs/AWSLogs/111122223333/CloudTrail/ \
+  --source aws:cloudtrail --index cloudtrail --watch
+{{ endcode }}
+{{ code bash "See which fields arrived" }}
+trailgrep fields cloudtrail --start -1h
+{{ endcode }}
+{{ code bash "Index older files for an existing rule" }}
+trailgrep backfill start --rule cloudtrail-main --from -30d --to now
+trailgrep backfill status
+{{ endcode }}
+</div>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" id="agents" aria-labelledby="agents-title">
+<div class="wrap">
+<div class="split">
+<div>
+<p class="eyebrow">AI agents</p>
+<h2 id="agents-title">Give an agent the logs, not the keys to the building</h2>
+<p>Trailgrep includes an MCP server, so an AI agent can investigate with the same data and the same permissions as the person who started it. It speaks streamable HTTP on the API server and stdio through <code>trailgrep mcp</code>.</p>
+<ul class="check-list">
+<li>An agent uses an API key, as a script does, and the key's role decides what it may do. A role's row filter applies to every query an agent makes.</li>
+<li>Every tool result is compact JSON with a hard size limit, so results do not flood the agent's context.</li>
+<li>Beyond running queries, tools return an entity timeline across all sources, and the first and last time a value was seen.</li>
+<li><code>propose_rule</code> validates a rule, runs its tests and saves it in staging. It can never create an active rule.</li>
+<li>Queries made by agents are recorded in the audit and usage indexes with their source.</li>
+</ul>
+<p><a href="@doc:ai/index.md">MCP and AI documentation</a></p>
+</div>
+<div>
+{{ code bash "Run the MCP server for a local agent" }}
+trailgrep mcp --stdio
+{{ endcode }}
+{{ code json "Arguments an agent sends to the entity_timeline tool" }}
+{
+  "entity": "198.51.100.23",
+  "start": "-24h",
+  "end": "now",
+  "limit": 50
+}
+{{ endcode }}
+<div class="table-wrap" role="region" aria-label="MCP tools" tabindex="0">
+<table class="data-table">
+<caption>Some of the tools the MCP server offers</caption>
+<thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>get_context</code></th><td>Indexes, source types, the time span of the data and a one-page query language summary</td></tr>
+<tr><th scope="row"><code>run_query</code></th><td>Runs a query and returns a summary and a result id, not every row</td></tr>
+<tr><th scope="row"><code>fetch_results</code></th><td>Pages selected fields from a cached result</td></tr>
+<tr><th scope="row"><code>entity_timeline</code></th><td>What one IP address, user, access key or host did across all sources</td></tr>
+<tr><th scope="row"><code>first_last_seen</code></th><td>The first and last time a value appears, and how often</td></tr>
+<tr><th scope="row"><code>list_alerts</code>, <code>get_alert</code></th><td>Alerts with their sample events</td></tr>
+<tr><th scope="row"><code>propose_rule</code></th><td>Validates and tests a rule, then saves it in staging</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" aria-labelledby="next-title">
+<div class="wrap cta-band">
+<div>
+<h2 id="next-title">Try it on your own machine</h2>
+<p>The quick start runs a demo with generated logs and starter rules. No account is needed.</p>
+</div>
+<div class="hero-actions">
+<a class="btn btn-primary" href="@doc:getting-started/index.md">Read the quick start</a>
+<a class="btn btn-secondary" href="@/open-source/">Self-hosting and license</a>
+</div>
+</div>
+</section>

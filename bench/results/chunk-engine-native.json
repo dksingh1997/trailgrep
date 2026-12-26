@@ -1,0 +1,921 @@
+{
+ "concurrent": {
+  "how": "N threads of one process run 8 searches in turn for 20 seconds on the same index, as the threads of a server do. The probe is a thread that sleeps 5 ms and then needs the interpreter for a few microseconds: how late it is served is what a request that does not search waits for.",
+  "runs": [
+   {
+    "cpu_seconds_of_the_process": 23.1,
+    "max_ms": 5649.8,
+    "one_answer_per_query": true,
+    "p50_ms": 2408.2,
+    "p95_ms": 5649.8,
+    "probe_late_max_ms": 38.4,
+    "probe_late_p50_ms": 3.3,
+    "probe_late_p95_ms": 10.1,
+    "reader": "python",
+    "scan_workers": 0,
+    "searches": 9,
+    "searches_per_second": 0.39,
+    "seconds": 23.1,
+    "threads": 1
+   },
+   {
+    "cpu_seconds_of_the_process": 29.0,
+    "max_ms": 16907.6,
+    "one_answer_per_query": true,
+    "p50_ms": 13513.3,
+    "p95_ms": 16907.6,
+    "probe_late_max_ms": 44.5,
+    "probe_late_p50_ms": 4.2,
+    "probe_late_p95_ms": 24.8,
+    "reader": "python",
+    "scan_workers": 0,
+    "searches": 8,
+    "searches_per_second": 0.31,
+    "seconds": 26.0,
+    "threads": 4
+   },
+   {
+    "cpu_seconds_of_the_process": 41.3,
+    "max_ms": 33762.2,
+    "one_answer_per_query": true,
+    "p50_ms": 17433.8,
+    "p95_ms": 33762.2,
+    "probe_late_max_ms": 53.7,
+    "probe_late_p50_ms": 5.2,
+    "probe_late_p95_ms": 29.7,
+    "reader": "python",
+    "scan_workers": 0,
+    "searches": 14,
+    "searches_per_second": 0.4,
+    "seconds": 35.2,
+    "threads": 8
+   },
+   {
+    "cpu_seconds_of_the_process": 3.0,
+    "max_ms": 3533.5,
+    "one_answer_per_query": true,
+    "p50_ms": 2295.8,
+    "p95_ms": 3321.1,
+    "probe_late_max_ms": 20.7,
+    "probe_late_p50_ms": 2.6,
+    "probe_late_p95_ms": 3.0,
+    "reader": "python",
+    "scan_workers": 8,
+    "searches": 40,
+    "searches_per_second": 1.94,
+    "seconds": 20.6,
+    "threads": 4
+   },
+   {
+    "cpu_seconds_of_the_process": 20.5,
+    "max_ms": 3627.3,
+    "one_answer_per_query": true,
+    "p50_ms": 1255.8,
+    "p95_ms": 3627.3,
+    "probe_late_max_ms": 30.8,
+    "probe_late_p50_ms": 2.6,
+    "probe_late_p95_ms": 10.1,
+    "reader": "native",
+    "scan_workers": 0,
+    "searches": 14,
+    "searches_per_second": 0.69,
+    "seconds": 20.4,
+    "threads": 1
+   },
+   {
+    "cpu_seconds_of_the_process": 35.5,
+    "max_ms": 9664.9,
+    "one_answer_per_query": true,
+    "p50_ms": 5673.4,
+    "p95_ms": 9664.9,
+    "probe_late_max_ms": 57.6,
+    "probe_late_p50_ms": 5.8,
+    "probe_late_p95_ms": 32.7,
+    "reader": "native",
+    "scan_workers": 0,
+    "searches": 16,
+    "searches_per_second": 0.66,
+    "seconds": 24.1,
+    "threads": 4
+   },
+   {
+    "cpu_seconds_of_the_process": 39.6,
+    "max_ms": 18292.0,
+    "one_answer_per_query": true,
+    "p50_ms": 11325.7,
+    "p95_ms": 18292.0,
+    "probe_late_max_ms": 81.5,
+    "probe_late_p50_ms": 8.8,
+    "probe_late_p95_ms": 56.1,
+    "reader": "native",
+    "scan_workers": 0,
+    "searches": 19,
+    "searches_per_second": 0.7,
+    "seconds": 27.1,
+    "threads": 8
+   },
+   {
+    "cpu_seconds_of_the_process": 3.7,
+    "max_ms": 2181.8,
+    "one_answer_per_query": true,
+    "p50_ms": 1283.1,
+    "p95_ms": 2073.7,
+    "probe_late_max_ms": 31.0,
+    "probe_late_p50_ms": 2.6,
+    "probe_late_p95_ms": 2.9,
+    "reader": "native",
+    "scan_workers": 8,
+    "searches": 69,
+    "searches_per_second": 3.31,
+    "seconds": 20.9,
+    "threads": 4
+   }
+  ]
+ },
+ "note": "The chunk reader of the built-in engine in Rust (native/, loaded by src/trailgrep/engine/chunk/native.py) against the Python reader (codec.decode_chunk), on 26 December 2026. One laptop (Apple M4 Pro, 14 cores: 10 performance and 4 efficiency, 48 GB, macOS, local SSD), CPython 3.9.6, rustc 1.101.0, release build with fat LTO; nothing else was running. Not measured on cloud hardware or on Linux. Only the reader is native: chunks are written, events prepared, the word index built and searched, and matches checked by the same Python code under both. TRAILGREP_CHUNK_NATIVE=off is the Python reader and =require the native one.",
+ "per_chunk": {
+  "data_sets": [
+   {
+    "chunk_bytes": 10703494,
+    "chunks": 12,
+    "chunks_per_second_by_threads_of_one_process": [
+     {
+      "native": 210.9,
+      "python": 91.7,
+      "threads": 1
+     },
+     {
+      "native": 416.6,
+      "python": 102.5,
+      "threads": 2
+     },
+     {
+      "native": 829.8,
+      "python": 121.6,
+      "threads": 4
+     },
+     {
+      "native": 1516.5,
+      "python": 114.5,
+      "threads": 8
+     }
+    ],
+    "common_word": {
+     "events_of_first_chunk": 8284,
+     "word": "useridentity"
+    },
+    "data_set": "cloudtrail",
+    "events": 106130,
+    "few_word": {
+     "events_of_first_chunk": 170,
+     "word": "central"
+    },
+    "ms_per_chunk": [
+     {
+      "native": 0.22,
+      "operation": "decode only",
+      "python": 0.27,
+      "times_faster": 1.21
+     },
+     {
+      "native": 81.17,
+      "operation": "rows (all)",
+      "python": 98.74,
+      "times_faster": 1.22
+     },
+     {
+      "native": 5.27,
+      "operation": "rows (10 picked)",
+      "python": 17.68,
+      "times_faster": 3.36
+     },
+     {
+      "native": 4.5,
+      "operation": "find rare word",
+      "python": 11.19,
+      "times_faster": 2.49
+     },
+     {
+      "native": 4.56,
+      "operation": "find common word",
+      "python": 10.11,
+      "times_faster": 2.22
+     },
+     {
+      "native": 8.03,
+      "operation": "find + rows of hits",
+      "python": 25.89,
+      "times_faster": 3.22
+     },
+     {
+      "native": 4.47,
+      "operation": "holders common word",
+      "python": 9.66,
+      "times_faster": 2.16
+     },
+     {
+      "native": 1.66,
+      "operation": "leaves one field",
+      "python": 2.9,
+      "times_faster": 1.75
+     },
+     {
+      "native": 0.32,
+      "operation": "stamps time field",
+      "python": 0.48,
+      "times_faster": 1.47
+     }
+    ]
+   },
+   {
+    "chunk_bytes": 2641274,
+    "chunks": 12,
+    "chunks_per_second_by_threads_of_one_process": [
+     {
+      "native": 147.9,
+      "python": 71.6,
+      "threads": 1
+     },
+     {
+      "native": 288.7,
+      "python": 87.5,
+      "threads": 2
+     },
+     {
+      "native": 555.5,
+      "python": 97.0,
+      "threads": 4
+     },
+     {
+      "native": 1080.1,
+      "python": 96.4,
+      "threads": 8
+     }
+    ],
+    "common_word": {
+     "events_of_first_chunk": 8659,
+     "word": "verb"
+    },
+    "data_set": "k8s_audit",
+    "events": 94287,
+    "few_word": {
+     "events_of_first_chunk": 173,
+     "word": "ef394a7"
+    },
+    "ms_per_chunk": [
+     {
+      "native": 6.31,
+      "operation": "decode only",
+      "python": 10.67,
+      "times_faster": 1.69
+     },
+     {
+      "native": 62.52,
+      "operation": "rows (all)",
+      "python": 67.45,
+      "times_faster": 1.08
+     },
+     {
+      "native": 6.96,
+      "operation": "rows (10 picked)",
+      "python": 18.35,
+      "times_faster": 2.64
+     },
+     {
+      "native": 6.58,
+      "operation": "find rare word",
+      "python": 11.76,
+      "times_faster": 1.79
+     },
+     {
+      "native": 6.64,
+      "operation": "find common word",
+      "python": 12.55,
+      "times_faster": 1.89
+     },
+     {
+      "native": 8.37,
+      "operation": "find + rows of hits",
+      "python": 21.82,
+      "times_faster": 2.61
+     },
+     {
+      "native": 6.7,
+      "operation": "holders common word",
+      "python": 12.12,
+      "times_faster": 1.81
+     },
+     {
+      "native": 7.18,
+      "operation": "leaves one field",
+      "python": 12.98,
+      "times_faster": 1.81
+     },
+     {
+      "native": 6.39,
+      "operation": "stamps time field",
+      "python": 10.87,
+      "times_faster": 1.7
+     }
+    ]
+   },
+   {
+    "chunk_bytes": 1039413,
+    "chunks": 12,
+    "chunks_per_second_by_threads_of_one_process": [
+     {
+      "native": 323.4,
+      "python": 78.1,
+      "threads": 1
+     },
+     {
+      "native": 656.4,
+      "python": 81.5,
+      "threads": 2
+     },
+     {
+      "native": 1207.9,
+      "python": 85.4,
+      "threads": 4
+     },
+     {
+      "native": 1881.8,
+      "python": 82.6,
+      "threads": 8
+     }
+    ],
+    "common_word": {
+     "events_of_first_chunk": 8000,
+     "word": "zeek"
+    },
+    "data_set": "zeek_dns",
+    "events": 96000,
+    "few_word": {
+     "events_of_first_chunk": 162,
+     "word": "validator"
+    },
+    "ms_per_chunk": [
+     {
+      "native": 0.06,
+      "operation": "decode only",
+      "python": 0.09,
+      "times_faster": 1.39
+     },
+     {
+      "native": 35.73,
+      "operation": "rows (all)",
+      "python": 42.69,
+      "times_faster": 1.19
+     },
+     {
+      "native": 2.59,
+      "operation": "rows (10 picked)",
+      "python": 10.58,
+      "times_faster": 4.08
+     },
+     {
+      "native": 1.7,
+      "operation": "find rare word",
+      "python": 2.49,
+      "times_faster": 1.47
+     },
+     {
+      "native": 1.94,
+      "operation": "find common word",
+      "python": 3.63,
+      "times_faster": 1.87
+     },
+     {
+      "native": 2.74,
+      "operation": "find + rows of hits",
+      "python": 10.93,
+      "times_faster": 3.99
+     },
+     {
+      "native": 2.41,
+      "operation": "holders common word",
+      "python": 3.46,
+      "times_faster": 1.44
+     },
+     {
+      "native": 1.3,
+      "operation": "leaves one field",
+      "python": 2.72,
+      "times_faster": 2.1
+     },
+     {
+      "native": 0.08,
+      "operation": "stamps time field",
+      "python": 0.11,
+      "times_faster": 1.31
+     }
+    ]
+   },
+   {
+    "chunk_bytes": 1537940,
+    "chunks": 12,
+    "chunks_per_second_by_threads_of_one_process": [
+     {
+      "native": 175.9,
+      "python": 49.9,
+      "threads": 1
+     },
+     {
+      "native": 350.0,
+      "python": 60.9,
+      "threads": 2
+     },
+     {
+      "native": 801.2,
+      "python": 72.1,
+      "threads": 4
+     },
+     {
+      "native": 1340.1,
+      "python": 65.4,
+      "threads": 8
+     }
+    ],
+    "common_word": {
+     "events_of_first_chunk": 8000,
+     "word": "zeek"
+    },
+    "data_set": "zeek_http",
+    "events": 96600,
+    "few_word": {
+     "events_of_first_chunk": 166,
+     "word": "administrator"
+    },
+    "ms_per_chunk": [
+     {
+      "native": 0.07,
+      "operation": "decode only",
+      "python": 0.09,
+      "times_faster": 1.26
+     },
+     {
+      "native": 52.95,
+      "operation": "rows (all)",
+      "python": 58.34,
+      "times_faster": 1.1
+     },
+     {
+      "native": 4.73,
+      "operation": "rows (10 picked)",
+      "python": 14.5,
+      "times_faster": 3.07
+     },
+     {
+      "native": 4.47,
+      "operation": "find rare word",
+      "python": 6.88,
+      "times_faster": 1.54
+     },
+     {
+      "native": 4.61,
+      "operation": "find common word",
+      "python": 8.86,
+      "times_faster": 1.92
+     },
+     {
+      "native": 4.98,
+      "operation": "find + rows of hits",
+      "python": 12.84,
+      "times_faster": 2.58
+     },
+     {
+      "native": 5.09,
+      "operation": "holders common word",
+      "python": 8.53,
+      "times_faster": 1.68
+     },
+     {
+      "native": 1.75,
+      "operation": "leaves one field",
+      "python": 2.27,
+      "times_faster": 1.29
+     },
+     {
+      "native": 0.1,
+      "operation": "stamps time field",
+      "python": 0.1,
+      "times_faster": 1.05
+     }
+    ]
+   }
+  ],
+  "how": "12 chunks spread over each index, read from its segment files; every operation on a freshly decoded chunk; best of three passes over the 12; milliseconds per chunk. The words are taken from the first chunk: one that most of its events hold and one that about 2% hold. The thread test decodes a chunk, finds the common word and builds 50 rows, on N threads of one process for 3 seconds."
+ },
+ "whole_index": {
+  "how": "14 searches on the CloudTrail index (2.39 GB raw, 1,939,207 events, 221 chunks in a local folder), each three times in one process; best and median wall time. `one_process`: TRAILGREP_CHUNK_SCAN_WORKERS=0. `8_workers`: 8 worker processes, each with the reader named.",
+  "queries": [
+   {
+    "label": "rare word",
+    "matched": 4500,
+    "native_8_workers": {
+     "best_ms": 373.8,
+     "cpu_ms_of_the_planning_process": 37.2,
+     "median_ms": 410.3
+    },
+    "native_one_process": {
+     "best_ms": 1251.9,
+     "cpu_ms_of_the_planning_process": 1239.9,
+     "median_ms": 1268.8
+    },
+    "python_8_workers": {
+     "best_ms": 876.1,
+     "cpu_ms_of_the_planning_process": 39.2,
+     "median_ms": 902.6
+    },
+    "python_one_process": {
+     "best_ms": 3691.8,
+     "cpu_ms_of_the_planning_process": 3690.9,
+     "median_ms": 3829.9
+    },
+    "query": "_index=bench CreateKeyPair",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 2.34,
+    "times_faster_one_process": 2.95
+   },
+   {
+    "label": "ip address",
+    "matched": 1321919,
+    "native_8_workers": {
+     "best_ms": 553.9,
+     "cpu_ms_of_the_planning_process": 96.7,
+     "median_ms": 564.8
+    },
+    "native_one_process": {
+     "best_ms": 1919.0,
+     "cpu_ms_of_the_planning_process": 1918.6,
+     "median_ms": 2292.2
+    },
+    "python_8_workers": {
+     "best_ms": 1310.6,
+     "cpu_ms_of_the_planning_process": 133.4,
+     "median_ms": 1312.6
+    },
+    "python_one_process": {
+     "best_ms": 7291.6,
+     "cpu_ms_of_the_planning_process": 7273.5,
+     "median_ms": 7530.9
+    },
+    "query": "_index=bench 5.205.62.253",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 2.37,
+    "times_faster_one_process": 3.8
+   },
+   {
+    "label": "field value",
+    "matched": 640767,
+    "native_8_workers": {
+     "best_ms": 524.1,
+     "cpu_ms_of_the_planning_process": 81.0,
+     "median_ms": 535.8
+    },
+    "native_one_process": {
+     "best_ms": 2036.2,
+     "cpu_ms_of_the_planning_process": 2035.5,
+     "median_ms": 2110.9
+    },
+    "python_8_workers": {
+     "best_ms": 705.1,
+     "cpu_ms_of_the_planning_process": 79.0,
+     "median_ms": 728.6
+    },
+    "python_one_process": {
+     "best_ms": 2750.6,
+     "cpu_ms_of_the_planning_process": 2749.6,
+     "median_ms": 2808.4
+    },
+    "query": "_index=bench eventName=RunInstances userIdentity.userName=backup",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.35,
+    "times_faster_one_process": 1.35
+   },
+   {
+    "label": "common word, newest 100",
+    "matched": 120988,
+    "native_8_workers": {
+     "best_ms": 317.9,
+     "cpu_ms_of_the_planning_process": 49.5,
+     "median_ms": 327.4
+    },
+    "native_one_process": {
+     "best_ms": 948.4,
+     "cpu_ms_of_the_planning_process": 948.0,
+     "median_ms": 961.7
+    },
+    "python_8_workers": {
+     "best_ms": 612.9,
+     "cpu_ms_of_the_planning_process": 46.1,
+     "median_ms": 624.5
+    },
+    "python_one_process": {
+     "best_ms": 2398.3,
+     "cpu_ms_of_the_planning_process": 2397.6,
+     "median_ms": 2404.7
+    },
+    "query": "_index=bench AccessDenied",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.93,
+    "times_faster_one_process": 2.53
+   },
+   {
+    "label": "phrase",
+    "matched": 435426,
+    "native_8_workers": {
+     "best_ms": 805.8,
+     "cpu_ms_of_the_planning_process": 112.1,
+     "median_ms": 806.8
+    },
+    "native_one_process": {
+     "best_ms": 3436.1,
+     "cpu_ms_of_the_planning_process": 3434.4,
+     "median_ms": 3487.1
+    },
+    "python_8_workers": {
+     "best_ms": 1189.2,
+     "cpu_ms_of_the_planning_process": 145.1,
+     "median_ms": 1191.7
+    },
+    "python_one_process": {
+     "best_ms": 5671.4,
+     "cpu_ms_of_the_planning_process": 5670.1,
+     "median_ms": 5700.7
+    },
+    "query": "_index=bench \"not authorized to perform\"",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.48,
+    "times_faster_one_process": 1.65
+   },
+   {
+    "label": "count of a filter",
+    "matched": 120988,
+    "native_8_workers": {
+     "best_ms": 108.3,
+     "cpu_ms_of_the_planning_process": 8.4,
+     "median_ms": 108.6
+    },
+    "native_one_process": {
+     "best_ms": 661.9,
+     "cpu_ms_of_the_planning_process": 661.4,
+     "median_ms": 697.4
+    },
+    "python_8_workers": {
+     "best_ms": 127.6,
+     "cpu_ms_of_the_planning_process": 9.0,
+     "median_ms": 130.8
+    },
+    "python_one_process": {
+     "best_ms": 903.9,
+     "cpu_ms_of_the_planning_process": 903.2,
+     "median_ms": 929.0
+    },
+    "query": "_index=bench errorCode=AccessDenied | stats count()",
+    "rows": 1,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.18,
+    "times_faster_one_process": 1.37
+   },
+   {
+    "label": "top values of a filter",
+    "matched": 120988,
+    "native_8_workers": {
+     "best_ms": 220.8,
+     "cpu_ms_of_the_planning_process": 33.4,
+     "median_ms": 225.3
+    },
+    "native_one_process": {
+     "best_ms": 1264.4,
+     "cpu_ms_of_the_planning_process": 1263.8,
+     "median_ms": 1312.2
+    },
+    "python_8_workers": {
+     "best_ms": 296.5,
+     "cpu_ms_of_the_planning_process": 29.0,
+     "median_ms": 303.0
+    },
+    "python_one_process": {
+     "best_ms": 2014.0,
+     "cpu_ms_of_the_planning_process": 2013.1,
+     "median_ms": 2056.7
+    },
+    "query": "_index=bench errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+    "rows": 10,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.34,
+    "times_faster_one_process": 1.59
+   },
+   {
+    "label": "count everything",
+    "matched": 1939207,
+    "native_8_workers": {
+     "best_ms": 2.8,
+     "cpu_ms_of_the_planning_process": 0.7,
+     "median_ms": 3.1
+    },
+    "native_one_process": {
+     "best_ms": 0.6,
+     "cpu_ms_of_the_planning_process": 0.4,
+     "median_ms": 0.7
+    },
+    "python_8_workers": {
+     "best_ms": 0.6,
+     "cpu_ms_of_the_planning_process": 0.5,
+     "median_ms": 0.7
+    },
+    "python_one_process": {
+     "best_ms": 1.6,
+     "cpu_ms_of_the_planning_process": 0.6,
+     "median_ms": 1.9
+    },
+    "query": "_index=bench | stats count()",
+    "rows": 1,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 0.21,
+    "times_faster_one_process": 2.67
+   },
+   {
+    "label": "top values, all events",
+    "matched": 1939207,
+    "native_8_workers": {
+     "best_ms": 354.5,
+     "cpu_ms_of_the_planning_process": 159.4,
+     "median_ms": 356.2
+    },
+    "native_one_process": {
+     "best_ms": 1583.2,
+     "cpu_ms_of_the_planning_process": 1582.3,
+     "median_ms": 1602.5
+    },
+    "python_8_workers": {
+     "best_ms": 444.1,
+     "cpu_ms_of_the_planning_process": 151.2,
+     "median_ms": 447.4
+    },
+    "python_one_process": {
+     "best_ms": 2427.5,
+     "cpu_ms_of_the_planning_process": 2421.9,
+     "median_ms": 2429.7
+    },
+    "query": "_index=bench | stats count() as n by eventName | sort -n | head 10",
+    "rows": 10,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.25,
+    "times_faster_one_process": 1.53
+   },
+   {
+    "label": "distinct count, all events",
+    "matched": 1939207,
+    "native_8_workers": {
+     "best_ms": 494.9,
+     "cpu_ms_of_the_planning_process": 229.9,
+     "median_ms": 499.6
+    },
+    "native_one_process": {
+     "best_ms": 2391.5,
+     "cpu_ms_of_the_planning_process": 2390.7,
+     "median_ms": 2425.3
+    },
+    "python_8_workers": {
+     "best_ms": 614.9,
+     "cpu_ms_of_the_planning_process": 224.8,
+     "median_ms": 625.9
+    },
+    "python_one_process": {
+     "best_ms": 3438.9,
+     "cpu_ms_of_the_planning_process": 3437.5,
+     "median_ms": 3450.0
+    },
+    "query": "_index=bench | stats dc(sourceIPAddress) as ips by eventSource | sort -ips | head 10",
+    "rows": 10,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.24,
+    "times_faster_one_process": 1.44
+   },
+   {
+    "label": "timechart, all events",
+    "matched": 1939207,
+    "native_8_workers": {
+     "best_ms": 506.9,
+     "cpu_ms_of_the_planning_process": 132.8,
+     "median_ms": 516.0
+    },
+    "native_one_process": {
+     "best_ms": 2653.5,
+     "cpu_ms_of_the_planning_process": 2652.8,
+     "median_ms": 2959.3
+    },
+    "python_8_workers": {
+     "best_ms": 675.3,
+     "cpu_ms_of_the_planning_process": 133.1,
+     "median_ms": 678.8
+    },
+    "python_one_process": {
+     "best_ms": 4131.2,
+     "cpu_ms_of_the_planning_process": 4112.3,
+     "median_ms": 4340.2
+    },
+    "query": "_index=bench | timechart span=1d count()",
+    "rows": 1330,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.33,
+    "times_faster_one_process": 1.56
+   },
+   {
+    "label": "prefix",
+    "matched": 194,
+    "native_8_workers": {
+     "best_ms": 167.0,
+     "cpu_ms_of_the_planning_process": 18.1,
+     "median_ms": 170.3
+    },
+    "native_one_process": {
+     "best_ms": 816.1,
+     "cpu_ms_of_the_planning_process": 815.5,
+     "median_ms": 824.5
+    },
+    "python_8_workers": {
+     "best_ms": 300.7,
+     "cpu_ms_of_the_planning_process": 19.6,
+     "median_ms": 308.8
+    },
+    "python_one_process": {
+     "best_ms": 1646.5,
+     "cpu_ms_of_the_planning_process": 1644.5,
+     "median_ms": 1649.0
+    },
+    "query": "_index=bench eventName=Delete*",
+    "rows": 100,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.8,
+    "times_faster_one_process": 2.02
+   },
+   {
+    "label": "one event by id",
+    "matched": 1,
+    "native_8_workers": {
+     "best_ms": 20.8,
+     "cpu_ms_of_the_planning_process": 20.5,
+     "median_ms": 23.7
+    },
+    "native_one_process": {
+     "best_ms": 20.0,
+     "cpu_ms_of_the_planning_process": 19.7,
+     "median_ms": 24.1
+    },
+    "python_8_workers": {
+     "best_ms": 22.6,
+     "cpu_ms_of_the_planning_process": 22.4,
+     "median_ms": 25.7
+    },
+    "python_one_process": {
+     "best_ms": 22.8,
+     "cpu_ms_of_the_planning_process": 22.5,
+     "median_ms": 23.0
+    },
+    "query": "_index=bench _id=c787d5d7c85ef558",
+    "rows": 1,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 1.09,
+    "times_faster_one_process": 1.14
+   },
+   {
+    "label": "short number",
+    "matched": 2,
+    "native_8_workers": {
+     "best_ms": 27.7,
+     "cpu_ms_of_the_planning_process": 27.5,
+     "median_ms": 28.1
+    },
+    "native_one_process": {
+     "best_ms": 27.3,
+     "cpu_ms_of_the_planning_process": 27.1,
+     "median_ms": 27.4
+    },
+    "python_8_workers": {
+     "best_ms": 88.0,
+     "cpu_ms_of_the_planning_process": 87.6,
+     "median_ms": 93.6
+    },
+    "python_one_process": {
+     "best_ms": 86.2,
+     "cpu_ms_of_the_planning_process": 85.8,
+     "median_ms": 92.3
+    },
+    "query": "_index=bench 403",
+    "rows": 2,
+    "same_answer_in_all_four_runs": true,
+    "times_faster_8_workers": 3.18,
+    "times_faster_one_process": 3.16
+   }
+  ],
+  "same_answers": true
+ }
+}

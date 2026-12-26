@@ -1,0 +1,18 @@
+{
+ "items": [
+  {
+   "bucket": "logs-example",
+   "created_at": "2026-12-24T04:41:42.585019Z",
+   "external_id": "0123456789abcdef0123456789abcdef",
+   "id": "sa_01mak5nqdrshcsknvvftyz4m35",
+   "name": "logs-example",
+   "queue_url": "https://sqs.us-east-1.amazonaws.com/111122223333/trailgrep-logs-example-events",
+   "region": "us-east-1",
+   "role_arn": "arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea",
+   "type": "s3",
+   "updated_at": "2026-12-24T04:41:42.585019Z",
+   "version": 1
+  }
+ ],
+ "next": null
+}

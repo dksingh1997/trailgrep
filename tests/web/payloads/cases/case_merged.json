@@ -1,0 +1,433 @@
+{
+ "activity": [
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "severity": "high",
+    "status": "open",
+    "title": "Access keys created for deploy-bot"
+   },
+   "id": "act_01ma9f5450nqhmcg5thgx2dfqv",
+   "kind": "created",
+   "time": "2026-12-20T10:15:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+   },
+   "id": "act_01ma9f5450gt3kafeb7dyxpwv2",
+   "kind": "alert_linked",
+   "time": "2026-12-20T10:15:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm"
+   },
+   "id": "act_01ma9f85t0ytxcsjfjvjjh4v0n",
+   "kind": "alert_linked",
+   "time": "2026-12-20T10:16:40.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg",
+    "title": "Confirm the rotation ticket"
+   },
+   "id": "act_01ma9fhas0akeg8hwd3kchvrmz",
+   "kind": "task_done",
+   "time": "2026-12-20T10:21:40.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "from": "open",
+    "to": "in_progress"
+   },
+   "id": "act_01ma9fqe30twmdq03x2dcd1c7w",
+   "kind": "status_changed",
+   "time": "2026-12-20T10:25:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "note_id": "note_01ma9fb7f0adycwnsna6q296zy"
+   },
+   "id": "act_01ma9fqe30d1qntz0rtrce5e8z",
+   "kind": "note_edited",
+   "time": "2026-12-20T10:25:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "severity": "medium",
+    "status": "open",
+    "title": "Key created by carol"
+   },
+   "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+   "id": "act_01ma9fqe30bzb7vq3cef2mxqhp",
+   "kind": "created",
+   "time": "2026-12-20T10:25:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alert_id": "alr_01mak30gc1gw4sde6220ka2622"
+   },
+   "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+   "id": "act_01ma9fqe30rwnm8tjsrkakw80y",
+   "kind": "alert_linked",
+   "time": "2026-12-20T10:25:00.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm"
+   },
+   "id": "act_01ma9g6pc0xfv348rtz526wxae",
+   "kind": "alert_unlinked",
+   "time": "2026-12-20T10:33:20.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "kind": "event",
+    "pin_id": "pin_01ma9fmce0k05ea1cfzc0knn39"
+   },
+   "id": "act_01ma9g6pc0dpjy6wm800ccrehw",
+   "kind": "pin_removed",
+   "time": "2026-12-20T10:33:20.000000Z"
+  },
+  {
+   "actor": "analyst-user",
+   "detail": {
+    "alerts": 1,
+    "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+    "notes": 0,
+    "pins": 0,
+    "tasks": 0,
+    "title": "Key created by carol"
+   },
+   "id": "act_01ma9g6pc01wzm9my2tfhw5pgj",
+   "kind": "merged",
+   "time": "2026-12-20T10:33:20.000000Z"
+  }
+ ],
+ "alert_count": 2,
+ "alert_ids": [
+  "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+  "alr_01mak30gc1gw4sde6220ka2622"
+ ],
+ "alerts": [
+  {
+   "case_id": "case_01mak30gc3hfjkk2e10kzw8na5",
+   "created_at": "2026-12-24T03:55:10.080308Z",
+   "id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "severity": "high",
+   "status": "open",
+   "time": "2026-12-20T10:12:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+  },
+  {
+   "case_id": "case_01mak30gc3hfjkk2e10kzw8na5",
+   "created_at": "2026-12-24T03:55:10.081252Z",
+   "id": "alr_01mak30gc1gw4sde6220ka2622",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "severity": "high",
+   "status": "open",
+   "time": "2026-12-20T10:12:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/carol"
+  }
+ ],
+ "created_at": "2026-12-24T03:55:10.083169Z",
+ "created_by": "usr_01mak30gc2h3krfcg64t0wvhg3",
+ "description": "Several people created keys for the deploy user within a minute.",
+ "id": "case_01mak30gc3hfjkk2e10kzw8na5",
+ "merged_from": [
+  "case_01mak30gcgx4hvvkz9vrxhsnj1"
+ ],
+ "merged_into": null,
+ "note_count": 1,
+ "notes": [
+  {
+   "at": "2026-12-20T10:18:20.000000Z",
+   "author": "analyst-user",
+   "edited_at": "2026-12-20T10:25:00.000000Z",
+   "edited_by": "analyst-user",
+   "history": [
+    {
+     "author": "analyst-user",
+     "replaced_at": "2026-12-20T10:25:00.000000Z",
+     "replaced_by": "analyst-user",
+     "text": "Both keys were made from the office address. Checking with the platform team.",
+     "written_at": "2026-12-20T10:18:20.000000Z"
+    }
+   ],
+   "id": "note_01ma9fb7f0adycwnsna6q296zy",
+   "text": "Both keys were made from the office address. The platform team confirmed a rotation."
+  }
+ ],
+ "opened_at": "2026-12-20T10:15:00.000000Z",
+ "opened_by": "analyst-user",
+ "owner": "analyst-user",
+ "pin_count": 1,
+ "pins": [
+  {
+   "at": "2026-12-20T10:23:20.000000Z",
+   "end": "now",
+   "event_id": null,
+   "id": "pin_01ma9fmce06jvdvd3r9953baxy",
+   "index": null,
+   "kind": "query",
+   "note": "Every key made for the deploy user.",
+   "pinned_by": "analyst-user",
+   "query": "eventName=CreateAccessKey requestParameters.userName=deploy-bot",
+   "start": "-24h"
+  }
+ ],
+ "resolution": null,
+ "resolved_at": null,
+ "saved_queries": [],
+ "severity": "high",
+ "status": "in_progress",
+ "tags": [
+  "aws",
+  "iam"
+ ],
+ "task_count": 2,
+ "tasks": [
+  {
+   "assignee": "analyst-user",
+   "at": "2026-12-20T10:20:00.000000Z",
+   "created_by": "analyst-user",
+   "done": true,
+   "done_at": "2026-12-20T10:21:40.000000Z",
+   "done_by": "analyst-user",
+   "id": "task_01ma9fe9408sy1gz3pwse1q2rg",
+   "text": "Confirm the rotation ticket"
+  },
+  {
+   "assignee": null,
+   "at": "2026-12-20T10:20:00.000000Z",
+   "created_by": "analyst-user",
+   "done": false,
+   "done_at": null,
+   "done_by": null,
+   "id": "task_01ma9fe940k90fqc2cf6wwd4jw",
+   "text": "Revoke the keys if nobody owns them"
+  }
+ ],
+ "tasks_done": 1,
+ "timeline": [
+  {
+   "actor": null,
+   "at": "2026-12-20T10:12:00.000Z",
+   "change": "alert",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "severity": "high"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert fired: Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice (high)"
+  },
+  {
+   "actor": null,
+   "at": "2026-12-20T10:12:00.000Z",
+   "change": "alert",
+   "detail": {
+    "alert_id": "alr_01mak30gc1gw4sde6220ka2622",
+    "rule_id": "aws.iam.access-key-created-for-another-user",
+    "severity": "high"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc1gw4sde6220ka2622",
+   "text": "Alert fired: Access key created for deploy-bot by arn:aws:iam::111122223333:user/carol (high)"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "case_opened",
+   "detail": {
+    "severity": "high",
+    "status": "open",
+    "title": "Access keys created for deploy-bot"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Case opened"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:15:00.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc0k9fmqtbrjqe6sqmd"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc0k9fmqtbrjqe6sqmd",
+   "text": "Alert linked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:16:40.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc07rygsdf3rgm01sdm",
+   "text": "Alert linked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:18:20.000Z",
+   "change": "note",
+   "detail": {
+    "note_id": "note_01ma9fb7f0adycwnsna6q296zy"
+   },
+   "kind": "note",
+   "ref": "note_01ma9fb7f0adycwnsna6q296zy",
+   "text": "Note: Both keys were made from the office address. The platform team confirmed a rotation."
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:20:00.000Z",
+   "change": "task_added",
+   "detail": {
+    "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe9408sy1gz3pwse1q2rg",
+   "text": "Task added: Confirm the rotation ticket"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:20:00.000Z",
+   "change": "task_added",
+   "detail": {
+    "task_id": "task_01ma9fe940k90fqc2cf6wwd4jw"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe940k90fqc2cf6wwd4jw",
+   "text": "Task added: Revoke the keys if nobody owns them"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:21:40.000Z",
+   "change": "task_done",
+   "detail": {
+    "task_id": "task_01ma9fe9408sy1gz3pwse1q2rg",
+    "title": "Confirm the rotation ticket"
+   },
+   "kind": "task",
+   "ref": "task_01ma9fe9408sy1gz3pwse1q2rg",
+   "text": "Task done: Confirm the rotation ticket"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:23:20.000Z",
+   "change": "pin",
+   "detail": {
+    "pin_id": "pin_01ma9fmce06jvdvd3r9953baxy"
+   },
+   "kind": "pin",
+   "ref": "pin_01ma9fmce06jvdvd3r9953baxy",
+   "text": "Pinned query: eventName=CreateAccessKey requestParameters.userName=deploy-bot"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "case_opened",
+   "detail": {
+    "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+    "severity": "medium",
+    "status": "open",
+    "title": "Key created by carol"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Case case_01mak30gcgx4hvvkz9vrxhsnj1 opened (Key created by carol)"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "status_changed",
+   "detail": {
+    "from": "open",
+    "to": "in_progress"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Status changed from open to in_progress"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "note_edited",
+   "detail": {
+    "note_id": "note_01ma9fb7f0adycwnsna6q296zy"
+   },
+   "kind": "note",
+   "ref": "note_01ma9fb7f0adycwnsna6q296zy",
+   "text": "Note edited"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:25:00.000Z",
+   "change": "alert_linked",
+   "detail": {
+    "alert_id": "alr_01mak30gc1gw4sde6220ka2622",
+    "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc1gw4sde6220ka2622",
+   "text": "Alert linked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:33:20.000Z",
+   "change": "alert_unlinked",
+   "detail": {
+    "alert_id": "alr_01mak30gc07rygsdf3rgm01sdm"
+   },
+   "kind": "alert",
+   "ref": "alr_01mak30gc07rygsdf3rgm01sdm",
+   "text": "Alert unlinked"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:33:20.000Z",
+   "change": "pin_removed",
+   "detail": {
+    "kind": "event",
+    "pin_id": "pin_01ma9fmce0k05ea1cfzc0knn39"
+   },
+   "kind": "pin",
+   "ref": "pin_01ma9fmce0k05ea1cfzc0knn39",
+   "text": "Pin removed"
+  },
+  {
+   "actor": "analyst-user",
+   "at": "2026-12-20T10:33:20.000Z",
+   "change": "merged",
+   "detail": {
+    "alerts": 1,
+    "from_case": "case_01mak30gcgx4hvvkz9vrxhsnj1",
+    "notes": 0,
+    "pins": 0,
+    "tasks": 0,
+    "title": "Key created by carol"
+   },
+   "kind": "status",
+   "ref": null,
+   "text": "Merged in case case_01mak30gcgx4hvvkz9vrxhsnj1 (Key created by carol)"
+  }
+ ],
+ "title": "Access keys created for deploy-bot",
+ "updated_at": "2026-12-24T03:55:10.104191Z",
+ "version": 14
+}

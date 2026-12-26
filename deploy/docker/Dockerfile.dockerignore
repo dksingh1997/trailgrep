@@ -1,0 +1,20 @@
+# Used automatically by BuildKit for deploy/docker/Dockerfile when the build context is
+# the repository root. Everything is excluded, then the few inputs the image needs are
+# added back, so benchmark data and local state never reach the Docker daemon.
+*
+!pyproject.toml
+!README.md
+!src
+!web
+!rules
+!skills
+!native
+# What a build of the native reader on this machine left behind.
+native/target
+!deploy/docker/healthcheck.py
+# Development helpers inside web/ that the server never serves.
+web/mock
+web/mockgen
+web/*.py
+**/__pycache__
+**/*.pyc

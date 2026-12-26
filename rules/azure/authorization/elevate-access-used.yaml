@@ -1,0 +1,100 @@
+id: azure.authorization.elevate-access-used
+name: Global Administrator elevated access to all subscriptions
+description: >
+  The `elevateAccess` action was used. It makes a Microsoft Entra Global Administrator a User
+  Access Administrator at the root scope, over every subscription and management group of the
+  tenant. It is meant for recovery; in an attack it turns control of the directory into control
+  of all Azure resources.
+severity: critical
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Authorization/elevateAccess/action"
+    ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 24h
+tags: [attack.privilege-escalation, attack.t1098.003, attack.t1078.004]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} elevated access to the root scope from {{ ecs.source.ip }}"
+  fields:
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Recovering a subscription that lost its last owner. Remove the elevated access when done.
+investigation:
+  - |-
+    What did the caller assign after the elevation?
+    _type=azure:activity ecs.event.action:"Microsoft.Authorization/roleAssignments/write" ecs.user.name="{{ ecs.user.name }}" | table _time, identity.authorization.scope, properties.requestbody, ecs.event.outcome
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+references:
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/elevate-access-global-admin
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/overview
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on elevateAccess
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z", resourceId: "/PROVIDERS/MICROSOFT.AUTHORIZATION",
+         operationName: "MICROSOFT.AUTHORIZATION/ELEVATEACCESS/ACTION", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "203.0.113.80", correlationId: bf1a04fe-927a-4de0-a708-d52ff8d21f99,
+         identity: {authorization: {scope: "/providers/Microsoft.Authorization",
+         action: "Microsoft.Authorization/elevateAccess/action", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: e64c7d89f26b4197aefa854d13d7dd61, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: c599c793-bac6-42c0-a89c-abb9adc9ef4a,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": e64c7d89-f26b-4197-aefa-854d13d7dd61,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "admin@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "admin@example.com",
+         name: Admin, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative, entity: "/providers/Microsoft.Authorization",
+         message: "Microsoft.Authorization/elevateAccess/action", statusCode: OK},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ELEVATEACCESS/ACTION", outcome: success,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "admin@example.com",
+         id: e64c7d89-f26b-4197-aefa-854d13d7dd61, email: "admin@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure, region: global},
+         resource: {name: "/PROVIDERS/MICROSOFT.AUTHORIZATION"}}}
+    expect: {alerts: 1, groups: ["admin@example.com"]}
+  - name: quiet when the action is refused
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z", resourceId: "/PROVIDERS/MICROSOFT.AUTHORIZATION",
+         operationName: "MICROSOFT.AUTHORIZATION/ELEVATEACCESS/ACTION", category: Administrative,
+         resultType: Failure, resultSignature: Failed.Forbidden, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: bf1a04fe-927a-4de0-a708-d52ff8d21f99,
+         identity: {authorization: {scope: "/providers/Microsoft.Authorization",
+         action: "Microsoft.Authorization/elevateAccess/action", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Error, location: global,
+         properties: {eventCategory: Administrative, entity: "/providers/Microsoft.Authorization",
+         message: "Microsoft.Authorization/elevateAccess/action", statusCode: Forbidden,
+         statusMessage: "{\"error\":{\"code\":\"AuthorizationFailed\",\"message\":\"The client does not have authorization to perform action 'Microsoft.Authorization/elevateAccess/action' over the scope.\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ELEVATEACCESS/ACTION", outcome: failure,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure, region: global},
+         resource: {name: "/PROVIDERS/MICROSOFT.AUTHORIZATION"}, error: {code: Failed.Forbidden,
+         message: "{\"error\":{\"code\":\"AuthorizationFailed\",\"message\":\"The client does not have authorization to perform action 'Microsoft.Authorization/elevateAccess/action' over the scope.\"}}"}}}
+    expect: {alerts: 0}

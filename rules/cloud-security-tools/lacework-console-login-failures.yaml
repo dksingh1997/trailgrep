@@ -1,0 +1,80 @@
+id: cloudsec.lacework.console-login-failures
+name: Repeated failed logins to the Lacework console
+description: >
+  One user name failed to log in to the console five or more times in fifteen minutes. Password
+  guessing against a security console is rare enough to be worth a look every time it happens.
+severity: medium
+status: active
+data_sources: ["lacework:audit"]
+query: |
+  _type=lacework:audit eventName="User Login" userAction:failed
+  | stats count() as failures by userName
+  | where failures >= 5
+window: 15m
+every: 5m
+group_by: [userName]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001]
+alert:
+  title: "{{ failures }} failed Lacework console logins for {{ userName }}"
+  fields:
+    - {label: "User", value: "{{ userName }}"}
+    - {label: "Failures", value: "{{ failures }}"}
+false_positives:
+  - "A user with a stale saved password."
+investigation:
+  - "How the user signed in: _type=lacework:audit eventName=\"User Login\" userName=\"{{ userName
+    }}\" | table _time, userAction, eventDescription"
+  - "Other console actions by the user: _type=lacework:audit userName=\"{{ userName }}\" | table
+    _time, eventName, userAction, eventDescription"
+  - "Identity provider sign-ins for the user: ecs.user.email={{ userName }} ecs.event.action=*login*
+    | table _time, _type, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://docs.fortinet.com/product/lacework-forticnapp/"
+  - "https://attack.mitre.org/techniques/T1110/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six failures"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:58:00Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+      - {"_time": "2026-12-20T09:57:30Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:57:30Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:57:00Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+      - {"_time": "2026-12-20T09:56:30Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:56:30Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:56:00Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+      - {"_time": "2026-12-20T09:55:30Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T09:55:30Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet for one failure"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:audit", "accountName": "EXAMPLE",
+         "createdTime": "2026-12-20T10:07:00Z",
+         "eventDescription": "User bob@example.com failed to log in to FortiCNAPP account using a password",
+         "eventName": "User Login", "userAction": "Login with Password Failed",
+         "userName": "bob@example.com"}
+    expect: {alerts: 0}

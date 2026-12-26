@@ -1,0 +1,72 @@
+id: entra.high-privilege-app-role-granted
+name: Application granted a high-privilege Microsoft Graph application permission
+description: >
+  A service principal was granted an application permission that lets it change roles, grant
+  itself more permissions, or read and send mail or files for every user. These grants need no
+  user present and are the core of most tenant-wide data theft through applications.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Add app role assignment to service principal" result=success
+    targetResources.modifiedProperties.newValue:("RoleManagement.ReadWrite.Directory", "AppRoleAssignment.ReadWrite.All",
+      "Application.ReadWrite.All", "Directory.ReadWrite.All", "User.ReadWrite.All", "Mail.ReadWrite", "Mail.Read", "Mail.Send",
+      "Files.ReadWrite.All", "Files.Read.All", "Sites.FullControl.All", "Sites.ReadWrite.All", "full_access_as_app",
+      "Policy.ReadWrite.ConditionalAccess", "UserAuthenticationMethod.ReadWrite.All")
+window: 5m
+every: 1m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003, attack.collection, attack.t1114.002, oauth-abuse]
+alert:
+  title: "High-privilege application permission granted by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Granted by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Resource, value: "{{ targetResources.displayName }}"}
+    - {label: Grant details, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Backup, archiving and security products approved by the security team."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other permission grants in the tenant today: _type=entra:audit activityDisplayName=(\"Add app
+    role assignment to service principal\" \"Add delegated permission grant\" \"Consent to
+    application\") | table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    targetResources.displayName"
+references:
+  - https://learn.microsoft.com/en-us/graph/permissions-reference
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-applications
+  - https://learn.microsoft.com/en-us/defender-office-365/detect-and-remediate-illicit-consent-grants
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: Mail.ReadWrite for all mailboxes
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add app role assignment to service principal,
+         category: ApplicationManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: Microsoft Graph,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa, modifiedProperties: [{displayName: AppRole.Value,
+         oldValue: null, newValue: "\"Mail.ReadWrite\""},
+         {displayName: ServicePrincipal.DisplayName, oldValue: null,
+         newValue: "\"mail-archiver\""}]}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: User.Read.All only
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add app role assignment to service principal,
+         category: ApplicationManagement, result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: Microsoft Graph,
+         id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa, modifiedProperties: [{displayName: AppRole.Value,
+         oldValue: null, newValue: "\"User.Read.All\""}, {displayName: ServicePrincipal.DisplayName,
+         oldValue: null, newValue: "\"org-chart\""}]}]}
+    expect: {alerts: 0}

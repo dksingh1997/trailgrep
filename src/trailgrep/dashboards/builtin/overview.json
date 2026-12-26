@@ -1,0 +1,90 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Overview",
+    "description": "Everything that arrived: how much, from where, and what failed.",
+    "tags": [
+      "overview"
+    ],
+    "range": {
+      "start": "-24h",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [],
+    "panels": [
+      {
+        "title": "Events",
+        "chart": "stat",
+        "query": "* | count",
+        "w": 3,
+        "h": 3,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "title": "Failed actions",
+        "chart": "stat",
+        "query": "ecs.event.outcome=failure | count",
+        "w": 3,
+        "h": 3,
+        "x": 3,
+        "y": 0
+      },
+      {
+        "title": "Events per hour by source",
+        "chart": "area",
+        "query": "* | timechart span=1h count() by _type",
+        "w": 6,
+        "h": 6,
+        "x": 6,
+        "y": 0
+      },
+      {
+        "title": "Sources",
+        "chart": "table",
+        "query": "* | stats count() as events, latest() as last_seen by _type | sort -events",
+        "w": 6,
+        "h": 3,
+        "x": 0,
+        "y": 3
+      },
+      {
+        "title": "Most active users",
+        "chart": "bar",
+        "query": "ecs.user.name:* | top 10 ecs.user.name",
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 6
+      },
+      {
+        "title": "Most active source addresses",
+        "chart": "bar",
+        "query": "ecs.source.ip:* | top 10 ecs.source.ip",
+        "w": 6,
+        "h": 5,
+        "x": 6,
+        "y": 6
+      },
+      {
+        "title": "Where requests come from",
+        "chart": "map-table",
+        "query": "ecs.source.geo.country_iso_code:* | stats count() by ecs.source.geo.country_iso_code | sort -count",
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 11
+      },
+      {
+        "title": "Failures by action",
+        "chart": "table",
+        "query": "ecs.event.outcome=failure | stats count() as failures, dc(ecs.user.name) as users by _type, ecs.event.action | sort -failures | head 20",
+        "w": 6,
+        "h": 5,
+        "x": 6,
+        "y": 11
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+id: k8s.workload.daemonset-created
+name: DaemonSet created outside the system namespaces
+description: >
+  A DaemonSet was created in an application namespace. A DaemonSet puts a pod on every node,
+  including nodes added later, which makes it a convenient way to run a miner or a credential
+  harvester cluster-wide and to persist across node replacement.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=daemonsets responseStatus.code<400
+  not objectRef.namespace=(kube-system kube-node-lease) not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.persistence, attack.t1543, attack.execution, attack.t1610]
+alert:
+  title: "{{ user.username }} created a DaemonSet in {{ objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Installing monitoring, logging or security agents in their own namespace."
+investigation:
+  - "Objects created or changed in the same namespace around the alert: _type=(k8s:audit
+    aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" verb=(create update patch
+    delete) responseStatus.code<400 | stats count() as changes by user.username, verb,
+    objectRef.resource | sort -changes"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/"
+  - "https://attack.mitre.org/techniques/T1543/"
+  - "https://attack.mitre.org/techniques/T1610/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a DaemonSet in an application namespace"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/default/daemonsets", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "default", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1, groups: ["alice@example.com|default"]}
+  - name: "quiet in kube-system and for failed requests"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/kube-system/daemonsets", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "kube-system", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 201},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/apps/v1/namespaces/default/daemonsets", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "daemonsets", "namespace": "default", "apiGroup": "apps",
+         "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    expect: {alerts: 0}

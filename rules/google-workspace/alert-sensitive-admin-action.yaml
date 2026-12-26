@@ -1,0 +1,54 @@
+id: google-workspace.alert-sensitive-admin-action
+name: "Alert Center: primary admin, SSO profile or super admin password changed"
+description: >
+  Alert Center reported a sensitive admin action: the primary admin changed, an SSO profile was
+  added, updated or deleted, or a super admin's password was reset. Each one changes who
+  controls sign-in for the whole domain.
+severity: high
+status: active
+data_sources: ["google:alerts"]
+query: |
+  _type=google:alerts type=("Primary admin changed" "SSO profile added" "SSO profile updated" "SSO profile deleted" "Super admin password reset")
+window: 5m
+every: 1m
+group_by: [type]
+dedup: 1h
+tags: [attack.persistence, attack.defense-evasion, attack.t1484.002, attack.t1556.007, idp-tampering]
+alert:
+  title: "Alert Center: {{ type }}"
+  fields:
+    - {label: Alert, value: "{{ type }}"}
+    - {label: Source, value: "{{ source }}"}
+    - {label: Severity, value: "{{ metadata.severity }}"}
+    - {label: Actor, value: "{{ data.actorEmail }}"}
+false_positives:
+  - "Planned identity provider changes."
+investigation:
+  - "The alert with its details: _type=google:alerts type=\"<type>\" | table _time, type, source,
+    data.email, metadata.severity"
+  - "Other Alert Center alerts for the user: _type=google:alerts data.email=\"<user>\" | table
+    _time, type, source, metadata.severity"
+  - "What the named account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/alertcenter/reference/alert-types
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: alert raised
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:alerts", type: SSO profile added,
+         source: Sensitive Admin Action, customerId: "01exmpl2",
+         data: {actorEmail: admin@example.com,
+         ssoProfileCreatedEvent: {inboundSsoProfileName: partner-sso}},
+         metadata: {status: NOT_STARTED, severity: HIGH}}
+    expect: {alerts: 1, groups: [SSO profile added]}
+  - name: a different alert type
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net}}, metadata: {status: NOT_STARTED,
+         severity: HIGH}}
+    expect: {alerts: 0}

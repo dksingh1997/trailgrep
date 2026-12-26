@@ -1,0 +1,10 @@
+{
+ "attempts": 1,
+ "delivered": true,
+ "detail": "Security alerts accepted the test message.",
+ "fix": null,
+ "reason": null,
+ "sent_at": "2026-12-24T10:00:00.000Z",
+ "status": 200,
+ "took_ms": 0
+}

@@ -1,0 +1,74 @@
+id: cross.threat-intel.connection-to-botnet-controller
+name: Internal host connected to a known botnet controller
+description: >
+  A flow or connection record shows an internal address talking to an address in the built-in
+  `feodo_tracker` table of botnet command-and-control servers. Unlike inbound matches this one has
+  no innocent reading: something inside called a controller.
+severity: critical
+status: active
+query: |
+  let c2 = lookuptable("feodo_tracker", "indicator");
+  _type=(aws:vpcflow aws:tgwflow gcp:vpcflow zeek:conn zeek:ssl suricata:eve tailscale:network windows:sysmon) ecs.destination.ip in $c2
+  | where is_private_ip(ecs.source.ip)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip, ecs.destination.ip]
+dedup: 6h
+tags: [attack.command-and-control, attack.t1071, attack.t1573]
+alert:
+  title: "{{ ecs.source.ip }} connected to botnet controller {{ ecs.destination.ip }}"
+  fields:
+    - {label: "Internal host", value: "{{ ecs.source.ip }}"}
+    - {label: "Controller", value: "{{ ecs.destination.ip }}"}
+    - {label: "Port", value: "{{ ecs.destination.port }}"}
+    - {label: "Log source", value: "{{ _type }}"}
+false_positives:
+  - "Security tools that test reachability of listed addresses."
+investigation:
+  - "Volume and timing of the conversation: ecs.source.ip={{ ecs.source.ip }} ecs.destination.ip={{
+    ecs.destination.ip }} | timechart span=5m count() as events"
+  - "Names the host resolved beforehand: ecs.event.action=dns.query ecs.source.ip={{ ecs.source.ip
+    }} | stats count() as lookups by ecs.dns.question.name | sort lookups"
+  - "Other internal hosts talking to the controller: ecs.destination.ip={{ ecs.destination.ip }} |
+    stats count() as events by ecs.source.ip, _type"
+references:
+  - "https://feodotracker.abuse.ch/"
+  - "https://attack.mitre.org/techniques/T1071/"
+  - "https://attack.mitre.org/techniques/T1573/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a flow to a listed controller"
+    now: "2026-12-20T10:10:00Z"
+    lookups:
+      feodo_tracker:
+        - {"indicator": "203.0.113.80"}
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 40, "bytes": 9000, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK", "ecs": {"event": {"action": "ACCEPT",
+         "outcome": "success", "provider": "vpc-flow-logs.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 44321}, "destination": {"ip": "203.0.113.80",
+         "port": 443}, "network": {"transport": "tcp"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}}, "resource": {"name": "eni-0a1b2c3d4e5f60718",
+         "type": "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25|203.0.113.80"]}
+  - name: "quiet for other destinations"
+    now: "2026-12-20T10:10:00Z"
+    lookups:
+      feodo_tracker:
+        - {"indicator": "203.0.113.80"}
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "198.51.100.7", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK", "ecs": {"event": {"action": "ACCEPT",
+         "outcome": "success", "provider": "vpc-flow-logs.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 44321}, "destination": {"ip": "198.51.100.7",
+         "port": 443}, "network": {"transport": "tcp"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}}, "resource": {"name": "eni-0a1b2c3d4e5f60718",
+         "type": "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}

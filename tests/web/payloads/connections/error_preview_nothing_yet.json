@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "samples",
+   "message": "Nothing has arrived for this push source yet. Paste one or more events into `samples` to see how they will parse."
+  }
+ },
+ "status": 400
+}

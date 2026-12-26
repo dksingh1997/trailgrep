@@ -1,0 +1,78 @@
+id: entra.signin-from-new-country
+name: Entra sign-in from a country not seen for the user in 30 days
+description: >
+  A user who has signed in before did so from a country they had not used in the previous thirty
+  days. On its own it is travel; together with a new device or a risk detection it is the usual
+  first sign of a stolen credential.
+severity: low
+status: active
+data_sources: ["entra:signin"]
+query: |
+  let pairs = {{ earliest=@start-30d latest=@start _type=entra:signin status.errorCode=0 location.countryOrRegion:*
+                | eval pair = concat(userPrincipalName, "|", location.countryOrRegion) | stats count() by pair | fields pair }};
+  let seen = {{ earliest=@start-30d latest=@start _type=entra:signin status.errorCode=0
+               | stats count() by userPrincipalName | fields userPrincipalName }};
+  _type=entra:signin status.errorCode=0 location.countryOrRegion:* userPrincipalName in $seen
+  | eval pair = concat(userPrincipalName, "|", location.countryOrRegion)
+  | join type=anti $pairs on pair
+  | stats count() as signins, values(ipAddress) as source_ips by userPrincipalName, location.countryOrRegion
+window: 1h
+every: 5m
+group_by: [userPrincipalName, location.countryOrRegion]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ userPrincipalName }} signed in from {{ location.countryOrRegion }} for the first time in 30 days"
+  fields:
+    - {label: User, value: "{{ userPrincipalName }}"}
+    - {label: Country, value: "{{ location.countryOrRegion }}"}
+    - {label: Sign-ins, value: "{{ signins }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Business travel and holidays."
+investigation:
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+  - "Applications the user reached: _type=entra:signin userPrincipalName=\"<user>\"
+    status.errorCode=0 | stats count() by appDisplayName, resourceDisplayName, ipAddress"
+  - "Other accounts signing in from the address: _type=entra:signin ipAddress=\"<ip>\" | stats
+    count() by userPrincipalName, status.errorCode, appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/graph/api/resources/signin
+  - https://learn.microsoft.com/en-us/entra/id-protection/concept-identity-protection-risks
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "known user, new country"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-15T09:00:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "203.0.113.44", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: BR}}
+    expect: {alerts: 1, groups: ["alice@example.com|BR"]}
+  - name: "known user, usual country"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-15T09:00:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "entra:signin", userPrincipalName: alice@example.com,
+         userDisplayName: Alice Example, appDisplayName: Office 365 Exchange Online,
+         ipAddress: "198.51.100.24", clientAppUsed: Browser, conditionalAccessStatus: success,
+         isInteractive: true, riskLevelDuringSignIn: none, riskLevelAggregated: none,
+         riskState: none, riskEventTypes: [], status: {errorCode: 0},
+         location: {countryOrRegion: IE}}
+    expect: {alerts: 0}

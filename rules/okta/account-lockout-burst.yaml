@@ -1,0 +1,74 @@
+id: okta.account-lockout-burst
+name: Several accounts locked out at once
+description: >
+  Five or more accounts were locked out within ten minutes. Lockouts in a cluster mean someone
+  is guessing passwords across the directory, and they also deny service to the people locked
+  out.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.account.lock
+  | stats dc(actor.alternateId) as locked, values(actor.alternateId) as accounts, values(client.ipAddress) as source_ips
+  | where locked >= 5
+window: 10m
+every: 1m
+dedup: 1h
+tags: [attack.credential-access, attack.t1110, attack.impact, attack.t1531, account-takeover]
+alert:
+  title: "{{ locked }} Okta accounts locked out in ten minutes"
+  fields:
+    - {label: Accounts, value: "{{ accounts }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A directory sync or password policy change that invalidates many saved passwords at once."
+investigation:
+  - "Addresses behind the failures: _type=okta:system eventType=user.session.start
+    outcome.result=FAILURE | stats dc(actor.alternateId) as users, count() as failures by
+    client.ipAddress | sort -users"
+  - "Successful sign-ins from those addresses: _type=okta:system eventType=user.session.start
+    outcome.result=SUCCESS client.ipAddress=\"<ip>\" | table _time, actor.alternateId"
+  - "Unlocks that followed: _type=okta:system eventType=(user.account.unlock
+    user.account.unlock_by_admin) | table _time, actor.alternateId, target.alternateId"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five accounts
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user00@example.com,
+         displayName: User00 Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE,
+         reason: LOCKED_OUT}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user01@example.com,
+         displayName: User01 Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE,
+         reason: LOCKED_OUT}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user02@example.com,
+         displayName: User02 Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE,
+         reason: LOCKED_OUT}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user03@example.com,
+         displayName: User03 Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE,
+         reason: LOCKED_OUT}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00uZzzzzEXAMPLE00000", type: User, alternateId: user04@example.com,
+         displayName: User04 Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: FAILURE,
+         reason: LOCKED_OUT}}
+    expect: {alerts: 1}
+  - name: one forgetful user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system", eventType: user.account.lock,
+         actor: {id: "00u2bcdeFGHIjklmn6e8", type: User, alternateId: bob@example.com,
+         displayName: Bob Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: FAILURE, reason: LOCKED_OUT}}
+    expect: {alerts: 0}

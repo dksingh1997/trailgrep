@@ -1,0 +1,54 @@
+id: slack.dlp-rule-or-legal-hold-removed
+name: "Slack DLP rule deactivated, legal hold released or information barrier deleted"
+description: >
+  A data loss prevention rule was deactivated, a legal hold was released or an information
+  barrier was deleted. Each removes a control that kept specific data from leaving or being
+  destroyed.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=(native_dlp_rule_deactivated legal_hold_policy_released legal_hold_policy_entities_deleted barrier_deleted)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1070, policy-weakened]
+alert:
+  title: "Slack protection removed by {{ actor.user.email }} ({{ action }})"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+false_positives:
+  - "End of a legal matter; replacement of a rule by a better one."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: DLP rule deactivated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: native_dlp_rule_deactivated,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: DLP rule created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: native_dlp_rule_created,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}}
+    expect: {alerts: 0}

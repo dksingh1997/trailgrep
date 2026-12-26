@@ -1,0 +1,96 @@
+id: endpoint.sophos.same-threat-on-many-endpoints
+name: Same Sophos threat on three or more endpoints
+description: >
+  One threat name was reported by three or more endpoints within an hour. That pattern is an
+  outbreak: a worm, a malicious attachment sent to a team, or a script pushed through a management
+  tool.
+severity: high
+status: active
+data_sources: ["sophos:alerts", "sophos:events"]
+query: |
+  _type=(sophos:alerts sophos:events) threat:*
+  | stats dc(location) as endpoints, values(location) as endpoint_names by threat
+  | where endpoints >= 3
+window: 1h
+every: 5m
+group_by: [threat]
+dedup: 4h
+tags: [attack.lateral-movement, attack.t1080, attack.initial-access, attack.t1566.001]
+alert:
+  title: "Sophos threat {{ threat }} on {{ endpoints }} endpoints"
+  fields:
+    - {label: "Threat", value: "{{ threat }}"}
+    - {label: "Endpoints", value: "{{ endpoint_names }}"}
+false_positives:
+  - "Test files used in awareness exercises."
+  - "A newly flagged internal tool."
+investigation:
+  - "Every report of the threat: _type=(sophos:alerts sophos:events) threat=\"{{ threat }}\" | table
+    _time, location, source, type, description, name"
+  - "Which endpoints still need cleanup: _type=sophos:alerts threat=\"{{ threat }}\" | stats count()
+    as alerts by location, data.threat_status"
+  - "Users involved: _type=(sophos:alerts sophos:events) threat=\"{{ threat }}\" | stats
+    dc(location) as endpoints by source"
+references:
+  - "https://developer.sophos.com/docs/siem-v1/1/overview"
+  - "https://attack.mitre.org/techniques/T1080/"
+  - "https://attack.mitre.org/techniques/T1566/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when three endpoints report one threat"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000001500",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-01",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:45:00Z"}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000001200",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-02",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:50:00Z"}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000000900",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-03",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:55:00Z"}
+    expect: {alerts: 1, groups: ["Troj/DocDl-EX"]}
+  - name: "quiet for one endpoint"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000001800",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-07",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:40:00Z"}
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000001500",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-07",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:45:00Z"}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000001200",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "MALWARE", "type": "Event::Endpoint::Threat::Detected",
+         "name": "Malware detected: 'Troj/DocDl-EX'", "location": "FINANCE-LAPTOP-07",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "threat": "Troj/DocDl-EX", "when": "2026-12-20T09:50:00Z"}
+    expect: {alerts: 0}

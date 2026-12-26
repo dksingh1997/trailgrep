@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "name",
+   "message": "`name` must start with a lower-case letter and use only lower-case letters, digits and hyphens (at most 63 characters)."
+  }
+ },
+ "status": 400
+}

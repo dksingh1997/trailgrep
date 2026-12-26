@@ -1,0 +1,89 @@
+id: network.flow.icmp-volume-outlier
+name: Unusual volume of ICMP between two hosts
+description: >
+  Two hosts exchanged more than five megabytes of ICMP within fifteen minutes. Ping carries a few
+  hundred bytes a minute; megabytes mean data is being tunnelled inside echo packets to get past
+  rules that only consider TCP and UDP.
+severity: medium
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK protocol=1 action=ACCEPT
+  | stats sum(bytes) as icmp_bytes, sum(packets) as icmp_packets by srcaddr, dstaddr
+  | where icmp_bytes >= 5000000
+window: 15m
+every: 5m
+group_by: [srcaddr, dstaddr]
+dedup: 1h
+tags: [attack.command-and-control, attack.t1095, attack.exfiltration, attack.t1048.003]
+alert:
+  title: "{{ icmp_bytes }} bytes of ICMP from {{ srcaddr }} to {{ dstaddr }}"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Destination", value: "{{ dstaddr }}"}
+    - {label: "ICMP bytes", value: "{{ icmp_bytes }}"}
+    - {label: "ICMP packets", value: "{{ icmp_packets }}"}
+false_positives:
+  - "Network measurement tools that send large echo payloads."
+investigation:
+  - "Everything the source address sent: _type=aws:vpcflow log-status=OK srcaddr={{ srcaddr }} |
+    stats count() as flows, sum(bytes) as bytes by dstaddr, dstport, action | sort -flows"
+  - "The source address in other sources: ecs.source.ip={{ srcaddr }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+  - "ICMP volume for the pair over time: _type=aws:vpcflow log-status=OK protocol=1 srcaddr={{
+    srcaddr }} dstaddr={{ dstaddr }} | timechart span=5m sum(bytes) as bytes"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1095/"
+  - "https://attack.mitre.org/techniques/T1048/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on eight megabytes of ICMP"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 2000, "bytes": 2000000, "start": 1797760800, "end": 1797760860,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 2000, "bytes": 2000000, "start": 1797760920, "end": 1797760980,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 2000, "bytes": 2000000, "start": 1797761040, "end": 1797761100,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 2000, "bytes": 2000000, "start": 1797761160, "end": 1797761220,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 1}
+  - name: "quiet for ordinary ping"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 60, "bytes": 5040, "start": 1797760800, "end": 1797760860,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 60, "bytes": 5040, "start": 1797760920, "end": 1797760980,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:04:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 60, "bytes": 5040, "start": 1797761040, "end": 1797761100,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:06:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 0, "dstport": 0,
+         "protocol": 1, "packets": 60, "bytes": 5040, "start": 1797761160, "end": 1797761220,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 0}

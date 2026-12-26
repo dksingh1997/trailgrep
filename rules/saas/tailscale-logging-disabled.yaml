@@ -1,0 +1,55 @@
+id: saas.tailscale-logging-disabled
+name: Tailscale log streaming or network flow logging disabled
+description: >
+  A log streaming endpoint was deleted or changed, or network flow logging was disabled. These
+  are how the tailnet's audit and flow records reach the SIEM.
+severity: high
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit action=(DISABLE DELETE UPDATE) not error:*
+    (target.property:(logstream "flow logging" "network flow logs") or target.type:logstream)
+window: 5m
+every: 1m
+group_by: [actor.loginName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "Tailscale logging changed by {{ actor.loginName }} ({{ action }} {{ target.property }})"
+  fields:
+    - {label: Changed by, value: "{{ actor.loginName }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Property, value: "{{ target.property }}"}
+    - {label: Tailnet, value: "{{ target.name }}"}
+    - {label: Origin, value: "{{ origin }}"}
+false_positives:
+  - "Planned move to another log destination."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: flow logging disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: DISABLE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tTAILNEDEVEL, name: example.com, type: TAILNET,
+         property: NETWORK_FLOW_LOGGING}, type: CONFIG}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: MagicDNS disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: DISABLE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tTAILNEDEVEL, name: example.com, type: TAILNET,
+         property: MAGIC_DNS}, type: CONFIG}
+    expect: {alerts: 0}

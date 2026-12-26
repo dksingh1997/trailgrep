@@ -1,0 +1,26 @@
+{
+ "builtin": false,
+ "can_rollback": true,
+ "checksum": "5624aa6a2d1cb4b6d2c4e98392fdc5e0da74ed2a3f49c92a23e13448d3b47bf2",
+ "columns": [
+  "ip",
+  "owner",
+  "team"
+ ],
+ "content_version": "5624aa6a2d1cb4b6",
+ "created_at": "2026-12-24T03:57:34.454789Z",
+ "description": "Owners of address ranges.",
+ "format": "csv",
+ "id": "lkp_01mak34xbp7d9h3gjmjb60dc0x",
+ "key_column": "ip",
+ "key_type": "cidr",
+ "name": "assets",
+ "previous_version": 3,
+ "refresh": null,
+ "rolled_back_from": 3,
+ "rows": 2,
+ "size_bytes": 59,
+ "updated_at": "2026-12-24T10:05:00.000Z",
+ "updated_by": "usr_01mak34xbebz4x5hchw3aja9fg",
+ "version": 4
+}

@@ -1,0 +1,23 @@
+{
+ "active": false,
+ "auth": "password",
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "display_name": "Rae Reader",
+ "effective_roles": [
+  "reader"
+ ],
+ "email": null,
+ "id": "usr_01makqwh80ktxjb8fma5sb10fp",
+ "last_seen_at": "2026-12-24T10:00:00.000000Z",
+ "locked": false,
+ "name": "Rae Reader",
+ "roles": [
+  "reader"
+ ],
+ "source": "local",
+ "status": "disabled",
+ "type": "human",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "username": "rae@example.com",
+ "version": 2
+}

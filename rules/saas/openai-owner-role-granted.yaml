@@ -1,0 +1,67 @@
+id: saas.openai-owner-role-granted
+name: OpenAI organisation owner role granted
+description: >
+  A user was added, invited or updated with the owner role. Owners manage members, billing,
+  projects and every API key of the organisation.
+severity: high
+status: active
+data_sources: ["openai:audit"]
+query: |
+  _type=openai:audit type=("user.updated" "user.added" "invite.sent")
+    (user.updated.changes_requested.role=owner or user.added.data.role=owner or invite.sent.data.role=owner)
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "OpenAI owner role granted by {{ ecs.user.name }}"
+  fields:
+    - {label: Granted by, value: "{{ ecs.user.name }}"}
+    - {label: Event, value: "{{ type }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Country, value: "{{ ecs.source.geo.country_iso_code }}"}
+false_positives:
+  - "Planned changes to the organisation's owners."
+investigation:
+  - "Everything the actor did around the alert: _type=openai:audit ecs.user.name=\"<actor>\" | stats
+    count() by type, ecs.source.ip, project.name"
+  - "Sign-ins of the actor: _type=openai:audit type=(\"login.succeeded\" \"login.failed\")
+    ecs.user.name=\"<actor>\" | table _time, type, ecs.source.ip, ecs.source.geo.country_iso_code"
+  - "Keys and service accounts created in the same period: _type=openai:audit
+    type=(\"api_key.created\" \"service_account.created\" \"user.added\" \"invite.sent\") | table
+    _time, type, ecs.user.name, project.name"
+references:
+  - https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs
+  - https://developers.openai.com/api/docs/guides/admin-apis
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: member promoted to owner
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "openai:audit", id: audit_log-userupdated__20261220,
+         type: user.updated, actor: {type: session, session: {user: {id: user-admin,
+         email: admin@example.com}, ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, user.updated: {id: user-9Qw3eRt6,
+         changes_requested: {role: owner}}, ecs: {event: {action: user.updated, outcome: success,
+         provider: openai}, user: {name: admin@example.com, id: user-admin,
+         email: admin@example.com}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: user-9Qw3eRt6, type: user}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: reader invited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "openai:audit", id: audit_log-invitesent__20261220,
+         type: invite.sent, actor: {type: session, session: {user: {id: user-admin,
+         email: admin@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, invite.sent: {id: invite-4kP1,
+         data: {email: dave@example.com, role: reader}}, ecs: {event: {action: invite.sent,
+         outcome: success, provider: openai}, user: {name: admin@example.com, id: user-admin,
+         email: admin@example.com}, source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: invite-4kP1, type: invite}}}
+    expect: {alerts: 0}

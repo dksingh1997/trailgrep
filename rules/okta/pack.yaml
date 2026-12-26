@@ -1,0 +1,13 @@
+id: okta
+name: "Okta"
+description: >
+  Detections over the Okta System Log. Covers account takeover (push fatigue, MFA reset followed
+  by sign-in, factor downgrade, new device with new country, impossible travel, password spray,
+  session reuse from another address), admin and super admin grants, API tokens, identity
+  provider, routing rule and sign-on policy tampering, OAuth application and authorization server
+  changes, log stream and threat protection tampering, Okta support access, and activity by
+  deactivated users.
+version: 1
+source_types:
+  - "okta:system"
+maintainer: Trailgrep

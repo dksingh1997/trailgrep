@@ -1,0 +1,123 @@
+{
+ "items": [
+  {
+   "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+   "installed": [
+    "dash_01mak32yfedsqzmw49cka8v81h"
+   ],
+   "name": "aws-activity",
+   "panel_count": 10,
+   "tags": [
+    "aws",
+    "cloudtrail"
+   ],
+   "title": "AWS activity",
+   "variables": [
+    "account",
+    "user"
+   ]
+  },
+  {
+   "description": "What the rules found: how many, how serious, and which rules.",
+   "installed": [],
+   "name": "detections-alerts",
+   "panel_count": 7,
+   "tags": [
+    "detections"
+   ],
+   "title": "Detections and alerts",
+   "variables": [
+    "severity"
+   ]
+  },
+  {
+   "description": "The GitHub audit log: who did what in which repository.",
+   "installed": [],
+   "name": "github-activity",
+   "panel_count": 8,
+   "tags": [
+    "github"
+   ],
+   "title": "GitHub activity",
+   "variables": [
+    "user"
+   ]
+  },
+  {
+   "description": "Sign-in activity from the identity providers: failures, who and from where.",
+   "installed": [],
+   "name": "identity-sign-ins",
+   "panel_count": 8,
+   "tags": [
+    "identity"
+   ],
+   "title": "Identity sign-ins",
+   "variables": [
+    "user"
+   ]
+  },
+  {
+   "description": "How much data arrives, from which sources, and how much is searched.",
+   "installed": [],
+   "name": "ingest-usage",
+   "panel_count": 8,
+   "tags": [
+    "usage"
+   ],
+   "title": "Ingest and usage",
+   "variables": []
+  },
+  {
+   "description": "API server audit events: who asked for what, and what was refused.",
+   "installed": [],
+   "name": "kubernetes-audit",
+   "panel_count": 8,
+   "tags": [
+    "kubernetes"
+   ],
+   "title": "Kubernetes audit",
+   "variables": [
+    "namespace"
+   ]
+  },
+  {
+   "description": "Flow logs: who talks to whom, on which ports, and what was rejected.",
+   "installed": [],
+   "name": "network-flows",
+   "panel_count": 8,
+   "tags": [
+    "network"
+   ],
+   "title": "Network flows",
+   "variables": [
+    "address"
+   ]
+  },
+  {
+   "description": "Everything that arrived: how much, from where, and what failed.",
+   "installed": [],
+   "name": "overview",
+   "panel_count": 8,
+   "tags": [
+    "overview"
+   ],
+   "title": "Overview",
+   "variables": []
+  },
+  {
+   "description": "What people and keys did in this product itself.",
+   "installed": [],
+   "name": "product-audit",
+   "panel_count": 9,
+   "tags": [
+    "audit"
+   ],
+   "title": "Audit of this product",
+   "variables": [
+    "actor"
+   ]
+  }
+ ],
+ "next": null,
+ "total": 9
+}

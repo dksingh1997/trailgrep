@@ -1,0 +1,25 @@
+{
+  "note": "Measured on one laptop, not on cloud hardware. Each entry says what was run.",
+  "machine": "Apple M4 Pro, 14 cores, 48 GB RAM, macOS, local SSD; Quickwit 0.9.3 single node; CPython 3.9.6",
+  "date": "2026-12-24",
+  "dataset": {
+    "name": "flaws.cloud CloudTrail (public)",
+    "files": 20,
+    "events": 1939207,
+    "raw_bytes": 2389223452,
+    "compressed_bytes": 251700000
+  },
+  "method": "bench tool ingest_cpu: backfill with 8 worker processes into a fresh index; CPU seconds = our worker processes (getrusage) + the engine process (ps cputime) until merges settle; index size from the engine's describe call after merges",
+  "ingest_mb_per_second": {"full": 42.2, "lean": 40.3, "compact": 45.0},
+  "ingest_cpu_seconds_per_gb": {"full": 151.8, "lean": 118.3, "compact": 111.8, "slim": 116.3},
+  "ingest_cpu_seconds_per_gb_parts": {
+    "full": {"workers": 58.6, "engine": 93.1},
+    "lean": {"workers": 58.5, "engine": 59.9},
+    "compact": {"workers": 57.6, "engine": 54.2},
+    "slim": {"workers": 60.7, "engine": 55.5}
+  },
+  "index_ratio": {"full": 0.5756, "lean": 0.3561, "compact": 0.2776, "slim": 0.2415},
+  "index_bytes": {"full": 1375265694, "lean": 850846303, "compact": 663204894, "slim": 576964075},
+  "failed_objects": 0,
+  "rejected_events": 0
+}

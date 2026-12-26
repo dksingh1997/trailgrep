@@ -1,0 +1,56 @@
+id: google-workspace.admin-role-privileges-expanded
+name: Custom admin role created or given more privileges
+description: >
+  A custom admin role was created or gained privileges. A role with an unremarkable name can
+  carry password reset or security settings privileges and be assigned later without a super
+  admin event.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(CREATE_ROLE ADD_PRIVILEGE UPDATE_ROLE)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor.email }} expanded an admin role ({{ events.parameters.value }})"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Role and privilege, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Role design by the Workspace administrators."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-delegated-admin-settings
+  - https://knowledge.workspace.google.com/admin/users/prebuilt-administrator-roles
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: privilege added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: ADD_PRIVILEGE,
+         parameters: [{name: ROLE_NAME, value: Report readers}, {name: PRIVILEGE_NAME,
+         value: USERS_UPDATE}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: privilege removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: REMOVE_PRIVILEGE,
+         parameters: [{name: ROLE_NAME, value: Report readers}, {name: PRIVILEGE_NAME,
+         value: USERS_UPDATE}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

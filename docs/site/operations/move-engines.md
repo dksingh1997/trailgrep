@@ -1,0 +1,291 @@
+---
+title: Move to another search engine
+description: Copy every index of a deployment from one search engine to another with one command, check the copy, switch the server over, and go back if you must.
+order: 55
+---
+
+# Move to another search engine
+
+Trailgrep keeps its events in a search engine and talks to it through one small
+interface, so the engine can be changed. `trailgrep engine move` copies every index of
+a deployment from the engine in use to another one, checks the copy, and then tells you
+the two settings to change. The engine in use is only read. This page says when to
+move, what the command does and checks, what it leaves alone, and how to go back.
+
+## The shortest example
+
+Stop the server, then copy everything to another engine. The deployment of this example
+runs Quickwit, named by `TRAILGREP_ENGINE=quickwit` in the environment of the command,
+and the copy goes to Trailgrep's built-in engine (`chunk`), in the folder `chunks` of
+the data directory:
+
+```bash
+trailgrep engine move --to chunk
+```
+
+```text
+Moving from quickwit at http://127.0.0.1:7280 to chunk at /srv/trailgrep/data/chunks.
+
+INDEX       EVENTS  PROFILE  RETENTION  ON TARGET  ACTION
+cloudtrail  4200    lean     90 days    no         copy
+okta        310     full     for ever   no         copy
+
+INDEX       STATUS  SOURCE  TARGET  DAYS COMPARED  RESULT
+cloudtrail  moved   4200    4200    6              verified
+okta        moved   310     310     3              verified
+
+Every index verified. To use the new engine, change these two settings and restart the server:
+  engine: chunk
+  engine_url: /srv/trailgrep/data/chunks
+or, in the environment of the server:
+  TRAILGREP_ENGINE=chunk
+  TRAILGREP_ENGINE_URL=/srv/trailgrep/data/chunks
+The engine in use (quickwit at http://127.0.0.1:7280) was not changed. To go back, set the two settings to it again and restart the server.
+```
+
+Change the two settings, start the server, and it runs on the new engine.
+
+> **Note** This output comes from a run of the command in which a stand-in answered for
+> Quickwit, so that the names and numbers are small. The data directory was a scratch
+> folder, written here as `/srv/trailgrep/data`. A move from a real Quickwit node is
+> described under "What was run".
+
+## When to move
+
+- You want a separate search service, a Quickwit node, in place of Trailgrep's built-in
+  engine (`chunk`), which a deployment starts with: `--to quickwit`.
+- You are moving the deployment to another machine or cluster and want the events to
+  come with it. The same provider at another address counts as another engine:
+  `--to quickwit --to-url http://new-node.example.com:7280`.
+- You run Quickwit and want the smallest index and no search service to run:
+  `--to chunk` copies everything to the built-in engine, which needs no service; see
+  [The chunk engine](chunk-engine.md). With `--to-url s3://bucket/prefix` the copy goes
+  into a bucket.
+- You want to try another engine next to the one in use. The copy changes nothing on
+  the engine in use, so you can compare the two and decide later.
+
+You do not need this command to move the server itself. Alerts, cases, rules, users
+and connections are in the data directory; see
+[Backup and restore](backup-and-restore.md).
+
+## Before you start
+
+1. Start the new engine when it is a service, and make sure the machine you run the
+   command on can reach both engines.
+2. Stop the Trailgrep server. Events that arrive while the indexes are copied may or may
+   not be in the copy, and the counts are then not equal at the end.
+3. Look at what the deployment uses now:
+
+```bash
+trailgrep engine show
+```
+
+```text
+provider      quickwit
+address       http://127.0.0.1:7280
+answers       yes
+index prefix  trailgrep-
+indexes       2
+events        4510
+
+INDEX       EVENTS  PROFILE
+cloudtrail  4200    lean
+okta        310     full
+```
+
+4. See what a move would do, without writing anything:
+
+```bash
+trailgrep engine move --to chunk --dry-run
+```
+
+The engine in use is the one the command line names, like for every other command:
+`--engine` and `--engine-url`, or `TRAILGREP_ENGINE` and `TRAILGREP_ENGINE_URL`. With
+none of them set it is the built-in engine, in the folder `chunks` in the data directory.
+Run the command with the same environment as the server and it reads the engine the
+server uses. `TRAILGREP_ENGINE_INDEX_PREFIX` applies to both engines: the indexes have the
+same names on the new engine.
+
+## What the command does
+
+First it makes sure the two engines are two. It refuses a `--to` and `--to-url` that
+name the engine in use. Two addresses can still lead to one engine, so before it copies
+anything it creates a small empty index with a random name (`move-check-...`) on the
+new engine, asks the engine in use whether it has that index, and deletes it again.
+When the engine in use has it, the command stops and nothing is copied or deleted.
+
+Then, for each index of the deployment, the built-in ones for audit events, usage and
+detections included:
+
+1. It reads the settings of the index from the engine in use: the
+   [index profile](../ingestion/index-profiles.md), the retention in days and the
+   commit timeout. It creates the index on the new engine with the same three.
+2. It asks the engine in use how many events each UTC day holds.
+3. It copies the events one day at a time, in pages of 2,000, newest first. The next
+   page starts after the last event of the page before, so no event is skipped or read
+   twice, however many share a timestamp. One page is in memory at a time. A line on
+   standard error says how far each index is.
+4. It waits until the new engine has made the events searchable, then compares the
+   counts and, when they are equal, the events themselves.
+
+An event is copied as the engine in use stores it: every field with its value, its
+time, its type, its id, the file it came from and the time it was ingested. The text
+that a bare search term looks in is not stored by any engine, so it is built again from
+the stored event, the same way ingestion builds it.
+
+Use `--index` to move one index, or several: `--index cloudtrail --index okta`.
+
+## What it checks
+
+- **The total.** Both engines hold the same number of events in the index.
+- **Each day.** Both engines hold the same number of events on each UTC day. The column
+  `DAYS COMPARED` says how many days were compared.
+- **The events.** When the counts agree, the events of each UTC day are compared.
+  Every event of the day is read on both engines and gives a number, a SHA-256 hash
+  of its `_id` and the second of its `_time`, and the numbers of a day are added up.
+  A day whose sums differ holds other events on the new engine than on the engine in
+  use: the lines below the table name the days, and `--json` lists them in
+  `content_differences`. Equal counts alone do not show that: a copy can miss one
+  event and hold another twice. An event without an `_id` is compared by the second
+  of its `_time` and all of its fields.
+- **The settings.** The index profile and the retention are the same on both. A commit
+  timeout that differs is reported as a note, not as a failure.
+- **Rejections.** The new engine refused no event.
+
+An index that fails one of these is marked `NOT VERIFIED`, the lines below the table
+say what differs, and the command ends with exit status 1. Do not switch the server
+over until every index says `verified`.
+
+What the comparison of the events costs: the engine in use is read once, while the
+events are copied. The new engine is read once in full after the copy. An index that
+is on the new engine already is read in full on both. When the counts differ, nothing
+more is read: the index has failed already. `--dry-run` compares counts only.
+
+The command does not compare the events field by field. An event with an `_id` is
+taken for the same event when its `_id` and its time are the same, because engines
+spell some values differently. A copy whose `_id` and time are right and whose other
+fields are not passes.
+To see the values for yourself, run a few of your own queries against both engines
+before you switch. `--engine` and `--engine-url` name the engine a command asks:
+`trailgrep --engine chunk --engine-url /srv/trailgrep/data/chunks query "..."` asks the
+new one of the example.
+
+## Run it again
+
+Running the command a second time is safe. A day that already holds the same events
+on the new engine is not copied again, so:
+
+- an index that was moved is not copied again. The first table says
+  `compare, already there`: its events are read on both engines and compared before
+  it is called verified;
+- a move that stopped between two days goes on with the missing days;
+- an index in which a day was copied in part is reported as `differs`, and nothing is
+  written to it, because copying that day again would double some events. So is an
+  index in which a day holds the same number of events and other events. Nothing is
+  written and nothing is deleted. Pass `--force` to delete the index on the new engine
+  and copy it whole.
+
+`--force` deletes only on the new engine, never on the engine in use. The check
+described under "What the command does" runs before it deletes anything.
+
+## What it does not move
+
+- **The metadata.** Rules, alerts, cases, users, API keys, connections and saved
+  queries are in the SQLite files of the data directory, not in the engine. They stay
+  where they are and work with either engine. Nothing has to be done for them.
+- **Your raw logs.** They stay in your object storage.
+- **Pending deletions.** A deletion of events that the engine in use has not applied
+  yet is not carried over to the new engine: the events it names are copied with the
+  rest. Look at `trailgrep index deletions <name>` before the move and let the
+  deletions finish, or delete the events again after the switch. See
+  [Retention and deletion](retention-and-deletion.md).
+- **Indexes of other deployments** that share the engine under another prefix.
+
+## Switch over
+
+When every index is verified, change the two settings where the server reads them (the
+configuration file or the environment, see [Configuration](configuration.md)):
+
+```yaml
+engine: chunk
+engine_url: /srv/trailgrep/data/chunks
+```
+
+Start the server and check it:
+
+```bash
+trailgrep engine show
+trailgrep doctor
+```
+
+Keep the old engine and its data until you are sure. It costs disk space and nothing
+else.
+
+## Go back
+
+The engine you moved from was not changed, so going back is the same two settings:
+
+1. Stop the server.
+2. Set `engine` and `engine_url` back to the old engine.
+3. Start the server.
+
+Events that arrived after the switch are only on the new engine. To bring them along,
+run the move in the other direction for the indexes that changed. A day that holds more
+events on the new engine than on the old one is reported as `differs`, so this needs
+`--force`, which copies those indexes whole.
+
+## The other way: start empty and read the logs again
+
+The events in the engine are an index of the raw logs in your object storage, and the
+index can be built again from them. In place of copying, you can:
+
+1. Stop the server and change `engine` and `engine_url` to the new engine.
+2. Start the server and create the indexes with the profiles and retention they had,
+   with `trailgrep index create`.
+3. Read the logs again with a [backfill](../ingestion/backfill.md) for each index rule
+   and time range you want back.
+
+Choose this when the raw logs are complete and you want the new engine to index them
+from scratch, or when only a recent part of the data is worth having. It reads every
+object again, so it takes longer and costs more requests to object storage than a copy.
+It brings back only what can be read from object storage again. The built-in audit,
+usage and detection indexes are not built from object storage, and neither is anything
+that reached the engine another way: those come only with `trailgrep engine move`.
+
+## What was run
+
+On 25 December 2026 the command moved one index of 39,207 public CloudTrail events
+from Quickwit to the built-in engine: verified, with equal totals and equal counts on
+each of 17 days. Two queries then gave the same rows on both engines, with one
+difference: a distinct count of `eventName` was 706 on Quickwit, which estimates, and
+707 on the built-in engine, which counts. [The chunk engine](chunk-engine.md) shows
+that run.
+
+Not run: a move from the built-in engine to a real Quickwit node. That direction is
+tested with stand-ins.
+
+## Limits
+
+- **Run once between two real engines, on one machine.** See "What was run": one index
+  of 39,207 events, from Quickwit to the built-in engine. A move to a real Quickwit
+  node, between machines, to a cluster of several nodes, or of an index with millions
+  of events has not been performed. Try it with `--index` on a small index first.
+- **It is not fast, and its speed was not measured.** The copy reads and writes one
+  page of 2,000 events at a time, in one process. An index with tens of millions of
+  events is better filled again from the bucket with a backfill.
+- **The server must be stopped.** There is no way to copy while events arrive and end
+  with equal counts.
+- **Events are compared by their `_id` and time, not field by field.** A copy whose
+  `_id` and time are right and whose other fields are not is taken for the same
+  event. See "What it checks".
+- **The comparison reads the new engine once in full**, and both engines in full for
+  an index that was moved before. What that costs in time was not measured.
+- **One spelling of a timestamp is lost for bare search.** An engine stores a timestamp
+  in a field as an instant and hands it back in UTC. A timestamp that was written
+  another way, for example `2026-12-20T15:30:00+05:30`, is found on the new engine by a
+  bare search for its UTC spelling, `2026-12-20T10:00:00Z`, and no longer by the spelling
+  as it was written. Searches on the field itself are not affected.
+- **An index with settings outside the four profiles** cannot be created again with
+  the same settings and is reported as failed.
+- A move that is interrupted leaves a partial index on the new engine. Run the command
+  again; see "Run it again".

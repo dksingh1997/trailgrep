@@ -1,0 +1,87 @@
+id: gcp.resourcemanager.project-deleted
+name: Project deleted
+description: >
+  A project was marked for deletion. Every resource in it stops at once, and after the 30 day
+  recovery period the project and its data are removed for good. Some resources, such as Cloud
+  Storage buckets, may be unrecoverable much sooner.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=cloudresourcemanager.googleapis.com
+    protoPayload.methodName=(DeleteProject *.Projects.DeleteProject) ecs.event.outcome=success
+window: 5m
+every: 1m
+group_by: [resource.labels.project_id]
+dedup: 24h
+tags: [attack.impact, attack.t1485, attack.t1489]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Project {{ resource.labels.project_id }} deleted by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Closing sandbox and review projects through the project factory; exclude its account.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects
+  - https://docs.cloud.google.com/resource-manager/docs/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a project is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "mallory@example.com",
+         principalSubject: "user:mallory@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudresourcemanager.googleapis.com, methodName: DeleteProject,
+         authorizationInfo: [{resource: "projects/example-project",
+         permission: cloudresourcemanager.deleteProject, granted: true}],
+         resourceName: "projects/example-project"}, insertId: ac968ddce21adf83,
+         resource: {type: project, labels: {project_id: example-project}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z", ecs: {event: {action: DeleteProject,
+         outcome: success, provider: cloudresourcemanager.googleapis.com},
+         user: {name: "mallory@example.com", id: "user:mallory@example.com",
+         email: "mallory@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project", type: project}}}
+    expect: {alerts: 1, groups: [example-project]}
+  - name: quiet when the project is read
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: cloudresourcemanager.googleapis.com, methodName: GetProject,
+         authorizationInfo: [{resource: "projects/example-project",
+         permission: cloudresourcemanager.getProject, granted: true}],
+         resourceName: "projects/example-project"}, insertId: c8b73ef6f0c4894b,
+         resource: {type: project, labels: {project_id: example-project}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: INFO,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Fdata_access",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z", ecs: {event: {action: GetProject,
+         outcome: success, provider: cloudresourcemanager.googleapis.com},
+         user: {name: "alice@example.com", id: "user:alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/example-project", type: project}}}
+    expect: {alerts: 0}

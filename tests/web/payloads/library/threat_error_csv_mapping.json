@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "message": "Feed columns: a csv feed needs options.mapping.indicator, the name of the column that holds the indicator."
+  }
+ },
+ "status": 400
+}

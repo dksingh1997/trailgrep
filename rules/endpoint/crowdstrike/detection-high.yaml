@@ -1,0 +1,102 @@
+id: endpoint.crowdstrike.detection-high
+name: CrowdStrike high severity detection
+description: >
+  Falcon raised a high severity detection. These cover credential theft, lateral movement tooling
+  and malicious scripts that the sensor considers likely to be a real attack, and they are the main
+  signal that a workstation or server is compromised.
+severity: high
+status: active
+data_sources: ["crowdstrike:events"]
+query: |
+  _type=crowdstrike:events metadata.eventType=DetectionSummaryEvent (event.SeverityName=High or event.Severity=4)
+window: 5m
+every: 1m
+group_by: [event.ComputerName]
+dedup: 1h
+tags: [attack.execution, attack.t1204]
+alert:
+  title: "High CrowdStrike detection on {{ event.ComputerName }}: {{ event.DetectName }}"
+  fields:
+    - {label: "Host", value: "{{ event.ComputerName }}"}
+    - {label: "User", value: "{{ event.UserName }}"}
+    - {label: "Detection", value: "{{ event.DetectName }}"}
+    - {label: "Tactic", value: "{{ event.Tactic }}"}
+    - {label: "Technique", value: "{{ event.Technique }}"}
+    - {label: "Command line", value: "{{ event.CommandLine }}"}
+    - {label: "Action taken", value: "{{ event.PatternDispositionDescription }}"}
+false_positives:
+  - "Administrative scripts that use encoded PowerShell or remote execution tools."
+  - "Penetration tests."
+investigation:
+  - "All Falcon detections on this host in the surrounding day: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent event.ComputerName=\"{{ event.ComputerName }}\" | table
+    _time, event.SeverityName, event.DetectName, event.Tactic, event.Technique, event.CommandLine"
+  - "Detections for the same user on other hosts: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent event.UserName=\"{{ event.UserName }}\" | stats count()
+    as detections by event.ComputerName, event.SeverityName, event.Technique"
+  - "Process activity from the sensor around the detection, when FDR is collected:
+    _type=crowdstrike:fdr aid={{ event.SensorId }} event_simpleName=ProcessRollup2 | table _time,
+    ImageFileName, CommandLine, ParentBaseFileName, UserName"
+references:
+  - "https://www.falconpy.io/Service-Collections/Event-Streams.html"
+  - "https://attack.mitre.org/techniques/T1204/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a high detection"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947769,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 4, "SeverityName": "High", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234568070"}}
+    expect: {alerts: 1, groups: ["LAPTOP-EXAMPLE01"]}
+  - name: "quiet for medium and informational detections"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947769,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 3, "SeverityName": "Medium", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234568070"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947768,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797761280000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 1, "SeverityName": "Informational", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234568010"}}
+    expect: {alerts: 0}
+  - name: "quiet for console audit events"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947003,
+         "eventType": "AuthActivityAuditEvent", "eventCreationTime": 1797761220000,
+         "version": "1.0"}, "event": {"UserId": "alice@example.com", "UserIp": "198.51.100.24",
+         "OperationName": "userAuthenticate", "ServiceName": "CrowdStrike Authentication",
+         "Success": true, "UTCTimestamp": 1797761220}}
+    expect: {alerts: 0}

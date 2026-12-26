@@ -1,0 +1,84 @@
+{
+ "alert": {
+  "fields": [
+   {
+    "label": "Source IP",
+    "value": "{{ sourceIPAddress }}"
+   }
+  ],
+  "runbook": "https://example.com/runbooks/iam-keys",
+  "title": "Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+ },
+ "author": "Trailgrep",
+ "created_at": "2026-12-24T03:59:09.481170Z",
+ "created_by": "usr_01mak37t58scxj6ngkhpkps0av",
+ "dedup": "1h",
+ "description": "A principal created an access key for a different IAM user, a common persistence step.\n",
+ "errors_24h": 0,
+ "every": "1m",
+ "exceptions_count": 0,
+ "group_by": [
+  "userIdentity.arn"
+ ],
+ "hits_7d": 0,
+ "id": "aws.iam.key-created-copy",
+ "last_error": null,
+ "last_fired_at": null,
+ "last_run_at": null,
+ "license": "Apache-2.0",
+ "managed_by": null,
+ "mode": "stream",
+ "mode_reason": "stream shape: filter, per-event where",
+ "name": "Copy of the key rule",
+ "noise": {
+  "alerts_per_day": 0.0,
+  "false_positive_share": 0.0
+ },
+ "notes": [
+  "Saved in staging. Making a rule active needs the permission rules:promote."
+ ],
+ "pack_id": null,
+ "promoted_at": null,
+ "promoted_by": null,
+ "query": "_type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*\n| where `userIdentity.userName` != `requestParameters.userName`\n",
+ "references": [],
+ "runbook_url": "https://example.com/runbooks/iam-keys",
+ "schedule": "every 1m",
+ "severity": "high",
+ "sinks": [],
+ "source_types": [
+  "aws:cloudtrail"
+ ],
+ "status": "staging",
+ "tactics": [
+  "Persistence"
+ ],
+ "tags": [
+  "attack.persistence",
+  "attack.t1098.001"
+ ],
+ "techniques": [
+  "T1098.001"
+ ],
+ "tests": [
+  {
+   "events": 1,
+   "expect": "alert",
+   "expected_alerts": 1,
+   "expected_groups": null,
+   "name": "fires when the target differs"
+  },
+  {
+   "events": 1,
+   "expect": "no_alert",
+   "expected_alerts": 0,
+   "expected_groups": null,
+   "name": "quiet when a user rotates their own key"
+  }
+ ],
+ "type": "event",
+ "updated_at": "2026-12-24T03:59:09.481170Z",
+ "updated_by": "agent-user",
+ "window": "5m",
+ "yaml": "id: aws.iam.key-created-copy\nname: Copy of the key rule\ndescription: 'A principal created an access key for a different IAM user, a common persistence step.\n\n  '\nseverity: high\nstatus: staging\nquery: '_type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*\n\n  | where `userIdentity.userName` != `requestParameters.userName`\n\n  '\nwindow: 5m\nevery: 1m\ngroup_by:\n- userIdentity.arn\ndedup: 1h\ntags:\n- attack.persistence\n- attack.t1098.001\nsinks: []\nalert:\n  title: Access key created for {{ requestParameters.userName }} by {{ userIdentity.arn }}\n  fields:\n  - label: Source IP\n    value: '{{ sourceIPAddress }}'\n  runbook: https://example.com/runbooks/iam-keys\nreferences: []\nauthor: Trailgrep\nlicense: Apache-2.0\ntests:\n- name: fires when the target differs\n  now: '2026-12-20T10:05:00Z'\n  events:\n  - _time: '2026-12-20T10:01:00Z'\n    _type: aws:cloudtrail\n    eventName: CreateAccessKey\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n      userName: alice\n    requestParameters:\n      userName: deploy-bot\n    sourceIPAddress: 198.51.100.4\n  expect:\n    alerts: 1\n- name: quiet when a user rotates their own key\n  now: '2026-12-20T10:05:00Z'\n  events:\n  - _time: '2026-12-20T10:01:00Z'\n    _type: aws:cloudtrail\n    eventName: CreateAccessKey\n    userIdentity:\n      arn: arn:aws:iam::111122223333:user/alice\n      userName: alice\n    requestParameters:\n      userName: alice\n  expect:\n    alerts: 0\n"
+}

@@ -1,0 +1,146 @@
+id: azure.authorization.privileged-role-assigned
+name: Owner, User Access Administrator or RBAC Administrator role assigned
+description: >
+  A role assignment was created for Owner, User Access Administrator or Role Based Access
+  Control Administrator. Each of these can grant further roles, so the holder controls who has
+  access to everything below the scope of the assignment.
+severity: high
+query: |
+  _type=azure:activity ecs.event.action:"Microsoft.Authorization/roleAssignments/write"
+    ecs.event.outcome=success properties.requestbody:("8e3af657-a8ff-443c-a75c-2fe8c4bcb635"
+    "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9" "f58310d9-a9f6-439a-9e8d-f62e7b41a168")
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003]
+data_sources: ["azure:activity"]
+alert:
+  title: "{{ ecs.user.name }} assigned a privileged role at {{ identity.authorization.scope }}"
+  fields:
+    - {label: Scope, value: "{{ identity.authorization.scope }}"}
+    - {label: Request, value: "{{ properties.requestbody }}"}
+    - {label: Actor, value: "{{ ecs.user.name }}"}
+    - {label: "Source IP", value: "{{ ecs.source.ip }}"}
+    - {label: Subscription, value: "{{ ecs.cloud.account.id }}"}
+    - {label: Resource, value: "{{ ecs.resource.name }}"}
+false_positives:
+  - Subscription set-up and break-glass assignments, which should come through Privileged Identity
+    Management.
+investigation:
+  - |-
+    What else did this caller do in the hours around the alert?
+    _type=azure:activity ecs.user.name="{{ ecs.user.name }}" ecs.event.outcome=success | stats count() as operations by ecs.event.action | sort -operations
+  - |-
+    What else happened to the same resource?
+    _type=azure:activity ecs.resource.name="{{ ecs.resource.name }}" | table _time, ecs.user.name, ecs.event.action, ecs.event.outcome, ecs.source.ip
+  - |-
+    Which other callers used the same address?
+    _type=azure:activity ecs.source.ip="{{ ecs.source.ip }}" | stats count() as operations, dc(ecs.event.action) as kinds by ecs.user.name | sort -operations
+references:
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles
+  - https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-steps
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when Owner is assigned at subscription scope
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         operationName: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "203.0.113.80", correlationId: b2a16e6e-2e96-49af-a19c-6761f2f0decc,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         action: "Microsoft.Authorization/roleAssignments/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "203.0.113.80"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         message: "Microsoft.Authorization/roleAssignments/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"roleDefinitionId\":\"/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635\",\"principalId\":\"5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d\",\"principalType\":\"User\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", outcome: success,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "203.0.113.80"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         type: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS"}}}
+    expect: {alerts: 1}
+  - name: quiet when Reader is assigned
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         operationName: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", category: Administrative,
+         resultType: Success, resultSignature: Succeeded, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: b2a16e6e-2e96-49af-a19c-6761f2f0decc,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         action: "Microsoft.Authorization/roleAssignments/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Information, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         message: "Microsoft.Authorization/roleAssignments/write", statusCode: OK,
+         requestbody: "{\"properties\":{\"roleDefinitionId\":\"/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7\",\"principalId\":\"5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d\",\"principalType\":\"User\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", outcome: success,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         type: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS"}}}
+    expect: {alerts: 0}
+  - name: quiet when the assignment fails
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "azure:activity",
+         time: "2026-12-20T11:58:00.0000000Z",
+         resourceId: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         operationName: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", category: Administrative,
+         resultType: Failure, resultSignature: Failed.Forbidden, durationMs: "412",
+         callerIpAddress: "198.51.100.24", correlationId: b2a16e6e-2e96-49af-a19c-6761f2f0decc,
+         identity: {authorization: {scope: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         action: "Microsoft.Authorization/roleAssignments/write", evidence: {role: Contributor,
+         roleAssignmentScope: "/subscriptions/00000000-1111-2222-3333-444444444444",
+         principalId: c160f8cc69a440bfab0362752353d060, principalType: User}},
+         claims: {aud: "https://management.core.windows.net/",
+         iss: "https://sts.windows.net/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/",
+         appid: bd7b9e20-745f-4c5e-a522-2f8c07dad6b4,
+         "http://schemas.microsoft.com/identity/claims/objectidentifier": c160f8cc-69a4-40bf-ab03-62752353d060,
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "alice@example.com",
+         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "alice@example.com",
+         name: Alice, ipaddr: "198.51.100.24"}}, level: Error, location: global,
+         properties: {eventCategory: Administrative,
+         entity: "/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleAssignments/0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+         message: "Microsoft.Authorization/roleAssignments/write", statusCode: Forbidden,
+         statusMessage: "{\"error\":{\"code\":\"AuthorizationFailed\",\"message\":\"The client does not have authorization to perform action 'Microsoft.Authorization/roleAssignments/write' over the scope.\"}}",
+         requestbody: "{\"properties\":{\"roleDefinitionId\":\"/subscriptions/00000000-1111-2222-3333-444444444444/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635\",\"principalId\":\"5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d\",\"principalType\":\"User\"}}"},
+         tenantId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee,
+         ecs: {event: {action: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", outcome: failure,
+         provider: MICROSOFT.AUTHORIZATION}, user: {name: "alice@example.com",
+         id: c160f8cc-69a4-40bf-ab03-62752353d060, email: "alice@example.com"},
+         source: {ip: "198.51.100.24"}, cloud: {provider: azure,
+         account: {id: "00000000-1111-2222-3333-444444444444"}, region: global},
+         resource: {name: "/SUBSCRIPTIONS/00000000-1111-2222-3333-444444444444/PROVIDERS/MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/0F1E2D3C-4B5A-6978-8695-A4B3C2D1E0F9",
+         type: "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS"}, error: {code: Failed.Forbidden,
+         message: "{\"error\":{\"code\":\"AuthorizationFailed\",\"message\":\"The client does not have authorization to perform action 'Microsoft.Authorization/roleAssignments/write' over the scope.\"}}"}}}
+    expect: {alerts: 0}

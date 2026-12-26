@@ -1,0 +1,11 @@
+{
+ "enabled": false,
+ "pending": false,
+ "required": false,
+ "method": null,
+ "confirmed_at": null,
+ "last_used_at": null,
+ "recovery_codes_left": 0,
+ "session_passed": false,
+ "exempt": false
+}

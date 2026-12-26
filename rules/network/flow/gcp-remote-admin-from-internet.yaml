@@ -1,0 +1,81 @@
+id: network.flow.gcp-remote-admin-from-internet
+name: SSH or RDP to a Google Cloud VM from the internet
+description: >
+  A VPC flow record reported by the destination VM shows a connection to port 22 or 3389 from a
+  public address. The firewall allowed it; unless the VM is a bastion, the rule that allowed it is
+  too wide.
+severity: medium
+status: active
+data_sources: ["gcp:vpcflow"]
+query: |
+  _type=gcp:vpcflow jsonPayload.reporter=DEST jsonPayload.connection.dest_port=(22 3389) jsonPayload.connection.protocol=6
+  | where not is_private_ip(jsonPayload.connection.src_ip)
+window: 5m
+every: 1m
+group_by: [jsonPayload.dest_instance.vm_name]
+dedup: 6h
+tags: [attack.initial-access, attack.t1133, attack.lateral-movement, attack.t1021]
+alert:
+  title: "Remote administration from {{ jsonPayload.connection.src_ip }} to VM {{
+    jsonPayload.dest_instance.vm_name }}"
+  fields:
+    - {label: "Source", value: "{{ jsonPayload.connection.src_ip }}"}
+    - {label: "VM", value: "{{ jsonPayload.dest_instance.vm_name }}"}
+    - {label: "Port", value: "{{ jsonPayload.connection.dest_port }}"}
+    - {label: "Project", value: "{{ jsonPayload.dest_instance.project_id }}"}
+    - {label: "Source country", value: "{{ jsonPayload.src_location.country }}"}
+false_positives:
+  - "Identity-Aware Proxy ranges and bastion hosts."
+investigation:
+  - "Other connections to the VM: _type=gcp:vpcflow jsonPayload.dest_instance.vm_name={{
+    jsonPayload.dest_instance.vm_name }} | stats count() as flows by jsonPayload.connection.src_ip,
+    jsonPayload.connection.dest_port"
+  - "What the VM connected to afterwards: _type=gcp:vpcflow jsonPayload.reporter=SRC
+    jsonPayload.src_instance.vm_name={{ jsonPayload.dest_instance.vm_name }} | stats count() as
+    flows by jsonPayload.connection.dest_ip, jsonPayload.connection.dest_port"
+  - "Firewall changes in the project: _type=gcp:audit protoPayload.methodName:firewalls | table
+    _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName,
+    protoPayload.resourceName"
+references:
+  - "https://cloud.google.com/vpc/docs/flow-logs"
+  - "https://attack.mitre.org/techniques/T1133/"
+  - "https://attack.mitre.org/techniques/T1021/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on SSH from a public address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "gcp:vpcflow", "insertId": "1b2c3d4e5f6a8",
+         "jsonPayload": {"connection": {"src_ip": "198.51.100.24", "src_port": 40112,
+         "dest_ip": "10.128.0.12", "dest_port": 22, "protocol": 6}, "reporter": "DEST",
+         "start_time": "2026-12-20T10:07:00Z", "end_time": "2026-12-20T12:16:44.730914007Z",
+         "bytes_sent": "5120", "packets_sent": "44", "rtt_msec": "38",
+         "dest_instance": {"project_id": "example-prod", "region": "us-central1",
+         "vm_name": "web-01", "zone": "us-central1-a"}, "dest_vpc": {"project_id": "example-prod",
+         "subnetwork_name": "prod-subnet", "vpc_name": "prod-vpc"}, "src_location": {"asn": 64511,
+         "continent": "America", "country": "usa"}},
+         "logName": "projects/example-prod/logs/compute.googleapis.com%2Fvpc_flows",
+         "receiveTimestamp": "2026-12-20T12:16:51.902Z", "resource": {"type": "gce_subnetwork",
+         "labels": {"location": "us-central1-a", "project_id": "example-prod",
+         "subnetwork_id": "4821903355577788991", "subnetwork_name": "prod-subnet"}},
+         "timestamp": "2026-12-20T12:16:51.902Z"}
+    expect: {alerts: 1, groups: ["web-01"]}
+  - name: "quiet for outbound HTTPS reported by the source"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "gcp:vpcflow", "insertId": "1b2c3d4e5f6a7",
+         "jsonPayload": {"connection": {"src_ip": "10.128.0.12", "src_port": 51022,
+         "dest_ip": "203.0.113.80", "dest_port": 443, "protocol": 6}, "reporter": "SRC",
+         "start_time": "2026-12-20T10:07:00Z", "end_time": "2026-12-20T12:15:02.911307442Z",
+         "bytes_sent": "18422", "packets_sent": "31", "src_instance": {"project_id": "example-prod",
+         "region": "us-central1", "vm_name": "web-01", "zone": "us-central1-a"},
+         "src_vpc": {"project_id": "example-prod", "subnetwork_name": "prod-subnet",
+         "vpc_name": "prod-vpc"}, "dest_location": {"asn": 64496, "continent": "Europe",
+         "country": "nld"}},
+         "logName": "projects/example-prod/logs/compute.googleapis.com%2Fvpc_flows",
+         "receiveTimestamp": "2026-12-20T12:15:11.330Z", "resource": {"type": "gce_subnetwork",
+         "labels": {"location": "us-central1-a", "project_id": "example-prod",
+         "subnetwork_id": "4821903355577788991", "subnetwork_name": "prod-subnet"}},
+         "timestamp": "2026-12-20T12:15:11.330Z"}
+    expect: {alerts: 0}

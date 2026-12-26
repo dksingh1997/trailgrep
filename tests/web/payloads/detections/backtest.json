@@ -1,0 +1,317 @@
+{
+ "alerts": 3,
+ "approximate": false,
+ "by_day": [
+  {
+   "alerts": 0,
+   "day": "2026-12-13T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-14T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-15T00:00:00Z",
+   "suppressed": 4
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-16T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-17T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-18T00:00:00Z",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-19T00:00:00Z",
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-20T00:00:00Z",
+   "suppressed": 4
+  }
+ ],
+ "days": [
+  {
+   "alerts": 0,
+   "day": "2026-12-13",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-14",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-15",
+   "suppressed": 4
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-16",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-17",
+   "suppressed": 0
+  },
+  {
+   "alerts": 0,
+   "day": "2026-12-18",
+   "suppressed": 0
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-19",
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "day": "2026-12-20",
+   "suppressed": 4
+  }
+ ],
+ "dedup": "1h",
+ "detections": [
+  {
+   "_time": "2026-12-15T10:01:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "dedup_key": "aws.iam.access-key-created-for-another-user:4e6b7d4bf7a3c3a6",
+   "detection_id": "d_ajgqcu3ine4gv2jwcj2x3bl3aw",
+   "event_time": "2026-12-15T10:00:00.000Z",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.4"
+    }
+   ],
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/carol"
+   },
+   "latency_ms": null,
+   "mode": "scheduled",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "samples": [
+    {
+     "_id": "d",
+     "_time": "2026-12-15T10:00:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.4",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/carol",
+      "userName": "carol"
+     }
+    }
+   ],
+   "severity": "high",
+   "status": "active",
+   "suppressed": false,
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/carol",
+   "window_end": "2026-12-15T10:01:00.000Z",
+   "window_start": "2026-12-15T09:56:00.000Z"
+  },
+  {
+   "_time": "2026-12-19T10:02:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "dedup_key": "aws.iam.access-key-created-for-another-user:0ab88307ec844519",
+   "detection_id": "d_yhoztkj6xsue3wvciozijdmguy",
+   "event_time": "2026-12-19T10:01:00.000Z",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.4"
+    }
+   ],
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/alice"
+   },
+   "latency_ms": null,
+   "mode": "scheduled",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "samples": [
+    {
+     "_id": "a",
+     "_time": "2026-12-19T10:01:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.4",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/alice",
+      "userName": "alice"
+     }
+    }
+   ],
+   "severity": "high",
+   "status": "active",
+   "suppressed": false,
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+   "window_end": "2026-12-19T10:02:00.000Z",
+   "window_start": "2026-12-19T09:57:00.000Z"
+  },
+  {
+   "_time": "2026-12-20T09:01:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "dedup_key": "aws.iam.access-key-created-for-another-user:749e4b2eaf6f7dc5",
+   "detection_id": "d_xkwuv4ehx6vuysqrcexdk6htye",
+   "event_time": "2026-12-20T09:00:00.000Z",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.4"
+    }
+   ],
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/bob"
+   },
+   "latency_ms": null,
+   "mode": "scheduled",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "runbook": "https://example.com/runbooks/iam-keys",
+   "samples": [
+    {
+     "_id": "b",
+     "_time": "2026-12-20T09:00:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.4",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/bob",
+      "userName": "bob"
+     }
+    }
+   ],
+   "severity": "high",
+   "status": "active",
+   "suppressed": false,
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob",
+   "window_end": "2026-12-20T09:01:00.000Z",
+   "window_start": "2026-12-20T08:56:00.000Z"
+  }
+ ],
+ "end": "2026-12-20T11:15:00.000Z",
+ "evaluations": 15,
+ "events_read": 4,
+ "events_scanned": 4,
+ "every": "1m",
+ "exceptions_applied": 0,
+ "group_count": 3,
+ "groups": [
+  {
+   "alerts": 1,
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/alice"
+   },
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/bob"
+   },
+   "suppressed": 4
+  },
+  {
+   "alerts": 1,
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/carol"
+   },
+   "suppressed": 4
+  }
+ ],
+ "mode": "replay",
+ "notes": [
+  "12 more evaluation(s) matched inside the dedup period of 1h and would not have raised an alert."
+ ],
+ "queries": 1,
+ "range": {
+  "end": "2026-12-20T11:15:00.000Z",
+  "start": "2026-12-13T11:15:00.000Z"
+ },
+ "rule_id": "aws.iam.access-key-created-for-another-user",
+ "samples": [
+  {
+   "count": 1,
+   "first_event_at": "2026-12-15T10:00:00.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/carol"
+   },
+   "group_value": "arn:aws:iam::111122223333:user/carol",
+   "last_event_at": "2026-12-15T10:00:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/carol",
+   "window_end": "2026-12-15T10:01:00.000Z"
+  },
+  {
+   "count": 1,
+   "first_event_at": "2026-12-19T10:01:00.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/alice"
+   },
+   "group_value": "arn:aws:iam::111122223333:user/alice",
+   "last_event_at": "2026-12-19T10:01:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+   "window_end": "2026-12-19T10:02:00.000Z"
+  },
+  {
+   "count": 1,
+   "first_event_at": "2026-12-20T09:00:00.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/bob"
+   },
+   "group_value": "arn:aws:iam::111122223333:user/bob",
+   "last_event_at": "2026-12-20T09:00:00.000Z",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob",
+   "window_end": "2026-12-20T09:01:00.000Z"
+  }
+ ],
+ "start": "2026-12-13T11:15:00.000Z",
+ "suppressed": 12,
+ "took_ms": 10,
+ "truncated": false,
+ "warnings": [],
+ "window": "5m",
+ "would_raise": 3
+}

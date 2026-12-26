@@ -1,0 +1,281 @@
+"""Every configuration name the covered pages print is one the server reads.
+
+The source of truth is `src/trailgrep/server/config.py`: the `SETTINGS` table (a setting
+`name` is read from `TRAILGREP_<NAME>` or from the configuration file), the three secrets,
+and `TRAILGREP_CONFIG`, which names the file. The settings page is also checked against the
+loader itself: its table, its example file and the error texts it quotes.
+"""
+
+import os
+import re
+from typing import List, Tuple
+
+import pytest
+
+import test_docs_site_common as common
+
+from trailgrep.server import config
+
+PAGE = "operations/configuration.md"
+_VARIABLE = re.compile(r"\bTRAILGREP_[A-Z0-9]+(?:_[A-Z0-9]+)*\b")
+# Variables read outside `server/config.py`, with the module that reads each.
+READ_ELSEWHERE = {
+    "TRAILGREP_COMPLIANCE_DIR": "trailgrep/compliance/packs.py",
+    # The chunk engine's own switches: how many processes read chunks, and which of
+    # its two file formats it writes. They change no answer, only speed and size.
+    "TRAILGREP_CHUNK_SCAN_WORKERS": "trailgrep/engine/chunk/fanout.py",
+    "TRAILGREP_CHUNK_SCAN_MIN_ROWS": "trailgrep/engine/chunk/fanout.py",
+    "TRAILGREP_CHUNK_REFERENCE": "trailgrep/engine/chunk/store.py",
+    # Whether chunks are read by the library written in Rust, and where that library is.
+    "TRAILGREP_CHUNK_NATIVE": "trailgrep/engine/chunk/native.py",
+    "TRAILGREP_NATIVE_LIB": "trailgrep/engine/chunk/native.py",
+    # The two sizes of the chunk engine: events in a chunk, chunks in a merged segment.
+    "TRAILGREP_CHUNK_ROWS": "trailgrep/engine/chunk/maintain.py",
+    "TRAILGREP_CHUNK_SEGMENT_CHUNKS": "trailgrep/engine/chunk/maintain.py",
+    "TRAILGREP_CHUNK_MERGE_AT": "trailgrep/engine/chunk/maintain.py",
+    # How large a slice of the word index is: what a search fetches for one word.
+    "TRAILGREP_CHUNK_SLICE_KEYS": "trailgrep/engine/chunk/tokenindex.py",
+    # The chunk engine with its indexes in a bucket: where it keeps what it has read,
+    # how much of it, and how long replaced files and listings are kept.
+    "TRAILGREP_CHUNK_CACHE_DIR": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_CACHE_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_GRACE_SECONDS": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_LIST_SECONDS": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_AS_BUCKET": "trailgrep/engine/chunk/remote.py",
+    # How soon the commit record of an index names a segment of new events.
+    "TRAILGREP_CHUNK_SEAL_SECONDS": "trailgrep/engine/chunk/store.py",
+    # Whether a new index gets a receipt for each segment of new events, and how long
+    # an ingest call asks whether its index is still the one it wrote for.
+    "TRAILGREP_CHUNK_RECEIPTS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_CHECK_SECONDS": "trailgrep/engine/chunk/engine.py",
+    # How long a segment of new events that has no receipt of any kind is kept, and
+    # how long the ingest runner asks the engine what became of a batch.
+    "TRAILGREP_CHUNK_UNACKED_SECONDS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_INGEST_RESOLVE_SECONDS": "trailgrep/ingest/runner.py",
+    # How the chunk engine reads a bucket: how much of the end of a segment, how many
+    # requests at a time and how large, what a request counts as, and the object that
+    # holds the footers of the segments of an index.
+    "TRAILGREP_CHUNK_TAIL_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_RUN_GAP_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_RUN_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_FETCH_THREADS": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_REQUEST_BYTES": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_FOOTERS_SECONDS": "trailgrep/engine/chunk/remote.py",
+    "TRAILGREP_CHUNK_FOOTERS_SEGMENTS": "trailgrep/engine/chunk/remote.py",
+    # Search nodes: which nodes the server hands the chunks of a search to, how long
+    # it waits for one, and the key every node of a deployment signs with.
+    "TRAILGREP_CHUNK_SEARCH_NODES": "trailgrep/cluster/__init__.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CLUSTER_KEY": "trailgrep/cluster/__init__.py",
+    # The worker processes of an ingest node, when `--workers` is not given.
+    "TRAILGREP_INGEST_WORKERS": "trailgrep/cli/commands/node.py",
+    # Whether an ingest node takes files whatever their names, when `--all-files` is
+    # not given.
+    "TRAILGREP_INGEST_ALL_FILES": "trailgrep/cli/commands/node.py",
+    # How an object store is reached belongs to the store, as a source's settings do.
+    "TRAILGREP_S3_REGION": "trailgrep/objstore/__init__.py",
+    "TRAILGREP_S3_ENDPOINT": "trailgrep/objstore/__init__.py",
+    "TRAILGREP_S3_ADDRESSING_STYLE": "trailgrep/objstore/__init__.py",
+    "TRAILGREP_GCS_HMAC_ACCESS_ID": "trailgrep/objstore/gcs.py",
+    "TRAILGREP_GCS_HMAC_SECRET": "trailgrep/objstore/gcs.py",
+    "TRAILGREP_AZURE_STORAGE_ACCOUNT": "trailgrep/objstore/azure.py",
+    "TRAILGREP_AZURE_STORAGE_KEY": "trailgrep/objstore/azure.py",
+}
+# `env:NAME` in a destination or playbook names a variable the operator chooses: the
+# value is read from the environment under that name, which need not be a setting.
+_ENV_REFERENCE = "env:"
+
+
+def known_variables() -> List[str]:
+    names = ["TRAILGREP_" + name.upper() for name in config.SETTINGS]
+    names += ["TRAILGREP_" + name.upper() for name in config._SECRET_NAMES]
+    names.append("TRAILGREP_CONFIG")
+    names.extend(READ_ELSEWHERE)
+    return sorted(names)
+
+
+def printed_variables(rel: str) -> List[Tuple[int, str]]:
+    lines = common.read_lines(rel)
+    _, start = common.front_matter(lines)
+    found = []
+    for index in range(start, len(lines)):
+        for match in _VARIABLE.finditer(lines[index]):
+            if lines[index][:match.start()].endswith(_ENV_REFERENCE):
+                continue
+            found.append((index + 1, match.group(0)))
+    return found
+
+
+def test_variables_read_elsewhere_are_read_there():
+    for name, module in READ_ELSEWHERE.items():
+        with open(os.path.join(common.SRC, module), encoding="utf-8") as handle:
+            assert name in handle.read(), "%s is not read by %s" % (name, module)
+
+
+def test_env_references_are_not_taken_for_settings(tmp_path, monkeypatch):
+    page = tmp_path / "page.md"
+    page.write_text("---\ntitle: t\n---\n\nSet `TRAILGREP_LISTEN`.\n\n"
+                    "```yaml\ntoken: env:TRAILGREP_CHAT_TOKEN\n```\n", encoding="utf-8")
+    monkeypatch.setattr(common, "SITE", str(tmp_path))
+    assert [name for _, name in printed_variables("page.md")] == ["TRAILGREP_LISTEN"]
+
+
+def _rows(rel: str, heading: str) -> List[List[str]]:
+    """The cells of each body row of the first table under `## heading`."""
+    lines = common.read_lines(rel)
+    start = lines.index("## " + heading)
+    rows = []
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        if line.startswith("|") and not set(line) <= set("|- "):
+            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows[1:]  # without the header row
+
+
+def _plain(cell: str) -> str:
+    return cell.strip().strip("`")
+
+
+def _block_after(rel: str, marker: str, lang: str) -> str:
+    """The first fenced block of `lang` after the prose line that contains `marker`."""
+    lines = common.read_lines(rel)
+    at = next(index + 1 for index, line in enumerate(lines) if marker in line)
+    blocks, _ = common.walk(lines)
+    return next(block.text for block in blocks if block.lang == lang and block.line > at)
+
+
+def test_the_source_of_truth_has_the_shape_these_tests_read():
+    assert len(config.SETTINGS) >= 16
+    assert config._SECRET_NAMES == ("secret_key", "secret_key_old", "admin_api_key")
+    for name, (kind, _, description) in config.SETTINGS.items():
+        assert re.match(r"^[a-z][a-z0-9_]*$", name)
+        assert kind and description
+
+
+@pytest.mark.parametrize("rel", common.own_pages())
+def test_printed_variables_exist(rel):
+    known = set(known_variables())
+    unknown = ["docs/site/%s:%d: %s is not read by src/trailgrep/server/config.py"
+               % (rel, number, name)
+               for number, name in printed_variables(rel) if name not in known]
+    assert not unknown, "\n".join(unknown)
+
+
+def test_the_pages_print_variables_at_all():
+    found = set(name for rel in common.own_pages() for _, name in printed_variables(rel))
+    assert len(found) >= 15, sorted(found)
+    assert "TRAILGREP_SECRET_KEY" in found and "TRAILGREP_CONFIG" in found
+
+
+def test_settings_table_lists_every_setting_with_its_default():
+    rows = _rows(PAGE, "Settings")
+    names = [_plain(row[0]) for row in rows]
+    assert names == list(config.SETTINGS), (
+        "the table and SETTINGS differ; missing %s, extra %s" % (
+            sorted(set(config.SETTINGS) - set(names)), sorted(set(names) - set(config.SETTINGS))))
+    for row in rows:
+        name = _plain(row[0])
+        kind, default, _ = config.SETTINGS[name]
+        assert _plain(row[1]) == "TRAILGREP_" + name.upper()
+        if default is None:
+            assert not row[2].startswith("`%s`" % default)
+            continue
+        shown = str(default).lower() if isinstance(default, bool) else str(default)
+        assert row[2].startswith("`%s`" % shown), (
+            "%s: the page says %s, the code default is %s" % (name, row[2], shown))
+
+
+def test_secrets_table_lists_every_secret():
+    names = [_plain(row[0]) for row in _rows(PAGE, "Secrets")]
+    assert names == ["TRAILGREP_" + name.upper() for name in config._SECRET_NAMES]
+
+
+_UNITS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+_TEENS = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+          "seventeen", "eighteen", "nineteen"]
+_TENS = {2: "twenty", 3: "thirty", 4: "forty", 5: "fifty", 6: "sixty", 7: "seventy",
+         8: "eighty", 9: "ninety"}
+
+
+def count_word(count: int) -> str:
+    """`count` in words, the way the page writes it: 20 is twenty, 32 is thirty-two."""
+    assert 10 <= count <= 99, "this test spells the numbers from ten to ninety-nine"
+    if count < 20:
+        return _TEENS[count - 10]
+    tens, units = divmod(count, 10)
+    return _TENS[tens] + ("-" + _UNITS[units] if units else "")
+
+
+def test_count_word_spells_the_numbers_the_page_can_need():
+    assert [count_word(n) for n in (16, 20, 21, 32, 40, 99)] == [
+        "sixteen", "twenty", "twenty-one", "thirty-two", "forty", "ninety-nine"]
+
+
+def test_the_page_counts_its_settings_right():
+    text = "\n".join(common.read_lines(PAGE))
+    count = len(config.SETTINGS)
+    wanted = "%s settings and three secrets" % count_word(count)
+    assert wanted in text, "the server reads %d settings; %s must say %r" % (
+        count, PAGE, wanted)
+
+
+def test_derived_defaults_are_what_the_page_says(tmp_path):
+    loaded = config.load_config(env={}, overrides={"data_dir": str(tmp_path)})
+    assert loaded["public_url"] == "http://127.0.0.1:8280"
+    assert loaded["objstore_url"] == "file://" + os.path.join(str(tmp_path), "objects")
+    assert loaded["max_body_bytes"] == 32 * 1024 * 1024 == 33554432
+
+
+def test_example_file_loads_and_the_environment_wins(tmp_path):
+    text = _block_after(PAGE, "A configuration file for a server behind a TLS proxy", "yaml")
+    path = tmp_path / "trailgrep.yaml"
+    path.write_text(text + "\n", encoding="utf-8")
+    loaded = config.load_config(env={"TRAILGREP_CONFIG": str(path)})
+    assert loaded["listen"] == "0.0.0.0:8280"
+    assert loaded["public_url"] == "https://trailgrep.example.com"
+    assert loaded["trust_proxy"] is True
+    assert loaded["query_max_scan"] == 500000
+    assert loaded["workspace_name"] == "Example Security"
+    assert loaded.secure is True
+    both = config.load_config(env={"TRAILGREP_CONFIG": str(path),
+                                   "TRAILGREP_QUERY_MAX_SCAN": "300000"})
+    assert both["query_max_scan"] == 300000
+
+
+def test_quoted_error_for_bad_values_is_what_the_loader_says():
+    quoted = _block_after(PAGE, "the loader answered:", "text")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load_config(env={"TRAILGREP_LISTEN": "8280", "TRAILGREP_TRUST_PROXY": "maybe",
+                                "TRAILGREP_SECRET_KEY": "short"})
+    assert str(caught.value) == quoted
+
+
+def test_quoted_error_for_an_unknown_name_is_what_the_loader_says(tmp_path):
+    quoted = _block_after(PAGE, "A file with `listn: x`", "text")
+    path = tmp_path / "trailgrep.yaml"
+    path.write_text("listn: x\nsecret_key: not-in-a-file-please\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load_config(env={"TRAILGREP_CONFIG": str(path)})
+    assert str(caught.value).replace(str(path), "/etc/trailgrep/trailgrep.yaml") == quoted
+
+
+def test_true_and_false_spellings_are_the_ones_the_page_lists():
+    text = "\n".join(common.read_lines(PAGE))
+    for word in config._TRUE + config._FALSE:
+        assert "`%s`" % word in text, word
+
+
+def test_file_settings_named_in_review_table_exist():
+    for row in _rows(PAGE, "Settings to review before production"):
+        for name in re.findall(r"`([a-z_]+)`", row[0]):
+            assert name in config.SETTINGS, name
+
+
+def test_secrets_are_refused_in_the_file_as_the_page_says(tmp_path):
+    for name in config._SECRET_NAMES:
+        path = tmp_path / ("%s.yaml" % name)
+        path.write_text("%s: some-long-value-0123456789\n" % name, encoding="utf-8")
+        with pytest.raises(config.ConfigError) as caught:
+            config.load_config(env={"TRAILGREP_CONFIG": str(path)})
+        assert "does not belong in the config file" in str(caught.value)

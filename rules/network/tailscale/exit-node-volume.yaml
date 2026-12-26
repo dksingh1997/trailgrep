@@ -1,0 +1,75 @@
+id: network.tailscale.exit-node-upload-volume
+name: Large upload through a Tailscale exit node
+description: >
+  A node sent more than two gigabytes through an exit node within an hour. Exit nodes hide the real
+  destination from every other network log, which makes them a convenient path for moving data out.
+severity: medium
+status: active
+data_sources: ["tailscale:network"]
+query: |
+  _type=tailscale:network ecs.event.action=exit-traffic
+  | stats sum(exitTraffic.txBytes) as bytes_out, count() as records by nodeId
+  | where bytes_out >= 2000000000
+window: 1h
+every: 10m
+group_by: [nodeId]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1048, attack.command-and-control, attack.t1090]
+alert:
+  title: "Node {{ nodeId }} sent {{ bytes_out }} bytes through an exit node"
+  fields:
+    - {label: "Node", value: "{{ nodeId }}"}
+    - {label: "Bytes", value: "{{ bytes_out }}"}
+    - {label: "Records", value: "{{ records }}"}
+false_positives:
+  - "Users who route all traffic through an exit node while travelling and upload media."
+investigation:
+  - "Volume per interval for the node: _type=tailscale:network nodeId={{ nodeId }} | timechart
+    span=10m sum(exitTraffic.txBytes) as bytes"
+  - "Other traffic of the node: _type=tailscale:network nodeId={{ nodeId }} | stats count() as
+    records by ecs.event.action, ecs.destination.ip, ecs.destination.port"
+  - "Configuration changes for the node: _type=tailscale:audit target.type=NODE | table _time,
+    actor.loginName, ecs.event.action, target.name"
+references:
+  - "https://tailscale.com/kb/1219/network-flow-logs"
+  - "https://attack.mitre.org/techniques/T1048/"
+  - "https://attack.mitre.org/techniques/T1090/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on three gigabytes"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:30:00Z", "nodeId": "nM2kP9wE5x21DEVEL",
+         "start": "2026-12-20T09:29:00Z", "end": "2026-12-20T09:30:00Z",
+         "exitTraffic": [{"src": "10.64.10.21", "txPkts": 84, "txBytes": 1000000000, "rxPkts": 71,
+         "rxBytes": 4000000}], "ecs": {"event": {"action": "exit-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.21"},
+         "resource": {"name": "nM2kP9wE5x21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:40:00Z", "nodeId": "nM2kP9wE5x21DEVEL",
+         "start": "2026-12-20T09:39:00Z", "end": "2026-12-20T09:40:00Z",
+         "exitTraffic": [{"src": "10.64.10.21", "txPkts": 84, "txBytes": 1000000000, "rxPkts": 71,
+         "rxBytes": 4000000}], "ecs": {"event": {"action": "exit-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.21"},
+         "resource": {"name": "nM2kP9wE5x21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:50:00Z", "nodeId": "nM2kP9wE5x21DEVEL",
+         "start": "2026-12-20T09:49:00Z", "end": "2026-12-20T09:50:00Z",
+         "exitTraffic": [{"src": "10.64.10.21", "txPkts": 84, "txBytes": 1000000000, "rxPkts": 71,
+         "rxBytes": 4000000}], "ecs": {"event": {"action": "exit-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.21"},
+         "resource": {"name": "nM2kP9wE5x21DEVEL", "type": "NODE"}}}
+    expect: {alerts: 1, groups: ["nM2kP9wE5x21DEVEL"]}
+  - name: "quiet for ordinary browsing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T10:07:00Z", "nodeId": "nM2kP9wE5x21DEVEL",
+         "start": "2026-12-20T15:28:05.000000Z", "end": "2026-12-20T15:29:05.000000Z",
+         "exitTraffic": [{"src": "10.64.10.21", "txPkts": 310, "txBytes": 48211, "rxPkts": 402,
+         "rxBytes": 512004}], "ecs": {"event": {"action": "exit-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.21"},
+         "resource": {"name": "nM2kP9wE5x21DEVEL", "type": "NODE"}}}
+    expect: {alerts: 0}

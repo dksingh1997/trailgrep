@@ -1,0 +1,179 @@
+{
+ "engine": {
+  "error": null,
+  "indexes": 3,
+  "status": "ok",
+  "url": "http://127.0.0.1:7280",
+  "version": null
+ },
+ "reasons": {},
+ "routes": {
+  "loaded": [
+   "admin",
+   "agent",
+   "auth",
+   "cases",
+   "collect",
+   "connections",
+   "core",
+   "dashboards",
+   "detections",
+   "entities",
+   "health",
+   "indexes",
+   "lookups",
+   "mcp",
+   "query",
+   "rulepacks",
+   "saved",
+   "sysindex",
+   "translate"
+  ],
+  "skipped": []
+ },
+ "rules": {
+  "active": 0,
+  "errors": 0,
+  "never_fired": 0,
+  "paused": 0,
+  "slow": 0,
+  "staging": 0
+ },
+ "scheduler": {
+  "jobs": [
+   {
+    "every_seconds": 5.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "sysindex",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 60.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "lookups",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 60.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "queryapi",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 10.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "connections",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 15.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "detect",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 60.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "health",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 300.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "housekeeping.sessions",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 5.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "housekeeping.audit",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   },
+   {
+    "every_seconds": 5.0,
+    "failures": 0,
+    "last_error": null,
+    "last_started": null,
+    "name": "housekeeping.usage",
+    "running": false,
+    "runs": 0,
+    "skipped": 0
+   }
+  ],
+  "running": false
+ },
+ "services": {
+  "missing": [
+   "reports",
+   "respond"
+  ],
+  "running": [
+   "agent",
+   "cases",
+   "connections",
+   "dashboards",
+   "detect",
+   "entities",
+   "health",
+   "lookups",
+   "mcp",
+   "queryapi",
+   "sysindex"
+  ]
+ },
+ "sinks": {
+  "failing": 1,
+  "healthy": 1,
+  "total": 2
+ },
+ "sources": {
+  "active": 0,
+  "delayed": 0,
+  "failing": 0,
+  "healthy": 0,
+  "paused": 0,
+  "quiet": 0,
+  "total": 0
+ },
+ "status": "ok",
+ "store": {
+  "audit_backlog": 88,
+  "schema_version": 5,
+  "secret_key_set": true
+ },
+ "time": "2026-12-24T10:00:00.000000Z",
+ "uptime_seconds": 0,
+ "version": "0.1.0"
+}

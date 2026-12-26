@@ -1,0 +1,62 @@
+id: endpoint.sophos.outbound-network-attack
+name: Sophos stopped an outbound network attack
+description: >
+  The intrusion prevention engine on an endpoint blocked attack traffic that the endpoint itself was
+  sending. An internal machine attacking others is compromised or is running an attack tool.
+severity: high
+status: active
+data_sources: ["sophos:events"]
+query: |
+  _type=sophos:events (type=*IpsOutboundDetection or name:"outbound network attack")
+window: 5m
+every: 1m
+group_by: [location]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1210]
+alert:
+  title: "Outbound network attack from {{ location }} stopped by Sophos"
+  fields:
+    - {label: "Endpoint", value: "{{ location }}"}
+    - {label: "Type", value: "{{ type }}"}
+    - {label: "Detail", value: "{{ name }}"}
+    - {label: "Endpoint address", value: "{{ source_info.ip }}"}
+    - {label: "User", value: "{{ source }}"}
+false_positives:
+  - "Authorised vulnerability scanners running from a workstation."
+investigation:
+  - "Alerts and events for the endpoint: _type=(sophos:alerts sophos:events) location=\"{{ location
+    }}\" | table _time, _type, type, severity, description, name"
+  - "Flows from the endpoint address: ecs.source.ip={{ source_info.ip }} | stats count() as flows,
+    dc(ecs.destination.ip) as targets by ecs.destination.port"
+  - "Other endpoints with outbound detections: _type=sophos:events type=*IpsOutboundDetection |
+    stats count() as events by location"
+references:
+  - "https://developer.sophos.com/docs/siem-v1/1/overview"
+  - "https://attack.mitre.org/techniques/T1210/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an outbound IPS detection"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "HIGH",
+         "group": "RUNTIME_DETECTIONS", "type": "Event::Endpoint::Threat::IpsOutboundDetection",
+         "name": "Outbound network attack detected and stopped", "location": "FINANCE-LAPTOP-07",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 1}
+  - name: "quiet for an inbound detection"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sophos:events",
+         "id": "6d4a3c9e-73f1-4b3a-9b0e-000000000180",
+         "customer_id": "57ca9a6b-885f-4e36-95ec-000000000000", "severity": "MEDIUM",
+         "group": "RUNTIME_DETECTIONS", "type": "Event::Endpoint::Threat::IpsInboundDetection",
+         "name": "Inbound network attack detected and stopped", "location": "FINANCE-LAPTOP-07",
+         "source": "FINANCE-LAPTOP-07\\alice", "source_info": {"ip": "10.1.39.32"},
+         "endpoint_type": "computer", "endpoint_id": "4f725e46-a174-45a7-a352-000000000001",
+         "when": "2026-12-20T10:07:00Z"}
+    expect: {alerts: 0}

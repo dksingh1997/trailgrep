@@ -1,0 +1,53 @@
+id: github.push-protection-bypassed
+name: Secret pushed past push protection
+description: >
+  A contributor chose to bypass push protection and pushed a commit that contains a detected
+  secret. The credential is now in the repository history and must be rotated whatever reason
+  was given for the bypass.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=secret_scanning_push_protection.bypass
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.credential-access, attack.t1552.001, data-exposure]
+alert:
+  title: "{{ actor }} bypassed push protection in {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Test fixtures and revoked example keys marked as false positives."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Secret scanning alerts raised for the repository: _type=github:audit repo=\"<repo>\"
+    action=secret_scanning_alert.* | table _time, action, actor"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/code-security/concepts/secret-security/push-protection
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: bypass
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: secret_scanning_push_protection.bypass, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: bypass request denied
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: secret_scanning_push_protection_request.deny, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 0}

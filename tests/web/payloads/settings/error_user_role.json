@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "roles",
+   "message": "role 'nope' does not exist"
+  }
+ },
+ "status": 400
+}

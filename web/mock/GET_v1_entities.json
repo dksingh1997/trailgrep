@@ -1,0 +1,2140 @@
+{
+ "items": [
+  {
+   "kind": "ip",
+   "value": "10.20.0.2",
+   "first_seen_at": "2026-12-17T12:25:43.191Z",
+   "last_seen_at": "2026-12-24T11:29:49.034Z",
+   "sources": [
+    "zeek:dns"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 542,
+   "events": 542,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.20.3.27",
+   "first_seen_at": "2026-12-18T13:22:50.207Z",
+   "last_seen_at": "2026-12-23T18:14:39.456Z",
+   "sources": [
+    "zeek:dns"
+   ],
+   "alerts_7d": 4,
+   "events_7d": 268,
+   "events": 268,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 29,
+    "level": "medium",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 10,
+      "rule_id": "correlation.network.dns-command-and-control-indicators",
+      "rule_name": "Several DNS command-and-control indicators from one client",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0001",
+        "severity": "high",
+        "state": "acknowledged",
+        "weight": 20,
+        "factor": 0.5,
+        "share": 1,
+        "value": 10
+       }
+      ],
+      "text": "1 alert of rule Several DNS command-and-control indicators from one client. The one worth most counts in full: high, acknowledged, 20 x 0.5 = 10."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "network.dns.long-label-queries",
+      "rule_name": "DNS tunnelling: many queries with very long labels",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0039",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule DNS tunnelling: many queries with very long labels. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "network.dns.txt-or-null-query-volume",
+      "rule_name": "Unusual volume of TXT or NULL queries from one client",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0040",
+        "severity": "medium",
+        "state": "true_positive",
+        "weight": 8,
+        "factor": 0.25,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule Unusual volume of TXT or NULL queries from one client. The one worth most counts in full: medium, true positive, 8 x 0.25 = 2."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "network.dns.unique-subdomain-volume",
+      "rule_name": "DNS tunnelling: one client queried many unique subdomains of one domain",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0041",
+        "severity": "medium",
+        "state": "true_positive",
+        "weight": 8,
+        "factor": 0.25,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule DNS tunnelling: one client queried many unique subdomains of one domain. The one worth most counts in full: medium, true positive, 8 x 0.25 = 2."
+     },
+     {
+      "what": "tactics",
+      "points": 10,
+      "tactics": [
+       "command-and-control",
+       "exfiltration"
+      ],
+      "text": "Its alerts are in 2 ATT&CK tactics (command-and-control, exfiltration): 10 for each tactic after the first, at most 30."
+     }
+    ],
+    "alerts": 4,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "user",
+   "value": "olivia.brown@example.com",
+   "first_seen_at": "2026-12-17T13:17:22.067Z",
+   "last_seen_at": "2026-12-24T08:51:27.511Z",
+   "sources": [
+    "1password:events",
+    "google:workspace",
+    "okta:system",
+    "slack:audit"
+   ],
+   "alerts_7d": 12,
+   "events_7d": 116,
+   "events": 116,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 100,
+    "level": "critical",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 40,
+      "rule_id": "okta.correlation.multiple-takeover-signals",
+      "rule_name": "Two or more account takeover signals for one Okta user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0007",
+        "severity": "critical",
+        "state": "open",
+        "weight": 40,
+        "factor": 1,
+        "share": 1,
+        "value": 40
+       }
+      ],
+      "text": "1 alert of rule Two or more account takeover signals for one Okta user. The one worth most counts in full: critical, open, 40 x 1 = 40."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "google-workspace.mail-forwarding-out-of-domain",
+      "rule_name": "Mail forwarding to an address outside the domain enabled",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0042",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Mail forwarding to an address outside the domain enabled. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "okta.impossible-travel",
+      "rule_name": "Sign-ins from two countries too far apart to travel between",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0043",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Sign-ins from two countries too far apart to travel between. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "okta.session-used-from-two-countries",
+      "rule_name": "One Okta session used from two countries and two browsers",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0044",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule One Okta session used from two countries and two browsers. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.item-reveal-burst",
+      "rule_name": "Many 1Password items revealed or copied by one user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0045",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Many 1Password items revealed or copied by one user. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.signin-from-distant-locations",
+      "rule_name": "1Password sign-ins from two countries too far apart to travel between",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0046",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule 1Password sign-ins from two countries too far apart to travel between. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "slack.anomaly-session-takeover-signals",
+      "rule_name": "Slack flagged a session that changed network, device fingerprint or client",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0047",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Slack flagged a session that changed network, device fingerprint or client. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "cross.auth.sign-in-from-multiple-countries",
+      "rule_name": "Account signed in from two or more countries within an hour",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0009",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Account signed in from two or more countries within an hour. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.drive-mass-download",
+      "rule_name": "User downloaded an unusual number of Drive files",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0048",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule User downloaded an unusual number of Drive files. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.suspicious-login",
+      "rule_name": "Google flagged a sign-in as suspicious",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0049",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Google flagged a sign-in as suspicious. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "okta.signin-new-device-and-new-country",
+      "rule_name": "Sign-in from a new device in a new country",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0050",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Sign-in from a new device in a new country. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "okta.signin-from-new-country",
+      "rule_name": "Sign-in from a country that is new for the user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0051",
+        "severity": "low",
+        "state": "open",
+        "weight": 2,
+        "factor": 1,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule Sign-in from a country that is new for the user. The one worth most counts in full: low, open, 2 x 1 = 2."
+     },
+     {
+      "what": "tactics",
+      "points": 30,
+      "tactics": [
+       "initial-access",
+       "defense-evasion",
+       "credential-access",
+       "collection",
+       "exfiltration"
+      ],
+      "text": "Its alerts are in 5 ATT&CK tactics (initial-access, defense-evasion, credential-access, collection, exfiltration): 10 for each tactic after the first, at most 30."
+     },
+     {
+      "what": "cap",
+      "points": -124,
+      "text": "The lines add up to 224; the score stops at 100."
+     }
+    ],
+    "alerts": 12,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "203.0.113.201",
+   "first_seen_at": "2026-12-24T08:29:15Z",
+   "last_seen_at": "2026-12-24T08:51:27.511Z",
+   "sources": [
+    "1password:events",
+    "google:workspace",
+    "okta:system",
+    "slack:audit"
+   ],
+   "alerts_7d": 10,
+   "events_7d": 105,
+   "events": 105,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 100,
+    "level": "critical",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "google-workspace.mail-forwarding-out-of-domain",
+      "rule_name": "Mail forwarding to an address outside the domain enabled",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0042",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Mail forwarding to an address outside the domain enabled. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "okta.impossible-travel",
+      "rule_name": "Sign-ins from two countries too far apart to travel between",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0043",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Sign-ins from two countries too far apart to travel between. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "okta.session-used-from-two-countries",
+      "rule_name": "One Okta session used from two countries and two browsers",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0044",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule One Okta session used from two countries and two browsers. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.item-reveal-burst",
+      "rule_name": "Many 1Password items revealed or copied by one user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0045",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Many 1Password items revealed or copied by one user. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.signin-from-distant-locations",
+      "rule_name": "1Password sign-ins from two countries too far apart to travel between",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0046",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule 1Password sign-ins from two countries too far apart to travel between. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "slack.anomaly-session-takeover-signals",
+      "rule_name": "Slack flagged a session that changed network, device fingerprint or client",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0047",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Slack flagged a session that changed network, device fingerprint or client. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.drive-mass-download",
+      "rule_name": "User downloaded an unusual number of Drive files",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0048",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule User downloaded an unusual number of Drive files. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.suspicious-login",
+      "rule_name": "Google flagged a sign-in as suspicious",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0049",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Google flagged a sign-in as suspicious. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "okta.signin-new-device-and-new-country",
+      "rule_name": "Sign-in from a new device in a new country",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0050",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Sign-in from a new device in a new country. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "okta.signin-from-new-country",
+      "rule_name": "Sign-in from a country that is new for the user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0051",
+        "severity": "low",
+        "state": "open",
+        "weight": 2,
+        "factor": 1,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule Sign-in from a country that is new for the user. The one worth most counts in full: low, open, 2 x 1 = 2."
+     },
+     {
+      "what": "tactics",
+      "points": 30,
+      "tactics": [
+       "initial-access",
+       "defense-evasion",
+       "credential-access",
+       "collection",
+       "exfiltration"
+      ],
+      "text": "Its alerts are in 5 ATT&CK tactics (initial-access, defense-evasion, credential-access, collection, exfiltration): 10 for each tactic after the first, at most 30."
+     },
+     {
+      "what": "cap",
+      "points": -76,
+      "text": "The lines add up to 176; the score stops at 100."
+     }
+    ],
+    "alerts": 10,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "198.51.100.200",
+   "first_seen_at": "2026-12-17T12:37:56Z",
+   "last_seen_at": "2026-12-24T11:42:56Z",
+   "sources": [
+    "aws:cloudtrail"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 102,
+   "events": 102,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "198.51.100.10",
+   "first_seen_at": "2026-12-17T12:47:09.566Z",
+   "last_seen_at": "2026-12-23T23:43:00.969Z",
+   "sources": [
+    "1password:events",
+    "aws:cloudtrail",
+    "github:audit",
+    "google:workspace",
+    "k8s:audit",
+    "okta:system",
+    "slack:audit"
+   ],
+   "alerts_7d": 14,
+   "events_7d": 97,
+   "events": 97,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 32,
+    "level": "medium",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 10,
+      "rule_id": "aws.lambda.function-code-updated-by-person",
+      "rule_name": "Lambda function code replaced by a person",
+      "alerts": 2,
+      "counted": 2,
+      "parts": [
+       {
+        "alert_id": "alr_0052",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       },
+       {
+        "alert_id": "alr_0053",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 0.25,
+        "value": 2
+       }
+      ],
+      "text": "2 alerts of rule Lambda function code replaced by a person. The one worth most counts in full: medium, open, 8 x 1 = 8. The next 1 counts at 0.25 of its worth: +2."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "aws.signin.console-login-by-new-identity",
+      "rule_name": "Console sign-in by an identity that has not signed in for 30 days",
+      "alerts": 3,
+      "counted": 3,
+      "parts": [
+       {
+        "alert_id": "alr_0054",
+        "severity": "low",
+        "state": "open",
+        "weight": 2,
+        "factor": 1,
+        "share": 1,
+        "value": 2
+       },
+       {
+        "alert_id": "alr_0055",
+        "severity": "low",
+        "state": "acknowledged",
+        "weight": 2,
+        "factor": 0.5,
+        "share": 0.25,
+        "value": 0.25
+       },
+       {
+        "alert_id": "alr_0056",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       }
+      ],
+      "text": "3 alerts of rule Console sign-in by an identity that has not signed in for 30 days. The one worth most counts in full: low, open, 2 x 1 = 2. The next 2 count at 0.25 of their worth: +0.25."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "cross.cloud.console-sign-in",
+      "rule_name": "Interactive sign-in to a cloud management console",
+      "alerts": 7,
+      "counted": 5,
+      "parts": [
+       {
+        "alert_id": "alr_0013",
+        "severity": "info",
+        "state": "open",
+        "weight": 0,
+        "factor": 1,
+        "share": 1,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0015",
+        "severity": "info",
+        "state": "benign",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0016",
+        "severity": "info",
+        "state": "false_positive",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0017",
+        "severity": "info",
+        "state": "benign",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0019",
+        "severity": "info",
+        "state": "false_positive",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       }
+      ],
+      "text": "7 alerts of rule Interactive sign-in to a cloud management console. The one worth most counts in full: info, open, 0 x 1 = 0. The next 4 count at 0.25 of their worth: +0. 2 more add nothing."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "k8s.pod.exec",
+      "rule_name": "Command run in a pod with exec",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0057",
+        "severity": "low",
+        "state": "false_positive",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Command run in a pod with exec. The one worth most counts in full: low, false positive, 2 x 0 = 0."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "k8s.pod.exec-first-in-namespace",
+      "rule_name": "Identity opened a shell in a namespace for the first time",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0058",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Identity opened a shell in a namespace for the first time. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     },
+     {
+      "what": "tactics",
+      "points": 20,
+      "tactics": [
+       "initial-access",
+       "persistence",
+       "privilege-escalation"
+      ],
+      "text": "Its alerts are in 3 ATT&CK tactics (initial-access, persistence, privilege-escalation): 10 for each tactic after the first, at most 30."
+     }
+    ],
+    "alerts": 14,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.1.11",
+   "first_seen_at": "2026-12-17T12:47:00Z",
+   "last_seen_at": "2026-12-24T11:41:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit",
+    "osquery:results"
+   ],
+   "alerts_7d": 3,
+   "events_7d": 81,
+   "events": 81,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 33,
+    "level": "medium",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "endpoint.osquery.shell-or-netcat-outbound-connection",
+      "rule_name": "Shell, interpreter or netcat connected to a public address",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0036",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule Shell, interpreter or netcat connected to a public address. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 4,
+      "rule_id": "aws.vpc.mining-pool-port-connection",
+      "rule_name": "Outbound connections on cryptocurrency mining pool ports",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0038",
+        "severity": "medium",
+        "state": "acknowledged",
+        "weight": 8,
+        "factor": 0.5,
+        "share": 1,
+        "value": 4
+       }
+      ],
+      "text": "1 alert of rule Outbound connections on cryptocurrency mining pool ports. The one worth most counts in full: medium, acknowledged, 8 x 0.5 = 4."
+     },
+     {
+      "what": "rule",
+      "points": 4,
+      "rule_id": "network.flow.outbound-uncommon-port",
+      "rule_name": "Outbound connection on a port favoured by backdoors and IRC bots",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0037",
+        "severity": "medium",
+        "state": "acknowledged",
+        "weight": 8,
+        "factor": 0.5,
+        "share": 1,
+        "value": 4
+       }
+      ],
+      "text": "1 alert of rule Outbound connection on a port favoured by backdoors and IRC bots. The one worth most counts in full: medium, acknowledged, 8 x 0.5 = 4."
+     },
+     {
+      "what": "tactics",
+      "points": 20,
+      "tactics": [
+       "execution",
+       "command-and-control",
+       "impact"
+      ],
+      "text": "Its alerts are in 3 ATT&CK tactics (execution, command-and-control, impact): 10 for each tactic after the first, at most 30."
+     }
+    ],
+    "alerts": 3,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "198.51.100.40",
+   "first_seen_at": "2026-12-17T13:59:09Z",
+   "last_seen_at": "2026-12-23T23:53:39Z",
+   "sources": [
+    "1password:events",
+    "aws:cloudtrail",
+    "github:audit",
+    "google:workspace",
+    "k8s:audit",
+    "okta:system",
+    "slack:audit"
+   ],
+   "alerts_7d": 7,
+   "events_7d": 78,
+   "events": 78,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "aws.signin.console-login-by-new-identity",
+      "rule_name": "Console sign-in by an identity that has not signed in for 30 days",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0059",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Console sign-in by an identity that has not signed in for 30 days. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "cross.cloud.console-sign-in",
+      "rule_name": "Interactive sign-in to a cloud management console",
+      "alerts": 4,
+      "counted": 4,
+      "parts": [
+       {
+        "alert_id": "alr_0018",
+        "severity": "info",
+        "state": "benign",
+        "weight": 0,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0021",
+        "severity": "info",
+        "state": "false_positive",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0023",
+        "severity": "info",
+        "state": "benign",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0024",
+        "severity": "info",
+        "state": "acknowledged",
+        "weight": 0,
+        "factor": 0.5,
+        "share": 0.25,
+        "value": 0
+       }
+      ],
+      "text": "4 alerts of rule Interactive sign-in to a cloud management console. The one worth most counts in full: info, benign, 0 x 0 = 0. The next 3 count at 0.25 of their worth: +0."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "k8s.pod.exec",
+      "rule_name": "Command run in a pod with exec",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0060",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Command run in a pod with exec. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "k8s.pod.exec-first-in-namespace",
+      "rule_name": "Identity opened a shell in a namespace for the first time",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0061",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Identity opened a shell in a namespace for the first time. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     }
+    ],
+    "alerts": 7,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.2.18",
+   "first_seen_at": "2026-12-17T12:42:00Z",
+   "last_seen_at": "2026-12-24T06:15:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 75,
+   "events": 75,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "user",
+   "value": "163488191024948148207",
+   "first_seen_at": "2026-12-21T13:43:43.8Z",
+   "last_seen_at": "2026-12-24T08:51:27.511Z",
+   "sources": [
+    "google:workspace"
+   ],
+   "alerts_7d": 3,
+   "events_7d": 71,
+   "events": 71,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 56,
+    "level": "high",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "google-workspace.mail-forwarding-out-of-domain",
+      "rule_name": "Mail forwarding to an address outside the domain enabled",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0042",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Mail forwarding to an address outside the domain enabled. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.drive-mass-download",
+      "rule_name": "User downloaded an unusual number of Drive files",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0048",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule User downloaded an unusual number of Drive files. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "rule",
+      "points": 8,
+      "rule_id": "google-workspace.suspicious-login",
+      "rule_name": "Google flagged a sign-in as suspicious",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0049",
+        "severity": "medium",
+        "state": "open",
+        "weight": 8,
+        "factor": 1,
+        "share": 1,
+        "value": 8
+       }
+      ],
+      "text": "1 alert of rule Google flagged a sign-in as suspicious. The one worth most counts in full: medium, open, 8 x 1 = 8."
+     },
+     {
+      "what": "tactics",
+      "points": 20,
+      "tactics": [
+       "initial-access",
+       "collection",
+       "exfiltration"
+      ],
+      "text": "Its alerts are in 3 ATT&CK tactics (initial-access, collection, exfiltration): 10 for each tactic after the first, at most 30."
+     }
+    ],
+    "alerts": 3,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.3.25",
+   "first_seen_at": "2026-12-17T14:19:00Z",
+   "last_seen_at": "2026-12-24T01:45:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 66,
+   "events": 66,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.2.39",
+   "first_seen_at": "2026-12-17T13:16:16.447Z",
+   "last_seen_at": "2026-12-24T10:26:41.017Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit",
+    "osquery:results"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 58,
+   "events": 58,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "domain",
+   "value": "sso.example.com",
+   "first_seen_at": "2026-12-17T13:43:57.053Z",
+   "last_seen_at": "2026-12-24T11:29:49.034Z",
+   "sources": [
+    "zeek:dns"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 58,
+   "events": 58,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.0.10",
+   "first_seen_at": "2026-12-17T14:04:00Z",
+   "last_seen_at": "2026-12-24T08:48:00Z",
+   "sources": [
+    "aws:vpcflow"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 58,
+   "events": 58,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.1.32",
+   "first_seen_at": "2026-12-17T13:49:00Z",
+   "last_seen_at": "2026-12-24T10:25:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit",
+    "osquery:results"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 55,
+   "events": 55,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.0.11",
+   "first_seen_at": "2026-12-17T13:21:00Z",
+   "last_seen_at": "2026-12-24T09:55:00Z",
+   "sources": [
+    "aws:vpcflow"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 57,
+   "events": 57,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.3.46",
+   "first_seen_at": "2026-12-17T19:31:00Z",
+   "last_seen_at": "2026-12-24T11:41:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "k8s:audit",
+    "osquery:results"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 54,
+   "events": 54,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "203.0.113.141",
+   "first_seen_at": "2026-12-18T07:00:00Z",
+   "last_seen_at": "2026-12-18T16:45:00Z",
+   "sources": [
+    "aws:vpcflow",
+    "github:audit",
+    "k8s:audit",
+    "osquery:results"
+   ],
+   "alerts_7d": 14,
+   "events_7d": 44,
+   "events": 44,
+   "watched": true,
+   "tags": [
+    "demo"
+   ],
+   "notes": 1,
+   "events_exact": true,
+   "risk": {
+    "score": 92,
+    "level": "critical",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 10,
+      "rule_id": "k8s.pod.host-pid-or-ipc",
+      "rule_name": "Workload shares the host process or IPC namespace",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0029",
+        "severity": "high",
+        "state": "acknowledged",
+        "weight": 20,
+        "factor": 0.5,
+        "share": 1,
+        "value": 10
+       }
+      ],
+      "text": "1 alert of rule Workload shares the host process or IPC namespace. The one worth most counts in full: high, acknowledged, 20 x 0.5 = 10."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "endpoint.osquery.shell-or-netcat-outbound-connection",
+      "rule_name": "Shell, interpreter or netcat connected to a public address",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0036",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule Shell, interpreter or netcat connected to a public address. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "github.token-used-from-two-countries",
+      "rule_name": "One access token used from two countries within an hour",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0026",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule One access token used from two countries within an hour. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "k8s.pod.exec-attack-tool-command",
+      "rule_name": "Exec command uses a container escape or network attack tool",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0034",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule Exec command uses a container escape or network attack tool. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "k8s.pod.privileged-container-created",
+      "rule_name": "Workload created with a privileged container",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0030",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule Workload created with a privileged container. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 5,
+      "rule_id": "k8s.pod.sensitive-hostpath-mount",
+      "rule_name": "Workload mounts a sensitive host directory",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0031",
+        "severity": "high",
+        "state": "true_positive",
+        "weight": 20,
+        "factor": 0.25,
+        "share": 1,
+        "value": 5
+       }
+      ],
+      "text": "1 alert of rule Workload mounts a sensitive host directory. The one worth most counts in full: high, true positive, 20 x 0.25 = 5."
+     },
+     {
+      "what": "rule",
+      "points": 4,
+      "rule_id": "aws.vpc.mining-pool-port-connection",
+      "rule_name": "Outbound connections on cryptocurrency mining pool ports",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0038",
+        "severity": "medium",
+        "state": "acknowledged",
+        "weight": 8,
+        "factor": 0.5,
+        "share": 1,
+        "value": 4
+       }
+      ],
+      "text": "1 alert of rule Outbound connections on cryptocurrency mining pool ports. The one worth most counts in full: medium, acknowledged, 8 x 0.5 = 4."
+     },
+     {
+      "what": "rule",
+      "points": 4,
+      "rule_id": "k8s.pod.host-network",
+      "rule_name": "Workload created on the host network",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0028",
+        "severity": "medium",
+        "state": "acknowledged",
+        "weight": 8,
+        "factor": 0.5,
+        "share": 1,
+        "value": 4
+       }
+      ],
+      "text": "1 alert of rule Workload created on the host network. The one worth most counts in full: medium, acknowledged, 8 x 0.5 = 4."
+     },
+     {
+      "what": "rule",
+      "points": 4,
+      "rule_id": "network.flow.outbound-uncommon-port",
+      "rule_name": "Outbound connection on a port favoured by backdoors and IRC bots",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0037",
+        "severity": "medium",
+        "state": "acknowledged",
+        "weight": 8,
+        "factor": 0.5,
+        "share": 1,
+        "value": 4
+       }
+      ],
+      "text": "1 alert of rule Outbound connection on a port favoured by backdoors and IRC bots. The one worth most counts in full: medium, acknowledged, 8 x 0.5 = 4."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "github.bulk-repository-clone",
+      "rule_name": "One account cloned many repositories",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0027",
+        "severity": "medium",
+        "state": "true_positive",
+        "weight": 8,
+        "factor": 0.25,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule One account cloned many repositories. The one worth most counts in full: medium, true positive, 8 x 0.25 = 2."
+     },
+     {
+      "what": "rule",
+      "points": 2,
+      "rule_id": "k8s.serviceaccount.used-from-public-address",
+      "rule_name": "Service account token used from a public address",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0032",
+        "severity": "medium",
+        "state": "true_positive",
+        "weight": 8,
+        "factor": 0.25,
+        "share": 1,
+        "value": 2
+       }
+      ],
+      "text": "1 alert of rule Service account token used from a public address. The one worth most counts in full: medium, true positive, 8 x 0.25 = 2."
+     },
+     {
+      "what": "rule",
+      "points": 1,
+      "rule_id": "k8s.pod.exec",
+      "rule_name": "Command run in a pod with exec",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0033",
+        "severity": "low",
+        "state": "true_positive",
+        "weight": 2,
+        "factor": 0.25,
+        "share": 1,
+        "value": 0.5
+       }
+      ],
+      "text": "1 alert of rule Command run in a pod with exec. The one worth most counts in full: low, true positive, 2 x 0.25 = 0.5."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "github.activity-from-new-country",
+      "rule_name": "Account active from a country that is new for it",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0062",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Account active from a country that is new for it. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     },
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "k8s.pod.exec-first-in-namespace",
+      "rule_name": "Identity opened a shell in a namespace for the first time",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0063",
+        "severity": "low",
+        "state": "benign",
+        "weight": 2,
+        "factor": 0,
+        "share": 1,
+        "value": 0
+       }
+      ],
+      "text": "1 alert of rule Identity opened a shell in a namespace for the first time. The one worth most counts in full: low, benign, 2 x 0 = 0."
+     },
+     {
+      "what": "tactics",
+      "points": 30,
+      "tactics": [
+       "initial-access",
+       "execution",
+       "privilege-escalation",
+       "defense-evasion",
+       "credential-access",
+       "collection",
+       "command-and-control",
+       "exfiltration",
+       "impact"
+      ],
+      "text": "Its alerts are in 9 ATT&CK tactics (initial-access, execution, privilege-escalation, defense-evasion, credential-access, collection, command-and-control, exfiltration, impact): 10 for each tactic after the first, at most 30."
+     },
+     {
+      "what": "watchlist",
+      "points": 10,
+      "text": "It is on the watchlist."
+     }
+    ],
+    "alerts": 14,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "198.51.100.70",
+   "first_seen_at": "2026-12-17T15:45:05Z",
+   "last_seen_at": "2026-12-23T18:48:46Z",
+   "sources": [
+    "1password:events",
+    "aws:cloudtrail",
+    "google:workspace",
+    "k8s:audit",
+    "okta:system",
+    "slack:audit"
+   ],
+   "alerts_7d": 3,
+   "events_7d": 43,
+   "events": 43,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 0,
+      "rule_id": "cross.cloud.console-sign-in",
+      "rule_name": "Interactive sign-in to a cloud management console",
+      "alerts": 3,
+      "counted": 3,
+      "parts": [
+       {
+        "alert_id": "alr_0012",
+        "severity": "info",
+        "state": "acknowledged",
+        "weight": 0,
+        "factor": 0.5,
+        "share": 1,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0014",
+        "severity": "info",
+        "state": "acknowledged",
+        "weight": 0,
+        "factor": 0.5,
+        "share": 0.25,
+        "value": 0
+       },
+       {
+        "alert_id": "alr_0025",
+        "severity": "info",
+        "state": "benign",
+        "weight": 0,
+        "factor": 0,
+        "share": 0.25,
+        "value": 0
+       }
+      ],
+      "text": "3 alerts of rule Interactive sign-in to a cloud management console. The one worth most counts in full: info, acknowledged, 0 x 0.5 = 0. The next 2 count at 0.25 of their worth: +0."
+     }
+    ],
+    "alerts": 3,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "198.51.100.201",
+   "first_seen_at": "2026-12-17T15:28:50Z",
+   "last_seen_at": "2026-12-24T10:23:13Z",
+   "sources": [
+    "aws:cloudtrail"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 41,
+   "events": 41,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "resource",
+   "value": "eni-0920a90bf3d090e59",
+   "first_seen_at": "2026-12-17T14:04:00Z",
+   "last_seen_at": "2026-12-24T09:55:00Z",
+   "sources": [
+    "aws:vpcflow"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 39,
+   "events": 39,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "ip",
+   "value": "10.0.0.5",
+   "first_seen_at": "2026-12-17T16:16:47.795Z",
+   "last_seen_at": "2026-12-24T08:24:16.153Z",
+   "sources": [
+    "k8s:audit"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 38,
+   "events": 38,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "resource",
+   "value": "eni-062643a79eb4bf860",
+   "first_seen_at": "2026-12-17T14:14:00Z",
+   "last_seen_at": "2026-12-24T08:54:00Z",
+   "sources": [
+    "aws:vpcflow"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 38,
+   "events": 38,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "resource",
+   "value": "eni-08b0fa333873a9920",
+   "first_seen_at": "2026-12-17T16:56:00Z",
+   "last_seen_at": "2026-12-24T11:41:00Z",
+   "sources": [
+    "aws:vpcflow"
+   ],
+   "alerts_7d": 0,
+   "events_7d": 37,
+   "events": 37,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 0,
+    "level": "none",
+    "reasons": [],
+    "alerts": 0,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  },
+  {
+   "kind": "user",
+   "value": "5VDC4NFJDM5NPWFVUE62V7F7JP",
+   "first_seen_at": "2026-12-24T08:10:50Z",
+   "last_seen_at": "2026-12-24T08:40:52.242Z",
+   "sources": [
+    "1password:events"
+   ],
+   "alerts_7d": 2,
+   "events_7d": 36,
+   "events": 36,
+   "watched": false,
+   "tags": [],
+   "notes": 0,
+   "events_exact": true,
+   "risk": {
+    "score": 60,
+    "level": "high",
+    "reasons": [
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.item-reveal-burst",
+      "rule_name": "Many 1Password items revealed or copied by one user",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0045",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule Many 1Password items revealed or copied by one user. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "rule",
+      "points": 20,
+      "rule_id": "onepassword.signin-from-distant-locations",
+      "rule_name": "1Password sign-ins from two countries too far apart to travel between",
+      "alerts": 1,
+      "counted": 1,
+      "parts": [
+       {
+        "alert_id": "alr_0046",
+        "severity": "high",
+        "state": "open",
+        "weight": 20,
+        "factor": 1,
+        "share": 1,
+        "value": 20
+       }
+      ],
+      "text": "1 alert of rule 1Password sign-ins from two countries too far apart to travel between. The one worth most counts in full: high, open, 20 x 1 = 20."
+     },
+     {
+      "what": "tactics",
+      "points": 20,
+      "tactics": [
+       "initial-access",
+       "credential-access",
+       "collection"
+      ],
+      "text": "Its alerts are in 3 ATT&CK tactics (initial-access, credential-access, collection): 10 for each tactic after the first, at most 30."
+     }
+    ],
+    "alerts": 2,
+    "window": {
+     "start": "2026-12-17T12:02:02Z",
+     "end": "2026-12-24T12:02:02Z",
+     "days": 7
+    },
+    "partial": false
+   }
+  }
+ ],
+ "total": 1600,
+ "next": "eyJzIjoiZXZlbnRzIiwiciI6WzEsMSwtMzYsInVzZXIiLCI1VkRDNE5GSkRNNU5QV0ZWVUU2MlY3RjdKUCJdfQ",
+ "sort": "events",
+ "min_risk": 0,
+ "window": {
+  "start": "2026-12-17T12:02:03Z",
+  "end": "2026-12-24T12:02:03Z"
+ },
+ "sampled_events": 0,
+ "partial": false,
+ "capped": [],
+ "notes": [],
+ "queries": {
+  "run": 31,
+  "engine_requests": 84
+ }
+}

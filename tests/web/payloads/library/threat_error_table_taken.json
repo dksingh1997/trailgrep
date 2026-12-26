@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "conflict",
+   "field": "table",
+   "message": "The feed blocklist already writes the lookup table blocklist. Give this feed another `table`."
+  }
+ },
+ "status": 409
+}

@@ -1,0 +1,15 @@
+{
+ "items": [
+  {
+   "id": "sa_0001",
+   "created_at": "2026-12-24T12:00:01.000000Z",
+   "updated_at": "2026-12-24T12:00:01.000000Z",
+   "version": 1,
+   "name": "Demo logs",
+   "type": "local",
+   "path": "/var/lib/trailgrep/data/demo/logs"
+  }
+ ],
+ "next": null,
+ "total": 1
+}

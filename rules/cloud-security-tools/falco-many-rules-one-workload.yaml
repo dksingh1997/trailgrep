@@ -1,0 +1,132 @@
+id: cloudsec.falco.many-rules-on-one-workload
+name: Several different Falco rules fired for one workload
+description: >
+  Four or more different Falco rules fired for the same pod or host within ten minutes. A shell,
+  then a package install, then a credential read, then an outbound connection is a complete
+  intrusion told one notice at a time.
+severity: high
+status: active
+data_sources: ["falco:alerts"]
+query: |
+  _type=falco:alerts not priority=(Debug Informational)
+  | stats dc(rule) as rules, count() as alerts, values(rule) as rule_names by ecs.resource.name
+  | where rules >= 4
+window: 10m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 2h
+tags: [attack.execution, attack.t1609, attack.t1059.004, attack.persistence]
+alert:
+  title: "{{ rules }} different Falco rules fired for {{ ecs.resource.name }}"
+  fields:
+    - {label: "Workload", value: "{{ ecs.resource.name }}"}
+    - {label: "Rules", value: "{{ rule_names }}"}
+    - {label: "Alerts", value: "{{ alerts }}"}
+false_positives:
+  - "Init containers and entrypoint scripts that install packages and write below /etc."
+investigation:
+  - "The alerts in order: _type=falco:alerts ecs.resource.name=\"{{ ecs.resource.name }}\" | sort
+    _time | table _time, rule, priority, output"
+  - "Kubernetes API activity around the alert: _type=(k8s:audit aws:eksaudit) verb=(create patch
+    delete) objectRef.resource=(pods deployments daemonsets) | table _time, user.username, verb,
+    objectRef.namespace, objectRef.name, objectRef.subresource"
+  - "Who started a shell in the workload: _type=(k8s:audit aws:eksaudit) objectRef.subresource=exec
+    | table _time, user.username, objectRef.namespace, objectRef.name, requestURI"
+references:
+  - "https://falco.org/docs/reference/rules/default-rules/"
+  - "https://attack.mitre.org/techniques/T1609/"
+  - "https://attack.mitre.org/techniques/T1059/004/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on five rules for one pod"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Terminal shell in container", "priority": "Warning",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:02:00Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Launch Package Management Process in Container", "priority": "Warning",
+         "rule": "Launch Package Management Process in Container", "source": "syscall",
+         "tags": ["container", "shell"], "time": "2026-12-20T10:01:40Z",
+         "output_fields": {"k8s.ns.name": "default", "k8s.pod.name": "web-7d9c5b6f4-x2kqp",
+         "container.id": "ee97d9c4186f", "container.image.repository": "registry.example.com/web",
+         "user.name": "root"},
+         "ecs": {"event": {"action": "Launch Package Management Process in Container",
+         "provider": "falco"}, "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp",
+         "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Read sensitive file untrusted", "priority": "Warning",
+         "rule": "Read sensitive file untrusted", "source": "syscall", "tags": ["container",
+         "shell"], "time": "2026-12-20T10:01:20Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Read sensitive file untrusted", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Write below etc", "priority": "Warning", "rule": "Write below etc",
+         "source": "syscall", "tags": ["container", "shell"], "time": "2026-12-20T10:01:00Z",
+         "output_fields": {"k8s.ns.name": "default", "k8s.pod.name": "web-7d9c5b6f4-x2kqp",
+         "container.id": "ee97d9c4186f", "container.image.repository": "registry.example.com/web",
+         "user.name": "root"}, "ecs": {"event": {"action": "Write below etc", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Warning Unexpected outbound connection destination", "priority": "Warning",
+         "rule": "Unexpected outbound connection destination", "source": "syscall",
+         "tags": ["container", "shell"], "time": "2026-12-20T10:00:40Z",
+         "output_fields": {"k8s.ns.name": "default", "k8s.pod.name": "web-7d9c5b6f4-x2kqp",
+         "container.id": "ee97d9c4186f", "container.image.repository": "registry.example.com/web",
+         "user.name": "root"},
+         "ecs": {"event": {"action": "Unexpected outbound connection destination",
+         "provider": "falco"}, "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp",
+         "type": "pod"}}}
+    expect: {alerts: 1, groups: ["web-7d9c5b6f4-x2kqp"]}
+  - name: "quiet for one rule repeated"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:02:00Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:01:40Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:01:20Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:01:00Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "falco:alerts", "hostname": "worker-03",
+         "output": "Critical Terminal shell in container", "priority": "Critical",
+         "rule": "Terminal shell in container", "source": "syscall", "tags": ["container", "shell"],
+         "time": "2026-12-20T10:00:40Z", "output_fields": {"k8s.ns.name": "default",
+         "k8s.pod.name": "web-7d9c5b6f4-x2kqp", "container.id": "ee97d9c4186f",
+         "container.image.repository": "registry.example.com/web", "user.name": "root"},
+         "ecs": {"event": {"action": "Terminal shell in container", "provider": "falco"},
+         "user": {"name": "root"}, "resource": {"name": "web-7d9c5b6f4-x2kqp", "type": "pod"}}}
+    expect: {alerts: 0}

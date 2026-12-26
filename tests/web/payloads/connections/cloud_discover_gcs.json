@@ -1,0 +1,37 @@
+{
+ "bucket": "example-org-audit-logs",
+ "note": null,
+ "prefix": "",
+ "prefixes": [
+  {
+   "objects_sampled": 1,
+   "prefix": "cloudaudit.googleapis.com/",
+   "source_types": [
+    {
+     "confidence": "pattern",
+     "matched": 1,
+     "name": "Google Cloud audit logs",
+     "prefix": "cloudaudit.googleapis.com/activity/",
+     "sample_key": "cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json",
+     "source_type": "gcp:audit"
+    }
+   ]
+  }
+ ],
+ "scanned": {
+  "list_calls": 6,
+  "objects": 1,
+  "objects_opened": 0,
+  "truncated": false
+ },
+ "suggestions": [
+  {
+   "confidence": "pattern",
+   "matched": 1,
+   "name": "Google Cloud audit logs",
+   "prefix": "cloudaudit.googleapis.com/activity/",
+   "sample_key": "cloudaudit.googleapis.com/activity/2026/12/20/11:00:00_11:59:59_S0.json",
+   "source_type": "gcp:audit"
+  }
+ ]
+}

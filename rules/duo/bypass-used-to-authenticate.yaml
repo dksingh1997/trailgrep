@@ -1,0 +1,55 @@
+id: duo.bypass-used-to-authenticate
+name: Duo authentication satisfied by bypass status or a bypass code
+description: >
+  A sign-in passed Duo because the user is in bypass status or presented a bypass code. Neither
+  involves the user's own device, so whoever knows the password or the code gets in.
+severity: medium
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth result=success (reason=bypass_user or factor=bypass_code)
+window: 5m
+every: 1m
+group_by: [user.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.t1556.006, attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ user.name }} passed Duo by bypass ({{ reason }})"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Reason, value: "{{ reason }}"}
+    - {label: Factor, value: "{{ factor }}"}
+    - {label: Application, value: "{{ application.name }}"}
+    - {label: Source IP, value: "{{ access_device.ip }}"}
+    - {label: Country, value: "{{ access_device.location.country }}"}
+false_positives:
+  - "A lost phone handled by the service desk; the bypass should have an expiry."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Who created the bypass: _type=duo:admin ecs.event.action=(bypass_create user_update)
+    ecs.resource.name=\"<user>\" | table _time, ecs.event.action, ecs.user.name, ecs.source.ip"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/administration-users
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: bypass status let the sign-in through
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: dave, key: DUEXAMPLEDAVE}, email: dave@example.com, result: success,
+         reason: bypass_user, factor: not_available, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [dave]}
+  - name: push approved
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: dave, key: DUEXAMPLEDAVE}, email: dave@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+    expect: {alerts: 0}

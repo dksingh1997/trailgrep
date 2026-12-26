@@ -1,0 +1,63 @@
+id: duo.policy-changed-or-removed
+name: "Duo policy changed, deleted or unassigned"
+description: >
+  A Duo policy was modified or deleted, or a policy was unassigned from an application. Policies
+  carry the rules on allowed factors, new-user handling, trusted networks and device health;
+  loosening one applies at once to every application that uses it.
+severity: medium
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=(policy_update policy_delete policy_bulk_delete integration_policy_unassign integration_group_policy_remove)
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.006, policy-weakened]
+alert:
+  title: "Duo policy {{ ecs.resource.name }} changed by {{ ecs.user.name }} ({{ ecs.event.action }})"
+  fields:
+    - {label: Policy, value: "{{ ecs.resource.name }}"}
+    - {label: Action, value: "{{ ecs.event.action }}"}
+    - {label: Changed by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Details, value: "{{ target.details }}"}
+false_positives:
+  - "Planned policy work by the identity team."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Other changes to the same object: _type=duo:admin ecs.resource.name=\"<name>\" | table _time,
+    ecs.event.action, ecs.user.name, ecs.source.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: global policy modified
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: policy_update,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: {type: policy, name: Global Policy,
+         details: "{\"new_user_policy\": \"allow access without 2FA\"}"},
+         ecs: {event: {action: policy_update, outcome: success, provider: duo},
+         user: {name: Erin Admin}, source: {ip: "203.0.113.80"}, resource: {name: Global Policy,
+         type: policy}}}
+    expect: {alerts: 1, groups: [Global Policy]}
+  - name: policy created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: policy_create,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: {type: policy, name: Contractors},
+         ecs: {event: {action: policy_create, outcome: success, provider: duo},
+         user: {name: Erin Admin}, source: {ip: "198.51.100.77"}, resource: {name: Contractors,
+         type: policy}}}
+    expect: {alerts: 0}

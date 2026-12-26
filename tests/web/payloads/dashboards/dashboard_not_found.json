@@ -1,0 +1,8 @@
+{
+ "error": {
+  "code": "not_found",
+  "id": "dash_missing",
+  "kind": "dashboards",
+  "message": "no dashboard with id 'dash_missing'"
+ }
+}

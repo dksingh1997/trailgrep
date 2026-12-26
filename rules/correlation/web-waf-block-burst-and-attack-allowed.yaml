@@ -1,0 +1,72 @@
+id: correlation.web.waf-block-burst-and-attack-allowed
+type: correlation
+name: WAF blocked a client repeatedly and let an attack-labelled request through
+description: >
+  AWS WAF blocked a burst of requests from one client, and within the same hour a request from that
+  client that carries an attack label was allowed. The blocks show intent; the allowed request shows
+  the client found a rule in count mode or a payload the blocking rules do not cover. The two alerts
+  may come in either order.
+severity: high
+status: active
+entity: httpRequest.clientIp
+within: 1h
+all_of:
+  - network.waf.block-burst-from-client
+  - network.waf.attack-signature-allowed
+dedup: 1h
+tags: [attack.initial-access, attack.t1190, attack.defense-evasion, attack.t1562]
+alert:
+  title: "{{ httpRequest.clientIp }}: blocked repeatedly and an attack-labelled request was allowed"
+  fields:
+    - {label: "Client address", value: "{{ httpRequest.clientIp }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Rule groups left in count mode on purpose while they are tuned."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(network.waf.block-burst-from-client network.waf.attack-signature-allowed) \"{{
+    httpRequest.clientIp }}\" | table _time, rule_id, severity, title"
+  - "Allowed requests from the client and their labels: _type=aws:waf action=ALLOW
+    httpRequest.clientIp={{ httpRequest.clientIp }} | table _time, httpRequest.uri, labels.name,
+    terminatingRuleId"
+  - "How the application answered the client: ecs.source.ip={{ httpRequest.clientIp }}
+    ecs.http.response.status_code=* | stats count() as requests by _type, ecs.url.path,
+    ecs.http.response.status_code | sort -requests"
+references:
+  - "https://attack.mitre.org/techniques/T1190/"
+  - "https://attack.mitre.org/techniques/T1562/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when every alert is present for one client address, in any order"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.block-burst-from-client",
+         "group": {"httpRequest.clientIp": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.attack-signature-allowed",
+         "group": {"httpRequest.clientIp": "203.0.113.80"}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet when only one of the rules fired"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.block-burst-from-client",
+         "group": {"httpRequest.clientIp": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.block-burst-from-client",
+         "group": {"httpRequest.clientIp": "203.0.113.80"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.block-burst-from-client",
+         "group": {"httpRequest.clientIp": "203.0.113.80"}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.waf.attack-signature-allowed",
+         "group": {"httpRequest.clientIp": "203.0.113.81"}}
+    expect: {alerts: 0}

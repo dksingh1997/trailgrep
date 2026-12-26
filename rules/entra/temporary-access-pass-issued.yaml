@@ -1,0 +1,60 @@
+id: entra.temporary-access-pass-issued
+name: Temporary Access Pass issued for a user
+description: >
+  An administrator created a Temporary Access Pass for a user. The pass is a time-limited
+  passcode that satisfies MFA and lets the holder register new sign-in methods, so issuing one
+  is all it takes to walk into another account.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Admin registered security info" result=success resultReason:"temporary access pass"
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 6h
+tags: [attack.persistence, attack.credential-access, attack.t1556.006, attack.t1098.005, account-takeover]
+alert:
+  title: "Temporary Access Pass issued for {{ targetResources.userPrincipalName }} by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: User, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Issued by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Onboarding and device replacement handled by the service desk; check for a matching ticket."
+investigation:
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins of the user after the pass was issued: _type=entra:signin userPrincipalName=\"<user>\"
+    | table _time, ipAddress, location.countryOrRegion, appDisplayName, status.errorCode"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-temporary-access-pass
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: pass issued
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Admin registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: Admin registered temporary access pass method for user,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: User, userPrincipalName: bob@example.com,
+         displayName: Bob Example}]}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: phone registered by admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Admin registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: Admin registered phone method for user,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: bob@example.com,
+         displayName: Bob Example}]}
+    expect: {alerts: 0}

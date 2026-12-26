@@ -1,0 +1,28 @@
+{
+ "name": "Example: security team webhook",
+ "type": "webhook",
+ "enabled": false,
+ "min_severity": "high",
+ "description": "An example of an alert destination. It is switched off and points at a made-up address; change the URL and switch it on to use it.",
+ "config": {
+  "url": "https://hooks.example.com/trailgrep/alerts"
+ },
+ "id": "snk_0001",
+ "kind": "webhook",
+ "routes": [
+  {
+   "severity": [
+    "critical",
+    "high"
+   ]
+  }
+ ],
+ "status": "disabled",
+ "last_delivery_at": null,
+ "failures_24h": 0,
+ "last_error": null,
+ "last_error_at": null,
+ "breaker": "closed",
+ "created_at": "2026-12-24T12:00:01.000000Z",
+ "updated_at": "2026-12-24T12:00:01.000000Z"
+}

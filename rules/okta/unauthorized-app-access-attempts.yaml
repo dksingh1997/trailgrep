@@ -1,0 +1,78 @@
+id: okta.unauthorized-app-access-attempts
+name: User tried to open several applications they are not assigned
+description: >
+  An account was refused access to five or more different applications in ten minutes. Requests
+  for apps a user is not assigned come from guessing application URLs, which a legitimate user
+  has no reason to do.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=app.generic.unauth_app_access_attempt
+  | eval app = target.displayName
+  | stats dc(app) as apps, values(app) as tried, values(client.ipAddress) as source_ips by actor.alternateId
+  | where apps >= 5
+window: 10m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.discovery, attack.t1526, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} was refused access to {{ apps }} applications"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Applications tried, value: "{{ tried }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user whose assignments were just removed and who still has bookmarks."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five apps refused
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 00}]}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 01}]}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 02}]}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 03}]}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 04}]}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: one stale bookmark
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: app.generic.unauth_app_access_attempt, actor: {id: "00u1abcdEFGHijklm5d7",
+         type: User, alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: FAILURE}, target: [{type: AppInstance, displayName: Example App 01}]}
+    expect: {alerts: 0}

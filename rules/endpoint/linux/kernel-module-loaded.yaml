@@ -1,0 +1,56 @@
+id: endpoint.linux.kernel-module-loaded
+name: Kernel module loaded
+description: >
+  A process called init_module or finit_module successfully. Loading a kernel module is how rootkits
+  hide processes and files; on a server with a fixed kernel it should only happen at boot or during
+  a driver update.
+severity: medium
+status: active
+data_sources: ["linux:auditd"]
+query: |
+  _type=linux:auditd type=SYSCALL SYSCALL=(init_module finit_module) success=yes
+  not auid=4294967295
+window: 5m
+every: 1m
+group_by: [auid]
+dedup: 1h
+tags: [attack.persistence, attack.t1547.006, attack.defense-evasion, attack.t1014]
+alert:
+  title: "Kernel module loaded by {{ exe }} for login user {{ auid }}"
+  fields:
+    - {label: "Program", value: "{{ exe }}"}
+    - {label: "Command", value: "{{ comm }}"}
+    - {label: "Login user ID", value: "{{ auid }}"}
+    - {label: "Audit key", value: "{{ key }}"}
+false_positives:
+  - "Driver installation and VPN or container tooling started by an administrator."
+investigation:
+  - "Other records for the login user: _type=linux:auditd auid={{ auid }} | stats count() as records
+    by type, exe, key"
+  - "Other runs of the program: _type=linux:auditd exe=\"{{ exe }}\" | stats count() as records by
+    type, auid, success"
+  - "Module files written beforehand: _type=linux:auditd type=PATH name=*.ko* | table _time, name,
+    nametype"
+references:
+  - "https://man7.org/linux/man-pages/man8/auditd.8.html"
+  - "https://attack.mitre.org/techniques/T1547/006/"
+  - "https://attack.mitre.org/techniques/T1014/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on finit_module by a logged-in user"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "SYSCALL",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "SYSCALL": "finit_module",
+         "exe": "/usr/bin/kmod", "comm": "insmod", "success": "yes", "auid": 1000, "AUID": "alice",
+         "key": "modules"}
+    expect: {alerts: 1, groups: ["1000"]}
+  - name: "quiet for module loading at boot (no login user)"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "linux:auditd", "type": "SYSCALL",
+         "timestamp": "2026-12-20T10:07:00Z", "serial": 8980, "SYSCALL": "finit_module",
+         "exe": "/usr/bin/kmod", "comm": "modprobe", "success": "yes", "auid": 4294967295,
+         "key": "modules"}
+    expect: {alerts: 0}

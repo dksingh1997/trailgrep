@@ -1,0 +1,2362 @@
+{
+ "benchmark": "b4_latency",
+ "dataset": {
+  "by_type": {
+   "aws:cloudtrail": {
+    "bytes": 14033564132,
+    "events": 9234035,
+    "files": 41760,
+    "gzip_bytes": 1406789192
+   },
+   "github:audit": {
+    "bytes": 2001631282,
+    "events": 2723163,
+    "files": 4320,
+    "gzip_bytes": 251774314
+   },
+   "okta:system": {
+    "bytes": 4009222900,
+    "events": 1879088,
+    "files": 8640,
+    "gzip_bytes": 341475137
+   }
+  },
+  "generator": {
+   "cloudtrail_share": 0.7,
+   "days": 30.0,
+   "employees": 400,
+   "end": "2026-12-21T00:00:00Z",
+   "gb": 20.0,
+   "github_share": 0.1,
+   "gzip_level": 6,
+   "min_file_kb": 256,
+   "okta_share": 0.2,
+   "scenario_instances": 1,
+   "seed": 1
+  },
+  "scenario_instances": 10,
+  "time_range": {
+   "end": "2026-12-21T00:00:00Z",
+   "start": "2026-11-21T00:00:00Z"
+  },
+  "totals": {
+   "bytes": 20044418314,
+   "events": 13836286,
+   "files": 54720,
+   "gzip_bytes": 2000038643
+  }
+ },
+ "finished": "2026-12-24T14:00:06Z",
+ "label": "full",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "cold_prepared": false,
+  "index_prefix": "bfull",
+  "iterations": 5,
+  "levels": [
+   1,
+   10,
+   50,
+   100
+  ],
+  "limit": 100,
+  "max_seconds": 60.0,
+  "procs": 4,
+  "warmup": 2
+ },
+ "results": {
+  "by_class": [
+   {
+    "class": "count_by_field",
+    "cold_ms_median": 88.132,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 12.275,
+    "p95_median": 15.286,
+    "p99_worst": 31.193,
+    "queries": 5
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms_median": 88.132,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 16.662,
+    "p95_median": 45.305,
+    "p99_worst": 101.471,
+    "queries": 5
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms_median": 88.132,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 60.695,
+    "p95_median": 118.028,
+    "p99_worst": 438.931,
+    "queries": 5
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms_median": 88.132,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 115.017,
+    "p95_median": 181.83,
+    "p99_worst": 860.786,
+    "queries": 5
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms_median": 101.162,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 16.836,
+    "p95_median": 19.158,
+    "p99_worst": 56.508,
+    "queries": 5
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms_median": 101.162,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 46.712,
+    "p95_median": 68.18,
+    "p99_worst": 280.089,
+    "queries": 5
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms_median": 101.162,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 235.153,
+    "p95_median": 325.06,
+    "p99_worst": 1232.42,
+    "queries": 5
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms_median": 101.162,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 373.159,
+    "p95_median": 475.314,
+    "p99_worst": 2531.687,
+    "queries": 5
+   },
+   {
+    "class": "lookup",
+    "cold_ms_median": 113.204,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 90.155,
+    "p95_median": 99.761,
+    "p99_worst": 281.367,
+    "queries": 5
+   },
+   {
+    "class": "lookup",
+    "cold_ms_median": 113.204,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 412.717,
+    "p95_median": 453.516,
+    "p99_worst": 944.131,
+    "queries": 5
+   },
+   {
+    "class": "lookup",
+    "cold_ms_median": 113.204,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 1812.969,
+    "p95_median": 2604.287,
+    "p99_worst": 4066.514,
+    "queries": 5
+   },
+   {
+    "class": "lookup",
+    "cold_ms_median": 113.204,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 3388.99,
+    "p95_median": 3850.864,
+    "p99_worst": 9530.316,
+    "queries": 5
+   },
+   {
+    "class": "rare_token",
+    "cold_ms_median": 59.333,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 8.834,
+    "p95_median": 12.343,
+    "p99_worst": 72.296,
+    "queries": 5
+   },
+   {
+    "class": "rare_token",
+    "cold_ms_median": 59.333,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 25.484,
+    "p95_median": 41.697,
+    "p99_worst": 435.704,
+    "queries": 5
+   },
+   {
+    "class": "rare_token",
+    "cold_ms_median": 59.333,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 52.593,
+    "p95_median": 90.351,
+    "p99_worst": 2264.575,
+    "queries": 5
+   },
+   {
+    "class": "rare_token",
+    "cold_ms_median": 59.333,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 106.286,
+    "p95_median": 140.254,
+    "p99_worst": 8148.523,
+    "queries": 5
+   },
+   {
+    "class": "substring",
+    "cold_ms_median": 473.325,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 84.642,
+    "p95_median": 90.635,
+    "p99_worst": 1851.543,
+    "queries": 5
+   },
+   {
+    "class": "substring",
+    "cold_ms_median": 473.325,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 306.707,
+    "p95_median": 365.771,
+    "p99_worst": 9709.295,
+    "queries": 5
+   },
+   {
+    "class": "substring",
+    "cold_ms_median": 473.325,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 1345.624,
+    "p95_median": 1580.091,
+    "p99_worst": 46904.981,
+    "queries": 5
+   },
+   {
+    "class": "substring",
+    "cold_ms_median": 473.325,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 2821.473,
+    "p95_median": 3176.733,
+    "p99_worst": 92333.474,
+    "queries": 5
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms_median": 62.081,
+    "errors": 0,
+    "level": 1,
+    "p50_median": 9.486,
+    "p95_median": 11.961,
+    "p99_worst": 27.741,
+    "queries": 5
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms_median": 62.081,
+    "errors": 0,
+    "level": 10,
+    "p50_median": 18.111,
+    "p95_median": 38.357,
+    "p99_worst": 56.726,
+    "queries": 5
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms_median": 62.081,
+    "errors": 0,
+    "level": 50,
+    "p50_median": 58.929,
+    "p95_median": 94.146,
+    "p99_worst": 209.543,
+    "queries": 5
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms_median": 62.081,
+    "errors": 0,
+    "level": 100,
+    "p50_median": 112.313,
+    "p95_median": 178.657,
+    "p99_worst": 382.858,
+    "queries": 5
+   }
+  ],
+  "failed_queries": [],
+  "queries": [
+   {
+    "class": "lookup",
+    "cold_ms": 218.945,
+    "error": null,
+    "id": "lookup-ip-cloudtrail",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 111.644,
+      "mean": 61.108,
+      "min": 44.833,
+      "p50": 50.237,
+      "p95": 99.761,
+      "p99": 109.267,
+      "queries_per_second": 16.35
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 156.671,
+      "mean": 99.036,
+      "min": 43.244,
+      "p50": 95.09,
+      "p95": 151.557,
+      "p99": 155.697,
+      "queries_per_second": 90.76
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 1157.473,
+      "mean": 732.349,
+      "min": 172.404,
+      "p50": 752.65,
+      "p95": 955.829,
+      "p99": 1052.416,
+      "queries_per_second": 126.29
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 688.749,
+      "mean": 376.471,
+      "min": 116.291,
+      "p50": 379.864,
+      "p95": 521.802,
+      "p99": 603.567,
+      "queries_per_second": 119.91
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 351,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "_type=aws:cloudtrail sourceIPAddress=198.51.100.19",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "cold_ms": 86.342,
+    "error": null,
+    "id": "lookup-access-key",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 281.91,
+      "mean": 197.125,
+      "min": 132.151,
+      "p50": 158.986,
+      "p95": 279.198,
+      "p99": 281.367,
+      "queries_per_second": 5.07
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 836.162,
+      "mean": 684.09,
+      "min": 509.887,
+      "p50": 673.558,
+      "p95": 792.23,
+      "p99": 825.213,
+      "queries_per_second": 13.99
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 4039.453,
+      "mean": 3346.383,
+      "min": 1419.557,
+      "p50": 3388.99,
+      "p95": 3850.864,
+      "p99": 3956.531,
+      "queries_per_second": 28.5
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 2699.695,
+      "mean": 2302.551,
+      "min": 689.736,
+      "p50": 2379.984,
+      "p95": 2604.287,
+      "p99": 2644.026,
+      "queries_per_second": 20.99
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 104968,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "userIdentity.accessKeyId=AKIAVXF6TGL37TMGTOVF",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "cold_ms": 165.471,
+    "error": null,
+    "id": "lookup-okta-user",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 100.043,
+      "mean": 89.002,
+      "min": 79.813,
+      "p50": 90.155,
+      "p95": 98.656,
+      "p99": 99.766,
+      "queries_per_second": 11.23
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 482.097,
+      "mean": 408.665,
+      "min": 320.233,
+      "p50": 412.717,
+      "p95": 453.516,
+      "p99": 470.049,
+      "queries_per_second": 23.3
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 7987.292,
+      "mean": 6795.446,
+      "min": 4833.384,
+      "p50": 6749.958,
+      "p95": 7829.028,
+      "p99": 7927.356,
+      "queries_per_second": 14.1
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 3002.402,
+      "mean": 1826.23,
+      "min": 358.283,
+      "p50": 1812.969,
+      "p95": 2700.532,
+      "p99": 2895.979,
+      "queries_per_second": 26.02
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 19801,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "_type=okta:system actor.alternateId=kara.kimura@example.com",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "cold_ms": 113.204,
+    "error": null,
+    "id": "lookup-github-actor",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 226.32,
+      "mean": 151.283,
+      "min": 110.571,
+      "p50": 136.515,
+      "p95": 210.698,
+      "p99": 223.196,
+      "queries_per_second": 6.61
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 945.663,
+      "mean": 858.086,
+      "min": 708.753,
+      "p50": 868.9,
+      "p95": 934.156,
+      "p99": 944.131,
+      "queries_per_second": 11.39
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 9626.58,
+      "mean": 5511.144,
+      "min": 2154.742,
+      "p50": 4184.883,
+      "p95": 9338.851,
+      "p99": 9530.316,
+      "queries_per_second": 17.71
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 4072.836,
+      "mean": 3121.528,
+      "min": 2519.076,
+      "p50": 2985.063,
+      "p95": 4019.528,
+      "p99": 4066.514,
+      "queries_per_second": 15.76
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 41344,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "_type=github:audit actor=kkimura-ex",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "cold_ms": 35.602,
+    "error": null,
+    "id": "lookup-ip-okta",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 16.661,
+      "mean": 13.687,
+      "min": 12.718,
+      "p50": 12.991,
+      "p95": 15.967,
+      "p99": 16.522,
+      "queries_per_second": 72.94
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 53.075,
+      "mean": 30.709,
+      "min": 18.866,
+      "p50": 29.044,
+      "p95": 44.49,
+      "p99": 52.362,
+      "queries_per_second": 300.02
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 368.381,
+      "mean": 200.431,
+      "min": 32.029,
+      "p50": 190.529,
+      "p95": 324.363,
+      "p99": 355.617,
+      "queries_per_second": 456.72
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 155.311,
+      "mean": 102.486,
+      "min": 50.031,
+      "p50": 102.995,
+      "p95": 142.724,
+      "p99": 151.565,
+      "queries_per_second": 438.59
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 37,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 37
+    },
+    "query": "client.ipAddress=198.51.100.13",
+    "result_size": 37,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "cold_ms": 24.403,
+    "error": null,
+    "id": "rare-new-access-key",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 10.553,
+      "mean": 7.452,
+      "min": 6.365,
+      "p50": 6.928,
+      "p95": 9.836,
+      "p99": 10.409,
+      "queries_per_second": 133.75
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 28.173,
+      "mean": 14.091,
+      "min": 6.225,
+      "p50": 11.477,
+      "p95": 27.493,
+      "p99": 28.022,
+      "queries_per_second": 643.5
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 138.852,
+      "mean": 66.857,
+      "min": 16.752,
+      "p50": 61.134,
+      "p95": 111.118,
+      "p99": 129.088,
+      "queries_per_second": 1414.25
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 98.235,
+      "mean": 40.696,
+      "min": 6.035,
+      "p50": 34.358,
+      "p95": 79.138,
+      "p99": 85.802,
+      "queries_per_second": 1123.53
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 3,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 3
+    },
+    "query": "AKIASGGLKLPUV6PX43NJ",
+    "result_size": 3,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "cold_ms": 86.251,
+    "error": null,
+    "id": "rare-event-id",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 9.287,
+      "mean": 7.096,
+      "min": 6.208,
+      "p50": 6.493,
+      "p95": 8.871,
+      "p99": 9.204,
+      "queries_per_second": 140.44
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 28.194,
+      "mean": 12.318,
+      "min": 5.717,
+      "p50": 8.551,
+      "p95": 27.254,
+      "p99": 27.799,
+      "queries_per_second": 747.1
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 146.409,
+      "mean": 61.166,
+      "min": 8.485,
+      "p50": 50.535,
+      "p95": 122.055,
+      "p99": 133.495,
+      "queries_per_second": 1527.17
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 76.531,
+      "mean": 34.088,
+      "min": 9.982,
+      "p50": 26.454,
+      "p95": 71.254,
+      "p99": 74.191,
+      "queries_per_second": 1358.02
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 1,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 1
+    },
+    "query": "4e5e6530-1cc4-00a2-01fd-1994dd155d58",
+    "result_size": 1,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "cold_ms": 300.368,
+    "error": null,
+    "id": "rare-okta-user-id",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 72.318,
+      "mean": 71.031,
+      "min": 69.761,
+      "p50": 71.516,
+      "p95": 72.21,
+      "p99": 72.296,
+      "queries_per_second": 14.07
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 446.61,
+      "mean": 321.579,
+      "min": 141.003,
+      "p50": 343.382,
+      "p95": 420.251,
+      "p99": 435.704,
+      "queries_per_second": 28.78
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 8981.743,
+      "mean": 4289.77,
+      "min": 903.811,
+      "p50": 4157.425,
+      "p95": 7457.857,
+      "p99": 8148.523,
+      "queries_per_second": 21.86
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 2294.706,
+      "mean": 1875.467,
+      "min": 398.326,
+      "p50": 1910.917,
+      "p95": 2196.433,
+      "p99": 2264.575,
+      "queries_per_second": 25.03
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 2491,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "00uqIi8KNnGhT8jmQ16N",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "cold_ms": 46.093,
+    "error": null,
+    "id": "rare-github-document-id",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 12.411,
+      "mean": 10.038,
+      "min": 8.15,
+      "p50": 8.834,
+      "p95": 12.343,
+      "p99": 12.397,
+      "queries_per_second": 99.3
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 48.431,
+      "mean": 27.257,
+      "min": 11.097,
+      "p50": 25.565,
+      "p95": 44.03,
+      "p99": 46.636,
+      "queries_per_second": 342.65
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 180.203,
+      "mean": 104.568,
+      "min": 35.699,
+      "p50": 106.286,
+      "p95": 140.549,
+      "p99": 154.939,
+      "queries_per_second": 807.27
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 128.149,
+      "mean": 55.625,
+      "min": 13.937,
+      "p50": 52.593,
+      "p95": 90.351,
+      "p99": 121.451,
+      "queries_per_second": 778.21
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 1,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 1
+    },
+    "query": "Pu1HYL5-xGnftYWZDEs2ww",
+    "result_size": 1,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "cold_ms": 59.333,
+    "error": null,
+    "id": "rare-new-user-name",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 18.658,
+      "mean": 13.979,
+      "min": 11.032,
+      "p50": 12.075,
+      "p95": 18.314,
+      "p99": 18.589,
+      "queries_per_second": 70.9
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 46.664,
+      "mean": 27.407,
+      "min": 15.574,
+      "p50": 25.484,
+      "p95": 41.697,
+      "p99": 44.72,
+      "queries_per_second": 315.67
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 200.69,
+      "mean": 110.407,
+      "min": 44.938,
+      "p50": 111.291,
+      "p95": 140.254,
+      "p99": 152.514,
+      "queries_per_second": 817.52
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 126.222,
+      "mean": 60.688,
+      "min": 27.78,
+      "p50": 57.938,
+      "p95": 100.792,
+      "p99": 120.76,
+      "queries_per_second": 745.05
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 5,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 5
+    },
+    "query": "svc-backup-sync-f6",
+    "result_size": 5,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "cold_ms": 671.247,
+    "error": null,
+    "id": "substring-event-name",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 340.2,
+      "mean": 219.375,
+      "min": 131.168,
+      "p50": 200.207,
+      "p95": 323.284,
+      "p99": 336.817,
+      "queries_per_second": 4.56
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 1559.176,
+      "mean": 1096.726,
+      "min": 833.29,
+      "p50": 1068.932,
+      "p95": 1395.647,
+      "p99": 1491.725,
+      "queries_per_second": 8.8
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 8818.105,
+      "mean": 6021.375,
+      "min": 2954.316,
+      "p50": 5614.118,
+      "p95": 7856.673,
+      "p99": 8397.503,
+      "queries_per_second": 16.22
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 8315.867,
+      "mean": 5614.318,
+      "min": 3379.858,
+      "p50": 5614.087,
+      "p95": 6771.259,
+      "p99": 7370.494,
+      "queries_per_second": 8.71
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 5044,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "_type=aws:cloudtrail eventName=*AccessKey*",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "cold_ms": 258.351,
+    "error": null,
+    "id": "substring-user-agent",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 72.49,
+      "mean": 64.763,
+      "min": 58.99,
+      "p50": 65.137,
+      "p95": 71.455,
+      "p99": 72.283,
+      "queries_per_second": 15.44
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 289.515,
+      "mean": 210.251,
+      "min": 128.343,
+      "p50": 208.631,
+      "p95": 273.226,
+      "p99": 288.013,
+      "queries_per_second": 43.93
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 2427.829,
+      "mean": 2048.57,
+      "min": 406.685,
+      "p50": 2094.279,
+      "p95": 2346.479,
+      "p99": 2406.96,
+      "queries_per_second": 45.58
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 1487.843,
+      "mean": 1083.443,
+      "min": 434.509,
+      "p50": 1118.667,
+      "p95": 1314.448,
+      "p99": 1395.683,
+      "queries_per_second": 42.38
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 385782,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "userAgent:*terraform*",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "cold_ms": 473.325,
+    "error": null,
+    "id": "substring-role-in-arn",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 91.216,
+      "mean": 85.452,
+      "min": 80.289,
+      "p50": 84.642,
+      "p95": 90.635,
+      "p99": 91.1,
+      "queries_per_second": 11.7
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 380.315,
+      "mean": 310.268,
+      "min": 219.057,
+      "p50": 306.707,
+      "p95": 365.771,
+      "p99": 378.533,
+      "queries_per_second": 30.72
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 3423.114,
+      "mean": 2729.744,
+      "min": 1077.431,
+      "p50": 2821.473,
+      "p95": 3176.733,
+      "p99": 3296.831,
+      "queries_per_second": 34.24
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 1643.843,
+      "mean": 1321.052,
+      "min": 651.192,
+      "p50": 1345.624,
+      "p95": 1580.091,
+      "p99": 1606.709,
+      "queries_per_second": 35.2
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": false,
+     "matched": 100,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "userIdentity.arn=*ecs-task-checkout*",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "cold_ms": 4880.535,
+    "error": null,
+    "id": "substring-error-message",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 1853.798,
+      "mean": 1785.375,
+      "min": 1714.153,
+      "p50": 1786.021,
+      "p95": 1842.522,
+      "p99": 1851.543,
+      "queries_per_second": 0.56
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 9748.317,
+      "mean": 9165.319,
+      "min": 7890.608,
+      "p50": 9212.672,
+      "p95": 9608.196,
+      "p99": 9709.295,
+      "queries_per_second": 1.08
+     },
+     "100": {
+      "count": 100,
+      "errors": 0,
+      "first_error": null,
+      "max": 92342.53,
+      "mean": 91488.389,
+      "min": 89573.59,
+      "p50": 91651.807,
+      "p95": 92297.491,
+      "p99": 92333.474,
+      "queries_per_second": 1.08
+     },
+     "50": {
+      "count": 100,
+      "errors": 0,
+      "first_error": null,
+      "max": 47347.707,
+      "mean": 45789.383,
+      "min": 43840.843,
+      "p50": 45804.756,
+      "p95": 46713.237,
+      "p99": 46904.981,
+      "queries_per_second": 1.08
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": false,
+     "matched": 100,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 23152
+    },
+    "query": "errorMessage=*svc-snowflake-loader*",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "cold_ms": 233.545,
+    "error": null,
+    "id": "substring-okta-uri",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 79.009,
+      "mean": 75.349,
+      "min": 72.995,
+      "p50": 75.39,
+      "p95": 78.446,
+      "p99": 78.897,
+      "queries_per_second": 13.27
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 254.982,
+      "mean": 187.502,
+      "min": 133.246,
+      "p50": 180.901,
+      "p95": 245.278,
+      "p99": 254.66,
+      "queries_per_second": 49.6
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 2518.311,
+      "mean": 1695.552,
+      "min": 267.455,
+      "p50": 1716.079,
+      "p95": 2149.199,
+      "p99": 2324.76,
+      "queries_per_second": 54.07
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 1275.309,
+      "mean": 866.301,
+      "min": 409.517,
+      "p50": 873.05,
+      "p95": 1091.496,
+      "p99": 1142.979,
+      "queries_per_second": 52.31
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 394696,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 100
+    },
+    "query": "_type=okta:system debugContext.debugData.requestUri=*/sso/saml*",
+    "result_size": 100,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms": 89.155,
+    "error": null,
+    "id": "count-by-event-name",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 19.344,
+      "mean": 15.994,
+      "min": 14.355,
+      "p50": 15.027,
+      "p95": 18.829,
+      "p99": 19.241,
+      "queries_per_second": 62.44
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 53.568,
+      "mean": 29.198,
+      "min": 16.48,
+      "p50": 26.469,
+      "p95": 48.844,
+      "p99": 51.539,
+      "queries_per_second": 301.57
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 318.336,
+      "mean": 185.36,
+      "min": 71.174,
+      "p50": 182.886,
+      "p95": 253.891,
+      "p99": 279.599,
+      "queries_per_second": 491.02
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 149.712,
+      "mean": 98.782,
+      "min": 33.393,
+      "p50": 95.705,
+      "p95": 138.232,
+      "p99": 147.852,
+      "queries_per_second": 466.59
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 9234035,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=aws:cloudtrail | stats count() by eventName | sort -count | head 20",
+    "result_size": 20,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms": 124.14,
+    "error": null,
+    "id": "count-errors-by-code",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 12.963,
+      "mean": 10.669,
+      "min": 9.598,
+      "p50": 10.091,
+      "p95": 12.513,
+      "p99": 12.873,
+      "queries_per_second": 93.53
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 37.045,
+      "mean": 17.752,
+      "min": 11.519,
+      "p50": 13.86,
+      "p95": 36.313,
+      "p99": 36.769,
+      "queries_per_second": 525.88
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 214.401,
+      "mean": 113.369,
+      "min": 36.386,
+      "p50": 107.146,
+      "p95": 172.482,
+      "p99": 189.099,
+      "queries_per_second": 837.31
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 98.659,
+      "mean": 55.152,
+      "min": 17.76,
+      "p50": 49.496,
+      "p95": 90.457,
+      "p99": 96.425,
+      "queries_per_second": 847.79
+     }
+    },
+    "meta": {
+     "approximate": true,
+     "exact": true,
+     "matched": 296876,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=aws:cloudtrail errorCode:* | stats count() as errors, dc(userIdentity.arn) as principals by errorCode | sort -errors",
+    "result_size": 29,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms": 71.419,
+    "error": null,
+    "id": "count-okta-failures-by-user",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 31.213,
+      "mean": 29.299,
+      "min": 27.342,
+      "p50": 29.02,
+      "p95": 31.109,
+      "p99": 31.193,
+      "queries_per_second": 34.1
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 103.748,
+      "mean": 66.816,
+      "min": 36.164,
+      "p50": 64.938,
+      "p95": 93.983,
+      "p99": 101.471,
+      "queries_per_second": 130.24
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 981.592,
+      "mean": 530.341,
+      "min": 140.631,
+      "p50": 536.209,
+      "p95": 752.607,
+      "p99": 860.786,
+      "queries_per_second": 172.22
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 460.55,
+      "mean": 268.844,
+      "min": 104.408,
+      "p50": 266.43,
+      "p95": 373.231,
+      "p99": 438.931,
+      "queries_per_second": 167.83
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 18083,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=okta:system outcome.result=FAILURE | stats count() as failures by actor.alternateId | sort -failures | head 20",
+    "result_size": 20,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms": 66.859,
+    "error": null,
+    "id": "count-clones-by-actor",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 15.921,
+      "mean": 12.978,
+      "min": 11.692,
+      "p50": 12.275,
+      "p95": 15.286,
+      "p99": 15.794,
+      "queries_per_second": 76.93
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 43.999,
+      "mean": 20.895,
+      "min": 11.514,
+      "p50": 16.662,
+      "p95": 42.815,
+      "p99": 43.707,
+      "queries_per_second": 429.05
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 243.235,
+      "mean": 119.961,
+      "min": 27.258,
+      "p50": 115.017,
+      "p95": 181.83,
+      "p99": 209.088,
+      "queries_per_second": 790.16
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 125.125,
+      "mean": 68.252,
+      "min": 39.239,
+      "p50": 60.695,
+      "p95": 118.028,
+      "p99": 123.466,
+      "queries_per_second": 691.94
+     }
+    },
+    "meta": {
+     "approximate": true,
+     "exact": true,
+     "matched": 557225,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=github:audit action=git.clone | stats dc(repo) as repos, count() as clones by actor | sort -repos | head 10",
+    "result_size": 10,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "cold_ms": 88.132,
+    "error": null,
+    "id": "count-top-services-in-account",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 11.609,
+      "mean": 9.176,
+      "min": 8.283,
+      "p50": 8.633,
+      "p95": 11.066,
+      "p99": 11.501,
+      "queries_per_second": 108.71
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 45.593,
+      "mean": 20.349,
+      "min": 12.234,
+      "p50": 14.577,
+      "p95": 45.305,
+      "p99": 45.53,
+      "queries_per_second": 460.66
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 201.871,
+      "mean": 112.123,
+      "min": 46.604,
+      "p50": 106.922,
+      "p95": 171.448,
+      "p99": 177.938,
+      "queries_per_second": 845.61
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 108.616,
+      "mean": 59.3,
+      "min": 17.613,
+      "p50": 53.761,
+      "p95": 92.308,
+      "p99": 100.611,
+      "queries_per_second": 799.55
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 4043220,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=aws:cloudtrail recipientAccountId=444455556666 | top 15 eventSource",
+    "result_size": 15,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms": 82.236,
+    "error": null,
+    "id": "histogram-all-by-type",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 28.007,
+      "mean": 19.233,
+      "min": 15.435,
+      "p50": 15.686,
+      "p95": 26.676,
+      "p99": 27.741,
+      "queries_per_second": 51.93
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 54.056,
+      "mean": 30.157,
+      "min": 16.143,
+      "p50": 28.663,
+      "p95": 47.03,
+      "p99": 53.302,
+      "queries_per_second": 294.04
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 484.192,
+      "mean": 202.519,
+      "min": 35.824,
+      "p50": 199.182,
+      "p95": 297.212,
+      "p99": 326.138,
+      "queries_per_second": 445.82
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 185.076,
+      "mean": 107.287,
+      "min": 36.364,
+      "p50": 105.714,
+      "p95": 155.487,
+      "p99": 166.554,
+      "queries_per_second": 416.26
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 13836286,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "* | timechart span=1h count() by _type",
+    "result_size": 2160,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms": 62.081,
+    "error": null,
+    "id": "histogram-access-denied",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 12.417,
+      "mean": 10.052,
+      "min": 8.774,
+      "p50": 9.486,
+      "p95": 11.961,
+      "p99": 12.326,
+      "queries_per_second": 99.21
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 39.486,
+      "mean": 20.853,
+      "min": 11.176,
+      "p50": 18.111,
+      "p95": 38.357,
+      "p99": 39.302,
+      "queries_per_second": 447.01
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 243.337,
+      "mean": 115.782,
+      "min": 14.514,
+      "p50": 112.313,
+      "p95": 178.657,
+      "p99": 207.316,
+      "queries_per_second": 802.41
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 109.068,
+      "mean": 62.178,
+      "min": 25.109,
+      "p50": 58.929,
+      "p95": 94.146,
+      "p99": 102.917,
+      "queries_per_second": 727.53
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 70642,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=aws:cloudtrail errorCode=AccessDenied | timechart span=1h count()",
+    "result_size": 720,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms": 42.045,
+    "error": null,
+    "id": "histogram-okta-sign-ins",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 12.603,
+      "mean": 9.003,
+      "min": 7.671,
+      "p50": 8.063,
+      "p95": 11.825,
+      "p99": 12.447,
+      "queries_per_second": 110.83
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 34.383,
+      "mean": 16.38,
+      "min": 9.136,
+      "p50": 12.461,
+      "p95": 33.525,
+      "p99": 34.364,
+      "queries_per_second": 583.75
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 163.435,
+      "mean": 92.897,
+      "min": 14.31,
+      "p50": 86.67,
+      "p95": 149.369,
+      "p99": 159.576,
+      "queries_per_second": 1013.83
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 112.817,
+      "mean": 53.308,
+      "min": 12.103,
+      "p50": 49.853,
+      "p95": 89.052,
+      "p99": 95.614,
+      "queries_per_second": 893.12
+     }
+    },
+    "meta": {
+     "approximate": true,
+     "exact": true,
+     "matched": 102219,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=okta:system eventType=user.session.start | timechart span=1d count() as sign_ins, dc(actor.alternateId) as users",
+    "result_size": 30,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms": 101.442,
+    "error": null,
+    "id": "histogram-git-by-action",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 25.649,
+      "mean": 23.656,
+      "min": 21.734,
+      "p50": 22.69,
+      "p95": 25.644,
+      "p99": 25.648,
+      "queries_per_second": 42.23
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 56.94,
+      "mean": 36.584,
+      "min": 23.166,
+      "p50": 35.725,
+      "p95": 52.688,
+      "p99": 56.726,
+      "queries_per_second": 242.34
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 398.598,
+      "mean": 262.649,
+      "min": 121.718,
+      "p50": 258.364,
+      "p95": 353.672,
+      "p99": 382.858,
+      "queries_per_second": 340.04
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 218.25,
+      "mean": 128.622,
+      "min": 67.662,
+      "p50": 123.874,
+      "p95": 177.447,
+      "p99": 209.543,
+      "queries_per_second": 346.57
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 1871105,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "_type=github:audit action=git.* | timechart span=1h count() by action",
+    "result_size": 2160,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "cold_ms": 54.586,
+    "error": null,
+    "id": "histogram-stolen-key-by-ip",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 11.039,
+      "mean": 9.074,
+      "min": 8.321,
+      "p50": 8.529,
+      "p95": 10.637,
+      "p99": 10.959,
+      "queries_per_second": 109.93
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 30.784,
+      "mean": 15.487,
+      "min": 9.137,
+      "p50": 14.572,
+      "p95": 21.365,
+      "p99": 26.693,
+      "queries_per_second": 560.29
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 219.354,
+      "mean": 103.014,
+      "min": 45.88,
+      "p50": 92.565,
+      "p95": 168.059,
+      "p99": 183.981,
+      "queries_per_second": 936.8
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 111.054,
+      "mean": 58.133,
+      "min": 22.547,
+      "p50": 52.834,
+      "p95": 92.074,
+      "p99": 102.008,
+      "queries_per_second": 831.03
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 371,
+     "partial": false,
+     "pushdown": true,
+     "scanned": 0
+    },
+    "query": "userIdentity.accessKeyId=AKIAXLYRJQ6NDIJIZ4J3 | timechart span=1m count() by sourceIPAddress",
+    "result_size": 11,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms": 77.552,
+    "error": null,
+    "id": "timeline-user-across-sources",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 19.479,
+      "mean": 17.278,
+      "min": 15.95,
+      "p50": 16.836,
+      "p95": 19.158,
+      "p99": 19.415,
+      "queries_per_second": 57.77
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 73.561,
+      "mean": 48.741,
+      "min": 31.126,
+      "p50": 46.712,
+      "p95": 68.18,
+      "p99": 72.238,
+      "queries_per_second": 187.63
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 525.182,
+      "mean": 368.023,
+      "min": 106.087,
+      "p50": 373.159,
+      "p95": 475.314,
+      "p99": 497.953,
+      "queries_per_second": 251.82
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 358.5,
+      "mean": 233.387,
+      "min": 73.601,
+      "p50": 235.153,
+      "p95": 325.06,
+      "p99": 343.807,
+      "queries_per_second": 198.87
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 91,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 91
+    },
+    "query": "ecs.user.email=hugo.castell@example.com",
+    "result_size": 91,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms": 70.588,
+    "error": null,
+    "id": "timeline-attacker-ip-anywhere",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 13.258,
+      "mean": 10.925,
+      "min": 10.263,
+      "p50": 10.33,
+      "p95": 12.7,
+      "p99": 13.146,
+      "queries_per_second": 91.34
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 45.238,
+      "mean": 26.68,
+      "min": 18.552,
+      "p50": 24.208,
+      "p95": 41.15,
+      "p99": 43.675,
+      "queries_per_second": 352.74
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 296.461,
+      "mean": 194.033,
+      "min": 69.568,
+      "p50": 194.341,
+      "p95": 259.355,
+      "p99": 284.387,
+      "queries_per_second": 475.19
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 150.653,
+      "mean": 100.883,
+      "min": 55.472,
+      "p50": 100.249,
+      "p95": 134.243,
+      "p99": 146.026,
+      "queries_per_second": 455.46
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 49,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 49
+    },
+    "query": "198.51.100.13",
+    "result_size": 49,
+    "returned": "events",
+    "shape": "events"
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms": 117.921,
+    "error": null,
+    "id": "timeline-employee-last-day",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 56.671,
+      "mean": 52.426,
+      "min": 49.074,
+      "p50": 52.215,
+      "p95": 55.857,
+      "p99": 56.508,
+      "queries_per_second": 19.07
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 283.931,
+      "mean": 209.108,
+      "min": 106.378,
+      "p50": 214.907,
+      "p95": 268.453,
+      "p99": 280.089,
+      "queries_per_second": 44.16
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 2621.349,
+      "mean": 1981.806,
+      "min": 342.235,
+      "p50": 2139.559,
+      "p95": 2463.192,
+      "p99": 2531.687,
+      "queries_per_second": 46.23
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 1241.04,
+      "mean": 975.323,
+      "min": 242.786,
+      "p50": 1027.038,
+      "p95": 1203.61,
+      "p99": 1232.42,
+      "queries_per_second": 47.12
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 564,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 564
+    },
+    "query": "kara.kimura@example.com | sort _time | table _time, _type, ecs.event.action, ecs.source.ip, ecs.event.outcome",
+    "result_size": 564,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms": 101.162,
+    "error": null,
+    "id": "timeline-github-user",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 18.257,
+      "mean": 16.221,
+      "min": 15.307,
+      "p50": 15.98,
+      "p95": 17.855,
+      "p99": 18.176,
+      "queries_per_second": 61.57
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 59.204,
+      "mean": 36.226,
+      "min": 22.586,
+      "p50": 32.861,
+      "p95": 53.751,
+      "p99": 57.214,
+      "queries_per_second": 255.17
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 542.775,
+      "mean": 317.586,
+      "min": 121.242,
+      "p50": 315.294,
+      "p95": 413.358,
+      "p99": 444.013,
+      "queries_per_second": 292.04
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 226.325,
+      "mean": 153.818,
+      "min": 43.826,
+      "p50": 153.598,
+      "p95": 209.221,
+      "p99": 217.638,
+      "queries_per_second": 302.37
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 127,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 127
+    },
+    "query": "ecs.user.email=tara.dubois@example.com or actor=tdubois-ex | sort _time | table _time, _type, ecs.event.action, ecs.source.ip, ecs.resource.name",
+    "result_size": 127,
+    "returned": "table",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "cold_ms": 181.36,
+    "error": null,
+    "id": "timeline-attacker-network",
+    "levels": {
+     "1": {
+      "count": 5,
+      "errors": 0,
+      "first_error": null,
+      "max": 47.275,
+      "mean": 41.716,
+      "min": 38.002,
+      "p50": 40.945,
+      "p95": 46.68,
+      "p99": 47.156,
+      "queries_per_second": 23.96
+     },
+     "10": {
+      "count": 50,
+      "errors": 0,
+      "first_error": null,
+      "max": 215.045,
+      "mean": 130.485,
+      "min": 86.702,
+      "p50": 123.0,
+      "p95": 184.403,
+      "p99": 212.37,
+      "queries_per_second": 70.77
+     },
+     "100": {
+      "count": 500,
+      "errors": 0,
+      "first_error": null,
+      "max": 1518.314,
+      "mean": 966.611,
+      "min": 193.153,
+      "p50": 984.857,
+      "p95": 1268.779,
+      "p99": 1384.656,
+      "queries_per_second": 95.5
+     },
+     "50": {
+      "count": 250,
+      "errors": 0,
+      "first_error": null,
+      "max": 655.782,
+      "mean": 485.522,
+      "min": 144.101,
+      "p50": 503.942,
+      "p95": 596.652,
+      "p99": 637.684,
+      "queries_per_second": 93.77
+     }
+    },
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "matched": 592,
+     "partial": false,
+     "pushdown": false,
+     "scanned": 592
+    },
+    "query": "ecs.source.ip=198.51.100.0/24 | stats count() as events, earliest() as first_seen, latest() as last_seen by _type, ecs.source.ip, ecs.user.name | sort first_seen",
+    "result_size": 13,
+    "returned": "table",
+    "shape": "table"
+   }
+  ]
+ },
+ "started": "2026-12-24T13:49:19Z"
+}

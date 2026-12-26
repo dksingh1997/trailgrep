@@ -1,0 +1,62 @@
+id: gitlab.ai-agent-and-duo-settings-changed
+name: GitLab Duo or AI agent settings changed
+description: >
+  A GitLab Duo or AI setting was changed: features switched on, external or custom agents
+  allowed, tool rules edited, MCP servers added or unblocked, or the prompt injection protection
+  level altered. These decide what the assistants may read and which tools and outside servers
+  they may call.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(duo_features_enabled_updated ai_setting_updated ai_tool_rule_created ai_tool_rule_updated ai_tool_rules_bulk_updated
+    prompt_injection_protection_level_updated duo_workflow_mcp_enabled_updated create_ai_catalog_mcp_server update_ai_catalog_mcp_server
+    unblock_ai_catalog_mcp_server duo_external_agents_enabled_updated duo_custom_agents_enabled_updated duo_auto_mode_enabled_updated
+    duo_agent_platform_enabled_updated ai_governance_mcp_auditing_enabled_updated ai_audit_events_storage_enabled_updated)
+window: 5m
+every: 1m
+group_by: [details.entity_path]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.001, attack.persistence, attack.t1098, ai-admin-change]
+alert:
+  title: "GitLab AI setting changed on {{ details.entity_path }} by {{ details.author_name }} ({{ event_name }})"
+  fields:
+    - {label: Group or project, value: "{{ details.entity_path }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: From, value: "{{ details.from }}"}
+    - {label: To, value: "{{ details.to }}"}
+    - {label: Changed by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "Planned roll-out of AI features."
+investigation:
+  - "Other changes to the same project or group: _type=gitlab:audit details.entity_path=\"<path>\" |
+    table _time, event_name, details.author_name, details.custom_message"
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/user/gitlab_duo/
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: prompt injection protection lowered
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: prompt_injection_protection_level_updated, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Group, target_details: example-org,
+         ip_address: "203.0.113.80", entity_path: example-org,
+         change: prompt_injection_protection_level, from: interrupt, to: no_checks}}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: Duo seat assigned
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: duo_seat_assigned, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Group, target_details: example-org,
+         ip_address: "198.51.100.24", entity_path: example-org}}
+    expect: {alerts: 0}

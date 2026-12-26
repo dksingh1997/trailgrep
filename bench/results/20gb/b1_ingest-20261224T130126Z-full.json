@@ -1,0 +1,142 @@
+{
+ "benchmark": "b1_ingest",
+ "dataset": {
+  "by_type": {
+   "aws:cloudtrail": {
+    "bytes": 14033564132,
+    "events": 9234035,
+    "files": 41760,
+    "gzip_bytes": 1406789192
+   },
+   "github:audit": {
+    "bytes": 2001631282,
+    "events": 2723163,
+    "files": 4320,
+    "gzip_bytes": 251774314
+   },
+   "okta:system": {
+    "bytes": 4009222900,
+    "events": 1879088,
+    "files": 8640,
+    "gzip_bytes": 341475137
+   }
+  },
+  "generator": {
+   "cloudtrail_share": 0.7,
+   "days": 30.0,
+   "employees": 400,
+   "end": "2026-12-21T00:00:00Z",
+   "gb": 20.0,
+   "github_share": 0.1,
+   "gzip_level": 6,
+   "min_file_kb": 256,
+   "okta_share": 0.2,
+   "scenario_instances": 1,
+   "seed": 1
+  },
+  "scenario_instances": 10,
+  "time_range": {
+   "end": "2026-12-21T00:00:00Z",
+   "start": "2026-11-21T00:00:00Z"
+  },
+  "totals": {
+   "bytes": 20044418314,
+   "events": 13836286,
+   "files": 54720,
+   "gzip_bytes": 2000038643
+  }
+ },
+ "finished": "2026-12-24T13:01:26Z",
+ "label": "full",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "commit_timeout": 10,
+  "engine_cpu_measured": true,
+  "index_prefix": "bfull",
+  "profile": "full",
+  "recreate": true,
+  "workers": 8
+ },
+ "results": {
+  "sources": [
+   {
+    "bad_records": 0,
+    "cpu_seconds": 584.75,
+    "cpu_seconds_per_gb": 41.67,
+    "error": null,
+    "events": 9234035,
+    "events_per_second": 37056.6,
+    "failed": 0,
+    "gb_per_hour": 202.742,
+    "index": "bfull-cloudtrail",
+    "mb_per_second": 56.32,
+    "objects": 41760,
+    "raw_bytes": 14033564132,
+    "rejected": 0,
+    "seconds": 249.187,
+    "source_type": "aws:cloudtrail"
+   },
+   {
+    "bad_records": 0,
+    "cpu_seconds": 163.47,
+    "cpu_seconds_per_gb": 40.77,
+    "error": null,
+    "events": 1879088,
+    "events_per_second": 25088.2,
+    "failed": 0,
+    "gb_per_hour": 192.702,
+    "index": "bfull-okta",
+    "mb_per_second": 53.53,
+    "objects": 8640,
+    "raw_bytes": 4009222900,
+    "rejected": 0,
+    "seconds": 74.899,
+    "source_type": "okta:system"
+   },
+   {
+    "bad_records": 0,
+    "cpu_seconds": 135.43,
+    "cpu_seconds_per_gb": 67.66,
+    "error": null,
+    "events": 2723163,
+    "events_per_second": 44731.9,
+    "failed": 0,
+    "gb_per_hour": 118.367,
+    "index": "bfull-github",
+    "mb_per_second": 32.88,
+    "objects": 4320,
+    "raw_bytes": 2001631282,
+    "rejected": 0,
+    "seconds": 60.877,
+    "source_type": "github:audit"
+   }
+  ],
+  "total": {
+   "bad_records": 0,
+   "cpu_seconds": 883.64,
+   "cpu_seconds_per_gb": 44.08,
+   "engine_cpu_seconds": 1944.09,
+   "engine_cpu_seconds_per_gb": 96.99,
+   "errors": [],
+   "events": 13836286,
+   "events_per_second": 35941.8,
+   "failed": 0,
+   "gb_per_hour": 187.446,
+   "mb_per_second": 52.07,
+   "objects": 54720,
+   "raw_bytes": 20044418314,
+   "rejected": 0,
+   "searchable_timed_out": false,
+   "seconds": 384.964,
+   "seconds_until_searchable": 11.19
+  }
+ },
+ "started": "2026-12-24T12:54:46Z"
+}

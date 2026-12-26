@@ -1,0 +1,63 @@
+id: duo.success-from-two-countries
+name: Duo sign-ins approved from two countries within an hour
+description: >
+  One user had approved authentications from access devices in two or more countries within an
+  hour. One of the two devices is probably not theirs.
+severity: medium
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth result=success access_device.location.country:*
+  | stats dc(access_device.location.country) as countries, values(access_device.location.country) as seen_in,
+          values(access_device.ip) as source_ips, values(application.name) as applications by user.name
+  | where countries >= 2
+window: 1h
+every: 5m
+group_by: [user.name]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078, account-takeover]
+alert:
+  title: "{{ user.name }} approved Duo sign-ins from {{ seen_in }} within an hour"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Countries, value: "{{ seen_in }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Applications, value: "{{ applications }}"}
+false_positives:
+  - "VPN egress in another country."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+references:
+  - https://duo.com/docs/adminapi
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "Ireland, then Brazil"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: alice, key: DUEXAMPLEALICE}, email: alice@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: alice, key: DUEXAMPLEALICE}, email: alice@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.44", location: {country: Brazil}}}
+    expect: {alerts: 1, groups: [alice]}
+  - name: two sign-ins in one country
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T09:50:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: alice, key: DUEXAMPLEALICE}, email: alice@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+      - {_time: "2026-12-20T10:10:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: alice, key: DUEXAMPLEALICE}, email: alice@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.90", location: {country: Ireland}}}
+    expect: {alerts: 0}

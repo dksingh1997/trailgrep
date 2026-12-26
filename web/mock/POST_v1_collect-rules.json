@@ -1,0 +1,16 @@
+{
+ "id": "cr_05",
+ "name": "Vector forwarder",
+ "kind": "push",
+ "source_type": "custom:json",
+ "config": {
+  "receiver_id": "rcv_05",
+  "receiver_url": "/v1/collect/http/rcv_05",
+  "token": "set"
+ },
+ "status": "healthy",
+ "last_run_at": "2026-12-24T11:59:00Z",
+ "last_error": null,
+ "created_at": "2026-11-18T12:00:00Z",
+ "secret": "plt_fedcba9876543210fedcba9876543210"
+}

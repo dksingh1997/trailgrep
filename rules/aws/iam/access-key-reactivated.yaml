@@ -1,0 +1,85 @@
+id: aws.iam.access-key-reactivated
+name: Inactive access key switched back to active
+description: >
+  An access key that had been deactivated was made active again. Keys are deactivated when they
+  are retired or suspected leaked, so turning one back on restores a credential that defenders
+  believe is dead.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=UpdateAccessKey
+    requestParameters.status=Active not errorCode:*
+window: 5m
+every: 1m
+group_by: [requestParameters.accessKeyId]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Access key {{ requestParameters.accessKeyId }} of {{ requestParameters.userName }} reactivated"
+  fields:
+    - {label: Key, value: "{{ requestParameters.accessKeyId }}"}
+    - {label: User, value: "{{ requestParameters.userName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - A rollback during key rotation when the new key did not work.
+investigation:
+  - |-
+    Who used the key after it was reactivated?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ requestParameters.accessKeyId }}" | stats count() as calls, earliest() as first_seen by sourceIPAddress, userAgent, eventName
+  - |-
+    When and by whom was the key deactivated?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName=UpdateAccessKey requestParameters.accessKeyId="{{ requestParameters.accessKeyId }}" | table _time, userIdentity.arn, requestParameters.status, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateAccessKey.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a key is set to Active
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: UpdateAccessKey, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {userName: old-deploy, accessKeyId: AKIAI44QH8DHBEXAMPLE,
+         status: Active}, responseElements: null, eventID: "3a6ed59c-ea95-4574-a9e5-fcb128a47e33",
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: UpdateAccessKey, outcome: success, provider: iam.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob", target: {name: old-deploy}},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: old-deploy, type: "AWS::IAM::User"}}}
+    expect: {alerts: 1}
+  - name: quiet when a key is deactivated
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: UpdateAccessKey, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAMOCOFMQYJPEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/alice", accountId: "111122223333",
+         accessKeyId: AKIAMOCOFMQYJEXAMPLE, userName: alice},
+         requestParameters: {userName: old-deploy, accessKeyId: AKIAI44QH8DHBEXAMPLE,
+         status: Inactive}, responseElements: null, eventID: "3425b99f-700d-4603-ae78-d37a6f23e2b2",
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: UpdateAccessKey, outcome: success, provider: iam.amazonaws.com},
+         user: {name: alice, id: "arn:aws:iam::111122223333:user/alice",
+         target: {name: old-deploy}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: old-deploy, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}

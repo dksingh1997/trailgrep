@@ -1,0 +1,367 @@
+# Evidence pack for the NIST Cybersecurity Framework 2.0. The texts below are our own
+# short descriptions, not the wording of the framework. Read the framework for scope.
+# Controls are subcategories, named function.category-number as the framework does.
+id: nist-csf
+title: NIST Cybersecurity Framework 2.0, outcomes that logs can support
+framework: NIST Cybersecurity Framework (CSF) 2.0
+version: "2.0"
+summary: >
+  Evidence for subcategories of four functions: Protect (identity and access PR.AA,
+  data security PR.DS, platform security PR.PS, infrastructure resilience PR.IR), Detect
+  (continuous monitoring DE.CM, adverse event analysis DE.AE), Respond (incident
+  management RS.MA, incident analysis RS.AN) and one outcome of Recover (RC.RP-02).
+  Left out, because they are decisions, documents or the physical world and logs do not
+  show them: all of Govern (GV: context, risk strategy, roles, policy, oversight, supply
+  chain) and all of Identify (ID: asset inventories, risk assessment, improvement),
+  awareness and training (PR.AT), incident response reporting and communication (RS.CO),
+  incident mitigation (RS.MI) and recovery communication (RC.CO). Inside the categories
+  that are covered, a subcategory is here only when there is evidence for it; identity
+  proofing and physical access (PR.AA-02, PR.AA-06), data in transit and in use
+  (PR.DS-02, PR.DS-10), maintenance of software and hardware (PR.PS-02, PR.PS-03),
+  physical monitoring (DE.CM-02) and the rest of recovery plan execution (RC.RP) are not.
+  Trailgrep does not read how your systems are configured: where an outcome describes a
+  setting, the evidence is the changes to it that the logs recorded.
+controls:
+  # -------------------------------------------------------------------------- PROTECT
+  - id: PR.AA-01
+    title: Identities and credentials are managed
+    description: >
+      Accounts and the credentials that go with them, for people and for software, are
+      issued, changed and withdrawn by the organization and not left to grow on their
+      own.
+    rule_tags: [offboarding-gap, account-removal, credential-added, "attack.t1136*"]
+    evidence:
+      - use: accounts-created
+      - use: accounts-removed
+      - use: credentials-created
+      - use: role-assignments
+      - use: rule-coverage
+
+  - id: PR.AA-03
+    title: Users and services prove who they are
+    description: >
+      Whoever asks for access is authenticated first, with a strength that fits what is
+      behind the door, including a second factor where your rules ask for one.
+    rule_tags: ["attack.t1110*", attack.t1621, "attack.t1556.006"]
+    evidence:
+      - use: signins-by-source
+      - use: failed-signins
+      - use: console-signin-without-mfa
+      - use: mfa-changes
+      - use: sign-in-policy-changes
+      - use: rule-coverage
+
+  - id: PR.AA-04
+    title: Sign-in through other identity systems can be trusted
+    description: >
+      When one system accepts the word of another about who a user is, as with single
+      sign-on, that trust is set up on purpose and changes to it are controlled.
+    rule_tags: [idp-tampering, "attack.t1484.002", "attack.t1556.007"]
+    evidence:
+      - use: federation-changes
+      - use: rule-coverage
+
+  - id: PR.AA-05
+    title: Access rights follow least privilege and are kept up to date
+    description: >
+      What each identity may do is defined, granted on purpose, enforced by the systems
+      and reviewed, so that nobody holds more access than their duties need.
+    rule_tags: [privilege-change, attack.privilege-escalation, "attack.t1098*"]
+    evidence:
+      - use: privilege-grants
+      - use: iam-policy-changes
+      - use: k8s-rbac-changes
+      - use: denied-api-calls
+      - use: role-definitions
+      - use: role-assignments
+      - use: access-changes
+      - use: rule-coverage
+
+  - id: PR.DS-01
+    title: Stored data is protected
+    description: >
+      Data at rest stays confidential, intact and available: storage is not opened to
+      outsiders, copies are not shared with other accounts unnoticed, and the keys and
+      encryption settings it depends on stay in place.
+    rule_tags: [data-exposure, attack.t1530]
+    rule_ids: [aws.ec2.storage-safeguards-disabled]
+    evidence:
+      - use: storage-policy-changes
+      - use: shared-outside
+      - use: encryption-setting-changes
+      - use: key-disabled
+      - use: rule-coverage
+
+  - id: PR.DS-11
+    title: Backups are made and protected
+    description: >
+      Copies of data are taken, kept safe from deletion and tampering, and are there
+      when they are needed.
+    rule_tags: [attack.t1490]
+    evidence:
+      - id: backup-activity
+        title: Backups and snapshots created and deleted in AWS
+        type: query
+        sources: [aws:cloudtrail]
+        why: >
+          Backup jobs and snapshots that were started, and recovery points, snapshots,
+          vaults and plans that were deleted, per identity. It shows that backups were
+          taken and who removed them; it does not show that a backup can be restored.
+        query: |
+          ecs.event.action=(StartBackupJob CreateSnapshot CreateSnapshots CreateDBSnapshot
+            CreateDBClusterSnapshot DeleteRecoveryPoint DeleteBackupVault
+            DeleteBackupVaultLockConfiguration DeleteBackupPlan DeleteSnapshot DeleteDBSnapshot
+            DeleteDBClusterSnapshot DeleteDBInstanceAutomatedBackup DeleteDBClusterAutomatedBackup)
+          | stats count() as events, latest() as last_seen by ecs.event.action, ecs.user.name, ecs.event.outcome
+          | sort -events
+      - use: rule-coverage
+
+  - id: PR.PS-01
+    title: Configuration is managed
+    description: >
+      Systems are set up from agreed settings, changes go through a known path, and a
+      change that weakens a safeguard is recorded and looked at.
+    rule_tags: [policy-weakened, security-setting]
+    evidence:
+      - use: sign-in-policy-changes
+      - use: deployments-by-identity
+      - use: config-recorder-changes
+      - use: security-hub-changes
+      - use: rule-coverage
+
+  - id: PR.PS-04
+    title: Logs are produced and available for monitoring
+    description: >
+      Systems write log records, the records reach the place where they are watched,
+      they are kept, and logging is not switched off quietly.
+    rule_tags: [audit-tampering, "attack.t1562.008"]
+    evidence:
+      - use: events-by-source
+      - use: logging-switched-off
+      - use: trail-changes
+      - use: flow-log-changes
+      - use: source-health
+      - use: retention
+      - use: rule-coverage
+
+  - id: PR.PS-05
+    title: Unapproved software is kept from being installed and run
+    description: >
+      Software and apps that nobody approved do not get installed or connected, and
+      when one runs anyway it is detected.
+    rule_tags: [malware, "attack.t1204*", oauth-abuse]
+    evidence:
+      - use: malware-detections
+      - use: rule-coverage
+
+  - id: PR.PS-06
+    title: Software is developed with security checks in place
+    description: >
+      Code changes are reviewed before they reach the main line, and the automated
+      checks on code, secrets and dependencies stay switched on.
+    rule_ids: ["github.branch-protection-*", github.repository-ruleset-removed,
+               github.code-security-features-disabled, github.secret-scanning-disabled,
+               "github.push-protection-*", gitlab.protected-branch-removed-or-weakened,
+               gitlab.merge-approval-rules-weakened,
+               gitlab.secret-push-protection-disabled-or-skipped]
+    evidence:
+      - use: code-protection-changes
+      - id: code-scanning-changes
+        title: Code, dependency and secret scanning switched off or bypassed on GitHub
+        type: query
+        sources: [github:audit]
+        why: >
+          Each time code scanning, dependency alerts, secret scanning or push protection
+          was disabled, and each push that went past push protection, with who did it.
+        query: |
+          _type=github:audit
+          ecs.event.action=(repo.codeql_disabled org.codeql_disabled repo.advanced_security_disabled
+            org.advanced_security_disabled_on_all_repos repository_code_security.disable
+            dependabot_alerts.disable dependabot_security_updates.disable
+            repository_vulnerability_alerts.disable repository_secret_scanning.disable
+            secret_scanning.disable secret_scanning_new_repos.disable
+            business_secret_scanning.disable repository_secret_scanning_push_protection.disable
+            business_secret_scanning_push_protection.disable secret_scanning_push_protection.bypass)
+          | fields _time, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.source.ip
+          | sort _time
+      - use: rule-coverage
+
+  - id: PR.IR-01
+    title: Networks and environments are protected from unapproved access
+    description: >
+      Only approved traffic and approved people reach your networks and the systems in
+      them. The rules, gateways and routes that enforce this are changed on purpose, and
+      remote sessions are recorded.
+    rule_tags: ["attack.t1562.007", attack.t1133]
+    evidence:
+      - use: network-rule-changes
+      - use: gateway-changes
+      - use: route-table-changes
+      - use: vpc-changes
+      - use: remote-sessions
+      - use: rule-coverage
+
+  # --------------------------------------------------------------------------- DETECT
+  - id: DE.CM-01
+    title: Networks are monitored
+    description: >
+      Traffic on your networks and the services that carry it are watched for events
+      that may do harm.
+    rule_ids: ["network.flow.*", "network.dns.*", "network.ids.*", "network.waf.*",
+               "network.web.*", "aws.vpc.*"]
+    evidence:
+      - use: network-traffic-by-source
+      - use: flow-log-changes
+      - use: rule-coverage
+
+  - id: DE.CM-03
+    title: What people do with their access is monitored
+    description: >
+      Sign-ins and the use of accounts, most of all accounts with wide rights, are
+      watched for behavior that does not fit the person.
+    rule_tags: [account-takeover, "attack.t1078*"]
+    evidence:
+      - use: signins-by-source
+      - use: admin-console-signins
+      - use: root-account-use
+      - use: rule-coverage
+
+  - id: DE.CM-06
+    title: What outside providers do in your systems is monitored
+    description: >
+      Access that vendors, partners and support staff have to your systems, and the use
+      they make of it, is watched like the access of your own people.
+    rule_tags: [attack.t1199]
+    evidence:
+      - id: third-party-access
+        title: Access granted to or used by outside parties
+        type: query
+        sources: [okta:system, entra:audit, aws:cloudtrail]
+        why: >
+          Okta support access granted or used, partners added to an Entra ID tenant, and
+          roles assumed in AWS by a principal of another account. The AWS part reads the
+          CloudTrail field userIdentity.type; a role that your own second account assumes
+          shows here too.
+        query: |
+          (ecs.event.action=(user.session.impersonation.grant user.session.impersonation.initiate
+              user.session.impersonation.extend "Add partner to company")
+            or (_type=aws:cloudtrail ecs.event.action=AssumeRole userIdentity.type=AWSAccount))
+          | stats count() as events, latest() as last_seen by _type, ecs.event.action, ecs.user.name
+          | sort -events
+      - use: rule-coverage
+
+  - id: DE.CM-09
+    title: Hosts, workloads and software are monitored
+    description: >
+      The machines, containers and services you run, and the software on them, are
+      watched for events that may do harm.
+    rule_tags: [attack.execution, malware]
+    evidence:
+      - use: malware-detections
+      - use: system-objects
+      - use: rule-coverage
+
+  - id: DE.AE-02
+    title: Events that may do harm are analyzed
+    description: >
+      What monitoring turns up is examined to understand what happened and what else
+      belongs to it.
+    rule_tags: ["attack.*"]
+    evidence:
+      - use: rule-coverage
+        title: All enabled detection rules mapped to an attack technique
+      - use: rule-changes
+      - use: alert-handling
+
+  - id: DE.AE-03
+    title: Information from several sources is put together
+    description: >
+      Events from different systems are combined, so that an attack spread over several
+      of them is seen as one thing.
+    rule_ids: ["correlation.*", "cross.*", "okta.correlation.*"]
+    evidence:
+      - use: events-by-source
+      - use: rule-coverage
+        title: Enabled detection rules that combine several sources or several alerts
+
+  - id: DE.AE-07
+    title: Threat intelligence is used in the analysis
+    description: >
+      Known bad addresses, leaked credentials and similar outside knowledge are held
+      against your own events when they are analyzed.
+    rule_ids: ["cross.threat-intel.*", aws.guardduty.api-call-from-tor-or-malicious-ip,
+               okta.threatinsight-source-signed-in, entra.anonymous-or-malicious-ip-signin]
+    evidence:
+      - use: rule-coverage
+        title: Enabled detection rules that match events against threat intelligence
+        why: >
+          The active rules that compare events with lists of known bad addresses and
+          indicators, or that act on a provider's own threat intelligence. A rule in
+          this list watches for a match; it does not show that the lists are current.
+
+  - id: DE.AE-08
+    title: Incidents are declared when events call for it
+    description: >
+      When what was found reaches the bar you set for an incident, an incident is opened
+      and no longer treated as a single alert.
+    evidence:
+      - use: case-handling
+        title: Cases opened in the period, with the alerts linked to each
+      - use: alert-handling
+
+  # -------------------------------------------------------------------------- RESPOND
+  - id: RS.MA-02
+    title: Reports of incidents are triaged and checked
+    description: >
+      Alerts and reports from people are looked at, sorted and either confirmed or
+      dismissed, and none is left lying.
+    rule_ids: [okta.user-reported-suspicious-activity, email.sublime.user-reported-phish,
+               google-workspace.alert-phishing-reported-by-several-users]
+    evidence:
+      - use: alert-handling
+      - use: user-reports
+      - use: rule-coverage
+
+  - id: RS.MA-03
+    title: Incidents are sorted by kind and urgency
+    description: >
+      Each incident gets a severity and an owner, so that the serious ones are worked on
+      first.
+    evidence:
+      - use: case-handling
+        title: Cases with their severity, owner and state
+
+  - id: RS.AN-07
+    title: Data about an incident is collected and kept intact
+    description: >
+      The records an investigation needs are gathered and held in a way that keeps them
+      whole and shows where they came from.
+    evidence:
+      - use: retention
+      - use: events-by-source
+      - use: source-health
+      - use: role-definitions
+
+  # -------------------------------------------------------------------------- RECOVER
+  - id: RC.RP-02
+    title: Recovery actions are carried out
+    description: >
+      After an incident the steps needed to bring systems and data back are chosen and
+      done, in an order that fits what matters most.
+    evidence:
+      - id: restores
+        title: Restores from backup in AWS
+        type: query
+        sources: [aws:cloudtrail]
+        why: >
+          Each restore of a database, a table or another resource from a backup or to a
+          point in time, with who started it. A restore is one kind of recovery action;
+          whether it belonged to an incident is for you to say.
+        query: |
+          ecs.event.action=(StartRestoreJob RestoreDBInstanceFromDBSnapshot
+            RestoreDBClusterFromSnapshot RestoreDBInstanceToPointInTime
+            RestoreDBClusterToPointInTime RestoreTableFromBackup RestoreTableToPointInTime)
+          | fields _time, ecs.cloud.account.id, ecs.cloud.region, ecs.event.action, ecs.user.name, ecs.resource.name, ecs.event.outcome
+          | sort _time
+      - use: case-handling
+        title: Cases resolved, with the time each took

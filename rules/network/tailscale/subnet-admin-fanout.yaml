@@ -1,0 +1,165 @@
+id: network.tailscale.subnet-admin-port-fanout
+name: Tailscale node reached administrative ports on many subnet hosts
+description: >
+  Through a subnet router, one tailnet address connected to SSH, RDP, SMB or WinRM on ten or more
+  different hosts within fifteen minutes. A laptop on the tailnet touching that many servers is
+  scanning or moving laterally.
+severity: high
+status: active
+data_sources: ["tailscale:network"]
+query: |
+  _type=tailscale:network ecs.event.action=subnet-traffic ecs.destination.port=(22 445 3389 5985 5986)
+  | stats dc(ecs.destination.ip) as hosts, count() as records by ecs.source.ip
+  | where hosts >= 10
+window: 15m
+every: 5m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1021, attack.discovery, attack.t1046]
+alert:
+  title: "Tailnet address {{ ecs.source.ip }} reached administrative ports on {{ hosts }} hosts"
+  fields:
+    - {label: "Tailnet address", value: "{{ ecs.source.ip }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+    - {label: "Records", value: "{{ records }}"}
+false_positives:
+  - "Automation hosts and administrators running fleet-wide maintenance."
+investigation:
+  - "Where the address connected: _type=tailscale:network ecs.source.ip={{ ecs.source.ip }} | stats
+    count() as records by ecs.destination.ip, ecs.destination.port"
+  - "Recent changes to the node or the policy: _type=tailscale:audit | table _time, actor.loginName,
+    ecs.event.action, target.name"
+  - "The address in other sources: ecs.source.ip={{ ecs.source.ip }} not _type=tailscale:network |
+    stats count() as events by _type, ecs.event.action"
+references:
+  - "https://tailscale.com/kb/1219/network-flow-logs"
+  - "https://attack.mitre.org/techniques/T1021/"
+  - "https://attack.mitre.org/techniques/T1046/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve subnet hosts"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:58:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:58:00Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:57:00Z", "end": "2026-12-20T09:58:00Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60000", "dst": "10.20.0.15:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60000},
+         "destination": {"ip": "10.20.0.15", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:57:40Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:57:40Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:56:40Z", "end": "2026-12-20T09:57:40Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60001", "dst": "10.20.0.16:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60001},
+         "destination": {"ip": "10.20.0.16", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:57:20Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:57:20Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:56:20Z", "end": "2026-12-20T09:57:20Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60002", "dst": "10.20.0.17:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60002},
+         "destination": {"ip": "10.20.0.17", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:57:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:57:00Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:56:00Z", "end": "2026-12-20T09:57:00Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60003", "dst": "10.20.0.18:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60003},
+         "destination": {"ip": "10.20.0.18", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:56:40Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:56:40Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:55:40Z", "end": "2026-12-20T09:56:40Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60004", "dst": "10.20.0.19:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60004},
+         "destination": {"ip": "10.20.0.19", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:56:20Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:56:20Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:55:20Z", "end": "2026-12-20T09:56:20Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60005", "dst": "10.20.0.20:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60005},
+         "destination": {"ip": "10.20.0.20", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:56:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:56:00Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:55:00Z", "end": "2026-12-20T09:56:00Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60006", "dst": "10.20.0.21:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60006},
+         "destination": {"ip": "10.20.0.21", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:55:40Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:55:40Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:54:40Z", "end": "2026-12-20T09:55:40Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60007", "dst": "10.20.0.22:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60007},
+         "destination": {"ip": "10.20.0.22", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:55:20Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:55:20Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:54:20Z", "end": "2026-12-20T09:55:20Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60008", "dst": "10.20.0.23:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60008},
+         "destination": {"ip": "10.20.0.23", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:55:00Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:54:00Z", "end": "2026-12-20T09:55:00Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60009", "dst": "10.20.0.24:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60009},
+         "destination": {"ip": "10.20.0.24", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:54:40Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:54:40Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:53:40Z", "end": "2026-12-20T09:54:40Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60010", "dst": "10.20.0.25:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60010},
+         "destination": {"ip": "10.20.0.25", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+      - {"_time": "2026-12-20T09:54:20Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T09:54:20Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T09:53:20Z", "end": "2026-12-20T09:54:20Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60011", "dst": "10.20.0.26:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60011},
+         "destination": {"ip": "10.20.0.26", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+    expect: {alerts: 1, groups: ["10.64.10.33"]}
+  - name: "quiet for one SSH session"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "tailscale:network",
+         "logged": "2026-12-20T10:07:00Z", "nodeId": "nQ4rS7tU1v21DEVEL",
+         "start": "2026-12-20T15:27:00.000000Z", "end": "2026-12-20T15:28:00.000000Z",
+         "subnetTraffic": [{"proto": 6, "src": "10.64.10.33:60022", "dst": "10.20.0.15:22",
+         "txPkts": 84, "txBytes": 9120, "rxPkts": 71, "rxBytes": 18344}],
+         "ecs": {"event": {"action": "subnet-traffic", "outcome": "unknown",
+         "provider": "tailscale"}, "source": {"ip": "10.64.10.33", "port": 60022},
+         "destination": {"ip": "10.20.0.15", "port": 22}, "network": {"transport": "tcp"},
+         "resource": {"name": "nQ4rS7tU1v21DEVEL", "type": "NODE"}}}
+    expect: {alerts: 0}

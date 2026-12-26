@@ -1,0 +1,85 @@
+id: email.sublime.malicious-message-flagged
+name: Sublime flagged a message as malicious
+description: >
+  Sublime gave a message group the attack score verdict malicious. The message reached at least one
+  mailbox before or while it was flagged, so the recipients may already have read it; check for
+  clicks and for sign-ins that follow.
+severity: medium
+status: active
+data_sources: ["sublime:messages"]
+query: |
+  _type=sublime:messages attack_score_verdict=malicious
+window: 5m
+every: 1m
+group_by: [ecs.url.domain]
+dedup: 1h
+tags: [attack.initial-access, attack.t1566]
+alert:
+  title: "Malicious message from {{ senders.values }} to {{ recipients.values }}"
+  fields:
+    - {label: "Recipients", value: "{{ recipients.values }}"}
+    - {label: "Sender", value: "{{ senders.values }}"}
+    - {label: "Subject", value: "{{ subjects.values }}"}
+    - {label: "Detection rules", value: "{{ detection_rule_names }}"}
+    - {label: "Verdict", value: "{{ attack_score_verdict }}"}
+    - {label: "Sending address", value: "{{ source_ips.values }}"}
+false_positives:
+  - "Phishing simulations sent by the security team; exclude the sender domain."
+investigation:
+  - "Recipients who clicked a link: _type=sublime:messages sender_domains.values=\"{{
+    sender_domains.values }}\" link_clicks.total>=1 | table _time,
+    link_clicks.values.mailbox.email_address, link_clicks.values.url"
+  - "Other messages from the sender domain: _type=sublime:messages sender_domains.values=\"{{
+    sender_domains.values }}\" | table _time, recipients.values, subjects.values,
+    attack_score_verdict"
+  - "Sign-ins by the recipients afterwards: ecs.event.action=*login* ecs.user.email=*@example.com |
+    stats count() as logins by ecs.user.email, ecs.source.ip, ecs.source.geo.country_iso_code,
+    ecs.event.outcome"
+references:
+  - "https://docs.sublime.security/docs/export-audit-logs-and-message-events"
+  - "https://attack.mitre.org/techniques/T1566/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a malicious verdict"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 0, "truncated": false, "values": []},
+         "ecs": {"event": {"action": "message_group.flagged", "outcome": "unknown",
+         "provider": "sublime"}, "user": {"name": "billing@example.net",
+         "email": "billing@example.net", "target": {"name": "bob@example.com"}},
+         "source": {"ip": "203.0.113.80"}, "url": {"domain": "example.net"},
+         "resource": {"name": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "type": "message_group"}}}
+    expect: {alerts: 1, groups: ["example.net"]}
+  - name: "quiet for an unknown verdict"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "unknown",
+         "detection_rule_names": ["Newsletter with tracking links"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 0, "truncated": false, "values": []},
+         "ecs": {"event": {"action": "message_group.flagged", "outcome": "unknown",
+         "provider": "sublime"}, "user": {"name": "billing@example.net",
+         "email": "billing@example.net", "target": {"name": "bob@example.com"}},
+         "source": {"ip": "203.0.113.80"}, "url": {"domain": "example.net"},
+         "resource": {"name": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "type": "message_group"}}}
+    expect: {alerts: 0}

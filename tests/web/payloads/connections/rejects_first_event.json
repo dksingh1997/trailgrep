@@ -1,0 +1,56 @@
+{
+ "compression": "gzip",
+ "events": [
+  {
+   "dropped": false,
+   "file": "collect/cr_01mam13shg9hwxfkt68bzyqytw/custom_json/2026/12/20/12/0b36fe85-4b66-498c-880e-aa0418c339c9.ndjson.gz",
+   "normalised": {},
+   "parsed": {
+    "n": 1,
+    "timestamp": "2026-12-20T11:00:01Z",
+    "user": "alice@example.com"
+   },
+   "raw": "{\"timestamp\":\"2026-12-20T11:00:01Z\",\"user\":\"alice@example.com\",\"n\":1}",
+   "time": "2026-12-20T11:00:01.000Z",
+   "time_source": "timestamp",
+   "timestamp": {
+    "explanation": "Read from the field `timestamp`.",
+    "field": "timestamp",
+    "source": "field",
+    "value": "2026-12-20T11:00:01.000Z"
+   },
+   "warnings": []
+  }
+ ],
+ "files": [
+  {
+   "bad_records": 0,
+   "error": null,
+   "events": 1,
+   "key": "collect/cr_01mam13shg9hwxfkt68bzyqytw/custom_json/2026/12/20/12/0b36fe85-4b66-498c-880e-aa0418c339c9.ndjson.gz",
+   "last_modified": "2026-12-24T12:41:15Z",
+   "modified_at": "2026-12-24T12:41:15Z",
+   "size": 86
+  }
+ ],
+ "format": "jsonl",
+ "index": "custom-json",
+ "method": "push",
+ "origin": "collected",
+ "source_type": "custom:json",
+ "summary": {
+  "bad_records": 0,
+  "dropped": 0,
+  "events": 1,
+  "missing_time": 0,
+  "step_errors": 0,
+  "unknown_fields": [],
+  "unparsed": 0
+ },
+ "transforms": [
+  {
+   "type": "normalize"
+  }
+ ],
+ "warnings": []
+}

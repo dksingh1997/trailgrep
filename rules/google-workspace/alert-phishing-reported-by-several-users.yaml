@@ -1,0 +1,65 @@
+id: google-workspace.alert-phishing-reported-by-several-users
+name: Same sender reported as phishing by several users
+description: >
+  Three or more phishing reports named the same sender within an hour. One report may be a
+  mistake; several mean a campaign reached many inboxes and some recipients will have clicked.
+severity: medium
+status: active
+data_sources: ["google:alerts"]
+query: |
+  _type=google:alerts type=("User reported phishing" "Suspicious message reported") data.maliciousEntity.fromHeader:*
+  | stats count() as reports, dc(data.messages.recipient) as recipients by data.maliciousEntity.fromHeader
+  | where reports >= 3
+window: 1h
+every: 5m
+group_by: [data.maliciousEntity.fromHeader]
+dedup: 6h
+tags: [attack.initial-access, attack.t1566.002, phishing]
+alert:
+  title: "{{ reports }} phishing reports for sender {{ data.maliciousEntity.fromHeader }}"
+  fields:
+    - {label: Sender, value: "{{ data.maliciousEntity.fromHeader }}"}
+    - {label: Reports, value: "{{ reports }}"}
+    - {label: Recipients, value: "{{ recipients }}"}
+false_positives:
+  - "Newsletters that users report instead of unsubscribing."
+investigation:
+  - "Every recipient named in the reports: _type=google:alerts
+    data.maliciousEntity.fromHeader=\"<sender>\" | stats count() by data.messages.recipient,
+    data.messages.subjectText"
+  - "Sign-ins by the recipients afterwards: _type=google:workspace id.applicationName=login
+    events.name=(login_success suspicious_login) | stats count() by actor.email, ipAddress"
+  - "OAuth grants after the campaign: _type=google:workspace id.applicationName=token
+    events.name=authorize | stats count() by actor.email, events.parameters.value"
+references:
+  - https://developers.google.com/workspace/admin/alertcenter/reference/alert-types
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three reports
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net},
+         messages: [{recipient: user00@example.com, subjectText: Overdue invoice 4471}]},
+         metadata: {status: NOT_STARTED, severity: HIGH}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net},
+         messages: [{recipient: user01@example.com, subjectText: Overdue invoice 4471}]},
+         metadata: {status: NOT_STARTED, severity: HIGH}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net},
+         messages: [{recipient: user02@example.com, subjectText: Overdue invoice 4471}]},
+         metadata: {status: NOT_STARTED, severity: HIGH}}
+    expect: {alerts: 1, groups: [billing@example.net]}
+  - name: one report
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net}}, metadata: {status: NOT_STARTED,
+         severity: HIGH}}
+    expect: {alerts: 0}

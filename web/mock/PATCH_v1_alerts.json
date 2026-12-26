@@ -1,0 +1,95 @@
+{
+ "failed": [
+  {
+   "error": "No such alert.",
+   "id": "alr_missing"
+  }
+ ],
+ "items": [
+  {
+   "acknowledged_at": "2026-12-20T11:20:00.000Z",
+   "acknowledged_by": "analyst-user",
+   "assignee": null,
+   "case_id": null,
+   "closed_at": "2026-12-20T11:20:00.000Z",
+   "closed_by": "analyst-user",
+   "count": 1,
+   "created_at": "2026-12-20T10:12:00.000Z",
+   "detection_id": "d_lgg7s6zgpk4hvwsxsga6xt3lsh",
+   "entities": [
+    {
+     "field": "userIdentity.arn",
+     "kind": "user",
+     "value": "arn:aws:iam::111122223333:user/bob"
+    }
+   ],
+   "first_event_at": "2026-12-20T10:10:51.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/bob"
+   },
+   "group_field": "userIdentity.arn",
+   "group_value": "arn:aws:iam::111122223333:user/bob",
+   "id": "alr_01mak37eh5yxz2a75dyvd8frcn",
+   "last_event_at": "2026-12-20T10:10:51.000Z",
+   "notes_count": 1,
+   "resolution": "benign",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "severity": "high",
+   "source_type": "aws:cloudtrail",
+   "status": "closed",
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/bob",
+   "updated_at": "2026-12-20T11:20:00.000Z",
+   "verdict": "benign",
+   "window_end": "2026-12-20T10:12:00.000Z",
+   "window_start": "2026-12-20T10:07:00.000Z"
+  },
+  {
+   "acknowledged_at": "2026-12-20T11:20:00.000Z",
+   "acknowledged_by": "analyst-user",
+   "assignee": null,
+   "case_id": null,
+   "closed_at": "2026-12-20T11:20:00.000Z",
+   "closed_by": "analyst-user",
+   "count": 1,
+   "created_at": "2026-12-20T10:12:00.000Z",
+   "detection_id": "d_vo34mc7dcamgcxf2tacyd7xyde",
+   "entities": [
+    {
+     "field": "userIdentity.arn",
+     "kind": "user",
+     "value": "arn:aws:iam::111122223333:user/carol"
+    }
+   ],
+   "first_event_at": "2026-12-20T10:10:52.000Z",
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/carol"
+   },
+   "group_field": "userIdentity.arn",
+   "group_value": "arn:aws:iam::111122223333:user/carol",
+   "id": "alr_01mak37eh66fadkxdfm5cdtes2",
+   "last_event_at": "2026-12-20T10:10:52.000Z",
+   "notes_count": 1,
+   "resolution": "benign",
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "severity": "high",
+   "source_type": "aws:cloudtrail",
+   "status": "closed",
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/carol",
+   "updated_at": "2026-12-20T11:20:00.000Z",
+   "verdict": "benign",
+   "window_end": "2026-12-20T10:12:00.000Z",
+   "window_start": "2026-12-20T10:07:00.000Z"
+  }
+ ],
+ "updated": 2
+}

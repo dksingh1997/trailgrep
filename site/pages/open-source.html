@@ -1,0 +1,96 @@
+---
+title: Open source
+description: Trailgrep is open source under the Apache-2.0 license. How to run it yourself, what it is built on, and how to contribute rules, sources, code and docs.
+path: /open-source/
+---
+<section class="page-hero">
+<div class="wrap">
+<p class="eyebrow">Open source</p>
+<h1>Read it, run it, change it</h1>
+<p class="lead">Trailgrep is open source. You can run the whole platform on your own machines, read every line that touches your logs, and change what does not fit.</p>
+</div>
+</section>
+
+<section class="band" aria-labelledby="license-title">
+<div class="wrap split">
+<div>
+<h2 id="license-title">License</h2>
+<p>Trailgrep is licensed under the Apache License, version 2.0. You may use it, change it and distribute it, including commercially, under the terms of that license.</p>
+<ul class="check-list">
+<li>The default search engine is built into Trailgrep and carries the same license. Quickwit 0.9.3, the second choice, is also Apache-2.0.</li>
+<li>The core packages use the Python standard library and PyYAML. The web pages are plain HTML, CSS and JavaScript with no build step.</li>
+<li>Detection rules written for Trailgrep carry their license in the rule file. Rules converted from Sigma keep their author and are marked with Sigma's Detection Rule License (DRL-1.1), in their own directory.</li>
+<li>Third-party rule sets and data sets are used only where their license allows, with the license and source recorded next to them.</li>
+</ul>
+</div>
+<div>
+<h2>What is in the repository</h2>
+<div class="table-wrap" role="region" aria-label="Repository contents" tabindex="0">
+<table class="data-table">
+<thead><tr><th scope="col">Part</th><th scope="col">What it is</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ingest</th><td>Object store readers, formats, transforms, timestamp extraction, workers and backfill</td></tr>
+<tr><th scope="row">Query</th><td>Parser, compiler, pipeline stages and the row matcher</td></tr>
+<tr><th scope="row">Detections</th><td>Streaming matcher, scheduler, deduplication, alert templates, rule tests and sinks</td></tr>
+<tr><th scope="row">Gateway</th><td>REST API, MCP server, roles, API keys, audit and usage indexes</td></tr>
+<tr><th scope="row">Web app</th><td>Search, context, detections, alerts, collect, library and dashboards</td></tr>
+<tr><th scope="row">Benchmarks</th><td>Data generator, harness and the scripts that produce every published number</td></tr>
+</tbody>
+</table>
+</div>
+<p class="muted">The public repository is not published yet. This page will link to it when it is.</p>
+</div>
+</div>
+</section>
+
+<section class="band band-sunken" aria-labelledby="selfhost-title">
+<div class="wrap split">
+<div>
+<h2 id="selfhost-title">Run it yourself</h2>
+<ol class="steps">
+<li><h3>Check the machine</h3><p>You need Python 3.9 or later. The built-in search engine is part of Trailgrep, so there is no engine to install; Quickwit is the second engine, and is used only when you name it. <code>trailgrep doctor</code> checks Python, the engine, the data directory and object storage access, and prints what to fix.</p></li>
+<li><h3>Try the demo</h3><p><code>trailgrep demo</code> generates sample logs, ingests them, loads the starter rules and prints the address of the web app.</p></li>
+<li><h3>Run the server</h3><p><code>trailgrep serve</code> runs the API, the web app, the ingest workers and the detection scheduler in one process.</p></li>
+<li><h3>Connect a real source</h3><p>Create an index and point <code>trailgrep ingest</code> at a bucket prefix or a folder. Add <code>--watch</code> to keep reading new files.</p></li>
+</ol>
+<p><a href="@doc:getting-started/index.md">The quick start has every step</a></p>
+<div class="callout callout-note" role="note">
+<p class="callout-title">Status</p>
+<p>This is a pre-release. It has been built and tested on one machine with public and generated data. Docker Compose and Terraform files for AWS are written, but none has been deployed yet. <a href="@doc:overview/limits.md">The docs list what is tested and what is not.</a></p>
+</div>
+</div>
+<div>
+{{ code bash "From a clone to a running demo" }}
+trailgrep doctor
+trailgrep demo --size 200MB
+trailgrep serve --listen 127.0.0.1:8280
+{{ endcode }}
+{{ code bash "Index your own logs" }}
+trailgrep index create cloudtrail
+trailgrep ingest ./logs/cloudtrail --source aws:cloudtrail --index cloudtrail --watch
+trailgrep query 'eventName:ConsoleLogin | stats count() by sourceIPAddress' --start -24h
+{{ endcode }}
+{{ code bash "Settings are environment variables" }}
+export TRAILGREP_DATA_DIR=./trailgrep-data
+export TRAILGREP_ENGINE_URL=s3://example-index/trailgrep
+export TRAILGREP_OBJSTORE_URL=s3://example-logs/trailgrep
+{{ endcode }}
+</div>
+</div>
+</section>
+
+<section class="band" aria-labelledby="contribute-title">
+<div class="wrap">
+<div class="band-head">
+<h2 id="contribute-title">Contribute</h2>
+<p>The most useful contributions are small and testable. Each of these has a test command that runs without a server or a network.</p>
+</div>
+<ul class="feature-grid">
+<li class="feature"><span class="feature-key">rules</span><h3>Detection rules</h3><p>One YAML file per rule, with at least one test that fires and one that stays quiet. Run <code>trailgrep rules validate</code> and <code>trailgrep rules test</code> before you send it.</p></li>
+<li class="feature"><span class="feature-key">sources</span><h3>Log sources</h3><p>A parser for a new log type, with sample events that are synthetic or come from a public data set. No real account numbers, host names or addresses.</p></li>
+<li class="feature"><span class="feature-key">code</span><h3>Code</h3><p>Python that runs on 3.9 with the standard library and PyYAML. Tests run with <code>python3 -m pytest</code> and need no network.</p></li>
+<li class="feature"><span class="feature-key">docs</span><h3>Documentation</h3><p>Markdown under <code>docs/site/</code>. Every page shows its source path. <code>python3 site/build.py</code> builds the site and fails on a broken link.</p></li>
+</ul>
+<p class="muted">How to send changes will be described here when the public repository opens.</p>
+</div>
+</section>

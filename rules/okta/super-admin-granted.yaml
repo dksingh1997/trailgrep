@@ -1,0 +1,64 @@
+id: okta.super-admin-granted
+name: Okta super administrator role granted
+description: >
+  The super administrator role was given to a user, group or OAuth client. A super admin can
+  change every policy, read every secret and create other admins, so a grant outside change
+  control is the single most valuable step for an attacker in Okta.
+severity: critical
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(user.account.privilege.grant group.privilege.grant app.oauth2.client.privilege.grant)
+    outcome.result=SUCCESS debugContext.debugData.privilegeGranted:"Super administrator"
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor.alternateId }} granted super administrator to {{ target.alternateId }}"
+  fields:
+    - {label: Granted by, value: "{{ actor.alternateId }}"}
+    - {label: Granted to, value: "{{ target.alternateId }}"}
+    - {label: Roles, value: "{{ debugContext.debugData.privilegeGranted }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+false_positives:
+  - "Planned break-glass account creation; the change ticket should name both people."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/administrators-admin-comparison.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: super admin to a user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.account.privilege.grant, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example}],
+         debugContext: {debugData: {privilegeGranted: Super administrator}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: read-only admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.account.privilege.grant, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example}],
+         debugContext: {debugData: {privilegeGranted: Read-only administrator}}}
+    expect: {alerts: 0}

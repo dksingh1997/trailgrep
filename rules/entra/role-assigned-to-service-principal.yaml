@@ -1,0 +1,71 @@
+id: entra.role-assigned-to-service-principal
+name: Directory role assigned to a service principal
+description: >
+  An application identity was given a directory role. Service principals sign in with a secret
+  or certificate and skip MFA and most Conditional Access, so a role held by one is a durable
+  back door for whoever holds its credential.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"member to role" result=success targetResources.type=ServicePrincipal
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003, privilege-change]
+alert:
+  title: "Directory role assigned to service principal {{ targetResources.displayName }}"
+  fields:
+    - {label: Service principal, value: "{{ targetResources.displayName }}"}
+    - {label: Role properties, value: "{{ targetResources.modifiedProperties.newValue }}"}
+    - {label: Assigned by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+false_positives:
+  - "Automation identities set up by the platform team."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+  - "Sign-ins by the application since the change: _type=entra:signin appDisplayName=\"<name>\" |
+    stats count() by ipAddress, resourceDisplayName, status.errorCode"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-applications
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: role given to an app
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: ServicePrincipal, displayName: backup-sync,
+         id: "5d0c7e1a-41f6-4b0e-9f0a-2b7f6f1f3c11",
+         modifiedProperties: [{displayName: Role.DisplayName, oldValue: null,
+         newValue: "\"User Administrator\""}, {displayName: Role.ObjectID, oldValue: null,
+         newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null,
+         newValue: "\"UserAdministrator\""}]}, {type: Role,
+         id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 1, groups: [backup-sync]}
+  - name: role given to a person
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role, category: RoleManagement, result: success,
+         loggedByService: Core Directory, operationType: Assign,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: bob@example.com,
+         displayName: Bob Example, modifiedProperties: [{displayName: Role.DisplayName,
+         oldValue: null, newValue: "\"User Administrator\""}, {displayName: Role.ObjectID,
+         oldValue: null, newValue: "\"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3\""},
+         {displayName: Role.WellKnownObjectName, oldValue: null,
+         newValue: "\"UserAdministrator\""}]}, {type: Role,
+         id: "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}]}
+    expect: {alerts: 0}

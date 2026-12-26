@@ -1,0 +1,15 @@
+{
+ "id": "ir_05",
+ "name": "GuardDuty findings",
+ "storage_account_id": null,
+ "prefix": "AWSLogs/111122223333/GuardDuty/",
+ "source_type": "aws:guardduty",
+ "index": "main",
+ "format": "ndjson",
+ "compression": "gzip",
+ "transforms": [],
+ "enabled": true,
+ "files_indexed": 9120,
+ "last_file_at": "2026-12-24T11:56:00Z",
+ "created_at": "2026-11-18T12:00:00Z"
+}

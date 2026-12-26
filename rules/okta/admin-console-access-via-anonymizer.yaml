@@ -1,0 +1,60 @@
+id: okta.admin-console-access-via-anonymizer
+name: Okta Admin Console opened through a proxy or anonymizer
+description: >
+  An administrator opened the Admin Console from an address Okta classifies as a proxy, VPN
+  service or Tor exit. Administrators rarely need to hide where they are; attackers with a
+  stolen admin session almost always do.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.session.access_admin_app outcome.result=SUCCESS securityContext.isProxy=true
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.initial-access, attack.t1078.004, attack.command-and-control, attack.t1090.003, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} opened the Admin Console through a proxy ({{ client.ipAddress }})"
+  fields:
+    - {label: Admin, value: "{{ actor.alternateId }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Network, value: "{{ securityContext.asOrg }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "Administrators who use a personal VPN service; add their egress ranges to a network zone and
+    exclude it."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: admin console through a proxy
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.session.access_admin_app, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}, securityContext: {isProxy: true, asOrg: example hosting}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: admin console from the office
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.session.access_admin_app, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, securityContext: {isProxy: false, asOrg: example broadband}}
+    expect: {alerts: 0}

@@ -1,0 +1,61 @@
+id: m365.inbox-rule-forwards-mail
+name: Inbox rule forwards or redirects mail
+description: >
+  A mailbox rule was created or changed so that it forwards or redirects messages. After a
+  mailbox is taken over this is the usual way to keep reading the victim's mail once the
+  password has been changed.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation=("New-InboxRule" "Set-InboxRule")
+    Parameters.Name=(ForwardTo ForwardAsAttachmentTo RedirectTo)
+  | eval account = coalesce(ecs.user.email, UserId)
+window: 5m
+every: 1m
+group_by: [account]
+dedup: 6h
+tags: [attack.collection, attack.t1114.003, attack.persistence, attack.t1137.005, data-exposure]
+alert:
+  title: "Inbox rule in the mailbox of {{ UserId }} forwards mail"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Rule, value: "{{ ObjectId }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Forwarding to a colleague or shared mailbox during leave."
+investigation:
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/defender-xdr/alert-grading-playbook-inbox-manipulation-rules
+  - https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: rule forwards to an outside address
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-InboxRule,
+         Workload: Exchange, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Name, Value: sync},
+         {Name: ForwardTo, Value: archive.box@example.net}, {Name: StopProcessingRules,
+         Value: "True"}], ObjectId: "bob\\sync"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: rule files newsletters
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: New-InboxRule,
+         Workload: Exchange, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Name, Value: News},
+         {Name: FromAddressContainsWords, Value: newsletter}, {Name: MoveToFolder,
+         Value: Newsletters}], ObjectId: "bob\\News"}
+    expect: {alerts: 0}

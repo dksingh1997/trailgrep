@@ -1,0 +1,79 @@
+{
+ "actions": [],
+ "body": "1 matching event in 5m for `userIdentity.arn` = `arn:aws:iam::111122223333:user/alice`.",
+ "body_format": "slack",
+ "body_plain": "1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.",
+ "fields": [
+  {
+   "label": "Source IP",
+   "value": "198.51.100.7"
+  }
+ ],
+ "link": "https://trailgrep.example.com/alerts/d_01JFM3Z8Q4X7T2V9B6KDNRHW5C",
+ "ok": true,
+ "request": {
+  "body": {
+   "attachments": [
+    {
+     "blocks": [
+      {
+       "text": {
+        "text": "1 matching event in 5m for `userIdentity.arn` = `arn:aws:iam::111122223333:user/alice`.",
+        "type": "mrkdwn"
+       },
+       "type": "section"
+      },
+      {
+       "fields": [
+        {
+         "text": "*Source IP*\n198.51.100.7",
+         "type": "mrkdwn"
+        }
+       ],
+       "type": "section"
+      },
+      {
+       "elements": [
+        {
+         "text": "Severity: High  |  Rule: aws.iam.access-key-created-for-another-user  |  Events: 1  |  2026-12-20 10:05 UTC",
+         "type": "mrkdwn"
+        }
+       ],
+       "type": "context"
+      },
+      {
+       "elements": [
+        {
+         "action_id": "trailgrep_link_0",
+         "text": {
+          "emoji": false,
+          "text": "View alert",
+          "type": "plain_text"
+         },
+         "type": "button",
+         "url": "https://trailgrep.example.com/alerts/d_01JFM3Z8Q4X7T2V9B6KDNRHW5C"
+        }
+       ],
+       "type": "actions"
+      }
+     ],
+     "color": "#E8590C",
+     "fallback": "[HIGH] Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+    }
+   ],
+   "text": "*Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice*",
+   "unfurl_links": false,
+   "unfurl_media": false
+  },
+  "headers": {
+   "Content-Type": "application/json",
+   "User-Agent": "trailgrep-sinks/1"
+  },
+  "method": "POST",
+  "url": "https://hooks.slack.com/[redacted]"
+ },
+ "runbook": null,
+ "severity": "high",
+ "sink_type": "slack",
+ "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+}

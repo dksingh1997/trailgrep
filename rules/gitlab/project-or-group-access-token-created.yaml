@@ -1,0 +1,58 @@
+id: gitlab.project-or-group-access-token-created
+name: GitLab project or group access token created
+description: >
+  A project or group access token was created. The token acts as a bot member with its own role
+  and is not tied to anyone's sign-in, MFA or offboarding.
+severity: medium
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(project_access_token_created group_access_token_created)
+window: 5m
+every: 1m
+group_by: [details.entity_path]
+dedup: 6h
+tags: [attack.persistence, attack.t1098.001, attack.credential-access, attack.t1528, privilege-change]
+alert:
+  title: "Access token created on {{ details.entity_path }} by {{ details.author_name }}"
+  fields:
+    - {label: Project or group, value: "{{ details.entity_path }}"}
+    - {label: Event, value: "{{ event_name }}"}
+    - {label: Detail, value: "{{ details.custom_message }}"}
+    - {label: Created by, value: "{{ details.author_email }}"}
+    - {label: Source IP, value: "{{ details.ip_address }}"}
+false_positives:
+  - "Automation set up by maintainers."
+investigation:
+  - "Other changes to the same project or group: _type=gitlab:audit details.entity_path=\"<path>\" |
+    table _time, event_name, details.author_name, details.custom_message"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+references:
+  - https://docs.gitlab.com/security/tokens/
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: group access token created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: group_access_token_created, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Group, target_details: example-org,
+         ip_address: "203.0.113.80", entity_path: example-org,
+         custom_message: "Created group access token with token_id: 81 with scopes: [\"api\", \"write_repository\"] and Owner access level."}}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: group access token creation refused
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "gitlab:audit", entity_type: Group,
+         event_name: group_access_token_creation_failed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Group, target_details: example-org,
+         ip_address: "198.51.100.24", entity_path: example-org,
+         custom_message: "Attempted to create group access token but failed with message: User does not have permission to create group access token"}}
+    expect: {alerts: 0}

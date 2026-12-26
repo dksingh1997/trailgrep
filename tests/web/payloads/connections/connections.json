@@ -1,0 +1,247 @@
+{
+ "items": [
+  {
+   "backfill": {
+    "id": "bf_01mak5nqk78mxt8gjcrmsdqzr0",
+    "status": "done"
+   },
+   "collect_rule_id": null,
+   "compression": null,
+   "created_at": "2026-12-24T04:41:42.585402Z",
+   "created_by": "system",
+   "credential": {
+    "expires_at": null,
+    "kind": "role",
+    "last_rotated_at": null
+   },
+   "credential_expires_at": null,
+   "events_24h": 50,
+   "expected_cadence": null,
+   "expected_cadence_seconds": 3600.0,
+   "format": null,
+   "gb_24h": 4.3e-05,
+   "health": {
+    "api_errors_24h": 0,
+    "bad_records_24h": 0,
+    "bytes_24h": 42600,
+    "events_1h": 19,
+    "events_24h": 50,
+    "lag_p50_seconds": 3397.0,
+    "lag_p95_seconds": 3458.0,
+    "last_arrival_at": "2026-12-20T18:02:40Z",
+    "last_event_at": "2026-12-20T17:05:09Z",
+    "reason": "Events arriving as expected",
+    "status": "healthy",
+    "throttled_24h": 0,
+    "warnings": []
+   },
+   "id": "con_01mak5nqds93xyhcvpm2ephh5h",
+   "index": "aws-cloudtrail",
+   "index_rule_id": "ir_01mak5nqds7tg55p893bk3fhfb",
+   "key_regex": null,
+   "kind": "s3",
+   "last_event_at": "2026-12-20T17:05:09Z",
+   "method": "s3",
+   "name": "Production CloudTrail",
+   "prefix": "AWSLogs/",
+   "reason": "Events arriving as expected",
+   "retention_days": 365,
+   "rules": {
+    "active": null,
+    "available": 188
+   },
+   "source_name": "AWS CloudTrail",
+   "source_type": "aws:cloudtrail",
+   "state": "active",
+   "status": "healthy",
+   "storage_account": {
+    "bucket": "logs-example",
+    "created_at": "2026-12-24T04:41:42.585019Z",
+    "external_id": "0123456789abcdef0123456789abcdef",
+    "id": "sa_01mak5nqdrshcsknvvftyz4m35",
+    "name": "logs-example",
+    "queue_url": "https://sqs.us-east-1.amazonaws.com/111122223333/trailgrep-logs-example-events",
+    "region": "us-east-1",
+    "role_arn": "arn:aws:iam::111122223333:role/trailgrep-logs-example-a7ea",
+    "type": "s3",
+    "updated_at": "2026-12-24T04:41:42.585019Z",
+    "version": 1
+   },
+   "storage_account_id": "sa_01mak5nqdrshcsknvvftyz4m35",
+   "transforms": [],
+   "updated_at": "2026-12-24T04:41:42.585402Z",
+   "vendor": "Amazon Web Services",
+   "version": 1,
+   "waiting_for_first_event": false
+  },
+  {
+   "backfill": null,
+   "collect_rule_id": "cr_01mak5nqk99rk3nzwpny5fadvn",
+   "config": {
+    "domain": "example.okta.com",
+    "secret_fields": [
+     "api_token"
+    ]
+   },
+   "created_at": "2026-12-24T04:41:42.817944Z",
+   "created_by": "system",
+   "credential": {
+    "expires_at": null,
+    "kind": "api_credentials",
+    "last_rotated_at": null
+   },
+   "credential_expires_at": null,
+   "events_24h": 7,
+   "expected_cadence": null,
+   "expected_cadence_seconds": 3600.0,
+   "gb_24h": 2e-06,
+   "health": {
+    "api_errors_24h": 0,
+    "bad_records_24h": 0,
+    "bytes_24h": 2215,
+    "events_1h": 2,
+    "events_24h": 7,
+    "lag_p50_seconds": 6970.0,
+    "lag_p95_seconds": 7060.0,
+    "last_arrival_at": "2026-12-20T18:02:40Z",
+    "last_event_at": "2026-12-20T16:05:00Z",
+    "reason": "Events arriving as expected",
+    "status": "healthy",
+    "throttled_24h": 0,
+    "warnings": []
+   },
+   "id": "con_01mak5nqn1gdh3xhkmqas13npx",
+   "index": "okta-system",
+   "index_rule_id": "ir_01mak5nqn12jqrwtyf6tn97jap",
+   "interval": "1m",
+   "kind": "pull",
+   "last_event_at": "2026-12-20T16:05:00Z",
+   "method": "pull",
+   "name": "Okta",
+   "reason": "Events arriving as expected",
+   "retention_days": null,
+   "rules": {
+    "active": null,
+    "available": 60
+   },
+   "source_name": "Okta System Log",
+   "source_type": "okta:system",
+   "state": "active",
+   "status": "healthy",
+   "storage_account_id": null,
+   "transforms": [],
+   "updated_at": "2026-12-24T04:41:42.817944Z",
+   "vendor": "Okta",
+   "version": 1,
+   "waiting_for_first_event": false
+  },
+  {
+   "backfill": null,
+   "collect_rule_id": "cr_01mak5nqp0fdzd2w82cnqche9q",
+   "created_at": "2026-12-24T04:41:42.849031Z",
+   "created_by": "system",
+   "credential": {
+    "expires_at": null,
+    "kind": "push_token",
+    "last_rotated_at": null
+   },
+   "credential_expires_at": null,
+   "events_24h": 0,
+   "expected_cadence": null,
+   "expected_cadence_seconds": null,
+   "gb_24h": 0.0,
+   "health": {
+    "api_errors_24h": 0,
+    "bad_records_24h": 0,
+    "bytes_24h": 0,
+    "events_1h": 0,
+    "events_24h": 0,
+    "lag_p50_seconds": null,
+    "lag_p95_seconds": null,
+    "last_arrival_at": null,
+    "last_event_at": null,
+    "reason": "Waiting for the first event. Send one with the sender settings shown for this connection.",
+    "status": "waiting",
+    "throttled_24h": 0,
+    "warnings": []
+   },
+   "id": "con_01mak5nqp0bbvb48dgvsf8z3fx",
+   "index": "custom-json",
+   "index_rule_id": "ir_01mak5nqp0k0zyfwg33rxbp0dw",
+   "interval": "10s",
+   "kind": "push",
+   "last_event_at": null,
+   "method": "push",
+   "name": "App logs",
+   "reason": "Waiting for the first event. Send one with the sender settings shown for this connection.",
+   "receiver": {
+    "hec_raw_url": "https://trailgrep.example.com/services/collector/raw",
+    "hec_url": "https://trailgrep.example.com/services/collector/event",
+    "id": "cr_01mak5nqp0fdzd2w82cnqche9q",
+    "limits": {
+     "max_body_bytes": 33554432,
+     "max_event_bytes": 1048576,
+     "max_events": 50000
+    },
+    "rotation_pending": false,
+    "senders": {
+     "curl": {
+      "language": "sh",
+      "text": "curl -sS -X POST 'https://trailgrep.example.com/v1/collect/http/cr_01mak5nqp0fdzd2w82cnqche9q' \\\n  -H 'Authorization: Bearer <the token shown when this connection was created>' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '{\"message\":\"hello from curl\",\"user\":\"alice\"}'",
+      "title": "curl"
+     },
+     "fluent_bit": {
+      "language": "ini",
+      "text": "[OUTPUT]\n    Name             http\n    Match            *\n    Host             trailgrep.example.com\n    Port             443\n    URI              /v1/collect/http/cr_01mak5nqp0fdzd2w82cnqche9q\n    Format           json_lines\n    Json_date_key    timestamp\n    Json_date_format iso8601\n    Header           Authorization Bearer <the token shown when this connection was created>\n    Compress         gzip\n    tls              On",
+      "title": "Fluent Bit"
+     },
+     "splunk_hec": {
+      "language": "sh",
+      "text": "curl -sS 'https://trailgrep.example.com/services/collector/event' \\\n  -H 'Authorization: Splunk <the token shown when this connection was created>' \\\n  -d '{\"event\": {\"message\": \"hello from an HEC sender\"}}'",
+      "title": "Splunk HEC-compatible senders (Cribl, Fluent Bit splunk output, Vector splunk_hec_logs, Splunk forwarders)",
+      "token": "<the token shown when this connection was created>",
+      "url": "https://trailgrep.example.com/services/collector/event"
+     },
+     "vector": {
+      "language": "toml",
+      "text": "[sinks.trailgrep]\ntype = \"http\"\ninputs = [\"<your source or transform>\"]\nuri = \"https://trailgrep.example.com/v1/collect/http/cr_01mak5nqp0fdzd2w82cnqche9q\"\nmethod = \"post\"\ncompression = \"gzip\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nauth.strategy = \"bearer\"\nauth.token = \"<the token shown when this connection was created>\"",
+      "title": "Vector"
+     },
+     "webhook": {
+      "alternative_header": {
+       "X-Trailgrep-Token": "<the token shown when this connection was created>"
+      },
+      "body": "One JSON object, a JSON array of objects, or one JSON object per line. gzip is accepted with Content-Encoding: gzip.",
+      "headers": {
+       "Authorization": "Bearer <the token shown when this connection was created>",
+       "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "title": "Generic webhook",
+      "url": "https://trailgrep.example.com/v1/collect/http/cr_01mak5nqp0fdzd2w82cnqche9q"
+     }
+    },
+    "token_hint": "TLNw",
+    "token_included": false,
+    "url": "https://trailgrep.example.com/v1/collect/http/cr_01mak5nqp0fdzd2w82cnqche9q"
+   },
+   "retention_days": null,
+   "rules": {
+    "active": null,
+    "available": 0
+   },
+   "source_name": "Custom JSON logs",
+   "source_type": "custom:json",
+   "state": "active",
+   "status": "waiting",
+   "storage_account_id": null,
+   "transforms": [],
+   "updated_at": "2026-12-24T04:41:42.849031Z",
+   "vendor": "Custom",
+   "version": 1,
+   "waiting_for_first_event": true
+  }
+ ],
+ "next": null,
+ "total": 3
+}

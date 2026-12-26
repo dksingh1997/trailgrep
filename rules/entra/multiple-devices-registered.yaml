@@ -1,0 +1,65 @@
+id: entra.multiple-devices-registered
+name: One user registered several devices
+description: >
+  A user registered three or more devices in an hour. A registered device earns a primary
+  refresh token and can satisfy device-based Conditional Access, so attackers with a stolen
+  session register their own machines to keep access.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Register device" result=success
+  | stats dc(targetResources.displayName) as devices, values(targetResources.displayName) as names by initiatedBy.user.userPrincipalName
+  | where devices >= 3
+window: 1h
+every: 5m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.persistence, attack.t1098.005, attack.defense-evasion, account-takeover]
+alert:
+  title: "{{ initiatedBy.user.userPrincipalName }} registered {{ devices }} devices in an hour"
+  fields:
+    - {label: User, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Devices, value: "{{ names }}"}
+false_positives:
+  - "IT staff enrolling shared or kiosk devices."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins of the user around the registrations: _type=entra:signin userPrincipalName=\"<actor>\"
+    | table _time, ipAddress, deviceDetail.displayName, deviceDetail.operatingSystem,
+    appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-devices
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three devices
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "entra:audit", activityDisplayName: Register device,
+         category: Device, result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: DESKTOP-K0}]}
+      - {_time: "2026-12-20T10:06:00Z", _type: "entra:audit", activityDisplayName: Register device,
+         category: Device, result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: DESKTOP-K1}]}
+      - {_time: "2026-12-20T10:07:00Z", _type: "entra:audit", activityDisplayName: Register device,
+         category: Device, result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: DESKTOP-K2}]}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one new laptop
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "entra:audit", activityDisplayName: Register device,
+         category: Device, result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: bob@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Device, displayName: LAPTOP-042}]}
+    expect: {alerts: 0}

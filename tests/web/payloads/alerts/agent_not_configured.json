@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "agent_not_configured",
+  "message": "No API credential is configured. Set ANTHROPIC_API_KEY for the server, or sign in with `ant auth login` and set TRAILGREP_AGENT_CREDENTIALS=profile. Until then no model is called and everything else works."
+ }
+}

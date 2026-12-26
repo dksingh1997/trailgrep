@@ -1,0 +1,59 @@
+id: entra.pim-role-settings-changed
+name: Privileged Identity Management role settings changed
+description: >
+  The activation settings of a role in Privileged Identity Management were changed. Removing the
+  approval, MFA or justification requirement, or lengthening the activation period, turns an
+  eligible assignment into standing access.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Update role setting in PIM" result=success
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098.003, attack.defense-evasion, attack.t1562.001, policy-weakened]
+alert:
+  title: "PIM settings of role {{ targetResources.displayName }} changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Role, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Detail, value: "{{ resultReason }}"}
+false_positives:
+  - "Planned changes to role governance."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-privileged-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: activation approval removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update role setting in PIM, category: RoleManagement, result: success,
+         loggedByService: PIM, resultReason: Approval requirement for activation disabled,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Role, displayName: Global Administrator}]}
+    expect: {alerts: 1, groups: [Global Administrator]}
+  - name: role activated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add member to role completed (PIM activation),
+         category: RoleManagement, result: success, loggedByService: PIM,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Role, displayName: Global Administrator}]}
+    expect: {alerts: 0}

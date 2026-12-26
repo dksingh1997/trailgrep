@@ -1,0 +1,74 @@
+id: auth0.mfa-enrollment-replaced
+name: Auth0 MFA enrolment removed and a new device enrolled
+description: >
+  A user's MFA enrolment was removed and a new one completed within an hour, or the enrolled
+  device was changed. After a takeover the attacker enrolls their own device so the owner's no
+  longer counts.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=(gd_unenroll gd_enrollment_complete gd_update_device_account)
+  | stats min(if(ecs.event.action = "gd_unenroll", to_epoch(_time), null)) as removed_at,
+          max(if(ecs.event.action = "gd_enrollment_complete", to_epoch(_time), null)) as enrolled_at,
+          count(ecs.event.action = "gd_update_device_account") as device_changes,
+          values(ecs.source.ip) as source_ips by ecs.user.name
+  | where enrolled_at > removed_at or device_changes >= 1
+window: 1h
+every: 5m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.persistence, attack.credential-access, attack.t1556.006, attack.t1098.005, account-takeover]
+alert:
+  title: "MFA enrolment of {{ ecs.user.name }} replaced"
+  fields:
+    - {label: User, value: "{{ ecs.user.name }}"}
+    - {label: Device changes, value: "{{ device_changes }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user moving to a new phone."
+investigation:
+  - "Events for the user: _type=auth0:logs ecs.user.name=\"<user>\" | table _time, ecs.event.action,
+    ecs.source.ip, ecs.source.geo.country_iso_code, data.client_name, data.description"
+  - "Applications the user signed in to: _type=auth0:logs ecs.event.action=(s seacft ssa)
+    ecs.user.name=\"<user>\" | stats count() by data.client_name, ecs.source.ip"
+  - "Other users seen from the address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.user.name, ecs.event.action"
+references:
+  - https://auth0.com/docs/secure/multi-factor-authentication
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "unenrolled, then a new device"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:02:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:02:00Z",
+         type: gd_unenroll, description: Guardian - Device unenrolled,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: dave@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: gd_unenroll, outcome: unknown, provider: auth0},
+         user: {name: dave@example.com, email: dave@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal,
+         type: application}}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:09:00Z",
+         type: gd_enrollment_complete, description: Guardian - Enrollment complete,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "203.0.113.80", user_name: dave@example.com, location_info: {country_code: NL}},
+         ecs: {event: {action: gd_enrollment_complete, outcome: unknown, provider: auth0},
+         user: {name: dave@example.com, email: dave@example.com}, source: {ip: "203.0.113.80",
+         geo: {country_iso_code: NL}}, resource: {name: Example Customer Portal,
+         type: application}}}
+    expect: {alerts: 1, groups: [dave@example.com]}
+  - name: first enrolment
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:09:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:09:00Z",
+         type: gd_enrollment_complete, description: Guardian - Enrollment complete,
+         connection: Username-Password-Authentication, client_name: Example Customer Portal,
+         ip: "198.51.100.24", user_name: dave@example.com, location_info: {country_code: IE}},
+         ecs: {event: {action: gd_enrollment_complete, outcome: unknown, provider: auth0},
+         user: {name: dave@example.com, email: dave@example.com}, source: {ip: "198.51.100.24",
+         geo: {country_iso_code: IE}}, resource: {name: Example Customer Portal,
+         type: application}}}
+    expect: {alerts: 0}

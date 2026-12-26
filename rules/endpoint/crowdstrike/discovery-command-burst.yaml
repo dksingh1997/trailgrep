@@ -1,0 +1,192 @@
+id: endpoint.crowdstrike.discovery-command-burst
+name: Burst of system and network discovery commands
+description: >
+  One user ran six or more different built-in discovery tools (whoami, net, nltest, ipconfig,
+  systeminfo, quser, tasklist, netstat and similar) on a host within ten minutes. Each is harmless
+  alone; run back to back they are the orientation phase of a hands-on intrusion, usually within the
+  first minutes of access.
+severity: medium
+status: active
+data_sources: ["crowdstrike:fdr"]
+query: |
+  _type=crowdstrike:fdr event_simpleName=(ProcessRollup2 SyntheticProcessRollup2) event_platform=Win ImageFileName:("whoami.exe" "net.exe" "net1.exe" "nltest.exe" "ipconfig.exe" "systeminfo.exe" "quser.exe" "qwinsta.exe" "tasklist.exe" "arp.exe" "netstat.exe" "nslookup.exe" "hostname.exe" "route.exe" "klist.exe" "cmdkey.exe" "dsquery.exe" "nbtstat.exe")
+  | eval tool = lower(extract(ImageFileName, /([^\\]+)$/))
+  | stats dc(tool) as tools, count() as commands, values(tool) as tool_names by aid, UserName
+  | where tools >= 6
+window: 10m
+every: 1m
+group_by: [aid, UserName]
+dedup: 1h
+tags: [attack.discovery, attack.t1087, attack.t1082, attack.t1016, attack.t1033, attack.t1049]
+alert:
+  title: "{{ tools }} discovery tools run by {{ UserName }} on sensor {{ aid }}"
+  fields:
+    - {label: "Sensor ID", value: "{{ aid }}"}
+    - {label: "User", value: "{{ UserName }}"}
+    - {label: "Tools", value: "{{ tool_names }}"}
+    - {label: "Commands", value: "{{ commands }}"}
+false_positives:
+  - "Help desk diagnostics and logon scripts."
+  - "Inventory and monitoring agents."
+investigation:
+  - "The commands in order: _type=crowdstrike:fdr event_simpleName=(ProcessRollup2
+    SyntheticProcessRollup2) event_platform=Win aid={{ aid }} UserName=\"{{ UserName }}\" | sort
+    _time | table _time, ImageFileName, CommandLine, ParentBaseFileName"
+  - "How the user got onto the host: _type=crowdstrike:fdr aid={{ aid }} event_simpleName=UserLogon
+    UserName=\"{{ UserName }}\" | table _time, LogonType, RemoteAddressIP4"
+  - "Network connections from the host afterwards: _type=crowdstrike:fdr aid={{ aid }}
+    event_simpleName=NetworkConnectIP4 | stats count() as connections by RemoteAddressIP4,
+    RemotePort | sort -connections"
+references:
+  - "https://github.com/CrowdStrike/FDR"
+  - "https://attack.mitre.org/techniques/T1087/"
+  - "https://attack.mitre.org/techniques/T1082/"
+  - "https://attack.mitre.org/techniques/T1016/"
+  - "https://attack.mitre.org/techniques/T1033/"
+  - "https://attack.mitre.org/techniques/T1049/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on seven different tools"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760920000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\whoami.exe",
+         "CommandLine": "whoami /all", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760900000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\net.exe",
+         "CommandLine": "net user /domain", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760880000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\nltest.exe",
+         "CommandLine": "nltest /dclist:example.com", "ParentBaseFileName": "cmd.exe",
+         "UserName": "alice", "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760860000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\ipconfig.exe",
+         "CommandLine": "ipconfig /all", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760840000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\systeminfo.exe",
+         "CommandLine": "systeminfo", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760820000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\quser.exe",
+         "CommandLine": "quser", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760800000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\tasklist.exe",
+         "CommandLine": "tasklist /svc", "ParentBaseFileName": "cmd.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 1, groups: ["0a1b2c3d4e5f60718293a4b5c6d7e8f9|alice"]}
+  - name: "quiet for two tools run repeatedly"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760920000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\whoami.exe",
+         "CommandLine": "whoami", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760900000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\ipconfig.exe",
+         "CommandLine": "ipconfig", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760880000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\whoami.exe",
+         "CommandLine": "whoami", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760860000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\ipconfig.exe",
+         "CommandLine": "ipconfig", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760840000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\whoami.exe",
+         "CommandLine": "whoami", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760820000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\ipconfig.exe",
+         "CommandLine": "ipconfig", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T10:00:00Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760800000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\whoami.exe",
+         "CommandLine": "whoami", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+      - {"_time": "2026-12-20T09:59:40Z", "_type": "crowdstrike:fdr",
+         "event_simpleName": "ProcessRollup2", "aid": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+         "cid": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "aip": "198.51.100.24",
+         "timestamp": "1797760780000", "event_platform": "Win",
+         "ImageFileName": "\\Device\\HarddiskVolume3\\Windows\\System32\\ipconfig.exe",
+         "CommandLine": "ipconfig", "ParentBaseFileName": "explorer.exe", "UserName": "alice",
+         "TargetProcessId": "880123456789", "ParentProcessId": "880123400000",
+         "SHA256HashData": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+         "UserSid": "S-1-5-21-1111111111-2222222222-3333333333-1105"}
+    expect: {alerts: 0}

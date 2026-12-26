@@ -1,0 +1,102 @@
+id: aws.s3.bucket-replication-to-external-account
+name: S3 replication configured to a bucket in another account
+description: >
+  A replication rule was added that copies objects to a bucket owned by a different AWS account.
+  Replication runs inside AWS, continuously and without any download traffic, which makes it an
+  efficient and quiet way to take a full copy of a bucket.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=PutBucketReplication not errorCode:*
+    requestParameters.ReplicationConfiguration.Rule.Destination.Account:*
+  | where `requestParameters.ReplicationConfiguration.Rule.Destination.Account` != recipientAccountId
+window: 5m
+every: 1m
+group_by: [requestParameters.bucketName]
+dedup: 1h
+tags: [attack.exfiltration, attack.t1537]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Bucket {{ requestParameters.bucketName }} now replicates to account {{ requestParameters.ReplicationConfiguration.Rule.Destination.Account }}"
+  fields:
+    - {label: Bucket, value: "{{ requestParameters.bucketName }}"}
+    - {label: "Destination bucket", value: "{{ requestParameters.ReplicationConfiguration.Rule.Destination.Bucket }}"}
+    - {label: "Destination account", value: "{{ requestParameters.ReplicationConfiguration.Rule.Destination.Account }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Disaster-recovery replication to a backup account of your own organization.
+investigation:
+  - |-
+    Who else changed this bucket's configuration recently?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com readOnly=false managementEvent=true requestParameters.bucketName="{{ requestParameters.bucketName }}" | table _time, userIdentity.arn, eventName, sourceIPAddress, errorCode
+  - |-
+    Which role does replication use, and who created or changed it?
+    _type=aws:cloudtrail eventSource=iam.amazonaws.com readOnly=false "{{ requestParameters.ReplicationConfiguration.Role }}" | table _time, userIdentity.arn, eventName
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketReplication.html
+  - https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when the destination is in account 444455556666
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com,
+         eventName: PutBucketReplication, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake,
+         replication: "",
+         ReplicationConfiguration: {Role: "arn:aws:iam::111122223333:role/s3-replication",
+         Rule: {ID: all, Status: Enabled, Prefix: "",
+         Destination: {Bucket: "arn:aws:s3:::offsite-copy-7f3a", Account: "444455556666"}}}},
+         responseElements: null, eventID: a60bffff-2066-4484-a02e-8a06b0c3d97f, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: PutBucketReplication, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 1}
+  - name: quiet when the destination is in the same account
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com,
+         eventName: PutBucketReplication, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake,
+         replication: "",
+         ReplicationConfiguration: {Role: "arn:aws:iam::111122223333:role/s3-replication",
+         Rule: {ID: dr, Status: Enabled, Destination: {Bucket: "arn:aws:s3:::example-data-lake-dr",
+         Account: "111122223333"}}}}, responseElements: null,
+         eventID: e54e3b8b-3ee8-48a1-a91f-5111343e6887, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutBucketReplication, outcome: success, provider: s3.amazonaws.com},
+         user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 0}

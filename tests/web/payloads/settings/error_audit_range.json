@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "start",
+   "message": "`start` is not a time. Use RFC 3339 (2026-12-24T10:00:00Z), a relative form (-15m, -24h, -7d) or now."
+  }
+ },
+ "status": 400
+}

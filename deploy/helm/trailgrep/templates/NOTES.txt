@@ -1,0 +1,23 @@
+Trailgrep {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+1. Wait for the pod. It has two containers, quickwit and trailgrep:
+
+     kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "trailgrep.fullname" . }}
+
+2. Open the web app through a port-forward:
+
+     kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "trailgrep.fullname" . }} 8280:{{ .Values.service.port }}
+
+   Then browse to http://127.0.0.1:8280 and sign in with the API key stored under
+   TRAILGREP_ADMIN_API_KEY in the Secret "{{ .Values.existingSecret }}".
+
+3. The pod runs as service account "{{ include "trailgrep.serviceAccountName" . }}".
+{{- if .Values.serviceAccount.roleArn }}
+   It assumes the IAM role {{ .Values.serviceAccount.roleArn }}.
+{{- else }}
+   No IAM role is set (serviceAccount.roleArn), so the pod has no access to S3 or SQS
+   unless the node or another mechanism provides credentials.
+{{- end }}
+
+The service port is plain HTTP. Put an ingress or load balancer with TLS in front of it
+before you expose it outside the cluster.

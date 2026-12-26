@@ -1,0 +1,74 @@
+id: gitlab.mass-project-deletion
+name: Several GitLab projects or groups deleted by one account
+description: >
+  One account deleted five or more projects or groups in thirty minutes. Deleted projects take
+  their repositories, pipelines and packages with them after the retention period.
+severity: high
+status: active
+data_sources: ["gitlab:audit"]
+query: |
+  _type=gitlab:audit event_name=(project_destroyed group_destroyed)
+  | stats dc(details.entity_path) as deleted, values(details.entity_path) as paths, values(details.ip_address) as source_ips by details.author_email
+  | where deleted >= 5
+window: 30m
+every: 5m
+group_by: [details.author_email]
+dedup: 6h
+tags: [attack.impact, attack.t1485, data-destruction]
+alert:
+  title: "{{ details.author_email }} deleted {{ deleted }} GitLab projects or groups in thirty minutes"
+  fields:
+    - {label: User, value: "{{ details.author_email }}"}
+    - {label: Deleted, value: "{{ paths }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Clean-up of archived projects."
+investigation:
+  - "Everything the author did around the alert: _type=gitlab:audit
+    details.author_email=\"<author>\" | stats count() by event_name, details.entity_path,
+    details.ip_address"
+  - "Other accounts active from the address: _type=gitlab:audit details.ip_address=\"<ip>\" | stats
+    count() by details.author_name, event_name"
+  - "Tokens and keys created by the author: _type=gitlab:audit details.author_email=\"<author>\"
+    event_name=(personal_access_token_created project_access_token_created
+    group_access_token_created deploy_token_created deploy_key_added add_ssh_key) | table _time,
+    event_name, details.entity_path, details.custom_message"
+references:
+  - https://docs.gitlab.com/user/compliance/audit_event_types/
+  - https://docs.gitlab.com/api/audit_events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five projects deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-0,
+         ip_address: "203.0.113.80", entity_path: example-org/service-0}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-1,
+         ip_address: "203.0.113.80", entity_path: example-org/service-1}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-2,
+         ip_address: "203.0.113.80", entity_path: example-org/service-2}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-3,
+         ip_address: "203.0.113.80", entity_path: example-org/service-3}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project, target_details: example-org/service-4,
+         ip_address: "203.0.113.80", entity_path: example-org/service-4}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one project deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "gitlab:audit", entity_type: Project,
+         event_name: project_destroyed, details: {author_name: Bob Example,
+         author_email: bob@example.com, target_type: Project,
+         target_details: example-org/old-prototype, ip_address: "198.51.100.24",
+         entity_path: example-org/old-prototype}}
+    expect: {alerts: 0}

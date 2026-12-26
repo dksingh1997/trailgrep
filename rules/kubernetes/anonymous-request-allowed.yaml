@@ -1,0 +1,86 @@
+id: k8s.auth.anonymous-request-allowed
+name: Anonymous request to an API resource was allowed
+description: >
+  The API server answered a request from system:anonymous for a real resource (not a health or
+  version endpoint). That only happens when a role is bound to anonymous or unauthenticated users,
+  which exposes the cluster to anyone who can reach the API port.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) user.username=system:anonymous objectRef.resource:* responseStatus.code<400
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.initial-access, attack.t1190, attack.t1078.001]
+alert:
+  title: "Anonymous {{ verb }} of {{ objectRef.resource }} was allowed from {{ sourceIPs }}"
+  fields:
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "Request", value: "{{ verb }} {{ requestURI }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Status", value: "{{ responseStatus.code }}"}
+false_positives:
+  - "Clusters that deliberately publish a ConfigMap such as cluster-info to anonymous users."
+investigation:
+  - "Everything anonymous callers were allowed to do: _type=(k8s:audit aws:eksaudit)
+    user.username=system:anonymous responseStatus.code<400 objectRef.resource:* | stats count() as
+    requests by sourceIPs, verb, objectRef.resource, objectRef.namespace"
+  - "Bindings that grant rights to anonymous or unauthenticated subjects: _type=(k8s:audit
+    aws:eksaudit) objectRef.resource=(clusterrolebindings rolebindings)
+    requestObject.subjects.name=(system:anonymous system:unauthenticated) | table _time,
+    user.username, verb, objectRef.name"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/authentication/#anonymous-requests"
+  - "https://attack.mitre.org/techniques/T1190/"
+  - "https://attack.mitre.org/techniques/T1078/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when an anonymous caller lists pods"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "list",
+         "user": {"username": "system:anonymous", "groups": ["system:unauthenticated"]},
+         "sourceIPs": ["203.0.113.80"], "userAgent": "curl/8.7.1", "objectRef": {"resource": "pods",
+         "namespace": "default", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"},
+         "ecs": {"event": {"action": "list", "outcome": "success", "provider": "kubernetes"},
+         "user": {"name": "system:anonymous"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "curl/8.7.1"}, "resource": {"name": "default", "type": "pods"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for health checks and refused requests"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/healthz", "verb": "get", "user": {"username": "system:anonymous",
+         "groups": ["system:unauthenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46", "objectRef": null,
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"},
+         "ecs": {"event": {"action": "get", "outcome": "success", "provider": "kubernetes"},
+         "user": {"name": "system:anonymous"}, "source": {"ip": "198.51.100.24"},
+         "user_agent": {"original": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46"}}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/secrets", "verb": "list", "user": {"username": "system:anonymous",
+         "groups": ["system:unauthenticated"]}, "sourceIPs": ["203.0.113.80"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 403, "status": "Failure",
+         "reason": "Forbidden"}, "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "forbid"},
+         "ecs": {"event": {"action": "list", "outcome": "failure", "provider": "kubernetes"},
+         "user": {"name": "system:anonymous"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46"},
+         "resource": {"type": "secrets"}, "error": {"code": "Forbidden"}}}
+    expect: {alerts: 0}

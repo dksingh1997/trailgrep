@@ -1,0 +1,94 @@
+{
+ "items": [
+  {
+   "action": "access.denied",
+   "actor": "con@example.com",
+   "actor_id": "usr_01makqwh808a39dqsga95ads1c",
+   "actor_kind": "user",
+   "at": "2026-12-24T10:00:00.000000Z",
+   "changed": null,
+   "data": {
+    "method": "GET",
+    "path": "/v1/indexes",
+    "permission": "indexes:read",
+    "reason": "the caller's roles do not allow this",
+    "request_id": "req_eab3428d6d74bab9",
+    "source": "app",
+    "status": 403
+   },
+   "detail": "the caller's roles do not allow this",
+   "id": "aud_01makqwh80ym93j19qrc8y8014",
+   "ip": "198.51.100.7",
+   "link": null,
+   "outcome": "denied",
+   "request_id": "req_eab3428d6d74bab9",
+   "source": "app",
+   "summary": "con@example.com was refused GET /v1/indexes",
+   "target": null,
+   "target_id": null,
+   "target_kind": null
+  },
+  {
+   "action": "access.denied",
+   "actor": "rae@example.com",
+   "actor_id": "usr_01makqwh80ktxjb8fma5sb10fp",
+   "actor_kind": "user",
+   "at": "2026-12-24T10:00:00.000000Z",
+   "changed": null,
+   "data": {
+    "method": "POST",
+    "path": "/v1/api-keys",
+    "reason": "the caller's roles do not allow this",
+    "request_id": "req_ecc05763b67b5a03",
+    "source": "app",
+    "status": 403
+   },
+   "detail": "the caller's roles do not allow this",
+   "id": "aud_01makqwh80s46dp9en30gf0gye",
+   "ip": "198.51.100.7",
+   "link": null,
+   "outcome": "denied",
+   "request_id": "req_ecc05763b67b5a03",
+   "source": "app",
+   "summary": "rae@example.com was refused POST /v1/api-keys",
+   "target": null,
+   "target_id": null,
+   "target_kind": null
+  },
+  {
+   "action": "access.denied",
+   "actor": "ann@example.com",
+   "actor_id": "usr_01makqwh80w27esxf8195j0gzk",
+   "actor_kind": "user",
+   "at": "2026-12-24T10:00:00.000000Z",
+   "changed": null,
+   "data": {
+    "method": "GET",
+    "path": "/v1/users",
+    "permission": "users:read",
+    "reason": "the caller's roles do not allow this",
+    "request_id": "req_761fa401c15e0b24",
+    "source": "app",
+    "status": 403
+   },
+   "detail": "the caller's roles do not allow this",
+   "id": "aud_01makqwh80z02ac0x68vb39zgy",
+   "ip": "198.51.100.7",
+   "link": null,
+   "outcome": "denied",
+   "request_id": "req_761fa401c15e0b24",
+   "source": "app",
+   "summary": "ann@example.com was refused GET /v1/users",
+   "target": null,
+   "target_id": null,
+   "target_kind": null
+  }
+ ],
+ "next": null,
+ "note": null,
+ "sources": [
+  "outbox"
+ ],
+ "total": 3,
+ "truncated": false
+}

@@ -1,0 +1,269 @@
+{
+ "id": "alr_1000",
+ "rule_id": "rul_003",
+ "rule_name": "CloudTrail logging stopped or deleted",
+ "severity": "critical",
+ "status": "acknowledged",
+ "resolution": null,
+ "title": "CloudTrail logging stopped or deleted: svc-backup",
+ "group_field": "ecs.user.name",
+ "group_value": "svc-backup",
+ "source_type": "aws:cloudtrail",
+ "count": 2,
+ "first_event_at": "2026-12-24T08:56:00Z",
+ "last_event_at": "2026-12-24T09:00:00Z",
+ "created_at": "2026-12-24T09:01:00Z",
+ "acknowledged_at": "2026-12-24T12:00:00Z",
+ "closed_at": null,
+ "assignee": "dana@example.com",
+ "tags": [
+  "attack.t1562.008",
+  "attack.defense_evasion"
+ ],
+ "case_id": "cas_001",
+ "entities": [
+  {
+   "kind": "user",
+   "value": "svc-backup"
+  },
+  {
+   "kind": "ip",
+   "value": "203.0.113.66"
+  },
+  {
+   "kind": "access_key",
+   "value": "AKIAEXAMPLEBACKUP0001"
+  }
+ ],
+ "why": {
+  "rule_id": "rul_003",
+  "rule_name": "CloudTrail logging stopped or deleted",
+  "query": "_type=aws:cloudtrail eventSource=cloudtrail.amazonaws.com eventName:(StopLogging DeleteTrail UpdateTrail)",
+  "window": null,
+  "threshold": null,
+  "count": 2,
+  "text": "2 matching events for ecs.user.name = svc-backup."
+ },
+ "sample_events": [
+  {
+   "_time": "2026-12-24T09:07:49.000Z",
+   "_type": "aws:cloudtrail",
+   "_index": "main",
+   "_id": "8b16395b021bfe86",
+   "_file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T0907Z.json.gz",
+   "_ingest_time": "2026-12-24T09:12:22.000Z",
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAEXAMPLEC0F68BD2C4",
+    "arn": "arn:aws:iam::111122223333:user/svc-backup",
+    "accountId": "111122223333",
+    "userName": "svc-backup",
+    "accessKeyId": "AKIAEXAMPLEBACKUP0001"
+   },
+   "eventTime": "2026-12-24T09:07:49Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64",
+   "requestParameters": {
+    "bucketName": "example-finance-exports",
+    "key": "exports/2026-02/payroll-019.csv"
+   },
+   "responseElements": null,
+   "requestID": "4751ba45-ec26-621a-a305-d714167e07fd",
+   "eventID": "fb2cffcd-dbb3-50e6-0991-8f4a220f9217",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "111122223333",
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::111122223333:user/svc-backup"
+    },
+    "source": {
+     "ip": "203.0.113.66",
+     "geo": {
+      "country_iso_code": "NL"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "111122223333"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "example-finance-exports/exports/2026-02/payroll-019.csv",
+     "type": "object"
+    }
+   }
+  },
+  {
+   "_time": "2026-12-24T09:07:49.000Z",
+   "_type": "aws:cloudtrail",
+   "_index": "main",
+   "_id": "3f20e212edc1b963",
+   "_file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T0907Z.json.gz",
+   "_ingest_time": "2026-12-24T09:11:23.000Z",
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAEXAMPLEC0F68BD2C4",
+    "arn": "arn:aws:iam::111122223333:user/svc-backup",
+    "accountId": "111122223333",
+    "userName": "svc-backup",
+    "accessKeyId": "AKIAEXAMPLEBACKUP0001"
+   },
+   "eventTime": "2026-12-24T09:07:49Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64",
+   "requestParameters": {
+    "bucketName": "example-finance-exports",
+    "key": "exports/2026-11/payroll-021.csv"
+   },
+   "responseElements": null,
+   "requestID": "25137cda-15f0-7a3a-8511-fd5b6ff666b5",
+   "eventID": "b743765c-1813-12c3-b28b-dfc264d41a3e",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "111122223333",
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::111122223333:user/svc-backup"
+    },
+    "source": {
+     "ip": "203.0.113.66",
+     "geo": {
+      "country_iso_code": "NL"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "111122223333"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "example-finance-exports/exports/2026-11/payroll-021.csv",
+     "type": "object"
+    }
+   }
+  },
+  {
+   "_time": "2026-12-24T09:07:23.000Z",
+   "_type": "aws:cloudtrail",
+   "_index": "main",
+   "_id": "a8b4b69d012600a6",
+   "_file": "AWSLogs/111122223333/CloudTrail/us-east-1/2026/12/24/111122223333_CloudTrail_us-east-1_20261224T0907Z.json.gz",
+   "_ingest_time": "2026-12-24T09:12:36.000Z",
+   "eventVersion": "1.09",
+   "userIdentity": {
+    "type": "IAMUser",
+    "principalId": "AIDAEXAMPLEC0F68BD2C4",
+    "arn": "arn:aws:iam::111122223333:user/svc-backup",
+    "accountId": "111122223333",
+    "userName": "svc-backup",
+    "accessKeyId": "AKIAEXAMPLEBACKUP0001"
+   },
+   "eventTime": "2026-12-24T09:07:23Z",
+   "eventSource": "s3.amazonaws.com",
+   "eventName": "GetObject",
+   "awsRegion": "us-east-1",
+   "sourceIPAddress": "203.0.113.66",
+   "userAgent": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64",
+   "requestParameters": {
+    "bucketName": "example-finance-exports",
+    "key": "exports/2026-12/payroll-018.csv"
+   },
+   "responseElements": null,
+   "requestID": "b9860453-ed75-2d88-c79e-08d5726469f3",
+   "eventID": "0d11d3b2-9e66-0e32-508e-a0e9ef15456a",
+   "readOnly": true,
+   "eventType": "AwsApiCall",
+   "managementEvent": true,
+   "recipientAccountId": "111122223333",
+   "ecs": {
+    "event": {
+     "action": "GetObject",
+     "outcome": "success",
+     "provider": "s3.amazonaws.com"
+    },
+    "user": {
+     "name": "svc-backup",
+     "id": "arn:aws:iam::111122223333:user/svc-backup"
+    },
+    "source": {
+     "ip": "203.0.113.66",
+     "geo": {
+      "country_iso_code": "NL"
+     }
+    },
+    "user_agent": {
+     "original": "aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0 source/x86_64"
+    },
+    "cloud": {
+     "provider": "aws",
+     "account": {
+      "id": "111122223333"
+     },
+     "region": "us-east-1"
+    },
+    "resource": {
+     "name": "example-finance-exports/exports/2026-12/payroll-018.csv",
+     "type": "object"
+    }
+   }
+  }
+ ],
+ "earlier": [],
+ "runbook_url": "https://runbooks.example.com/cloudtrail-logging-stopped-or-deleted",
+ "notes": [
+  {
+   "id": "note_01",
+   "at": "2026-12-24T09:30:00Z",
+   "author": "tomas@example.com",
+   "text": "Key AKIAEXAMPLEBACKUP0001 belongs to the backup service. It has never been used from this address before."
+  }
+ ],
+ "deliveries": [
+  {
+   "sink_id": "snk_01",
+   "sink_name": "#sec-alerts",
+   "status": "delivered",
+   "at": "2026-12-24T09:01:00Z"
+  },
+  {
+   "sink_id": "snk_03",
+   "sink_name": "SOAR webhook",
+   "status": "failed",
+   "at": "2026-12-24T09:01:00Z",
+   "error": "HTTP 401"
+  }
+ ]
+}

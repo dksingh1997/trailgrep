@@ -1,0 +1,160 @@
+id: endpoint.windows.kerberos-rc4-service-ticket-burst
+name: Many RC4 Kerberos service tickets requested by one account
+description: >
+  One account requested RC4-encrypted service tickets (event 4769, encryption type 0x17) for five or
+  more different services in ten minutes. Requesting weakly encrypted tickets for every service
+  account and cracking them offline is Kerberoasting.
+severity: high
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=kerberos-service-ticket-requested (TicketEncryptionType=0x17 or **.TicketEncryptionType=0x17)
+  | eval service = coalesce(ServiceName, winlog.event_data.ServiceName, Event.EventData.ServiceName)
+  | where not match(service, /\$$/) and service != "krbtgt"
+  | stats dc(service) as services, values(service) as service_names by ecs.user.name
+  | where services >= 5
+window: 10m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 1h
+tags: [attack.credential-access, attack.t1558.003]
+alert:
+  title: "{{ ecs.user.name }} requested RC4 tickets for {{ services }} services"
+  fields:
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Services", value: "{{ service_names }}"}
+false_positives:
+  - "Legacy applications that only support RC4."
+  - "Vulnerability scanners that audit service principal names."
+investigation:
+  - "Where the requests came from: _type=windows:security
+    ecs.event.action=kerberos-service-ticket-requested ecs.user.name=\"{{ ecs.user.name }}\" | stats
+    count() as tickets by ecs.source.ip"
+  - "Logons by the account before the burst: _type=windows:security ecs.event.action=logon
+    ecs.user.name=\"{{ ecs.user.name }}\" | table _time, ecs.source.ip, ecs.resource.name,
+    ecs.event.outcome"
+  - "Later logons by the service accounts that were targeted: _type=windows:security
+    ecs.event.action=logon ecs.event.outcome=success | stats count() as logons by ecs.user.name,
+    ecs.source.ip"
+references:
+  - "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4769"
+  - "https://attack.mitre.org/techniques/T1558/003/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on six services"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310480,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app0",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310500,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app1",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310520,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app2",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310540,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app3",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:00:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310560,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app4",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:00:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310580,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app5",
+         "TicketEncryptionType": "0x17", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 1, groups: ["bob@EXAMPLE.COM"]}
+  - name: "quiet for AES tickets"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:02:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310480,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app0",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310500,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app1",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310520,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app2",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:01:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:01:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310540,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app3",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:00:40Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:00:40Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310560,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app4",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+      - {"_time": "2026-12-20T10:00:20Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:00:20Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4769",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310580,
+         "event_data": {"TargetUserName": "bob@EXAMPLE.COM", "ServiceName": "svc-app5",
+         "TicketEncryptionType": "0x12", "IpAddress": "::ffff:10.0.4.142", "Status": "0x0"}},
+         "ecs": {"event": {"action": "kerberos-service-ticket-requested", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "bob@EXAMPLE.COM"},
+         "source": {"ip": "10.0.4.142"}, "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 0}

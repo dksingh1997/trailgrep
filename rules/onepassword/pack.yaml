@@ -1,0 +1,11 @@
+id: onepassword
+name: "1Password"
+description: >
+  Detections over 1Password sign-in attempts, item usage and audit events. Covers sign-in failures
+  and distant sign-ins, bulk item reveal and vault export, MFA, SSO and firewall rule changes,
+  privileged group membership, account recovery, service accounts and tokens, bulk vault grants
+  and external sharing, and activity by suspended users.
+version: 1
+source_types:
+  - "1password:events"
+maintainer: Trailgrep

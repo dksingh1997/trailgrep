@@ -1,0 +1,56 @@
+id: m365.legacy-mail-protocol-enabled
+name: IMAP or POP enabled on a mailbox
+description: >
+  IMAP or POP access was switched on for a mailbox. These protocols download the whole mailbox
+  and are the usual target of password spraying; enabling them on one account is how an attacker
+  prepares a quiet copy of its mail.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange Operation="Set-CASMailbox" Parameters.Name=(ImapEnabled PopEnabled) Parameters.Value=True
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 1d
+tags: [attack.persistence, attack.defense-evasion, attack.t1556.006, attack.collection, attack.t1114.002, policy-weakened]
+alert:
+  title: "IMAP or POP enabled on mailbox {{ ObjectId }} by {{ UserId }}"
+  fields:
+    - {label: Mailbox, value: "{{ ObjectId }}"}
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Devices and applications that only speak IMAP."
+investigation:
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+  - https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: IMAP enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-CASMailbox,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Identity, Value: dave},
+         {Name: ImapEnabled, Value: "True"}], ObjectId: dave}
+    expect: {alerts: 1, groups: [dave]}
+  - name: IMAP disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-CASMailbox,
+         Workload: Exchange, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Identity, Value: dave},
+         {Name: ImapEnabled, Value: "False"}], ObjectId: dave}
+    expect: {alerts: 0}

@@ -1,0 +1,229 @@
+id: gcp.compute.instances-created-in-bulk-or-many-zones
+name: Many instances created, or instances created across many zones
+description: >
+  One principal started 15 or more instance creations in 15 minutes, or created instances in
+  four or more zones. Managed instance groups act through a Google service agent and are not
+  counted. Fanning out over zones is how resource hijackers get around per-region quotas.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=compute.googleapis.com
+    protoPayload.methodName=(*.compute.instances.insert *.compute.instances.bulkInsert)
+    operation.first=true
+    not protoPayload.authenticationInfo.principalEmail=*@cloudservices.gserviceaccount.com
+  | stats count() as creations, dc(resource.labels.zone) as zones,
+      values(protoPayload.request.machineType) as machine_types,
+      values(protoPayload.requestMetadata.callerIp) as source_ips
+      by protoPayload.authenticationInfo.principalEmail
+  | where creations >= 15 or zones >= 4
+window: 15m
+every: 5m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 2h
+tags: [attack.impact, attack.defense-evasion, attack.t1496.001, attack.t1535]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} created {{ creations }} instances in {{ zones }} zones"
+  fields:
+    - {label: Principal, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: Creations, value: "{{ creations }}"}
+    - {label: Zones, value: "{{ zones }}"}
+    - {label: "Machine types", value: "{{ machine_types }}"}
+    - {label: "Source IPs", value: "{{ source_ips }}"}
+false_positives:
+  - Batch schedulers and load tests that call the Compute API themselves.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/compute/docs/logging/audit-logging
+  - https://docs.cloud.google.com/compute/quotas-limits
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on instances in four zones
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:48:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-00,
+         machineType: "projects/example-project/zones/us-central1-a/machineTypes/c2-standard-60"}},
+         insertId: "411b791bb5f84005", resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: us-central1-a}},
+         timestamp: "2026-12-20T11:48:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:48:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1-a},
+         resource: {name: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         type: gce_instance}}}
+      - {_time: "2026-12-20T11:50:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/europe-west4-b/instances/worker-01",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/europe-west4-b/instances/worker-01",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-01,
+         machineType: "projects/example-project/zones/europe-west4-b/machineTypes/c2-standard-60"}},
+         insertId: "8f7945dcfb4d24c3", resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: europe-west4-b}},
+         timestamp: "2026-12-20T11:50:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:50:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: europe-west4-b},
+         resource: {name: "projects/example-project/zones/europe-west4-b/instances/worker-01",
+         type: gce_instance}}}
+      - {_time: "2026-12-20T11:52:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/asia-east1-a/instances/worker-02",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/asia-east1-a/instances/worker-02",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-02,
+         machineType: "projects/example-project/zones/asia-east1-a/machineTypes/c2-standard-60"}},
+         insertId: "979d8f111bffe502", resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: asia-east1-a}},
+         timestamp: "2026-12-20T11:52:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:52:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: asia-east1-a},
+         resource: {name: "projects/example-project/zones/asia-east1-a/instances/worker-02",
+         type: gce_instance}}}
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/southamerica-east1-c/instances/worker-03",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/southamerica-east1-c/instances/worker-03",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-03,
+         machineType: "projects/example-project/zones/southamerica-east1-c/machineTypes/c2-standard-60"}},
+         insertId: a252639d855ba4f2, resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: southamerica-east1-c}},
+         timestamp: "2026-12-20T11:54:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:54:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: southamerica-east1-c},
+         resource: {name: "projects/example-project/zones/southamerica-east1-c/instances/worker-03",
+         type: gce_instance}}}
+    expect: {alerts: 1}
+  - name: quiet on two instances in one zone
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:54:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-00,
+         machineType: "projects/example-project/zones/us-central1-a/machineTypes/e2-medium"}},
+         insertId: "0ee66a340582baf8", resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: us-central1-a}},
+         timestamp: "2026-12-20T11:54:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:54:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1-a},
+         resource: {name: "projects/example-project/zones/us-central1-a/instances/worker-00",
+         type: gce_instance}}}
+      - {_time: "2026-12-20T11:55:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-01,
+         machineType: "projects/example-project/zones/us-central1-a/machineTypes/e2-medium"}},
+         insertId: faec7261560240a7, resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: us-central1-a}},
+         timestamp: "2026-12-20T11:55:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:55:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1-a},
+         resource: {name: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         type: gce_instance}}}
+    expect: {alerts: 0}

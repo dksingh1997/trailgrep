@@ -1,0 +1,75 @@
+{
+ "items": [
+  {
+   "breaker": "closed",
+   "config": {
+    "mention": [
+     "here"
+    ],
+    "mention_min_severity": "critical",
+    "webhook_url": {
+     "has_secret": true,
+     "redacted": "********",
+     "source": "inline"
+    }
+   },
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "enabled": true,
+   "failures_24h": 0,
+   "id": "snk_01makqwh80ec25khetgv5pm40k",
+   "kind": "slack",
+   "last_delivery_at": "2026-12-24T10:00:00.000Z",
+   "last_error": null,
+   "last_error_at": null,
+   "min_severity": "medium",
+   "name": "Security alerts",
+   "routes": [
+    {
+     "severity": [
+      "critical",
+      "high",
+      "medium"
+     ]
+    }
+   ],
+   "status": "healthy",
+   "type": "slack",
+   "updated_at": "2026-12-24T10:00:00.000000Z"
+  },
+  {
+   "breaker": "closed",
+   "config": {
+    "hmac_secret": {
+     "has_secret": true,
+     "redacted": "********",
+     "source": "inline"
+    },
+    "url": "https://soar.example.com/refused/intake"
+   },
+   "created_at": "2026-12-24T10:00:00.000000Z",
+   "enabled": true,
+   "failures_24h": 1,
+   "id": "snk_01makqwh80d73p8h6fy1y54y75",
+   "include_tags": [
+    "attack.*"
+   ],
+   "kind": "webhook",
+   "last_delivery_at": null,
+   "last_error": "HTTP 403",
+   "last_error_at": "2026-12-24T10:00:00.000Z",
+   "name": "SOAR intake",
+   "routes": [
+    {
+     "tags": [
+      "attack.*"
+     ]
+    }
+   ],
+   "status": "failing",
+   "type": "webhook",
+   "updated_at": "2026-12-24T10:00:00.000000Z"
+  }
+ ],
+ "next": null,
+ "total": 2
+}

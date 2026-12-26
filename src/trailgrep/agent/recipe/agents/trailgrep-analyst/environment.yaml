@@ -1,0 +1,3 @@
+# The container the hosted agent runs in. It needs no network access of its own beyond
+# reaching the MCP server named in agent.md, and it installs nothing.
+config: {type: cloud, networking: {type: limited, allow_mcp_servers: true}}

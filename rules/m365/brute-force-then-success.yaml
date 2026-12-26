@@ -1,0 +1,104 @@
+id: m365.brute-force-then-success
+name: "Repeated Microsoft 365 sign-in failures for one user, then a success"
+description: >
+  An account had eight or more failed sign-ins in fifteen minutes and then signed in. Check
+  whether the success came from the address that was failing.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=AzureActiveDirectory Operation=(UserLoginFailed UserLoggedIn)
+  | stats count(Operation = "UserLoginFailed") as failures,
+          max(if(Operation = "UserLoginFailed", to_epoch(_time), null)) as last_failure,
+          max(if(Operation = "UserLoggedIn", to_epoch(_time), null)) as success_at,
+          values(ClientIP) as source_ips by UserId
+  | where failures >= 8 and success_at > last_failure
+window: 15m
+every: 1m
+group_by: [UserId]
+dedup: 1h
+tags: [attack.credential-access, attack.t1110.001, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ UserId }} signed in after {{ failures }} failures"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Failures, value: "{{ failures }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user trying old passwords after a change."
+investigation:
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/office/office-365-management-api/office-365-management-activity-api-schema
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "eight failures, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:16:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:17:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:18:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:19:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000",
+         ErrorCode: "50126", LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:26:00Z", _type: "m365:audit", Operation: UserLoggedIn,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "203.0.113.80", RecordType: 15, ObjectId: "00000002-0000-0ff1-ce00-000000000000"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: "one failure, then in"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: UserLoginFailed,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "198.51.100.24", RecordType: 15,
+         ObjectId: "00000002-0000-0ff1-ce00-000000000000", ErrorCode: "50126",
+         LogonError: InvalidUserNameOrPassword}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: UserLoggedIn,
+         Workload: AzureActiveDirectory, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: Succeeded,
+         ClientIP: "198.51.100.24", RecordType: 15,
+         ObjectId: "00000002-0000-0ff1-ce00-000000000000"}
+    expect: {alerts: 0}

@@ -1,0 +1,283 @@
+id: network.web.admin-path-probing
+name: Client probed administrative and configuration paths
+description: >
+  One client requested eight or more different well-known administration, framework or configuration
+  paths (wp-admin, phpMyAdmin, .env, .git, actuator, Tomcat manager and the like) and was refused or
+  not found. It is a scan for whatever happens to be installed.
+severity: low
+status: active
+data_sources: ["aws:alb", "aws:cloudfront", "cloudflare:http", "nginx:access", "apache:access", "fastly:http",
+  "zeek:http", "suricata:eve"]
+query: |
+  _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.http.response.status_code=(401 403 404)
+  ecs.url.path=(/wp-admin* /wp-login.php /xmlrpc.php /phpmyadmin* /pma* /admin* /administrator* /manager/html* /.env* /.git/* /.aws/* /actuator* /server-status* /cgi-bin/* /solr/* /console* /jenkins* /owa/* /vendor/phpunit/* /config.json /backup* /debug* /telescope* /_profiler*)
+  | stats dc(ecs.url.path) as paths, count() as requests by ecs.source.ip
+  | where paths >= 8
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 1h
+tags: [attack.reconnaissance, attack.t1595.003, attack.t1595.002]
+alert:
+  title: "{{ ecs.source.ip }} probed {{ paths }} administrative paths"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Distinct paths", value: "{{ paths }}"}
+    - {label: "Requests", value: "{{ requests }}"}
+false_positives:
+  - "Authorised external scanners and uptime checkers."
+investigation:
+  - "Requests from the client that succeeded: _type=(aws:alb aws:cloudfront cloudflare:http
+    nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }}
+    ecs.http.response.status_code<400 | table _time, ecs.http.request.method, ecs.url.domain,
+    ecs.url.path, ecs.http.response.status_code"
+  - "Everything the client requested: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access
+    apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }} | stats count() as requests by
+    ecs.url.path, ecs.http.request.method, ecs.http.response.status_code | sort -requests"
+  - "The client address in other sources: ecs.source.ip={{ ecs.source.ip }} not _type=(aws:alb
+    aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) | stats count() as events
+    by _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://owasp.org/www-project-web-security-testing-guide/"
+  - "https://attack.mitre.org/techniques/T1595/003/"
+  - "https://attack.mitre.org/techniques/T1595/002/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on ten probed paths"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:07:00Z", "request": "GET /wp-login.php HTTP/1.1",
+         "request_method": "GET", "request_uri": "/wp-login.php", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/wp-login.php"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:57Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:57Z", "request": "GET /wp-admin/ HTTP/1.1",
+         "request_method": "GET", "request_uri": "/wp-admin/", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/wp-admin/"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:54Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:54Z", "request": "GET /phpmyadmin/index.php HTTP/1.1",
+         "request_method": "GET", "request_uri": "/phpmyadmin/index.php",
+         "server_protocol": "HTTP/1.1", "status": 404, "body_bytes_sent": 5120,
+         "http_user_agent": "Mozilla/5.0 zgrab/0.x", "ecs": {"event": {"action": "GET",
+         "outcome": "failure", "provider": "nginx"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/phpmyadmin/index.php"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:51Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:51Z", "request": "GET /.env HTTP/1.1",
+         "request_method": "GET", "request_uri": "/.env", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/.env"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:48Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:48Z", "request": "GET /.git/config HTTP/1.1",
+         "request_method": "GET", "request_uri": "/.git/config", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/.git/config"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:45Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:45Z", "request": "GET /admin/login HTTP/1.1",
+         "request_method": "GET", "request_uri": "/admin/login", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/admin/login"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:42Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:42Z", "request": "GET /manager/html HTTP/1.1",
+         "request_method": "GET", "request_uri": "/manager/html", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/manager/html"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:39Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:39Z", "request": "GET /actuator/env HTTP/1.1",
+         "request_method": "GET", "request_uri": "/actuator/env", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/actuator/env"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:36Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:36Z", "request": "GET /server-status HTTP/1.1",
+         "request_method": "GET", "request_uri": "/server-status", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/server-status"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+      - {"_time": "2026-12-20T10:06:33Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:06:33Z", "request": "GET /xmlrpc.php HTTP/1.1",
+         "request_method": "GET", "request_uri": "/xmlrpc.php", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "Mozilla/5.0 zgrab/0.x",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "Mozilla/5.0 zgrab/0.x"},
+         "url": {"path": "/xmlrpc.php"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for one missing page"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:cloudfront", "date": "2026-12-20",
+         "time": "10:07:00", "x_edge_location": "DUB2-C1", "sc_bytes": 900, "c_ip": "198.51.100.24",
+         "cs_method": "GET", "cs_host": "d111111abcdef8.cloudfront.net",
+         "cs_uri_stem": "/admin/login", "sc_status": 404,
+         "cs_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "x_edge_result_type": "Miss", "x_host_header": "www.example.com", "cs_protocol": "https",
+         "cs_bytes": 387, "c_port": 25260, "timestamp": "2026-12-20T10:07:00Z",
+         "ecs": {"event": {"action": "GET", "outcome": "failure",
+         "provider": "cloudfront.amazonaws.com"}, "source": {"ip": "198.51.100.24", "port": 25260},
+         "user_agent": {"original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "www.example.com", "path": "/admin/login"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "cloud": {"provider": "aws"}, "resource": {"name": "d111111abcdef8.cloudfront.net",
+         "type": "AWS::CloudFront::Distribution"}, "error": {"code": "404"}}}
+    expect: {alerts: 0}
+  - name: "fires on ten probed paths seen by Zeek"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "zeek:http", "ts": 1797761200.0,
+         "uid": "CUM0KZ3MLUfNB0c000", "id.orig_h": "203.0.113.80", "id.orig_p": 40000,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/wp-admin/", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 403, "status_msg": "Forbidden", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40000},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/wp-admin/"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 403}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "403",
+         "message": "Forbidden"}}}
+      - {"_time": "2026-12-20T10:06:45Z", "_type": "zeek:http", "ts": 1797761205.0,
+         "uid": "CUM0KZ3MLUfNB0c001", "id.orig_h": "203.0.113.80", "id.orig_p": 40001,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/wp-login.php", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40001},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/wp-login.php"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "zeek:http", "ts": 1797761210.0,
+         "uid": "CUM0KZ3MLUfNB0c002", "id.orig_h": "203.0.113.80", "id.orig_p": 40002,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/xmlrpc.php", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40002},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/xmlrpc.php"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:06:55Z", "_type": "zeek:http", "ts": 1797761215.0,
+         "uid": "CUM0KZ3MLUfNB0c003", "id.orig_h": "203.0.113.80", "id.orig_p": 40003,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/phpmyadmin/index.php", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 403, "status_msg": "Forbidden", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40003},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/phpmyadmin/index.php"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 403}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "403",
+         "message": "Forbidden"}}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:http", "ts": 1797761220.0,
+         "uid": "CUM0KZ3MLUfNB0c004", "id.orig_h": "203.0.113.80", "id.orig_p": 40004,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/manager/html", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40004},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/manager/html"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:05Z", "_type": "zeek:http", "ts": 1797761225.0,
+         "uid": "CUM0KZ3MLUfNB0c005", "id.orig_h": "203.0.113.80", "id.orig_p": 40005,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/actuator/env", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40005},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/actuator/env"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:10Z", "_type": "zeek:http", "ts": 1797761230.0,
+         "uid": "CUM0KZ3MLUfNB0c006", "id.orig_h": "203.0.113.80", "id.orig_p": 40006,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/server-status", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 403, "status_msg": "Forbidden", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40006},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/server-status"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 403}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "403",
+         "message": "Forbidden"}}}
+      - {"_time": "2026-12-20T10:07:15Z", "_type": "zeek:http", "ts": 1797761235.0,
+         "uid": "CUM0KZ3MLUfNB0c007", "id.orig_h": "203.0.113.80", "id.orig_p": 40007,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/admin/login", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40007},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/admin/login"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:20Z", "_type": "zeek:http", "ts": 1797761240.0,
+         "uid": "CUM0KZ3MLUfNB0c008", "id.orig_h": "203.0.113.80", "id.orig_p": 40008,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/jenkins/login", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40008},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/jenkins/login"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:25Z", "_type": "zeek:http", "ts": 1797761245.0,
+         "uid": "CUM0KZ3MLUfNB0c009", "id.orig_h": "203.0.113.80", "id.orig_p": 40009,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/solr/admin/cores", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 403, "status_msg": "Forbidden", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40009},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/solr/admin/cores"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 403}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "403",
+         "message": "Forbidden"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}

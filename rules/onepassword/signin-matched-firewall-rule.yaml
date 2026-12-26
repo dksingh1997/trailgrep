@@ -1,0 +1,56 @@
+id: onepassword.signin-matched-firewall-rule
+name: "1Password sign-in blocked or flagged by a firewall rule"
+description: >
+  A sign-in attempt was blocked by the account's firewall rules, or would have been had the rule
+  not been in report mode. The rules deny countries, continents, addresses and anonymizing
+  networks that staff are not expected to use.
+severity: medium
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events category=(firewall_failed firewall_reported_success)
+window: 5m
+every: 1m
+group_by: [target_user.email]
+dedup: 2h
+tags: [attack.initial-access, attack.t1078, attack.command-and-control, attack.t1090.003, account-takeover]
+alert:
+  title: "1Password sign-in for {{ target_user.email }} matched a firewall rule ({{ type }})"
+  fields:
+    - {label: User, value: "{{ target_user.email }}"}
+    - {label: Rule type, value: "{{ type }}"}
+    - {label: Category, value: "{{ category }}"}
+    - {label: Source IP, value: "{{ client.ip_address }}"}
+    - {label: Country, value: "{{ location.country }}"}
+    - {label: Client, value: "{{ client.app_name }}"}
+false_positives:
+  - "Staff travelling to a blocked country or using a personal VPN."
+investigation:
+  - "Sign-in attempts of the user: _type=1password:events category:* target_user.email=\"<user>\" |
+    table _time, category, type, client.ip_address, location.country, client.app_name"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+  - "Items the user opened: _type=1password:events item_uuid:* user.email=\"<user>\" | stats count()
+    by action, vault_uuid, item_uuid, client.app_name"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: sign-in through an anonymizing network
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", category: firewall_failed,
+         type: anonymous_blocked, country: NL, target_user: {uuid: EXAMPLEUSERBOB,
+         name: Bob Example, email: bob@example.com}, client: {app_name: "1Password CLI",
+         ip_address: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: ordinary sign-in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", category: success,
+         type: credentials_ok, country: IE, target_user: {uuid: EXAMPLEUSERBOB, name: Bob Example,
+         email: bob@example.com}, client: {app_name: "1Password Browser Extension",
+         ip_address: "198.51.100.24"}, location: {country: IE}}
+    expect: {alerts: 0}

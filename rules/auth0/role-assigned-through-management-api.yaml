@@ -1,0 +1,61 @@
+id: auth0.role-assigned-through-management-api
+name: Auth0 role or permission assigned to a user
+description: >
+  Roles or permissions were assigned to a user through the Management API. In applications that
+  take authorization from Auth0 this is a direct grant of privilege.
+severity: medium
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=sapi (data.details.request.method=post or details.request.method=post)
+    ((data.details.request.path:roles or details.request.path:roles) or (data.details.request.path:permissions or details.request.path:permissions) or (data.details.request.path:members or details.request.path:members))
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.persistence, attack.t1098, privilege-change]
+alert:
+  title: "Auth0 role or permission assigned from {{ ecs.source.ip }} ({{ data.description }})"
+  fields:
+    - {label: Changed by, value: "{{ data.details.request.auth.user.email }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Operation, value: "{{ data.description }}"}
+    - {label: Path, value: "{{ data.details.request.path }}"}
+false_positives:
+  - "Support staff granting application roles."
+investigation:
+  - "Management API changes in the same period: _type=auth0:logs ecs.event.action=(sapi
+    mgmt_api_read) | table _time, ecs.user.name, data.description, ecs.source.ip"
+  - "Everything from the same address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.event.action, data.description"
+  - "Failed Management API calls before the change: _type=auth0:logs ecs.event.action=fapi | table
+    _time, data.description, ecs.source.ip"
+references:
+  - https://auth0.com/docs/api/management/v2
+  - https://auth0.com/docs/tenant-logs
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: roles assigned to a user
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sapi, description: Assign roles to a user,
+         connection: Username-Password-Authentication, ip: "203.0.113.80",
+         location_info: {country_code: NL}, details: {request: {method: post,
+         path: "/api/v2/users/auth0%7C64f0c0ffee0002/roles", auth: {user: {email: admin@example.com,
+         name: Erin Admin}, strategy: jwt}, body: {roles: [rol_0000000000000001]}},
+         response: {statusCode: 200}}}, ecs: {event: {action: sapi, outcome: success,
+         provider: auth0}, source: {ip: "203.0.113.80", geo: {country_iso_code: NL}}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: user profile updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sapi, description: Update a user, connection: Username-Password-Authentication,
+         ip: "198.51.100.77", location_info: {country_code: IE}, details: {request: {method: patch,
+         path: "/api/v2/users/auth0%7C64f0c0ffee0002", auth: {user: {email: admin@example.com,
+         name: Erin Admin}, strategy: jwt}, body: {nickname: bob}}, response: {statusCode: 200}}},
+         ecs: {event: {action: sapi, outcome: success, provider: auth0},
+         source: {ip: "198.51.100.77", geo: {country_iso_code: IE}}}}
+    expect: {alerts: 0}

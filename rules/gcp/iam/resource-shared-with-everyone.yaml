@@ -1,0 +1,100 @@
+id: gcp.iam.resource-shared-with-everyone
+name: IAM policy grants access to allUsers or allAuthenticatedUsers
+description: >
+  A policy on a resource other than a storage bucket was changed to include `allUsers` or
+  `allAuthenticatedUsers`. The first is anyone on the internet, the second anyone with a Google
+  account. On a function, a Cloud Run service, a dataset, a topic or a key this publishes data
+  or an entry point.
+severity: high
+query: |
+  _type=gcp:audit ecs.event.outcome=success not protoPayload.serviceName=storage.googleapis.com
+    (protoPayload.serviceData.policyDelta.bindingDeltas.member=(allUsers allAuthenticatedUsers)
+    or protoPayload.request.policy.bindings.members=(allUsers allAuthenticatedUsers)
+    or protoPayload.metadata.datasetChange.bindingDeltas.member=(allUsers allAuthenticatedUsers))
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.exfiltration, attack.initial-access, attack.t1537, attack.t1190]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.resourceName }} is now open to everyone (changed by {{ protoPayload.authenticationInfo.principalEmail }})"
+  fields:
+    - {label: Resource, value: "{{ protoPayload.resourceName }}"}
+    - {label: Method, value: "{{ protoPayload.methodName }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Public websites and webhook endpoints served from Cloud Run or Cloud Functions.
+  - A request that removes a public member from a policy that still lists another one.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/iam/docs/overview
+  - https://docs.cloud.google.com/run/docs/authenticating/public
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a Cloud Run service is opened to allUsers
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: run.googleapis.com, methodName: google.cloud.run.v1.Services.SetIamPolicy,
+         authorizationInfo: [{resource: "namespaces/example-project/services/internal-api",
+         permission: run.setIamPolicy, granted: true}],
+         resourceName: "namespaces/example-project/services/internal-api",
+         request: {policy: {bindings: [{role: "roles/run.invoker", members: [allUsers]}]}}},
+         insertId: "64a2004d9ccc7c26", resource: {type: cloud_run_revision,
+         labels: {project_id: example-project, service_name: internal-api, location: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.run.v1.Services.SetIamPolicy, outcome: success,
+         provider: run.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "namespaces/example-project/services/internal-api",
+         type: cloud_run_revision}}}
+    expect: {alerts: 1}
+  - name: quiet when a service account is made invoker
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: run.googleapis.com, methodName: google.cloud.run.v1.Services.SetIamPolicy,
+         authorizationInfo: [{resource: "namespaces/example-project/services/internal-api",
+         permission: run.setIamPolicy, granted: true}],
+         resourceName: "namespaces/example-project/services/internal-api",
+         request: {policy: {bindings: [{role: "roles/run.invoker",
+         members: ["serviceAccount:frontend@example-project.iam.gserviceaccount.com"]}]}}},
+         insertId: "64a2004d9ccc7c26", resource: {type: cloud_run_revision,
+         labels: {project_id: example-project, service_name: internal-api, location: us-central1}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.cloud.run.v1.Services.SetIamPolicy, outcome: success,
+         provider: run.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1},
+         resource: {name: "namespaces/example-project/services/internal-api",
+         type: cloud_run_revision}}}
+    expect: {alerts: 0}

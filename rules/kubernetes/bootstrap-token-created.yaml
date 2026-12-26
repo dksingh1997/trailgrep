@@ -1,0 +1,71 @@
+id: k8s.auth.bootstrap-token-created
+name: Bootstrap token created in kube-system
+description: >
+  A bootstrap token secret was created. Bootstrap tokens authenticate as the system:bootstrappers
+  group and are meant for joining nodes; anyone holding one can request a node certificate and
+  register a machine they control as a cluster node.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=secrets objectRef.namespace=kube-system
+  objectRef.name=bootstrap-token-* responseStatus.code<400
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.persistence, attack.t1136, attack.credential-access, attack.t1552.007]
+alert:
+  title: "{{ user.username }} created bootstrap token secret {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Secret", value: "{{ objectRef.name }}"}
+false_positives:
+  - "kubeadm token create during planned node provisioning."
+investigation:
+  - "Requests authenticated with bootstrap tokens: _type=(k8s:audit aws:eksaudit)
+    user.username=system:bootstrap:* | stats count() as requests by user.username, sourceIPs, verb,
+    objectRef.resource"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/"
+  - "https://attack.mitre.org/techniques/T1136/"
+  - "https://attack.mitre.org/techniques/T1552/007/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a new bootstrap token"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/secrets/bootstrap-token-a1b2c3",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "namespace": "kube-system",
+         "name": "bootstrap-token-a1b2c3", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 201}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for other kube-system secrets"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/kube-system/secrets/registry-credentials",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "secrets", "namespace": "kube-system",
+         "name": "registry-credentials", "apiVersion": "v1"}, "responseStatus": {"metadata": {},
+         "code": 201}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

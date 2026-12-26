@@ -1,0 +1,15 @@
+{
+ "valid": true,
+ "errors": [],
+ "warnings": [
+  {
+   "field": "window",
+   "message": "A 15 minute window with a 1 minute schedule re-reads each event up to 15 times."
+  }
+ ],
+ "plan": {
+  "exact": true,
+  "pushdown": true,
+  "streaming": false
+ }
+}

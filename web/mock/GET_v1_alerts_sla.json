@@ -1,0 +1,56 @@
+{
+ "targets": {
+  "critical": {
+   "acknowledge": "15m",
+   "acknowledge_seconds": 900,
+   "resolve": "4h",
+   "resolve_seconds": 14400
+  },
+  "high": {
+   "acknowledge": "1h",
+   "acknowledge_seconds": 3600,
+   "resolve": "1d",
+   "resolve_seconds": 86400
+  },
+  "medium": {
+   "acknowledge": "4h",
+   "acknowledge_seconds": 14400,
+   "resolve": "3d",
+   "resolve_seconds": 259200
+  },
+  "low": {
+   "acknowledge": "1d",
+   "acknowledge_seconds": 86400,
+   "resolve": "7d",
+   "resolve_seconds": 604800
+  }
+ },
+ "defaults": {
+  "critical": {
+   "acknowledge": "15m",
+   "acknowledge_seconds": 900,
+   "resolve": "4h",
+   "resolve_seconds": 14400
+  },
+  "high": {
+   "acknowledge": "1h",
+   "acknowledge_seconds": 3600,
+   "resolve": "1d",
+   "resolve_seconds": 86400
+  },
+  "medium": {
+   "acknowledge": "4h",
+   "acknowledge_seconds": 14400,
+   "resolve": "3d",
+   "resolve_seconds": 259200
+  },
+  "low": {
+   "acknowledge": "1d",
+   "acknowledge_seconds": 86400,
+   "resolve": "7d",
+   "resolve_seconds": 604800
+  }
+ },
+ "at_risk_share": 0.75,
+ "problems": []
+}

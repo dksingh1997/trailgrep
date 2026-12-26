@@ -1,0 +1,65 @@
+id: endpoint.windows.security-log-cleared
+name: Windows Security event log cleared
+description: >
+  Event 1102 records that the Security log was cleared. Clearing it removes the logon and process
+  history an investigator needs; outside a rebuild there is almost no legitimate reason to do it on
+  a production machine.
+severity: high
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=audit-log-cleared
+window: 5m
+every: 1m
+group_by: [ecs.resource.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1070.001]
+alert:
+  title: "Security log cleared on {{ ecs.resource.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+false_positives:
+  - "Imaging and lab reset procedures."
+investigation:
+  - "Logons to the computer beforehand: _type=windows:security ecs.event.action=logon
+    ecs.resource.name=\"{{ ecs.resource.name }}\" | table _time, ecs.user.name, ecs.source.ip,
+    ecs.event.outcome"
+  - "What the account did on other computers: _type=windows:security ecs.user.name=\"{{
+    ecs.user.name }}\" | stats count() as events by ecs.resource.name, ecs.event.action,
+    ecs.source.ip"
+  - "Other logs cleared across the fleet: _type=windows:security ecs.event.action=audit-log-cleared
+    | stats count() as clears by ecs.resource.name, ecs.user.name"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1070/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on event 1102"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "1102",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"SubjectUserName": "administrator", "SubjectDomainName": "EXAMPLE"}},
+         "ecs": {"event": {"action": "audit-log-cleared",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "resource": {"name": "dc01.example.com", "type": "host"}}}
+    expect: {alerts: 1, groups: ["dc01.example.com"]}
+  - name: "quiet for a logon"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4624",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"TargetUserName": "alice", "TargetDomainName": "EXAMPLE", "LogonType": "3",
+         "IpAddress": "10.0.4.9", "IpPort": "49732", "Status": "0x0", "SubStatus": "0x0"}},
+         "ecs": {"event": {"action": "logon", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice"},
+         "source": {"ip": "10.0.4.9", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 0}

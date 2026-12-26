@@ -1,0 +1,84 @@
+id: email.sublime.impersonation-or-payment-fraud
+name: Message matched impersonation or payment fraud rules
+description: >
+  A message matched detection rules for executive or vendor impersonation, business email
+  compromise, payroll diversion or gift-card requests. These messages carry no link or attachment to
+  block; the damage is done when someone replies or pays.
+severity: high
+status: active
+data_sources: ["sublime:messages"]
+query: |
+  _type=sublime:messages detection_rule_names:(impersonation "business email compromise" bec payroll "wire transfer" "gift card" "invoice fraud" "vendor compromise")
+window: 5m
+every: 1m
+group_by: [ecs.url.domain]
+dedup: 1h
+tags: [attack.initial-access, attack.t1566, attack.defense-evasion, attack.t1656]
+alert:
+  title: "Impersonation or payment fraud message to {{ recipients.values }}"
+  fields:
+    - {label: "Recipients", value: "{{ recipients.values }}"}
+    - {label: "Sender", value: "{{ senders.values }}"}
+    - {label: "Subject", value: "{{ subjects.values }}"}
+    - {label: "Detection rules", value: "{{ detection_rule_names }}"}
+    - {label: "Verdict", value: "{{ attack_score_verdict }}"}
+    - {label: "Sending address", value: "{{ source_ips.values }}"}
+false_positives:
+  - "Genuine executives writing from a personal address."
+investigation:
+  - "Other messages from the sender domain: _type=sublime:messages sender_domains.values=\"{{
+    sender_domains.values }}\" | table _time, recipients.values, subjects.values,
+    attack_score_verdict"
+  - "Replies sent to the sender domain: _type=m365:audit Workload=Exchange Operation=Send | table
+    _time, UserId, ClientIP"
+  - "Earlier mail from the same sender: _type=sublime:messages senders.values=\"{{ senders.values
+    }}\" | table _time, recipients.values, subjects.values, detection_rule_names"
+references:
+  - "https://docs.sublime.security/docs/export-audit-logs-and-message-events"
+  - "https://attack.mitre.org/techniques/T1566/"
+  - "https://attack.mitre.org/techniques/T1656/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a VIP impersonation rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "suspicious",
+         "detection_rule_names": ["VIP impersonation with urgent request"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1,
+         "values": ["ceo.example@example.net"]}, "sender_domains": {"total": 1,
+         "values": ["example.net"]}, "subjects": {"total": 1, "values": ["Quick task"]},
+         "source_ips": {"total": 1, "truncated": false, "values": ["203.0.113.80"]},
+         "attachment_names": {"total": 0, "values": []}, "link_clicks": {"total": 0,
+         "truncated": false, "values": []}, "ecs": {"event": {"action": "message_group.flagged",
+         "outcome": "unknown", "provider": "sublime"}, "user": {"name": "ceo.example@example.net",
+         "email": "ceo.example@example.net", "target": {"name": "bob@example.com"}},
+         "source": {"ip": "203.0.113.80"}, "url": {"domain": "example.net"},
+         "resource": {"name": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "type": "message_group"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a credential phishing rule"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 0, "truncated": false, "values": []},
+         "ecs": {"event": {"action": "message_group.flagged", "outcome": "unknown",
+         "provider": "sublime"}, "user": {"name": "billing@example.net",
+         "email": "billing@example.net", "target": {"name": "bob@example.com"}},
+         "source": {"ip": "203.0.113.80"}, "url": {"domain": "example.net"},
+         "resource": {"name": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "type": "message_group"}}}
+    expect: {alerts: 0}

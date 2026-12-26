@@ -1,0 +1,58 @@
+id: m365.dlp-policy-removed-or-disabled
+name: Data loss prevention policy removed or disabled
+description: >
+  A data loss prevention policy or rule was deleted, or a policy was switched to disabled. The
+  checks that blocked or flagged sensitive data leaving the organisation stop applying.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit (Operation=("Remove-DlpCompliancePolicy" "Remove-DlpComplianceRule" "Remove-DlpPolicy")
+    or (Operation=("Set-DlpCompliancePolicy" "Set-DlpComplianceRule") Parameters.Name=(Mode Disabled) Parameters.Value=(Disable True)))
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.001, attack.exfiltration, policy-weakened]
+alert:
+  title: "DLP policy {{ ObjectId }} removed or disabled by {{ UserId }}"
+  fields:
+    - {label: Policy, value: "{{ ObjectId }}"}
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Operation, value: "{{ Operation }}"}
+    - {label: Parameter values, value: "{{ Parameters.Value }}"}
+false_positives:
+  - "Replacement of a policy by a newer one."
+investigation:
+  - "Everything the user did around the alert: _type=m365:audit UserId=\"<user>\" | stats count() by
+    Workload, Operation, ClientIP"
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/purview/dlp-learn-about-dlp
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: policy set to disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-DlpCompliancePolicy,
+         Workload: SecurityComplianceCenter, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "203.0.113.80", RecordType: 1, Parameters: [{Name: Identity,
+         Value: Card numbers}, {Name: Mode, Value: Disable}], ObjectId: Card numbers}
+    expect: {alerts: 1, groups: [Card numbers]}
+  - name: policy comment edited
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit", Operation: Set-DlpCompliancePolicy,
+         Workload: SecurityComplianceCenter, UserId: admin@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ResultStatus: "True",
+         ClientIP: "198.51.100.24", RecordType: 1, Parameters: [{Name: Identity,
+         Value: Card numbers}, {Name: Comment, Value: Reviewed in December}],
+         ObjectId: Card numbers}
+    expect: {alerts: 0}

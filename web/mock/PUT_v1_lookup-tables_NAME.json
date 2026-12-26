@@ -1,0 +1,17 @@
+{
+ "name": "aws_accounts",
+ "description": "Account id to name and environment.",
+ "columns": [
+  "account_id",
+  "name",
+  "environment"
+ ],
+ "rows": 6,
+ "size_bytes": 252,
+ "updated_at": "2026-12-22T12:00:00Z",
+ "updated_by": "priya@example.com",
+ "used_by_rules": [
+  "rul_001",
+  "rul_003"
+ ]
+}

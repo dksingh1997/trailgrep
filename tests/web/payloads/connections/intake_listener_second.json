@@ -1,0 +1,35 @@
+{
+ "allow": [],
+ "counters": {
+  "accepted": 0,
+  "buffered": 0,
+  "connections": 0,
+  "dropped": {
+   "buffer_full": 0,
+   "connection_limit": 0,
+   "malformed": 0,
+   "no_receiver": 0,
+   "not_allowed": 0,
+   "not_stored": 0,
+   "too_large": 0
+  },
+  "dropped_total": 0,
+  "last_message_at": null,
+  "received": 0,
+  "stored": 0
+ },
+ "created_at": "2026-12-20T12:00:00.000000Z",
+ "enabled": true,
+ "host": "0.0.0.0",
+ "id": "lsn_01ma9n5cg0e9z4cnqyqy0zdnt2",
+ "last_error": null,
+ "max_message_bytes": 262144,
+ "name": "Switches",
+ "port": 6010,
+ "protocol": "tcp",
+ "receiver_id": "cr_01mam13p2j5mf0r19s9p4s6hca",
+ "status": "stopped",
+ "status_reason": "The listeners run in the process that does the background work, and it has not reported this one yet. It starts within a few seconds of that process starting.",
+ "tls": null,
+ "updated_at": "2026-12-20T12:00:00.000000Z"
+}

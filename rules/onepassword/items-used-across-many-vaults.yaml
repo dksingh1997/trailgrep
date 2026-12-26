@@ -1,0 +1,82 @@
+id: onepassword.items-used-across-many-vaults
+name: One user opened items in many 1Password vaults
+description: >
+  One user used items from five or more vaults in thirty minutes. Reaching across that many
+  vaults is a survey of everything the account can read.
+severity: medium
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events item_uuid:*
+  | stats dc(vault_uuid) as vaults, dc(item_uuid) as items, values(client.ip_address) as source_ips by user.email
+  | where vaults >= 5
+window: 30m
+every: 5m
+group_by: [user.email]
+dedup: 6h
+tags: [attack.credential-access, attack.t1555.005, attack.discovery, credential-harvest]
+alert:
+  title: "{{ user.email }} used items in {{ vaults }} 1Password vaults in thirty minutes"
+  fields:
+    - {label: User, value: "{{ user.email }}"}
+    - {label: Vaults, value: "{{ vaults }}"}
+    - {label: Items, value: "{{ items }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Administrators auditing vault contents."
+investigation:
+  - "Items the user opened: _type=1password:events item_uuid:* user.email=\"<user>\" | stats count()
+    by action, vault_uuid, item_uuid, client.app_name"
+  - "Sign-in attempts of the user: _type=1password:events category:* target_user.email=\"<user>\" |
+    table _time, category, type, client.ip_address, location.country, client.app_name"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/reference
+  - https://www.1password.dev/events-api/v2/audit-events
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five vaults
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000000, item_uuid: EXAMPLEITEM000000000000000,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000001, item_uuid: EXAMPLEITEM000000000000001,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:07:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000002, item_uuid: EXAMPLEITEM000000000000002,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:08:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000003, item_uuid: EXAMPLEITEM000000000000003,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+      - {_time: "2026-12-20T10:09:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000004, item_uuid: EXAMPLEITEM000000000000004,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "203.0.113.80"},
+         location: {country: NL}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: two vaults
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000000, item_uuid: EXAMPLEITEM000000000000000,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+      - {_time: "2026-12-20T10:06:00Z", _type: "1password:events", action: reveal,
+         vault_uuid: EXAMPLEVAULT00000000000001, item_uuid: EXAMPLEITEM000000000000001,
+         user: {uuid: EXAMPLEUSERBOB, name: Bob Example, email: bob@example.com},
+         client: {app_name: "1Password for Mac", ip_address: "198.51.100.24"},
+         location: {country: IE}}
+    expect: {alerts: 0}

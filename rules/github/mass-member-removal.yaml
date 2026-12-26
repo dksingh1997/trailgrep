@@ -1,0 +1,66 @@
+id: github.mass-member-removal
+name: Several members removed from the organisation by one account
+description: >
+  One account removed five or more members in thirty minutes. Removing the other owners and
+  maintainers locks the organisation's own people out while the remaining account does as it
+  likes.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=org.remove_member
+  | stats dc(user) as members, values(actor_ip) as source_ips by actor, org
+  | where members >= 5
+window: 30m
+every: 5m
+group_by: [actor, org]
+dedup: 6h
+tags: [attack.impact, attack.t1531, availability]
+alert:
+  title: "{{ actor }} removed {{ members }} members from {{ org }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Members removed, value: "{{ members }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Offboarding of a contractor team; SCIM deprovisioning by the identity provider."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-membership-in-your-organization/removing-a-member-from-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five members
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, user: member-00}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, user: member-01}
+      - {_time: "2026-12-20T10:12:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, user: member-02}
+      - {_time: "2026-12-20T10:13:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, user: member-03}
+      - {_time: "2026-12-20T10:14:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, user: member-04}
+    expect: {alerts: 1, groups: ["alice-example|example-org"]}
+  - name: one leaver
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: org.remove_member,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, user: frank-example}
+    expect: {alerts: 0}

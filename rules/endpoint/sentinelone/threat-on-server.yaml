@@ -1,0 +1,81 @@
+id: endpoint.sentinelone.threat-on-server
+name: SentinelOne threat detected on a server
+description: >
+  A malicious or suspicious threat was found on a machine of type server. Servers do not browse the
+  web or open mail, so malware there more often means an exploited service or an operator moving
+  laterally than a careless download.
+severity: high
+status: active
+data_sources: ["sentinelone:threats"]
+query: |
+  _type=sentinelone:threats agentRealtimeInfo.agentMachineType=server threatInfo.confidenceLevel=(malicious suspicious)
+  not threatInfo.analystVerdict=false_positive
+window: 5m
+every: 1m
+group_by: [agentRealtimeInfo.agentComputerName]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1570, attack.execution]
+alert:
+  title: "Threat {{ threatInfo.threatName }} on server {{ agentRealtimeInfo.agentComputerName }}"
+  fields:
+    - {label: "Host", value: "{{ agentRealtimeInfo.agentComputerName }}"}
+    - {label: "Threat", value: "{{ threatInfo.threatName }}"}
+    - {label: "Classification", value: "{{ threatInfo.classification }}"}
+    - {label: "Mitigation status", value: "{{ threatInfo.mitigationStatus }}"}
+    - {label: "File path", value: "{{ threatInfo.filePath }}"}
+    - {label: "Host address", value: "{{ agentDetectionInfo.agentIpV4 }}"}
+false_positives:
+  - "Administrative tools that the static engine flags (password recovery, scanners)."
+investigation:
+  - "All threats on the host this week: _type=sentinelone:threats
+    agentRealtimeInfo.agentComputerName=\"{{ agentRealtimeInfo.agentComputerName }}\" | table _time,
+    threatInfo.threatName, threatInfo.classification, threatInfo.mitigationStatus,
+    threatInfo.filePath"
+  - "Other hosts with the same file: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }}
+    | stats count() as threats, values(threatInfo.mitigationStatus) as statuses by
+    agentRealtimeInfo.agentComputerName"
+  - "Console actions taken on the agent: _type=sentinelone:activities data.computerName=\"{{
+    agentRealtimeInfo.agentComputerName }}\" | table _time, activityType, primaryDescription,
+    data.username"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1570/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a server threat"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "FILESRV01", "agentId": "1730000000000000001",
+         "agentIsActive": true, "agentMachineType": "server", "agentNetworkStatus": "connected",
+         "agentOsType": "windows"}, "threatInfo": {"threatId": "1900000000000000180",
+         "threatName": "svc-update.exe", "classification": "Malware",
+         "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume2\\Windows\\Temp\\svc-update.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 1, groups: ["FILESRV01"]}
+  - name: "quiet for the same threat on a laptop"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000180", "threatName": "svc-update.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\svc-update.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 0}

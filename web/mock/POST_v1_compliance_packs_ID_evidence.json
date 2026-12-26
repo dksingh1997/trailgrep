@@ -1,0 +1,1969 @@
+{
+ "pack": {
+  "id": "soc2",
+  "title": "SOC 2, common criteria CC6 and CC7",
+  "framework": "SOC 2 (Trust Services Criteria 2017, with the 2022 points of focus)",
+  "version": "2017",
+  "summary": "Evidence for the criteria on logical access (CC6) and system operations (CC7). Left out because logs do not show them: physical access (CC6.4), disposal of equipment (CC6.5) and recovery from incidents (CC7.5)."
+ },
+ "period": {
+  "start": "2026-12-17T12:00:32Z",
+  "end": "2026-12-24T12:00:32Z"
+ },
+ "generated_at": "2026-12-24T12:00:32Z",
+ "collected_by": "admin@example.com",
+ "statement": "This report collects evidence that can support an audit against SOC 2 (Trust Services Criteria 2017, with the 2022 points of focus). It is not an audit opinion, not a certification, and not a statement that your organization meets any control. Whether a control is met is for your auditor to decide. The evidence comes only from the logs and settings Trailgrep holds and that the account building the report may read. An item with no rows means no matching events were found for the period; it does not prove that nothing happened.",
+ "controls": [
+  {
+   "id": "CC6.1",
+   "title": "Logical access to systems and data is restricted",
+   "description": "Only known identities reach your systems, they prove who they are before they get in, and the settings that guard access are protected themselves.",
+   "rule_tags": [
+    "attack.initial-access",
+    "attack.credential-access",
+    "account-takeover",
+    "attack.t1078*"
+   ],
+   "rule_ids": [],
+   "summary": {
+    "collected": 3,
+    "empty": 3,
+    "not_collected": 0,
+    "error": 0
+   },
+   "items": [
+    {
+     "id": "admin-console-signins",
+     "title": "Sign-ins to administrative consoles",
+     "type": "query",
+     "why": "Who entered the AWS console or the Okta admin console, from how many addresses, and whether the sign-in worked.",
+     "query": "ecs.event.action=(ConsoleLogin user.session.access_admin_app)\n| stats count() as sign_ins, dc(ecs.source.ip) as source_addresses, latest() as last_seen\n    by ecs.user.name, ecs.event.outcome\n| sort -sign_ins",
+     "source": null,
+     "status": "collected",
+     "note": "",
+     "columns": [
+      "ecs.user.name",
+      "ecs.event.outcome",
+      "sign_ins",
+      "source_addresses",
+      "last_seen"
+     ],
+     "rows": [
+      [
+       "nina.petrova@example.com",
+       "success",
+       2,
+       1,
+       "2026-12-21T17:58:30Z"
+      ],
+      [
+       "noah.fischer@example.com",
+       "success",
+       2,
+       1,
+       "2026-12-18T19:19:42Z"
+      ],
+      [
+       "ben.carter@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-23T17:26:01Z"
+      ],
+      [
+       "chloe.dubois@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-23T18:48:46Z"
+      ],
+      [
+       "daniel.kim@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-22T14:13:44Z"
+      ],
+      [
+       "emma.larsen@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-20T17:45:13Z"
+      ],
+      [
+       "ethan.brooks@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-21T14:50:52Z"
+      ],
+      [
+       "hannah.weber@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-17T15:45:05Z"
+      ],
+      [
+       "ines.costa@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-22T16:21:59Z"
+      ],
+      [
+       "maya.patel@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-21T15:30:44Z"
+      ],
+      [
+       "priya.raman@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-18T16:31:22Z"
+      ],
+      [
+       "ravi.menon@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-17T14:20:44Z"
+      ],
+      [
+       "yuki.sato@example.com",
+       "success",
+       1,
+       1,
+       "2026-12-19T19:41:59Z"
+      ]
+     ],
+     "truncated": false,
+     "meta": {
+      "partial": false,
+      "approximate": true
+     },
+     "coverage": "connected",
+     "sources": [
+      {
+       "type": "aws:cloudtrail",
+       "title": "AWS CloudTrail",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "okta:system",
+       "title": "Okta System Log",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      }
+     ]
+    },
+    {
+     "id": "root-account-use",
+     "title": "Use of the AWS root account",
+     "type": "query",
+     "why": "The root account bypasses every permission boundary, so each use should be explainable.",
+     "query": "ecs.cloud.provider=aws ecs.user.name=root\n| stats count() as events, latest() as last_seen\n    by ecs.cloud.account.id, ecs.event.action, ecs.source.ip, ecs.event.outcome\n| sort -events",
+     "source": null,
+     "status": "empty",
+     "note": "Connected, no matching events. AWS CloudTrail is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. No matching events were found for the period in the logs this account may read.",
+     "columns": [
+      "ecs.cloud.account.id",
+      "ecs.event.action",
+      "ecs.source.ip",
+      "ecs.event.outcome",
+      "events",
+      "last_seen"
+     ],
+     "rows": [],
+     "truncated": false,
+     "meta": {
+      "partial": false,
+      "approximate": false
+     },
+     "coverage": "connected",
+     "sources": [
+      {
+       "type": "aws:cloudtrail",
+       "title": "AWS CloudTrail",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      }
+     ]
+    },
+    {
+     "id": "mfa-changes",
+     "title": "Second factors removed or reset",
+     "type": "query",
+     "why": "Each removal or reset of a second factor, with who did it and for whom.",
+     "query": "ecs.event.action=(DeactivateMFADevice DeleteVirtualMFADevice user.mfa.factor.deactivate\n  user.mfa.factor.reset_all \"Disable Strong Authentication\" \"User deleted security info\"\n  \"Admin deleted security info\" 2sv_disable org.disable_two_factor_requirement)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "status": "empty",
+     "note": "Connected, no matching events. AWS CloudTrail is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. Okta System Log is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. Google Workspace activity is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. GitHub audit log is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. No matching events were found for the period in the logs this account may read. Not connected: Microsoft Entra ID audit logs; activity there would not appear here.",
+     "columns": [
+      "_time",
+      "_type",
+      "ecs.event.action",
+      "ecs.user.name",
+      "ecs.user.target.name",
+      "ecs.source.ip",
+      "ecs.event.outcome"
+     ],
+     "rows": [],
+     "truncated": false,
+     "meta": {
+      "partial": false,
+      "approximate": false
+     },
+     "coverage": "partly_connected",
+     "sources": [
+      {
+       "type": "aws:cloudtrail",
+       "title": "AWS CloudTrail",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "okta:system",
+       "title": "Okta System Log",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "entra:audit",
+       "title": "Microsoft Entra ID audit logs",
+       "connected": false,
+       "connections": 0,
+       "active": 0,
+       "since": null
+      },
+      {
+       "type": "google:workspace",
+       "title": "Google Workspace activity",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "github:audit",
+       "title": "GitHub audit log",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      }
+     ]
+    },
+    {
+     "id": "credentials-created",
+     "title": "Long-lived credentials created",
+     "type": "query",
+     "why": "New access keys, API tokens and application secrets, which work without a sign-in.",
+     "query": "ecs.event.action=(CreateAccessKey CreateServiceSpecificCredential UploadSSHPublicKey\n  system.api_token.create \"Add service principal credentials\" personal_access_token.create\n  org.oauth_app_access_approved)\n| fields _time, _type, ecs.event.action, ecs.user.name, ecs.user.target.name, ecs.source.ip, ecs.event.outcome\n| sort _time",
+     "source": null,
+     "status": "empty",
+     "note": "Connected, no matching events. AWS CloudTrail is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. Okta System Log is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. GitHub audit log is connected (1 connection); its oldest connection was created on 2026-12-24, after this period began, so its logs may not cover the whole period. No matching events were found for the period in the logs this account may read. Not connected: Microsoft Entra ID audit logs; activity there would not appear here.",
+     "columns": [
+      "_time",
+      "_type",
+      "ecs.event.action",
+      "ecs.user.name",
+      "ecs.user.target.name",
+      "ecs.source.ip",
+      "ecs.event.outcome"
+     ],
+     "rows": [],
+     "truncated": false,
+     "meta": {
+      "partial": false,
+      "approximate": false
+     },
+     "coverage": "partly_connected",
+     "sources": [
+      {
+       "type": "aws:cloudtrail",
+       "title": "AWS CloudTrail",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "okta:system",
+       "title": "Okta System Log",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      },
+      {
+       "type": "entra:audit",
+       "title": "Microsoft Entra ID audit logs",
+       "connected": false,
+       "connections": 0,
+       "active": 0,
+       "since": null
+      },
+      {
+       "type": "github:audit",
+       "title": "GitHub audit log",
+       "connected": true,
+       "connections": 1,
+       "active": 1,
+       "since": "2026-12-24T12:00:01.000000Z"
+      }
+     ]
+    },
+    {
+     "id": "role-definitions",
+     "title": "What each role in Trailgrep allows",
+     "type": "platform",
+     "why": "The permissions and the data scope of every role, including who may read the audit log.",
+     "query": null,
+     "source": "role_definitions",
+     "status": "collected",
+     "note": "Role definitions as of the time the report was built.",
+     "columns": [
+      "role",
+      "built_in",
+      "permissions",
+      "reads_audit_log",
+      "indexes",
+      "restriction_filter",
+      "masked_fields"
+     ],
+     "rows": [
+      [
+       "admin",
+       "yes",
+       "*",
+       "yes",
+       "*",
+       "",
+       ""
+      ],
+      [
+       "agent",
+       "yes",
+       "agents:use, alerts:read, indexes:read, query:run, rules:read, rules:write",
+       "no",
+       "*",
+       "",
+       ""
+      ],
+      [
+       "analyst",
+       "yes",
+       "agents:use, alerts:read, alerts:write, cases:read, cases:write, connections:read, dashboards:read, dashboards:write, entities:read, health:read, indexes:read, lookups:read, query:run, rules:read, sinks:read",
+       "no",
+       "*",
+       "",
+       ""
+      ],
+      [
+       "detection_engineer",
+       "yes",
+       "agents:use, alerts:read, audit:read, cases:read, connections:read, dashboards:read, dashboards:write, entities:read, health:read, indexes:read, keys:read, lookups:read, lookups:write, query:run, rules:promote, rules:read, rules:write, settings:read, sinks:read, usage:read, users:read",
+       "yes",
+       "*",
+       "",
+       ""
+      ],
+      [
+       "ingest",
+       "yes",
+       "health:read, ingest:write",
+       "no",
+       "none",
+       "",
+       ""
+      ],
+      [
+       "reader",
+       "yes",
+       "alerts:read, cases:read, connections:read, dashboards:read, entities:read, health:read, indexes:read, lookups:read, query:run, rules:read, sinks:read",
+       "no",
+       "*",
+       "",
+       ""
+      ]
+     ],
+     "truncated": false,
+     "meta": null,
+     "coverage": null,
+     "sources": null
+    },
+    {
+     "id": "rule-coverage",
+     "title": "Enabled detection rules for this control",
+     "type": "platform",
+     "why": "The active rules whose tags or ids the pack links to this control. A rule in this list watches for the behavior; it does not show that the behavior never happened.",
+     "query": null,
+     "source": "rule_coverage",
+     "status": "collected",
+     "note": "Active rules whose tags or ids match: attack.initial-access, attack.credential-access, account-takeover, attack.t1078*.",
+     "columns": [
+      "rule",
+      "name",
+      "severity",
+      "matched_by"
+     ],
+     "rows": [
+      [
+       "aws.acm.certificate-exported",
+       "ACM certificate exported with its private key",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.bedrock.many-models-invoked-with-long-term-key",
+       "IAM user access key invoked many different Bedrock models",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.cloudtrail.offensive-tool-user-agent",
+       "API calls from a penetration-testing tool or distribution",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.cognito.unauthenticated-identities-enabled",
+       "Cognito identity pool allows unauthenticated identities",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.config.rds-instance-publicly-accessible",
+       "AWS Config recorded a publicly accessible RDS instance",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "aws.config.security-group-open-to-world-on-admin-port",
+       "AWS Config recorded a security group that opens SSH or RDP to the internet",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "aws.ec2.imdsv1-re-enabled",
+       "Instance metadata service version 1 re-enabled",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.ec2.instance-role-session-used-from-many-addresses",
+       "Instance role credentials used from several addresses",
+       "high",
+       "attack.credential-access, attack.t1078.004"
+      ],
+      [
+       "aws.ec2.instance-user-data-read-in-bulk",
+       "User data requested from many instances",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.ec2.security-group-opened-to-internet-on-all-ports",
+       "Security group opened to the internet on all ports",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "aws.ec2.security-group-opened-to-internet-on-sensitive-port",
+       "Security group opened to the internet on an administration or database port",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "aws.ec2.traffic-mirroring-session-created",
+       "VPC traffic mirroring session created",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "aws.ec2.windows-password-data-retrieved",
+       "Windows administrator password requested for several instances",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.eks.cluster-endpoint-opened-to-internet",
+       "EKS cluster API endpoint opened to the internet",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "aws.events.event-bus-opened-to-any-account",
+       "EventBridge event bus opened to every AWS account",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "aws.guardduty.anomalous-iam-behavior",
+       "GuardDuty saw an identity behave out of character",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.guardduty.api-call-from-tor-or-malicious-ip",
+       "AWS API called from Tor or a known malicious address",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.guardduty.attack-sequence",
+       "GuardDuty correlated an attack sequence",
+       "critical",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.guardduty.high-severity-finding",
+       "GuardDuty high-severity finding",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.guardduty.instance-credential-exfiltration",
+       "EC2 instance role credentials used from outside the instance",
+       "critical",
+       "attack.credential-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.access-key-used-from-many-addresses",
+       "Long-term access key used from many addresses in one hour",
+       "medium",
+       "attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.access-key-used-from-new-address",
+       "Long-term access key used from an address that is new for the key",
+       "low",
+       "attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.compromised-key-quarantine-applied",
+       "AWS quarantined an exposed access key",
+       "critical",
+       "attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.github-oidc-trust-without-subject",
+       "Role trusts GitHub Actions without restricting the repository",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.login-profile-created-for-another-user",
+       "Console password created for another IAM user",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.iam.password-policy-weakened",
+       "Account password policy weakened or deleted",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.iam.role-trust-policy-allows-any-principal",
+       "Role trust policy allows any AWS principal",
+       "critical",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.root-access-key-created",
+       "Access key created for the root user",
+       "critical",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.iam.root-account-used",
+       "Root user made API calls",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.iam.service-specific-credential-created",
+       "Service-specific credential created for an IAM user",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "aws.lambda.function-code-downloaded-in-bulk",
+       "Code and configuration of many functions read",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.lambda.function-url-without-authentication",
+       "Lambda function URL created without authentication",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "aws.rds.master-password-changed",
+       "RDS master user password changed",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.secretsmanager.secret-read-denied-for-many-secrets",
+       "Access denied on many secrets for one principal",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.secretsmanager.secrets-read-in-bulk",
+       "Many secrets read by one principal",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "aws.secretsmanager.secrets-retrieved-in-batch",
+       "Secrets retrieved in batch by filter or by a long list",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.securityhub.critical-finding",
+       "New critical Security Hub finding",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-login-by-new-identity",
+       "Console sign-in by an identity that has not signed in for 30 days",
+       "low",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-login-from-new-country",
+       "Console sign-in from a country that is new for the identity",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-login-success-after-failures",
+       "Console sign-in succeeded after repeated failures",
+       "high",
+       "attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-login-without-mfa",
+       "IAM user signed in to the console without MFA",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-logins-from-multiple-countries",
+       "Console sign-ins for one identity from two countries in an hour",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.console-password-guessing",
+       "Repeated failed console sign-ins for one user",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "aws.signin.console-password-spraying",
+       "Failed console sign-ins for many users from one address",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "aws.signin.root-console-login",
+       "Root user signed in to the console",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.root-console-login-without-mfa",
+       "Root user signed in without MFA",
+       "critical",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.signin.root-password-recovery",
+       "Root password recovery requested or completed",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.ssm.parameters-decrypted-in-bulk",
+       "Many encrypted parameters read with decryption",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "aws.sts.assume-root",
+       "Privileged root session requested for a member account",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.sts.caller-identity-then-access-denied",
+       "Identity check followed by a spread of denied calls",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.sts.organization-access-role-assumed",
+       "Organization administrator role assumed in a member account",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "aws.sts.role-assumed-from-external-account",
+       "Role assumed by a principal from another account",
+       "low",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "aws.vpc.remote-admin-session-from-internet",
+       "Sustained SSH or RDP session from a public address",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "correlation.aws.console-login-without-mfa-then-access-key",
+       "AWS console sign-in without MFA, then an access key created for another user",
+       "critical",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "correlation.aws.reconnaissance-and-secret-access",
+       "One AWS principal enumerated the account and reached for secrets",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.email.phishing-click-then-inbox-rule",
+       "Phishing link clicked, then an inbox rule that forwards or hides mail",
+       "critical",
+       "attack.initial-access"
+      ],
+      [
+       "correlation.email.phishing-click-then-sign-in-from-multiple-countries",
+       "Phishing link clicked, then sign-ins from several countries",
+       "high",
+       "attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "correlation.endpoint.intrusion-stages-on-one-host",
+       "Three or more intrusion-stage alerts on one host",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.endpoint.remote-execution-then-credential-dump",
+       "PsExec-style remote execution on a host, then credential dumping",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.endpoint.windows-attack-stages-on-one-host",
+       "Three or more attack-stage alerts on one Windows host",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.github.token-in-two-countries-then-bulk-clone",
+       "GitHub token used from two countries, then many repositories cloned",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.identity.account-takeover-signals",
+       "Two or more account takeover signals for one account",
+       "high",
+       "attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "correlation.identity.mfa-reset-then-console-sign-in-then-credential",
+       "Factor reset, cloud console sign-in, then a new long-lived credential for one account",
+       "critical",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "correlation.identity.okta-impossible-travel-then-cloud-console",
+       "Okta sign-ins too far apart to travel, then a cloud console session",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "correlation.identity.okta-push-fatigue-then-cloud-credential",
+       "Okta push approved after denials, then a new cloud credential for the same user",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.identity.password-guessing-success-then-factor-change",
+       "Password guessing succeeded, then the account's factors were reset",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.identity.tor-sign-in-then-credential-created",
+       "Sign-in from a Tor exit node, then a new long-lived credential",
+       "critical",
+       "attack.initial-access, attack.t1078"
+      ],
+      [
+       "correlation.kubernetes.privilege-escalation-signals",
+       "Several Kubernetes privilege escalation alerts for one identity",
+       "critical",
+       "attack.credential-access, attack.t1078.004"
+      ],
+      [
+       "correlation.kubernetes.service-account-misuse-signals",
+       "Several signs that a Kubernetes service account token is being misused",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "correlation.recon.one-address-attacking-several-surfaces",
+       "One address attacked sign-in, web and API surfaces",
+       "high",
+       "attack.credential-access, attack.initial-access"
+      ],
+      [
+       "correlation.web.probing-and-sensitive-file-served",
+       "Client probed administration paths and was served a sensitive file",
+       "critical",
+       "attack.credential-access, attack.initial-access"
+      ],
+      [
+       "correlation.web.several-attack-techniques-from-one-client",
+       "One client used several web attack techniques",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "correlation.web.waf-block-burst-and-attack-allowed",
+       "WAF blocked a client repeatedly and let an attack-labelled request through",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "cross.auth.brute-force-then-success",
+       "Sign-in succeeded after repeated failures for the same account and address",
+       "high",
+       "attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "cross.auth.default-account-sign-in",
+       "Sign-in with a default or shared account name",
+       "medium",
+       "attack.initial-access, attack.t1078.001"
+      ],
+      [
+       "cross.auth.failures-from-many-addresses-for-one-account",
+       "One account failed to sign in from many addresses",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "cross.auth.one-address-failing-across-services",
+       "One address failed to sign in to several different systems",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "cross.auth.password-spray",
+       "Password spraying: one address failed to sign in as many users",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "cross.auth.sign-in-from-multiple-countries",
+       "Account signed in from two or more countries within an hour",
+       "medium",
+       "attack.initial-access, attack.t1078, attack.t1078.004"
+      ],
+      [
+       "cross.cloud.console-sign-in",
+       "Interactive sign-in to a cloud management console",
+       "info",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "cross.network.outbound-admin-port-fanout",
+       "Internal host tried remote administration ports on many public addresses",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "cross.threat-intel.sign-in-from-indicator-address",
+       "Successful sign-in from an address on a threat intelligence list",
+       "high",
+       "attack.initial-access, attack.t1078"
+      ],
+      [
+       "cross.threat-intel.sign-in-from-tor-exit-node",
+       "Successful sign-in from a Tor exit node",
+       "high",
+       "attack.initial-access, attack.t1078"
+      ],
+      [
+       "endpoint.crowdstrike.console-login-failures",
+       "Repeated failed sign-ins to the Falcon console",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.logon-failure-burst",
+       "Burst of failed logons on a host from one address",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.lsass-credential-dump",
+       "Command line dumps LSASS memory or runs a credential dumping tool",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.macos-credential-access",
+       "macOS keychain dump or fake password prompt",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.ntds-extraction",
+       "Active Directory database extraction",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.office-spawns-shell",
+       "Office application started a shell or script host",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "endpoint.crowdstrike.rdp-logon-from-public-address",
+       "Remote desktop logon from a public address",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "endpoint.crowdstrike.registry-hive-dump",
+       "SAM, SYSTEM or SECURITY registry hive saved to a file",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.crowdstrike.web-server-spawns-shell",
+       "Web or database server process started a shell or network tool",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "endpoint.linux.auditd-authentication-failure-burst",
+       "Burst of failed authentications recorded by auditd",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.linux.interface-promiscuous-mode",
+       "Network interface entered promiscuous mode",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.linux.ssh-login-after-failure-burst",
+       "SSH login succeeded after a burst of failures from the same address",
+       "high",
+       "attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "endpoint.linux.ssh-root-password-login",
+       "Root logged in over SSH with a password",
+       "high",
+       "attack.initial-access, attack.t1078.003"
+      ],
+      [
+       "endpoint.linux.sudo-sensitive-command",
+       "sudo used to read credentials or change access",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.ossec.authentication-failure-burst",
+       "Burst of OSSEC authentication failures from one address",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.sentinelone.console-login-failures",
+       "Repeated failed logins to the SentinelOne console",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.sophos.same-threat-on-many-endpoints",
+       "Same Sophos threat on three or more endpoints",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "endpoint.windows.credential-dump-command",
+       "Command line dumps LSASS, registry hives or the directory database",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.windows.kerberos-rc4-service-ticket-burst",
+       "Many RC4 Kerberos service tickets requested by one account",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.windows.logon-failure-burst",
+       "Burst of failed Windows logons from one address",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.windows.lsass-memory-access",
+       "Process opened LSASS with memory-read access",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.windows.member-added-to-privileged-group",
+       "Member added to a privileged Windows group",
+       "high",
+       "attack.t1078.002"
+      ],
+      [
+       "endpoint.windows.password-spray",
+       "Windows logon failures for many accounts from one address",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "endpoint.windows.rdp-logon-from-public-address",
+       "Windows remote desktop logon from a public address",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "github.activity-from-new-country",
+       "Account active from a country that is new for it",
+       "low",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "github.environment-protection-removed",
+       "Deployment environment protection removed or changed",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "github.fork-pull-request-workflow-policy-changed",
+       "Policy for workflows from fork pull requests changed",
+       "high",
+       "attack.credential-access, attack.initial-access"
+      ],
+      [
+       "github.interactive-activity-from-three-countries",
+       "Account active from three countries within an hour",
+       "medium",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "github.oauth-app-access-approved",
+       "OAuth app approved for organisation data",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "github.oauth-app-restrictions-disabled",
+       "OAuth app access restrictions disabled",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "github.programmatic-access-first-used",
+       "Account used a kind of token it had not used in 30 days",
+       "low",
+       "attack.credential-access"
+      ],
+      [
+       "github.push-protection-bypassed",
+       "Secret pushed past push protection",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "github.removed-member-still-active",
+       "Account removed from the organisation is still active in it",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "github.self-hosted-runner-registered",
+       "Self-hosted Actions runner registered",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "github.sso-recovery-code-used",
+       "Single sign-on bypassed with a recovery code",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "github.sso-recovery-codes-accessed",
+       "Single sign-on recovery codes viewed or downloaded",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "github.token-used-from-two-countries",
+       "One access token used from two countries within an hour",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "github.workflow-run-then-log-deletion",
+       "Workflow run followed by deletion of its run or logs",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "google-workspace.account-disabled-by-google",
+       "Google disabled an account as hijacked or leaked",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.advanced-protection-unenrolled",
+       "User left the Advanced Protection Program",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "google-workspace.alert-account-suspended-suspicious-activity",
+       "Alert Center: account suspended for suspicious activity",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.alert-device-compromised",
+       "Alert Center: managed mobile device compromised",
+       "medium",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.alert-government-attack-warning",
+       "Alert Center: government-backed attack warning",
+       "critical",
+       "account-takeover, attack.initial-access"
+      ],
+      [
+       "google-workspace.alert-leaked-password",
+       "Alert Center: leaked password",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.alert-phishing-reported-by-several-users",
+       "Same sender reported as phishing by several users",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "google-workspace.backup-codes-generated-by-admin",
+       "Admin generated 2-step verification backup codes for a user",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "google-workspace.brute-force-then-success",
+       "Repeated failed Google sign-ins for one user, then a success",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.government-backed-attack-warning",
+       "Government-backed attack warning for a user",
+       "critical",
+       "account-takeover, attack.initial-access"
+      ],
+      [
+       "google-workspace.login-challenge-failures",
+       "Repeated failed sign-in challenges for one user",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "google-workspace.oauth-app-authorized-by-many-users",
+       "Several users authorised the same OAuth app within an hour",
+       "high",
+       "attack.credential-access, attack.initial-access"
+      ],
+      [
+       "google-workspace.oauth-app-controls-relaxed",
+       "OAuth app access controls relaxed",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "google-workspace.oauth-app-first-seen",
+       "OAuth app authorised for the first time in 30 days",
+       "low",
+       "attack.credential-access"
+      ],
+      [
+       "google-workspace.oauth-grant-with-sensitive-scopes",
+       "User granted an app full access to mail, Drive or the directory",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "google-workspace.password-spray-single-source",
+       "Password spray: one address fails sign-in for many Google accounts",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "google-workspace.recovery-info-changed-by-admin",
+       "Admin changed a user's recovery email or phone",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "google-workspace.recovery-info-changed-then-password-changed",
+       "Recovery details and password changed in the same hour",
+       "high",
+       "account-takeover"
+      ],
+      [
+       "google-workspace.risky-sensitive-action",
+       "Sensitive account action taken or blocked in a risky session",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "google-workspace.session-cookie-revoked-as-suspicious",
+       "User signed out because of a suspicious session cookie",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "google-workspace.signin-from-two-countries",
+       "Google sign-ins from two countries within an hour",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.suspended-user-still-active",
+       "Suspended or deleted Workspace user is still active",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "google-workspace.suspicious-login",
+       "Google flagged a sign-in as suspicious",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "google-workspace.two-step-verification-disabled-by-user",
+       "User turned off 2-step verification",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "google-workspace.two-step-verification-turned-off-for-user",
+       "Admin turned off 2-step verification for a user",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "k8s.admission.mutating-webhook-changed",
+       "Mutating admission webhook created, changed or deleted",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.auth.anonymous-request-allowed",
+       "Anonymous request to an API resource was allowed",
+       "high",
+       "attack.initial-access, attack.t1078.001"
+      ],
+      [
+       "k8s.auth.bootstrap-token-created",
+       "Bootstrap token created in kube-system",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.csr.approved-by-user",
+       "Certificate signing request approved outside the control plane",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.dns.coredns-config-modified",
+       "Cluster DNS configuration modified",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.node.credentials-used-outside-kubelet-role",
+       "Node credentials used for requests a kubelet does not make",
+       "high",
+       "attack.credential-access, attack.t1078"
+      ],
+      [
+       "k8s.pod.exec-into-many-pods",
+       "One identity opened exec sessions in many pods",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.pod.exec-reads-service-account-token",
+       "Exec command reads a mounted service account token or cloud credential",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.pod.host-network",
+       "Workload created on the host network",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.pod.sensitive-hostpath-mount",
+       "Workload mounts a sensitive host directory",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.secret.access-denied-burst",
+       "Repeated forbidden attempts to read secrets",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.secret.bulk-read",
+       "One identity read many different secrets",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.secret.first-read-by-service-account",
+       "Service account read secrets in a namespace for the first time",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.secret.list-all-namespaces",
+       "Secrets listed across all namespaces",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.secret.system-namespace-read",
+       "Secret in kube-system read by a user or outside service account",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.serviceaccount.scripting-client",
+       "Service account used with curl, wget or a scripting HTTP client",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.serviceaccount.token-requested",
+       "Service account token requested through the TokenRequest API",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "k8s.serviceaccount.used-from-public-address",
+       "Service account token used from a public address",
+       "medium",
+       "attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "network.dns.cloudflare-gateway-security-block",
+       "Cloudflare Gateway blocked a lookup in a security category",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.flow.database-port-accepted-from-internet",
+       "Database or cache port accepted from the internet",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.flow.gcp-remote-admin-from-internet",
+       "SSH or RDP to a Google Cloud VM from the internet",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.flow.remote-admin-accepted-from-internet",
+       "SSH or RDP session accepted from the internet",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.flow.smb-to-internet",
+       "SMB or NetBIOS session to a public address",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "network.ids.suricata-exploit-attempt-allowed",
+       "Suricata saw an exploit attempt reach an internal host",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.ids.suricata-many-signatures-from-source",
+       "One source triggered many different Suricata signatures",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.ids.suricata-severity-one-alert",
+       "Suricata severity 1 alert",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.ids.zeek-scan-or-password-guessing-notice",
+       "Zeek notice: scanning or password guessing",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "network.tailscale.denied-configuration-changes",
+       "Repeated refused Tailscale configuration changes by one user",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "network.waf.attack-signature-allowed",
+       "Request with an attack label was allowed by the WAF",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.waf.block-burst-from-client",
+       "WAF blocked a burst of requests from one client",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.waf.client-matched-many-rules",
+       "One client matched several different WAF rules",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.waf.cloudflare-block-burst-from-client",
+       "Cloudflare blocked a burst of requests from one client",
+       "low",
+       "attack.initial-access"
+      ],
+      [
+       "network.waf.cloudflare-likely-attack-not-blocked",
+       "Cloudflare scored a request as a likely attack and did not block it",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.waf.login-path-block-burst",
+       "Credential stuffing: WAF stopped many login requests from one client",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "network.waf.rate-based-rule-triggered",
+       "WAF rate-based rule triggered",
+       "low",
+       "attack.credential-access"
+      ],
+      [
+       "network.waf.sql-injection-attempts",
+       "Repeated SQL injection attempts from one client",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.web.jndi-or-shellshock-injection",
+       "JNDI lookup or Shellshock string in a request",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.web.login-failure-burst-from-client",
+       "Credential stuffing: burst of failed logins from one client on a load balancer",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "network.web.login-failures-from-many-clients",
+       "Credential stuffing: login failures from many clients on one load balancer",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "network.web.path-traversal-request",
+       "Path traversal or local file inclusion attempt",
+       "medium",
+       "attack.initial-access"
+      ],
+      [
+       "network.web.script-in-upload-directory-executed",
+       "POST to a script inside an upload or media directory succeeded",
+       "high",
+       "attack.initial-access"
+      ],
+      [
+       "network.web.sensitive-file-probe",
+       "Client probed for secret and configuration files",
+       "low",
+       "attack.credential-access"
+      ],
+      [
+       "network.web.sensitive-file-served",
+       "Server returned a secrets, key or repository file",
+       "high",
+       "attack.credential-access, attack.initial-access"
+      ],
+      [
+       "network.web.server-error-burst-from-client",
+       "One client triggered a burst of server errors",
+       "low",
+       "attack.initial-access"
+      ],
+      [
+       "network.web.server-error-burst-on-host",
+       "Burst of server errors on one site from several clients",
+       "low",
+       "attack.initial-access"
+      ],
+      [
+       "okta.account-lockout-burst",
+       "Several accounts locked out at once",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.activity-by-deactivated-user",
+       "Deactivated or suspended user is still active",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "okta.admin-console-access-via-anonymizer",
+       "Okta Admin Console opened through a proxy or anonymizer",
+       "high",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.admin-console-first-access",
+       "Admin Console opened by an account with no admin activity in 30 days",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "okta.admin-console-from-new-country",
+       "Admin Console opened from a country that is new for the administrator",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.admin-console-from-new-device",
+       "Admin Console opened with a system and browser that are new for the administrator",
+       "low",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.admin-console-from-new-network",
+       "Admin Console opened from a network that is new for the administrator",
+       "low",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.api-token-created",
+       "Okta API token created",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "okta.api-token-used-outside-allowed-zone",
+       "Okta API token used from outside its allowed network zone",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "okta.application-sweep",
+       "User opened an unusually large number of applications",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "okta.authorization-server-changed",
+       "Authorization server, scope or claim changed",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "okta.breached-credential-used",
+       "Sign-in used a password known from a breach",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.brute-force-then-success",
+       "Repeated failed sign-ins for one user, then a success",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.correlation.multiple-takeover-signals",
+       "Two or more account takeover signals for one Okta user",
+       "critical",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.correlation.takeover-then-persistence",
+       "Takeover signal followed by a new API token for the same Okta account",
+       "critical",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.credential-stuffing-with-success",
+       "Many failed sign-ins from one address, then a success",
+       "critical",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.distributed-failures-one-account",
+       "One account failing sign-in from many addresses",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.fastpass-declined-phishing",
+       "Okta FastPass declined a phishing attempt",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access"
+      ],
+      [
+       "okta.impossible-travel",
+       "Sign-ins from two countries too far apart to travel between",
+       "high",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.mass-mfa-reset-by-one-actor",
+       "One actor reset MFA for many users",
+       "high",
+       "account-takeover"
+      ],
+      [
+       "okta.mfa-bypass-attempt",
+       "Attempt to bypass an MFA factor",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.mfa-push-denied-repeatedly",
+       "User rejected several Okta Verify pushes",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.mfa-push-denied-then-approved",
+       "Okta Verify push denied, then MFA approved",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.mfa-push-flood",
+       "Okta Verify push flood against one user",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.mfa-reset-then-signin-from-new-context",
+       "MFA reset followed by sign-in from a new device or country",
+       "high",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.okta-support-access",
+       "Okta Support access granted or used",
+       "high",
+       "attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.password-and-mfa-reset-by-admin",
+       "Administrator reset both password and MFA for one user",
+       "high",
+       "account-takeover"
+      ],
+      [
+       "okta.password-policy-changed",
+       "Password policy changed or removed",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "okta.password-spray-single-source",
+       "Password spray: one address fails sign-in for many users",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.privileged-access-bulk-secret-reveal",
+       "Many Okta Privileged Access secrets or passwords revealed",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "okta.session-context-changed",
+       "Okta flagged a session whose context changed",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.session-used-from-two-countries",
+       "One Okta session used from two countries and two browsers",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "okta.signin-from-new-country",
+       "Sign-in from a country that is new for the user",
+       "low",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.signin-new-device-and-new-country",
+       "Sign-in from a new device in a new country",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.threatinsight-source-signed-in",
+       "Address flagged by ThreatInsight later signed in",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.unauthorized-app-access-attempts",
+       "User tried to open several applications they are not assigned",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "okta.user-reactivated-after-deactivation",
+       "User reactivated within a day of being deactivated",
+       "medium",
+       "attack.t1078.004"
+      ],
+      [
+       "okta.user-reported-suspicious-activity",
+       "User reported suspicious activity on their account",
+       "high",
+       "account-takeover, attack.initial-access, attack.t1078.004"
+      ],
+      [
+       "okta.weak-factor-enrolled-after-strong-factor-removed",
+       "Strong factor removed and a weak factor enrolled",
+       "high",
+       "account-takeover"
+      ],
+      [
+       "onepassword.account-recovery-started-or-completed",
+       "1Password account recovery started or completed",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "onepassword.activity-by-suspended-user",
+       "Activity by a 1Password user after suspension",
+       "high",
+       "attack.t1078"
+      ],
+      [
+       "onepassword.email-change-proposed-by-admin",
+       "Administrator proposed an email change for a 1Password user",
+       "medium",
+       "account-takeover"
+      ],
+      [
+       "onepassword.item-reveal-burst",
+       "Many 1Password items revealed or copied by one user",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.items-shared-externally-in-bulk",
+       "Several 1Password items shared by external link",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.items-used-across-many-vaults",
+       "One user opened items in many 1Password vaults",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.mfa-disabled-for-user",
+       "Multi-factor authentication disabled for a 1Password user",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "onepassword.mfa-failed-repeatedly",
+       "Repeated failed second factor on 1Password sign-in",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "onepassword.mfa-or-duo-disabled-for-account",
+       "Multi-factor authentication disabled for the whole 1Password account",
+       "critical",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.service-account-or-token-created",
+       "1Password service account or token created",
+       "medium",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.signin-failures-many-users-one-source",
+       "One address failed 1Password sign-in for several users",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "onepassword.signin-failures-then-success",
+       "Repeated failed 1Password sign-ins for one user, then a success",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "onepassword.signin-from-distant-locations",
+       "1Password sign-ins from two countries too far apart to travel between",
+       "high",
+       "account-takeover, attack.credential-access, attack.initial-access, attack.t1078"
+      ],
+      [
+       "onepassword.signin-matched-firewall-rule",
+       "1Password sign-in blocked or flagged by a firewall rule",
+       "medium",
+       "account-takeover, attack.initial-access, attack.t1078"
+      ],
+      [
+       "onepassword.sso-disabled-or-policy-changed",
+       "1Password unlock with SSO disabled or its policy changed",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.vault-access-granted-in-bulk",
+       "Access to many 1Password vaults granted by one actor",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "onepassword.vault-exported",
+       "1Password vault exported",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "slack.activity-by-deactivated-user",
+       "Activity by a Slack account after it was deactivated",
+       "high",
+       "attack.t1078.004"
+      ],
+      [
+       "slack.anomaly-admin-action-or-credential-testing",
+       "Slack flagged an unexpected admin action, credential testing or malware uploads",
+       "high",
+       "account-takeover, attack.credential-access, attack.t1078.004"
+      ],
+      [
+       "slack.anomaly-session-takeover-signals",
+       "Slack flagged a session that changed network, device fingerprint or client",
+       "high",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "slack.app-with-broad-scopes-installed",
+       "Slack app installed or expanded with message-history, file or admin scopes",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "slack.login-failures-many-users-one-source",
+       "One address failed Slack sign-in for many users",
+       "medium",
+       "account-takeover, attack.credential-access"
+      ],
+      [
+       "slack.sso-or-idp-configuration-changed",
+       "Slack single sign-on requirement or identity provider changed",
+       "high",
+       "attack.credential-access"
+      ],
+      [
+       "slack.two-factor-requirement-changed",
+       "Slack two-factor authentication requirement changed",
+       "high",
+       "attack.credential-access"
+      ]
+     ],
+     "truncated": false,
+     "meta": null,
+     "coverage": null,
+     "sources": null
+    }
+   ]
+  }
+ ],
+ "summary": {
+  "controls": 1,
+  "items": 6,
+  "collected": 3,
+  "empty": 3,
+  "not_collected": 0,
+  "error": 0,
+  "no_source": 0
+ }
+}

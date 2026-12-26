@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "profile",
+   "message": "`profile` must be one of full, lean, compact, slim."
+  }
+ },
+ "status": 400
+}

@@ -1,0 +1,55 @@
+id: google-workspace.marketplace-app-installed
+name: Marketplace app installed or allowlisted for the domain
+description: >
+  A Marketplace app was installed for the domain or added to the allow list. A domain install
+  grants the app its requested scopes for every user at once, without any of them seeing a
+  consent screen.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(ADD_APPLICATION ADD_APPLICATION_TO_WHITELIST)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.persistence, attack.t1671, oauth-abuse]
+alert:
+  title: "{{ actor.email }} installed Marketplace app {{ events.parameters.value }}"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: App, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Apps approved through the software request process."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-application-settings
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: app installed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: APPLICATION_SETTINGS, name: ADD_APPLICATION,
+         parameters: [{name: APPLICATION_NAME, value: Mail Merge Plus}, {name: APP_ID,
+         value: "987654321098"}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: app removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: APPLICATION_SETTINGS, name: REMOVE_APPLICATION,
+         parameters: [{name: APPLICATION_NAME, value: Mail Merge Plus}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

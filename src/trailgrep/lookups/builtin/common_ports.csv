@@ -1,0 +1,96 @@
+port,transport,service,description,registered
+20,tcp,ftp-data,File Transfer Protocol data,yes
+21,tcp,ftp,File Transfer Protocol control,yes
+22,tcp,ssh,Secure Shell,yes
+23,tcp,telnet,Telnet,yes
+25,tcp,smtp,Simple Mail Transfer Protocol,yes
+53,tcp/udp,domain,Domain Name System,yes
+67,udp,bootps,DHCP and BOOTP server,yes
+68,udp,bootpc,DHCP and BOOTP client,yes
+69,udp,tftp,Trivial File Transfer Protocol,yes
+79,tcp,finger,Finger,yes
+80,tcp,http,Hypertext Transfer Protocol,yes
+88,tcp/udp,kerberos,Kerberos authentication,yes
+110,tcp,pop3,Post Office Protocol version 3,yes
+111,tcp/udp,sunrpc,ONC RPC port mapper,yes
+119,tcp,nntp,Network News Transfer Protocol,yes
+123,udp,ntp,Network Time Protocol,yes
+135,tcp,epmap,Microsoft RPC endpoint mapper,yes
+137,udp,netbios-ns,NetBIOS name service,yes
+138,udp,netbios-dgm,NetBIOS datagram service,yes
+139,tcp,netbios-ssn,NetBIOS session service,yes
+143,tcp,imap,Internet Message Access Protocol,yes
+161,udp,snmp,Simple Network Management Protocol,yes
+162,udp,snmptrap,SNMP traps,yes
+179,tcp,bgp,Border Gateway Protocol,yes
+194,tcp,irc,Internet Relay Chat,yes
+389,tcp/udp,ldap,Lightweight Directory Access Protocol,yes
+443,tcp/udp,https,HTTP over TLS or QUIC,yes
+445,tcp,microsoft-ds,Server Message Block over TCP,yes
+464,tcp/udp,kpasswd,Kerberos change and set password,yes
+465,tcp,submissions,Mail submission over TLS,yes
+500,udp,isakmp,Internet Key Exchange for IPsec,yes
+514,udp,syslog,Syslog,yes
+515,tcp,printer,Line printer daemon,yes
+546,udp,dhcpv6-client,DHCPv6 client,yes
+547,udp,dhcpv6-server,DHCPv6 server,yes
+554,tcp,rtsp,Real Time Streaming Protocol,yes
+587,tcp,submission,Mail submission,yes
+631,tcp,ipp,Internet Printing Protocol,yes
+636,tcp,ldaps,LDAP over TLS,yes
+853,tcp,domain-s,DNS over TLS,yes
+873,tcp,rsync,rsync file synchronization,yes
+989,tcp,ftps-data,FTP data over TLS,yes
+990,tcp,ftps,FTP control over TLS,yes
+992,tcp,telnets,Telnet over TLS,yes
+993,tcp,imaps,IMAP over TLS,yes
+995,tcp,pop3s,POP3 over TLS,yes
+1080,tcp,socks,SOCKS proxy,yes
+1194,tcp/udp,openvpn,OpenVPN,yes
+1433,tcp,ms-sql-s,Microsoft SQL Server,yes
+1434,udp,ms-sql-m,Microsoft SQL Server monitor,yes
+1521,tcp,oracle-tns,Oracle database listener,no
+1701,udp,l2tp,Layer 2 Tunneling Protocol,yes
+1723,tcp,pptp,Point-to-Point Tunneling Protocol,yes
+1812,udp,radius,RADIUS authentication,yes
+1813,udp,radius-acct,RADIUS accounting,yes
+1883,tcp,mqtt,MQTT messaging,yes
+2049,tcp/udp,nfs,Network File System,yes
+2181,tcp,zookeeper,Apache ZooKeeper client port,no
+2375,tcp,docker,Docker API without TLS,yes
+2376,tcp,docker-s,Docker API over TLS,yes
+2379,tcp,etcd-client,etcd client API,yes
+2380,tcp,etcd-server,etcd peer API,yes
+3128,tcp,squid,Squid web proxy default port,no
+3268,tcp,msft-gc,Active Directory global catalog,yes
+3269,tcp,msft-gc-ssl,Active Directory global catalog over TLS,yes
+3306,tcp,mysql,MySQL database,yes
+3389,tcp/udp,ms-wbt-server,Remote Desktop Protocol,yes
+4369,tcp,epmd,Erlang port mapper daemon,yes
+5060,tcp/udp,sip,Session Initiation Protocol,yes
+5061,tcp,sips,SIP over TLS,yes
+5222,tcp,xmpp-client,XMPP client connections,yes
+5269,tcp,xmpp-server,XMPP server connections,yes
+5353,udp,mdns,Multicast DNS,yes
+5355,tcp/udp,llmnr,Link-Local Multicast Name Resolution,yes
+5432,tcp,postgresql,PostgreSQL database,yes
+5601,tcp,kibana,Kibana and OpenSearch Dashboards default port,no
+5671,tcp,amqps,AMQP over TLS,yes
+5672,tcp,amqp,Advanced Message Queuing Protocol,yes
+5900,tcp,rfb,Remote Framebuffer (VNC),yes
+5985,tcp,wsman,WS-Management over HTTP (WinRM),yes
+5986,tcp,wsmans,WS-Management over HTTPS (WinRM),yes
+6379,tcp,redis,Redis key-value store,yes
+6443,tcp,kubernetes-api,Kubernetes API server default port,no
+6514,tcp,syslog-tls,Syslog over TLS,yes
+8000,tcp,http-alt-8000,Alternate HTTP port used by development servers,no
+8080,tcp,http-alt,Alternate HTTP port,yes
+8443,tcp,https-alt,Alternate HTTPS port,no
+8883,tcp,secure-mqtt,MQTT over TLS,yes
+9092,tcp,kafka,Apache Kafka broker default port,no
+9200,tcp,elasticsearch,Elasticsearch and OpenSearch HTTP API default port,no
+9300,tcp,elasticsearch-transport,Elasticsearch and OpenSearch node transport default port,no
+9418,tcp,git,Git protocol,yes
+10250,tcp,kubelet,Kubernetes kubelet API default port,no
+11211,tcp/udp,memcache,Memcached,yes
+27017,tcp,mongodb,MongoDB database,yes

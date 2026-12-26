@@ -1,0 +1,305 @@
+id: cross.code.repository-clone-burst
+name: Unusual number of clones or fetches of one repository
+description: >
+  One repository was cloned or fetched twenty or more times within thirty minutes. Build systems do
+  this on busy days, but so does someone with a freshly added deploy key or stolen token taking a
+  copy of everything before access is noticed. Keyed by repository so that it can be joined with
+  changes to the same repository.
+severity: low
+status: active
+data_sources: ["github:audit"]
+query: |
+  ecs.event.action=(git.clone git.fetch repository_git_operation) ecs.resource.name:*
+  | stats count() as clones, dc(ecs.source.ip) as addresses, values(ecs.source.ip) as source_addresses by ecs.resource.name
+  | where clones >= 20
+  | eval repo = ecs.resource.name
+window: 30m
+every: 5m
+group_by: [repo]
+dedup: 6h
+tags: [attack.collection, attack.t1213.003, attack.exfiltration, attack.t1567]
+alert:
+  title: "{{ ecs.resource.name }} was cloned or fetched {{ clones }} times"
+  fields:
+    - {label: "Repository", value: "{{ ecs.resource.name }}"}
+    - {label: "Clones", value: "{{ clones }}"}
+    - {label: "Addresses", value: "{{ source_addresses }}"}
+false_positives:
+  - "Continuous integration runners with no clone cache."
+  - "Git events are only present when audit log streaming includes them."
+investigation:
+  - "Who and what cloned it: ecs.event.action=(git.clone git.fetch) ecs.resource.name={{
+    ecs.resource.name }} | stats count() as clones by ecs.user.name, ecs.source.ip,
+    programmatic_access_type"
+  - "Key, token and permission changes on the repository: ecs.resource.name={{ ecs.resource.name }}
+    not ecs.event.action=(git.clone git.fetch git.push) | table _time, ecs.event.action,
+    ecs.user.name, ecs.source.ip"
+  - "Other repositories cloned from the same addresses: ecs.event.action=git.clone | stats
+    dc(ecs.resource.name) as repositories, count() as clones by ecs.source.ip | sort -repositories"
+references:
+  - "https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise"
+  - "https://attack.mitre.org/techniques/T1213/003/"
+  - "https://attack.mitre.org/techniques/T1567/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twenty-five clones"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:50:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:49:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:49:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:49:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:49:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:49:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:49:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:48:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:48:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:48:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:48:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:48:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:48:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:47:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:47:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:47:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:47:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:47:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:47:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:46:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:46:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:46:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:46:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:46:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:45:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:45:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:45:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:45:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:45:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:44:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:44:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:44:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:44:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:44:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:44:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:43:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:43:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:43:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:43:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:43:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:43:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:42:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:42:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:42:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:42:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:42:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:42:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+    expect: {alerts: 1, groups: ["example-org/payments-api"]}
+  - name: "quiet for three clones"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:50:00Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:49:40Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:49:40Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+      - {"_time": "2026-12-20T09:49:20Z", "_type": "github:audit",
+         "@timestamp": "2026-12-20T09:49:20Z", "action": "git.clone", "actor": "",
+         "org": "example-org", "repo": "example-org/payments-api",
+         "repository": "example-org/payments-api", "actor_ip": "203.0.113.80",
+         "programmatic_access_type": "Deploy key", "transport_protocol_name": "ssh",
+         "user_agent": "git/2.43.0", "ecs": {"event": {"action": "git.clone", "outcome": "success",
+         "provider": "github"}, "source": {"ip": "203.0.113.80"},
+         "user_agent": {"original": "git/2.43.0"}, "resource": {"name": "example-org/payments-api",
+         "type": "repository"}}}
+    expect: {alerts: 0}

@@ -1,0 +1,239 @@
+{
+  "source_type": "zeek:http",
+  "rules": "rules/network",
+  "rule_count": 66,
+  "rules_for_source": 11,
+  "rule_problems": [],
+  "attack_cases": 12,
+  "detected": 12,
+  "quiet_cases": 2,
+  "clean": 2,
+  "alerts_on_quiet": 0,
+  "cases": [
+    {
+      "id": "dirbuster-wordlist",
+      "title": "DirBuster wordlist run, 3,000 requests",
+      "events": 3000,
+      "expect": [
+        "network.web.directory-brute-force",
+        "network.web.scanner-user-agent"
+      ],
+      "fired": {
+        "network.web.admin-path-probing": 1,
+        "network.web.directory-brute-force": 1,
+        "network.web.scanner-user-agent": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "wordlist-browser-agent",
+      "title": "Wordlist run with a browser user agent",
+      "events": 600,
+      "expect": [
+        "network.web.directory-brute-force"
+      ],
+      "fired": {
+        "network.web.admin-path-probing": 1,
+        "network.web.directory-brute-force": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "nikto-scan",
+      "title": "Nikto scan with traversal tests",
+      "events": 60,
+      "expect": [
+        "network.web.scanner-user-agent",
+        "network.web.path-traversal-request"
+      ],
+      "fired": {
+        "network.web.path-traversal-request": 1,
+        "network.web.scanner-user-agent": 1,
+        "network.web.sensitive-file-served": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "nmap-scripts",
+      "title": "Nmap scripting engine HTTP probes",
+      "events": 8,
+      "expect": [
+        "network.web.scanner-user-agent"
+      ],
+      "fired": {
+        "network.web.scanner-user-agent": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "path-traversal",
+      "title": "Traversal and /etc/passwd requests from a browser agent",
+      "events": 3,
+      "expect": [
+        "network.web.path-traversal-request"
+      ],
+      "fired": {
+        "network.web.path-traversal-request": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "secret-file-probe",
+      "title": "Requests for .env, .git, wp-config, web.config refused",
+      "events": 7,
+      "expect": [
+        "network.web.sensitive-file-probe"
+      ],
+      "fired": {
+        "network.web.sensitive-file-probe": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "secret-file-served",
+      "title": "/.env answered with 200",
+      "events": 1,
+      "expect": [
+        "network.web.sensitive-file-served"
+      ],
+      "fired": {
+        "network.web.sensitive-file-served": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "admin-paths",
+      "title": "Ten administrative paths probed",
+      "events": 10,
+      "expect": [
+        "network.web.admin-path-probing"
+      ],
+      "fired": {
+        "network.web.admin-path-probing": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "errors-one-client",
+      "title": "sqlmap provoking sixty 500 answers",
+      "events": 60,
+      "expect": [
+        "network.web.server-error-burst-from-client",
+        "network.web.scanner-user-agent"
+      ],
+      "fired": {
+        "network.web.scanner-user-agent": 1,
+        "network.web.server-error-burst-from-client": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "errors-whole-site",
+      "title": "180 answers of 5xx to twelve clients",
+      "events": 180,
+      "expect": [
+        "network.web.server-error-burst-on-host"
+      ],
+      "fired": {
+        "network.web.server-error-burst-on-host": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "jndi-injection",
+      "title": "JNDI lookup string in URL and user agent",
+      "events": 1,
+      "expect": [
+        "network.web.jndi-or-shellshock-injection"
+      ],
+      "fired": {
+        "network.web.jndi-or-shellshock-injection": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "web-shell",
+      "title": "POST to a PHP file under /uploads answered with 200",
+      "events": 1,
+      "expect": [
+        "network.web.script-in-upload-directory-executed"
+      ],
+      "fired": {
+        "network.web.script-in-upload-directory-executed": 1
+      },
+      "missed": [],
+      "attack": true,
+      "detected": true,
+      "clean": false,
+      "errors": {}
+    },
+    {
+      "id": "ordinary-visitors",
+      "title": "Forty visitors, 800 requests",
+      "events": 800,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "clean": true,
+      "errors": {}
+    },
+    {
+      "id": "monitoring",
+      "title": "Health checks and a link checker",
+      "events": 360,
+      "expect": [],
+      "fired": {},
+      "missed": [],
+      "attack": false,
+      "detected": false,
+      "clean": true,
+      "errors": {}
+    }
+  ]
+}

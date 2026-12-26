@@ -1,0 +1,19 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "detail": "The newest events carry no ingest time, so lag is not known.",
+ "fix": null,
+ "history": [],
+ "id": "ingest",
+ "lag_p50_seconds": null,
+ "lag_p95_seconds": null,
+ "last_event_at": "2026-12-24T09:59:30Z",
+ "last_ingest_at": null,
+ "level": "unknown",
+ "name": "Ingest",
+ "path": "/settings/health",
+ "sampled_events": 18,
+ "since": "2026-12-24T10:00:00Z",
+ "status": "unknown",
+ "summary": "The newest events carry no ingest time, so lag is not known.",
+ "window_seconds": 86400
+}

@@ -1,0 +1,325 @@
+{
+ "errors": 1,
+ "generated_at": "2026-12-21T12:00:00Z",
+ "id": "dash_01mak32yeact1meghkzv008fsp",
+ "name": "AWS activity",
+ "panels": [
+  {
+   "cached": true,
+   "chart": "timechart",
+   "data": {
+    "kind": "line",
+    "series": [
+     {
+      "name": "iam.amazonaws.com",
+      "values": [
+       3,
+       2,
+       3,
+       2,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "name": "s3.amazonaws.com",
+      "values": [
+       2,
+       3,
+       2,
+       3,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "span_seconds": 300,
+    "stacked": false,
+    "truncated": false,
+    "x": [
+     "2026-12-21T11:00:00Z",
+     "2026-12-21T11:05:00Z",
+     "2026-12-21T11:10:00Z",
+     "2026-12-21T11:15:00Z",
+     "2026-12-21T11:20:00Z",
+     "2026-12-21T11:25:00Z",
+     "2026-12-21T11:30:00Z",
+     "2026-12-21T11:35:00Z",
+     "2026-12-21T11:40:00Z",
+     "2026-12-21T11:45:00Z",
+     "2026-12-21T11:50:00Z",
+     "2026-12-21T11:55:00Z"
+    ]
+   },
+   "error": null,
+   "id": "pnl_01",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 0
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | timechart span=5m count() by eventSource",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "line",
+   "resolved_query": "_type=aws:cloudtrail | timechart span=5m count() by eventSource",
+   "status": "ok",
+   "title": "API calls over time"
+  },
+  {
+   "cached": true,
+   "chart": "top",
+   "data": {
+    "categories": [
+     "u0",
+     "u1",
+     "u2"
+    ],
+    "kind": "bar",
+    "series": [
+     {
+      "name": "count",
+      "values": [
+       7,
+       7,
+       6
+      ]
+     }
+    ],
+    "stacked": false,
+    "truncated": false,
+    "x_label": "ecs.user.name"
+   },
+   "error": null,
+   "id": "pnl_02",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 0
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail ecs.user.name=$user | top 10 ecs.user.name",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "bar",
+   "resolved_query": "_type=aws:cloudtrail | top 10 ecs.user.name",
+   "status": "ok",
+   "title": "Top callers"
+  },
+  {
+   "cached": true,
+   "chart": "stat",
+   "data": {
+    "kind": "stat",
+    "label": "count",
+    "sparkline": null,
+    "unit": null,
+    "value": 20
+   },
+   "error": null,
+   "id": "pnl_03",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 0
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | count",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "stat",
+   "resolved_query": "_type=aws:cloudtrail | count",
+   "status": "ok",
+   "title": "Calls"
+  },
+  {
+   "cached": true,
+   "chart": "bar",
+   "data": {
+    "categories": [
+     "iam.amazonaws.com",
+     "s3.amazonaws.com"
+    ],
+    "kind": "bar",
+    "series": [
+     {
+      "name": "calls",
+      "values": [
+       10,
+       10
+      ]
+     }
+    ],
+    "stacked": false,
+    "truncated": false,
+    "x_label": "eventSource"
+   },
+   "error": null,
+   "id": "pnl_04",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 0
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | stats count() as calls by eventSource",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "bar",
+   "resolved_query": "_type=aws:cloudtrail | stats count() as calls by eventSource",
+   "status": "ok",
+   "title": "Calls by service"
+  },
+  {
+   "cached": true,
+   "chart": "table",
+   "data": {
+    "columns": [
+     {
+      "name": "_time",
+      "type": "time"
+     },
+     {
+      "name": "ecs.user.name",
+      "type": "text"
+     },
+     {
+      "name": "eventSource",
+      "type": "text"
+     }
+    ],
+    "kind": "table",
+    "rows": [
+     [
+      "2026-12-21T11:19:00.000Z",
+      "u1",
+      "s3.amazonaws.com"
+     ],
+     [
+      "2026-12-21T11:18:00.000Z",
+      "u0",
+      "iam.amazonaws.com"
+     ],
+     [
+      "2026-12-21T11:17:00.000Z",
+      "u2",
+      "s3.amazonaws.com"
+     ],
+     [
+      "2026-12-21T11:16:00.000Z",
+      "u1",
+      "iam.amazonaws.com"
+     ],
+     [
+      "2026-12-21T11:15:00.000Z",
+      "u0",
+      "s3.amazonaws.com"
+     ]
+    ],
+    "total_rows": 5,
+    "truncated": false
+   },
+   "error": null,
+   "id": "pnl_05",
+   "meta": {
+    "approximate": false,
+    "exact": true,
+    "matched": 20,
+    "notes": [],
+    "partial": false,
+    "scanned": 20
+   },
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | table _time, ecs.user.name, eventSource | head 5",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "table",
+   "resolved_query": "_type=aws:cloudtrail | table _time, ecs.user.name, eventSource | head 5",
+   "status": "ok",
+   "title": "Latest calls"
+  },
+  {
+   "cached": false,
+   "chart": "table",
+   "data": null,
+   "error": {
+    "code": "invalid_query",
+    "message": "expected `)` to close `count(`, found the end of the query",
+    "position": 38
+   },
+   "id": "pnl_06",
+   "meta": null,
+   "ms": 0,
+   "query": "_type=aws:cloudtrail | stats count( by",
+   "range": {
+    "end": "2026-12-21T12:00:00Z",
+    "inherited": true,
+    "start": "2026-12-21T11:00:00Z"
+   },
+   "render": "table",
+   "resolved_query": "_type=aws:cloudtrail | stats count( by",
+   "status": "error",
+   "title": "A panel whose query is wrong"
+  }
+ ],
+ "range": {
+  "end": "2026-12-21T12:00:00Z",
+  "relative": true,
+  "start": "2026-12-21T11:00:00Z"
+ },
+ "variables": [
+  {
+   "all": true,
+   "error": null,
+   "label": "user",
+   "multi": false,
+   "name": "user",
+   "options": [],
+   "type": "text",
+   "value": {
+    "all": true
+   }
+  }
+ ],
+ "version": 2
+}

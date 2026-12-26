@@ -1,0 +1,45 @@
+{
+ "id": "rep_0002",
+ "name": "Weekly sign-in review",
+ "description": "Sign-ins per day and the accounts that failed most, for the Monday review.",
+ "schedule": "weekly monday 08:00",
+ "timezone": "Europe/London",
+ "schedule_text": "Every Monday at 08:00 Europe/London",
+ "format": "html",
+ "delivery": null,
+ "section_count": 2,
+ "dashboard_id": null,
+ "query": null,
+ "enabled": true,
+ "owner": "demo-analyst",
+ "created_by": "demo-analyst",
+ "last_run_at": "2026-12-24T12:00:39Z",
+ "last_status": "succeeded",
+ "last_run_id": "rrun_0001",
+ "next_run_at": "2026-12-28T08:00:00Z",
+ "created_at": "2026-12-24T12:00:34.000000Z",
+ "updated_at": "2026-12-24T12:00:46.000000Z",
+ "version": 4,
+ "range": {
+  "start": "-7d",
+  "end": "now"
+ },
+ "sections": [
+  {
+   "id": "sec_01",
+   "title": "Okta events per day",
+   "query": "_type=okta:system | timechart span=1d count()",
+   "kind": "line",
+   "limit": 100,
+   "options": {}
+  },
+  {
+   "id": "sec_02",
+   "title": "Failed sign-ins by user",
+   "query": "_type=okta:system ecs.event.outcome=failure | stats count() as failures by ecs.user.name | sort -failures",
+   "kind": "table",
+   "limit": 20,
+   "options": {}
+  }
+ ]
+}

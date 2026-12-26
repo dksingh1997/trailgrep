@@ -1,0 +1,71 @@
+id: correlation.aws.console-login-without-mfa-then-access-key
+type: correlation
+name: "AWS console sign-in without MFA, then an access key created for another user"
+description: >
+  A principal signed in to the AWS console without a second factor and within four hours created an
+  access key for a different IAM user. A password alone was enough to get in, and the key gives the
+  same person a second identity to work from after the password is changed.
+severity: critical
+status: active
+entity: userIdentity.arn
+within: 4h
+sequence:
+  - aws.signin.console-login-without-mfa
+  - aws.iam.access-key-created-for-another-user
+dedup: 4h
+tags: [attack.initial-access, attack.t1078.004, attack.persistence, attack.t1098.001]
+alert:
+  title: "{{ userIdentity.arn }} signed in without MFA and then created a key for another user"
+  fields:
+    - {label: "Principal", value: "{{ userIdentity.arn }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "An administrator without MFA doing key rotation; fix the missing MFA either way."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections
+    rule_id=(aws.signin.console-login-without-mfa aws.iam.access-key-created-for-another-user) \"{{
+    userIdentity.arn }}\" | table _time, rule_id, severity, title"
+  - "Everything the principal did: _type=aws:cloudtrail userIdentity.arn={{ userIdentity.arn }} |
+    stats count() as calls by eventSource, eventName, errorCode, sourceIPAddress | sort -calls"
+  - "Addresses and tools the principal used: _type=aws:cloudtrail userIdentity.arn={{
+    userIdentity.arn }} | stats count() as calls, dc(eventName) as actions by sourceIPAddress,
+    userAgent"
+references:
+  - "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html"
+  - "https://attack.mitre.org/techniques/T1078/004/"
+  - "https://attack.mitre.org/techniques/T1098/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the alerts come in this order for one principal"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.signin.console-login-without-mfa",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/bob"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.iam.access-key-created-for-another-user",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/bob"}}
+    expect: {alerts: 1, groups: ["arn:aws:iam::111122223333:user/bob"]}
+  - name: "quiet when the order is reversed"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.signin.console-login-without-mfa",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/bob"}}
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.iam.access-key-created-for-another-user",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/bob"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:20:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.signin.console-login-without-mfa",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/bob"}}
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "aws.iam.access-key-created-for-another-user",
+         "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/deploy-bot"}}
+    expect: {alerts: 0}

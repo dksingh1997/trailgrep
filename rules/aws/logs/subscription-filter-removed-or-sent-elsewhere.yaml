@@ -1,0 +1,125 @@
+id: aws.logs.subscription-filter-removed-or-sent-elsewhere
+name: Log subscription filter removed or pointed at another account
+description: >
+  A subscription filter was deleted from a log group, or one was created that sends the log
+  group's events to a destination in a different AWS account. The first cuts the feed that
+  carries logs to your SIEM. The second copies your logs, and whatever secrets are in them, to
+  someone else.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=logs.amazonaws.com not errorCode:* not userIdentity.invokedBy:*
+    (eventName=DeleteSubscriptionFilter or (eventName=PutSubscriptionFilter
+    requestParameters.destinationArn:*))
+  | where eventName == "DeleteSubscriptionFilter" or not contains(`requestParameters.destinationArn`,
+      recipientAccountId)
+window: 5m
+every: 1m
+group_by: [requestParameters.logGroupName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.exfiltration, attack.t1562.008, attack.t1537]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} on {{ requestParameters.logGroupName }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: "Log group", value: "{{ requestParameters.logGroupName }}"}
+    - {label: Filter, value: "{{ requestParameters.filterName }}"}
+    - {label: Destination, value: "{{ requestParameters.destinationArn }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Central logging set-ups that deliver to a log archive account; add that account as an
+    exception.
+  - Replacing a filter, seen as delete then put.
+investigation:
+  - |-
+    What is this log group's change history?
+    _type=aws:cloudtrail requestParameters.logGroupName="{{ requestParameters.logGroupName }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName, userIdentity.arn | sort first_seen
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutSubscriptionFilter.html
+  - https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_DeleteSubscriptionFilter.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a filter is deleted
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: logs.amazonaws.com,
+         eventName: DeleteSubscriptionFilter, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}},
+         requestParameters: {logGroupName: aws-cloudtrail-logs-111122223333, filterName: to-siem},
+         responseElements: null, eventID: "7e2a6a6c-c796-40c6-a007-d30d1b3bae91", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: DeleteSubscriptionFilter,
+         outcome: success, provider: logs.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: fires when logs are sent to account 444455556666
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: logs.amazonaws.com,
+         eventName: PutSubscriptionFilter, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {logGroupName: "/app/orders",
+         filterName: copy, filterPattern: "",
+         destinationArn: "arn:aws:logs:us-east-1:444455556666:destination:collector"},
+         responseElements: null, eventID: efb5689f-d04b-4954-a66d-8386ccb190c9, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: PutSubscriptionFilter, outcome: success,
+         provider: logs.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when logs go to a stream in the same account
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: logs.amazonaws.com,
+         eventName: PutSubscriptionFilter, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAYIB2GPBT6HEXAMPLE:github-actions",
+         arn: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions",
+         accountId: "111122223333", accessKeyId: ASIAMG6QCUI6SEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAYIB2GPBT6HEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/ci-deploy", accountId: "111122223333",
+         userName: ci-deploy}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {logGroupName: "/app/orders",
+         filterName: to-siem, filterPattern: "",
+         destinationArn: "arn:aws:kinesis:us-east-1:111122223333:stream/logs"},
+         responseElements: null, eventID: dbfeae01-41b8-40f3-a376-adcf7c7e017b, readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: PutSubscriptionFilter, outcome: success,
+         provider: logs.amazonaws.com}, user: {name: github-actions,
+         id: "arn:aws:sts::111122223333:assumed-role/ci-deploy/github-actions"},
+         source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

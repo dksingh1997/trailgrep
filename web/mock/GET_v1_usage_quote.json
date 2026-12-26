@@ -1,0 +1,36 @@
+{
+ "gb_per_day": 250.0,
+ "profile": "lean",
+ "retention_days": 30,
+ "retention_tier": "30d",
+ "hosted_index": false,
+ "currency": "USD",
+ "basis": "hosted_price",
+ "priced": true,
+ "rate_per_gb": 0.1,
+ "base_per_month": 20.0,
+ "free_gb_per_month": 0.0,
+ "month": {
+  "bytes_ingested": 7604166666667,
+  "gb": 7604.166667,
+  "free_bytes": 0,
+  "billable_bytes": 7604166666667,
+  "billable_gb": 7604.166667,
+  "usage_amount": 760.42,
+  "base_amount": 20.0,
+  "amount": 780.42
+ },
+ "year": {
+  "gb": 91250.0,
+  "usage_amount": 9125.04,
+  "base_amount": 240.0,
+  "amount": 9365.04
+ },
+ "effective_rate_per_gb": 0.1026,
+ "assumptions": [
+  "One index. A year is 365 days in 12 equal months.",
+  "The year is 12 times the month, so the base fee counts 12 times.",
+  "Only the base fee and GB ingested are charged: not queries, scanned bytes, users, rules, alerts, sources or agents."
+ ],
+ "rounding": "1 GB is 1,000,000,000 bytes. The amount of each index is its billable bytes x rate_per_gb / 1,000,000,000, rounded to 2 decimal places, half away from zero. The total is the sum of the rounded amounts plus the base fee, which counts once for each calendar month billed. When the price table has a free allowance, the allowance of a month is taken from the indexes with the highest rate first."
+}

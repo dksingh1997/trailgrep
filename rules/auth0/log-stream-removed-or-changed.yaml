@@ -1,0 +1,58 @@
+id: auth0.log-stream-removed-or-changed
+name: Auth0 log stream deleted or changed
+description: >
+  A log stream was deleted, paused or pointed somewhere else through the Management API. The
+  stream is how tenant logs reach the SIEM; without it later activity goes unseen.
+severity: high
+status: active
+data_sources: ["auth0:logs"]
+query: |
+  _type=auth0:logs ecs.event.action=sapi (data.details.request.method=(delete patch) or details.request.method=(delete patch)) (data.details.request.path:"log streams" or details.request.path:"log streams")
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "Auth0 log stream changed from {{ ecs.source.ip }} ({{ data.description }})"
+  fields:
+    - {label: Changed by, value: "{{ data.details.request.auth.user.email }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Operation, value: "{{ data.description }}"}
+    - {label: Path, value: "{{ data.details.request.path }}"}
+false_positives:
+  - "Planned change of the log destination."
+investigation:
+  - "Management API changes in the same period: _type=auth0:logs ecs.event.action=(sapi
+    mgmt_api_read) | table _time, ecs.user.name, data.description, ecs.source.ip"
+  - "Everything from the same address: _type=auth0:logs ecs.source.ip=\"<ip>\" | stats count() by
+    ecs.event.action, data.description"
+  - "Failed Management API calls before the change: _type=auth0:logs ecs.event.action=fapi | table
+    _time, data.description, ecs.source.ip"
+references:
+  - https://auth0.com/docs/customize/log-streams
+  - https://auth0.com/docs/api/management/v2
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: log stream deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: sapi, description: Delete log stream, connection: Username-Password-Authentication,
+         ip: "203.0.113.80", location_info: {country_code: NL}, details: {request: {method: delete,
+         path: "/api/v2/log-streams/lst_0000000000000001", auth: {user: {email: admin@example.com,
+         name: Erin Admin}, strategy: jwt}}, response: {statusCode: 200}}},
+         ecs: {event: {action: sapi, outcome: success, provider: auth0},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: log streams listed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "auth0:logs", data: {date: "2026-12-20T10:27:00Z",
+         type: mgmt_api_read, description: Get log streams,
+         connection: Username-Password-Authentication, ip: "198.51.100.24",
+         location_info: {country_code: IE}, details: {request: {method: get,
+         path: "/api/v2/log-streams"}}}, ecs: {event: {action: mgmt_api_read, outcome: unknown,
+         provider: auth0}, source: {ip: "198.51.100.24", geo: {country_iso_code: IE}}}}
+    expect: {alerts: 0}

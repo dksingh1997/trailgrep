@@ -1,0 +1,83 @@
+id: aws.iam.ssh-key-or-signing-certificate-uploaded
+name: SSH public key or signing certificate uploaded to an IAM user
+description: >
+  An SSH public key or an X.509 signing certificate was uploaded to an IAM user. Both are
+  alternative credentials: the key authenticates to CodeCommit, the certificate signs SOAP-era
+  API requests. They survive a password reset and an access key rotation.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=iam.amazonaws.com eventName:(UploadSSHPublicKey
+    UploadSigningCertificate) not errorCode:*
+window: 5m
+every: 1m
+group_by: [requestParameters.userName]
+dedup: 1h
+tags: [attack.persistence, attack.t1098.001, attack.t1098.004]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} for {{ requestParameters.userName }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: "Target user", value: "{{ requestParameters.userName }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Developers adding their own key for CodeCommit over SSH.
+investigation:
+  - |-
+    Was source code cloned or pushed with the new key?
+    _type=aws:cloudtrail eventSource=codecommit.amazonaws.com eventName:(GitPull GitPush) | stats count() as operations by userIdentity.arn, requestParameters.repositoryName, sourceIPAddress
+  - |-
+    What else was changed on this user?
+    _type=aws:cloudtrail requestParameters.userName="{{ requestParameters.userName }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName, userIdentity.arn | sort first_seen
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_UploadSSHPublicKey.html
+  - https://docs.aws.amazon.com/IAM/latest/APIReference/API_UploadSigningCertificate.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a key is uploaded for another user
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: UploadSSHPublicKey, awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {userName: release-bot,
+         sSHPublicKeyBody: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 example"}, responseElements: null,
+         eventID: "252acb4c-00cf-4878-acf5-7d33e7b1d15f", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: UploadSSHPublicKey, outcome: success, provider: iam.amazonaws.com},
+         user: {name: bob, id: "arn:aws:iam::111122223333:user/bob", target: {name: release-bot}},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: release-bot, type: "AWS::IAM::User"}}}
+    expect: {alerts: 1}
+  - name: quiet when keys are listed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: iam.amazonaws.com,
+         eventName: ListSSHPublicKeys, awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob}, requestParameters: {userName: bob},
+         responseElements: null, eventID: c14f5260-9d69-4673-a87a-adf22998aabb, readOnly: true,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: ListSSHPublicKeys, outcome: success,
+         provider: iam.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob",
+         target: {name: bob}}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: bob, type: "AWS::IAM::User"}}}
+    expect: {alerts: 0}

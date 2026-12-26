@@ -1,0 +1,282 @@
+{
+ "activity": [
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-21T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-22T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-23T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-24T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-25T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-26T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-27T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-28T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-29T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-11-30T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-01T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-02T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-03T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-04T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-05T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-06T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-07T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-08T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-09T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-10T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-11T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-12T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-13T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-14T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-15T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-16T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-17T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-18T00:00:00Z"
+  },
+  {
+   "events": 0,
+   "sources": {},
+   "t": "2026-12-19T00:00:00Z"
+  },
+  {
+   "events": 18,
+   "sources": {
+    "aws:cloudtrail": 18
+   },
+   "t": "2026-12-20T00:00:00Z"
+  },
+  {
+   "events": 6,
+   "sources": {
+    "okta:system": 6
+   },
+   "t": "2026-12-21T00:00:00Z"
+  }
+ ],
+ "activity_span_seconds": 86400,
+ "alerts": [
+  {
+   "case_id": "case_01mak322vssh9pgvxkf7p0tfqv",
+   "created_at": "2026-12-24T03:56:01.784888Z",
+   "id": "alr_01mak322vrcyyvj7wwyyxmyzwt",
+   "rule_id": "okta.signin.failures",
+   "severity": "medium",
+   "status": "open",
+   "time": "2026-12-21T05:31:00.000Z",
+   "title": "Sign-in failures for alice"
+  }
+ ],
+ "alerts_7d": 1,
+ "cases": [
+  {
+   "id": "case_01mak322vssh9pgvxkf7p0tfqv",
+   "reason": "1 linked alert about it",
+   "severity": "medium",
+   "status": "open",
+   "title": "Sign-in failures for alice"
+  }
+ ],
+ "enrichment": {
+  "as": null,
+  "geo": null,
+  "ip": null,
+  "notes": [
+   "Lookup tables are not available, so there is no GeoIP or threat intelligence here."
+  ],
+  "tables_checked": [],
+  "threat_intel": []
+ },
+ "events": 24,
+ "events_7d": 24,
+ "first_seen_at": "2026-12-20T02:10:00.000Z",
+ "hidden": [],
+ "kind": "user",
+ "last_seen_at": "2026-12-21T08:30:00.000Z",
+ "lookups": {
+  "geoip": null,
+  "intel": []
+ },
+ "notes": [
+  {
+   "at": "2026-12-21T12:00:00.000000Z",
+   "author": "analyst-user",
+   "id": "note_01mac7j3g091rgnxa17vpmgy8f",
+   "text": "Works in finance; travels often."
+  }
+ ],
+ "partial": false,
+ "query": "(ecs.user.name=\"alice\" or ecs.user.id=\"alice\" or ecs.user.email=\"alice\" or ecs.user.target.name=\"alice\")",
+ "related": [
+  {
+   "events": 18,
+   "kind": "user",
+   "last_seen_at": "2026-12-20T19:10:00.000Z",
+   "roles": [
+    "actor"
+   ],
+   "value": "alice@example.com"
+  },
+  {
+   "events": 15,
+   "kind": "ip",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "roles": [
+    "source"
+   ],
+   "value": "198.51.100.7"
+  },
+  {
+   "events": 9,
+   "kind": "ip",
+   "last_seen_at": "2026-12-20T18:10:00.000Z",
+   "roles": [
+    "source"
+   ],
+   "value": "203.0.113.9"
+  },
+  {
+   "events": 5,
+   "kind": "host",
+   "last_seen_at": "2026-12-20T18:10:00.000Z",
+   "roles": [
+    "host"
+   ],
+   "value": "build-01"
+  }
+ ],
+ "related_sample": {
+  "events": 24,
+  "partial": false
+ },
+ "sources": [
+  {
+   "events": 18,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "last_seen_at": "2026-12-20T19:10:00.000Z",
+   "type": "aws:cloudtrail"
+  },
+  {
+   "events": 6,
+   "first_seen_at": "2026-12-21T03:30:00.000Z",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "type": "okta:system"
+  }
+ ],
+ "tags": [
+  "finance"
+ ],
+ "updated_at": "2026-12-24T03:56:01.844318Z",
+ "value": "alice",
+ "watched": true,
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-11-21T12:00:01Z"
+ }
+}

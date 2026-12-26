@@ -1,0 +1,47 @@
+id: network
+name: "Network"
+description: >
+  Detections over network telemetry. `flow/` covers VPC, transit gateway and Google Cloud flow logs
+  and Zeek connection logs (scans, sweeps, rejected-flow bursts, exposed services, transfer volume).
+  `dns/` covers resolver and gateway DNS logs (tunnelling, generated names, newly seen domains,
+  blocked lookups). `web/` covers load balancer, CDN and reverse proxy access logs. `waf/` covers
+  AWS WAF and Cloudflare. `ids/` passes through and escalates Suricata and Zeek findings.
+  `tailscale/` covers tailnet configuration and flow logs.
+version: 1
+source_types:
+  - "aws:vpcflow"
+  - "aws:tgwflow"
+  - "gcp:vpcflow"
+  - "zeek:conn"
+  - "zeek:dns"
+  - "zeek:http"
+  - "zeek:ssl"
+  - "zeek:notice"
+  - "suricata:eve"
+  - "aws:route53resolver"
+  - "cloudflare:dns"
+  - "cloudflare:http"
+  - "aws:alb"
+  - "aws:cloudfront"
+  - "aws:waf"
+  - "nginx:access"
+  - "apache:access"
+  - "fastly:http"
+  - "tailscale:audit"
+  - "tailscale:network"
+maintainer: Trailgrep
+lookup_tables:
+  - name: known_domains
+    provided_by: pack
+    key_column: domain
+    columns: [domain, first_seen]
+    description: >
+      Every registered domain (the last two labels of a name, lower case) that clients have looked
+      up before. `network.dns.newly-seen-domain` alerts on a lookup of a domain that is not in it.
+    fill: >
+      Run `ecs.event.action=dns.query ecs.dns.response_code=NOERROR ecs.dns.question.name:*
+      | eval domain = lower(extract(ecs.dns.question.name, /([^.]+\.[^.]+)$/))
+      | stats min(_time) as first_seen by domain` over the last thirty days and upload the result as
+      CSV with `PUT /v1/lookup-tables/known_domains`; repeat it daily, or append new domains with
+      `POST /v1/lookup-tables/known_domains/rows`. While the table is empty the rule is not
+      evaluated, and rule health says so.

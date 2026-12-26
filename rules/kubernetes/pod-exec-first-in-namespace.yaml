@@ -1,0 +1,83 @@
+id: k8s.pod.exec-first-in-namespace
+name: Identity opened a shell in a namespace for the first time
+description: >
+  An identity ran a command in a pod of a namespace where it had not done so in the last thirty
+  days. Engineers open shells in the namespaces of their own team; a shell in somebody else's
+  namespace, or a first shell by an identity that never used one, is how hands-on activity in a
+  cluster begins.
+severity: low
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+type: new_value
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=create objectRef.resource=pods objectRef.subresource=exec
+    responseStatus.code<400 objectRef.namespace:* not user.username=(system:node:*
+    system:serviceaccount:kube-system:*)
+fields: [user.username, objectRef.namespace]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [user.username, objectRef.namespace]
+dedup: 1d
+tags: [attack.execution, attack.t1609, attack.lateral-movement]
+alert:
+  title: "{{ user.username }} opened a shell in {{ objectRef.namespace }} for the first time"
+  fields:
+    - {label: "Identity", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Commands", value: "{{ events }}"}
+    - {label: "First", value: "{{ first_seen }}"}
+false_positives:
+  - >-
+    An engineer who joined a team, or who helps another team with an incident.
+  - >-
+    A new namespace: the first shell in it is new for everybody.
+investigation:
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit) user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource, objectRef.namespace | sort -requests"
+  - "Where the identity has done this before: _type=(k8s:audit aws:eksaudit) user.username=\"{{ user.username }}\" objectRef.resource=(secrets pods) | stats count() as requests, earliest() as first_seen, latest() as last_seen by objectRef.resource, objectRef.subresource, objectRef.namespace | sort first_seen"
+  - "Who else acts in that namespace: _type=(k8s:audit aws:eksaudit) objectRef.namespace=\"{{ objectRef.namespace }}\" | stats count() as requests by user.username, verb, objectRef.resource | sort -requests"
+references:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/get-shell-running-container/
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a namespace the identity never opened a shell in
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'k8s:audit', kind: Event, apiVersion: audit.k8s.io/v1,
+         level: Metadata, stage: ResponseComplete, verb: create, user: {username: alice@example.com,
+         groups: [developers, 'system:authenticated']}, sourceIPs: [198.51.100.24], userAgent:
+         kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46, objectRef: {resource: pods, namespace: web,
+         name: web-5d8c7b6f4-abcde, apiVersion: v1, subresource: exec}, responseStatus: {metadata: {},
+         code: 101}, annotations: {authorization.k8s.io/decision: allow}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'k8s:audit', kind: Event, apiVersion: audit.k8s.io/v1,
+         level: Metadata, stage: ResponseComplete, verb: create, user: {username: alice@example.com,
+         groups: [developers, 'system:authenticated']}, sourceIPs: [198.51.100.24], userAgent:
+         kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46, objectRef: {resource: pods, namespace: web,
+         name: web-5d8c7b6f4-abcde, apiVersion: v1, subresource: exec}, responseStatus: {metadata: {},
+         code: 101}, annotations: {authorization.k8s.io/decision: allow}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'k8s:audit', kind: Event, apiVersion: audit.k8s.io/v1,
+         level: Metadata, stage: ResponseComplete, verb: create, user: {username: alice@example.com,
+         groups: [developers, 'system:authenticated']}, sourceIPs: [198.51.100.24], userAgent:
+         kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46, objectRef: {resource: pods, namespace:
+         payments, name: api-7c9d8b6f5-x2k4q, apiVersion: v1, subresource: exec}, responseStatus:
+         {metadata: {}, code: 101}, annotations: {authorization.k8s.io/decision: allow}}
+    expect: {alerts: 1, groups: [alice@example.com|payments]}
+  - name: quiet for the namespace of the identity's own team
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'k8s:audit', kind: Event, apiVersion: audit.k8s.io/v1,
+         level: Metadata, stage: ResponseComplete, verb: create, user: {username: alice@example.com,
+         groups: [developers, 'system:authenticated']}, sourceIPs: [198.51.100.24], userAgent:
+         kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46, objectRef: {resource: pods, namespace: web,
+         name: web-5d8c7b6f4-abcde, apiVersion: v1, subresource: exec}, responseStatus: {metadata: {},
+         code: 101}, annotations: {authorization.k8s.io/decision: allow}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'k8s:audit', kind: Event, apiVersion: audit.k8s.io/v1,
+         level: Metadata, stage: ResponseComplete, verb: create, user: {username: alice@example.com,
+         groups: [developers, 'system:authenticated']}, sourceIPs: [198.51.100.24], userAgent:
+         kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46, objectRef: {resource: pods, namespace: web,
+         name: web-5d8c7b6f4-abcde, apiVersion: v1, subresource: exec}, responseStatus: {metadata: {},
+         code: 101}, annotations: {authorization.k8s.io/decision: allow}}
+    expect: {alerts: 0}

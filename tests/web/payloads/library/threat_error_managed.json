@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "managed_by_configuration",
+   "message": "The feed tor_exit_nodes comes from the server's configuration (the threat_feeds setting), so it is changed there. The API changes the feeds it made."
+  }
+ },
+ "status": 409
+}

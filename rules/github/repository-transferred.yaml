@@ -1,0 +1,50 @@
+id: github.repository-transferred
+name: Repository transferred out of the organisation
+description: >
+  A repository was transferred to another owner. A transfer moves the code, its history, issues
+  and secrets-in-history to an account the organisation does not control, in one action.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(repo.transfer repo.transfer_outgoing)
+window: 5m
+every: 1m
+group_by: [repo]
+dedup: 1d
+tags: [attack.exfiltration, attack.t1537, data-exposure]
+alert:
+  title: "{{ actor }} transferred {{ repo }} to another owner"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "Moving repositories between organisations of the same enterprise."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: transfer out
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.transfer_outgoing,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [example-org/payments-api]}
+  - name: repository renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: repo.rename,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 0}

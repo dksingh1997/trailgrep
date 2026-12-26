@@ -1,0 +1,122 @@
+id: aws.s3.bucket-acl-allows-public-access
+name: S3 bucket ACL grants access to everyone
+description: >
+  A bucket ACL was set to a public canned ACL, or with a grant to the AllUsers or
+  AuthenticatedUsers group. "Authenticated users" means any AWS customer, not your own users, so
+  both make the bucket readable or writable by strangers.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName=PutBucketAcl not errorCode:*
+    (requestParameters.x-amz-acl=(public-read public-read-write authenticated-read)
+    or requestParameters.AccessControlPolicy.AccessControlList.Grant.Grantee.URI:(AllUsers
+    AuthenticatedUsers))
+window: 5m
+every: 1m
+group_by: [requestParameters.bucketName]
+dedup: 1h
+tags: [attack.exfiltration, attack.collection, attack.t1530]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "Bucket {{ requestParameters.bucketName }} made public through its ACL by {{ userIdentity.arn }}"
+  fields:
+    - {label: Bucket, value: "{{ requestParameters.bucketName }}"}
+    - {label: "Canned ACL", value: "{{ requestParameters.x-amz-acl }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Legacy public website buckets. New buckets disable ACLs by default.
+investigation:
+  - |-
+    Has data been read from the bucket since, and by whom?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com eventName:(GetObject ListObjects ListObjectsV2) requestParameters.bucketName="{{ requestParameters.bucketName }}" | stats count() as calls, sum(additionalEventData.bytesTransferredOut) as bytes_out by userIdentity.arn, userIdentity.accountId, sourceIPAddress | sort -bytes_out
+  - |-
+    Who else changed this bucket's configuration recently?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com readOnly=false managementEvent=true requestParameters.bucketName="{{ requestParameters.bucketName }}" | table _time, userIdentity.arn, eventName, sourceIPAddress, errorCode
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketAcl.html
+  - https://docs.aws.amazon.com/AmazonS3/latest/userguide/acl-overview.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on the public-read canned ACL
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: PutBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake, acl: "",
+         x-amz-acl: public-read}, responseElements: null,
+         eventID: becaabac-6a89-40f0-a896-42685c34410a, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 1}
+  - name: fires on a grant to AllUsers
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: PutBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake, acl: "",
+         AccessControlPolicy: {AccessControlList: {Grant: [{Grantee: {"xsi:type": Group,
+         URI: "http://acs.amazonaws.com/groups/global/AllUsers"}, Permission: READ}]}}},
+         responseElements: null, eventID: "249fb29d-38f6-441b-ac41-a2d7d0f6b9ae", readOnly: false,
+         eventType: AwsApiCall, managementEvent: true, recipientAccountId: "111122223333",
+         eventCategory: Management, ecs: {event: {action: PutBucketAcl, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 1}
+  - name: quiet for the private canned ACL
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: s3.amazonaws.com, eventName: PutBucketAcl,
+         awsRegion: us-east-1, sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: {bucketName: example-data-lake, acl: "",
+         x-amz-acl: private}, responseElements: null,
+         eventID: "2f9a9862-bbff-4cea-a656-f581dd94ac7c", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: PutBucketAcl, outcome: success, provider: s3.amazonaws.com},
+         user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1},
+         resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 0}

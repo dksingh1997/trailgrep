@@ -1,0 +1,126 @@
+id: gcp.storage.bucket-made-public
+name: Cloud Storage bucket made public
+description: >
+  A bucket policy was changed to include `allUsers` or `allAuthenticatedUsers`. Every object the
+  granted role covers can be read, or with a writer role replaced, by anyone. Public buckets are
+  found by scanners within hours.
+severity: critical
+query: |
+  _type=gcp:audit protoPayload.serviceName=storage.googleapis.com
+    protoPayload.methodName=storage.setIamPermissions ecs.event.outcome=success
+    protoPayload.serviceData.policyDelta.bindingDeltas.action=ADD
+    protoPayload.serviceData.policyDelta.bindingDeltas.member=(allUsers allAuthenticatedUsers)
+window: 5m
+every: 1m
+group_by: [resource.labels.bucket_name]
+dedup: 1h
+tags: [attack.exfiltration, attack.t1537, attack.t1530]
+data_sources: ["gcp:audit"]
+alert:
+  title: "Bucket {{ resource.labels.bucket_name }} made public by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Bucket, value: "{{ resource.labels.bucket_name }}"}
+    - {label: Role, value: "{{ protoPayload.serviceData.policyDelta.bindingDeltas.role }}"}
+    - {label: Member, value: "{{ protoPayload.serviceData.policyDelta.bindingDeltas.member }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Buckets that serve public website assets or downloads. Keep those in a dedicated project and
+    exclude it.
+investigation:
+  - |-
+    Who read objects from the bucket afterwards? Needs data access logs.
+    _type=gcp:audit protoPayload.serviceName=storage.googleapis.com protoPayload.methodName=storage.objects.get resource.labels.bucket_name="{{ resource.labels.bucket_name }}" | stats count() as reads by protoPayload.authenticationInfo.principalEmail, protoPayload.requestMetadata.callerIp
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+references:
+  - https://docs.cloud.google.com/storage/docs/access-control/making-data-public
+  - https://docs.cloud.google.com/storage/docs/public-access-prevention
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when allUsers gets object viewer
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.setIamPermissions,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data",
+         permission: storage.setIamPermissions, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data",
+         serviceData: {"@type": "type.googleapis.com/google.iam.v1.logging.AuditData",
+         policyDelta: {bindingDeltas: [{action: ADD, role: "roles/storage.objectViewer",
+         member: allUsers}]}}}, insertId: "67b261d0b4b5cc8b", resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: storage.setIamPermissions, outcome: success,
+         provider: storage.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data", type: gcs_bucket}}}
+    expect: {alerts: 1, groups: [example-customer-data]}
+  - name: quiet when a group gets object viewer
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.setIamPermissions,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data",
+         permission: storage.setIamPermissions, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data",
+         serviceData: {"@type": "type.googleapis.com/google.iam.v1.logging.AuditData",
+         policyDelta: {bindingDeltas: [{action: ADD, role: "roles/storage.objectViewer",
+         member: "group:analysts@example.com"}]}}}, insertId: "67b261d0b4b5cc8b",
+         resource: {type: gcs_bucket, labels: {project_id: example-project,
+         bucket_name: example-customer-data, location: us}}, timestamp: "2026-12-20T11:58:00.000Z",
+         severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: storage.setIamPermissions, outcome: success,
+         provider: storage.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data", type: gcs_bucket}}}
+    expect: {alerts: 0}
+  - name: quiet when public access is removed
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: storage.googleapis.com, methodName: storage.setIamPermissions,
+         authorizationInfo: [{resource: "projects/_/buckets/example-customer-data",
+         permission: storage.setIamPermissions, granted: true}],
+         resourceName: "projects/_/buckets/example-customer-data",
+         serviceData: {"@type": "type.googleapis.com/google.iam.v1.logging.AuditData",
+         policyDelta: {bindingDeltas: [{action: REMOVE, role: "roles/storage.objectViewer",
+         member: allUsers}]}}}, insertId: "67b261d0b4b5cc8b", resource: {type: gcs_bucket,
+         labels: {project_id: example-project, bucket_name: example-customer-data, location: us}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: storage.setIamPermissions, outcome: success,
+         provider: storage.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us},
+         resource: {name: "projects/_/buckets/example-customer-data", type: gcs_bucket}}}
+    expect: {alerts: 0}

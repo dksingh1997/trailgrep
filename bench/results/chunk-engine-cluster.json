@@ -1,0 +1,907 @@
+{
+ "note": "Measured on one laptop (Apple M4 Pro, 14 cores: 10 performance and 4 efficiency, 48 GB), not on cloud hardware and not on separate machines. Every node is a process of its own started with `trailgrep node ingest` or `trailgrep node search`, with its own cache folder; the index and the source files are in a local S3 stand-in (bench/harness/s3_standin.py) on the loopback address with no added latency. All nodes share the processors of the one machine, so these runs show that the parts work together and what the coordination costs, not what more machines add. Harness: bench/harness/cluster.py. Chunk engine, 25 Dec 2026.",
+ "dataset": {
+  "what": "The public flaws.cloud CloudTrail set (20 gzip files, 1,939,207 events), ten copies. Copy 0 is the files as they are; in copies 1 to 9 the first group of digits of every eventID and requestID and the main account number are changed, so the copies are told apart.",
+  "multiply": {
+   "copies": 10,
+   "gzip_bytes": 2509185597,
+   "objects": 200,
+   "raw_bytes": 23892234520,
+   "seconds": 26.3,
+   "to": "s3://cluster/raw"
+  },
+  "events": 19392070
+ },
+ "ingest": [
+  {
+   "what": "one node with 8 worker processes",
+   "nodes": 1,
+   "workers_per_node": 8,
+   "processes": 8,
+   "partitions": 64,
+   "batch_events": 16000,
+   "wall_seconds": 528.9,
+   "mb_per_second": 45.2,
+   "cpu_seconds": 3785.5,
+   "cpu_seconds_per_gb": 158.4,
+   "raw_bytes": 23892234520,
+   "objects": 200,
+   "objects_done": 200,
+   "objects_failed": 0,
+   "events_expected": 19392070,
+   "events_in_index": 19392070,
+   "events_twice": 0,
+   "index_bytes": 2192407234,
+   "index_ratio": 0.0918,
+   "segments_after_ingest": 64,
+   "merge_seconds": 8.4,
+   "segments_after_merge": 52,
+   "index_bytes_after_merge": 2190983798,
+   "ok": true,
+   "objects_by_node": [
+    200
+   ],
+   "seconds_by_node": [
+    528.525
+   ],
+   "bucket_requests": {
+    "bytes_in": 6277840006,
+    "bytes_out": 2939083767,
+    "delete": 823,
+    "get": 1542,
+    "head": 0,
+    "list": 3761,
+    "missing": 265,
+    "put": 3161,
+    "refused": 15
+   }
+  },
+  {
+   "what": "four nodes with 2 worker processes each",
+   "nodes": 4,
+   "workers_per_node": 2,
+   "processes": 8,
+   "partitions": 64,
+   "batch_events": 16000,
+   "wall_seconds": 524.5,
+   "mb_per_second": 45.6,
+   "cpu_seconds": 3831.6,
+   "cpu_seconds_per_gb": 160.4,
+   "raw_bytes": 23892234520,
+   "objects": 200,
+   "objects_done": 200,
+   "objects_failed": 0,
+   "events_expected": 19392070,
+   "events_in_index": 19392070,
+   "events_twice": 0,
+   "index_bytes": 2191907432,
+   "index_ratio": 0.0917,
+   "segments_after_ingest": 69,
+   "merge_seconds": 7.7,
+   "segments_after_merge": 53,
+   "index_bytes_after_merge": 2190098924,
+   "ok": true,
+   "objects_by_node": [
+    49,
+    50,
+    50,
+    51
+   ],
+   "seconds_by_node": [
+    523.767,
+    523.175,
+    523.713,
+    521.61
+   ],
+   "bucket_requests": {
+    "bytes_in": 6127287871,
+    "bytes_out": 6938278928,
+    "delete": 797,
+    "get": 10037,
+    "head": 0,
+    "list": 3633,
+    "missing": 252,
+    "put": 3142,
+    "refused": 15
+   }
+  },
+  {
+   "what": "four nodes with 3 worker processes each (12 processes on 10 fast cores)",
+   "nodes": 4,
+   "workers_per_node": 3,
+   "processes": 12,
+   "partitions": 64,
+   "batch_events": 16000,
+   "wall_seconds": 458.6,
+   "mb_per_second": 52.1,
+   "cpu_seconds": 4554.5,
+   "cpu_seconds_per_gb": 190.6,
+   "raw_bytes": 23892234520,
+   "objects": 200,
+   "objects_done": 200,
+   "objects_failed": 0,
+   "events_expected": 19392070,
+   "events_in_index": 19392070,
+   "events_twice": 0,
+   "index_bytes": 2192343862,
+   "index_ratio": 0.0918,
+   "segments_after_ingest": 61,
+   "ok": true,
+   "objects_by_node": [
+    48,
+    49,
+    50,
+    53
+   ],
+   "seconds_by_node": [
+    457.717,
+    455.887,
+    458.011,
+    456.687
+   ],
+   "bucket_requests": {
+    "bytes_in": 6043014330,
+    "bytes_out": 6777573311,
+    "delete": 674,
+    "get": 10527,
+    "head": 0,
+    "list": 4314,
+    "missing": 240,
+    "put": 3180,
+    "refused": 23
+   }
+  },
+  {
+   "what": "four nodes with 2 worker processes each; one node killed with SIGKILL after 150 s and another started in its place",
+   "nodes": 4,
+   "workers_per_node": 2,
+   "processes": 8,
+   "partitions": 64,
+   "batch_events": 16000,
+   "wall_seconds": 553.6,
+   "mb_per_second": 43.2,
+   "cpu_seconds": 3598.1,
+   "cpu_seconds_per_gb": 150.6,
+   "raw_bytes": 23892234520,
+   "objects": 200,
+   "objects_done": 200,
+   "objects_failed": 0,
+   "events_expected": 19392070,
+   "events_in_index": 19392070,
+   "events_twice": 0,
+   "index_bytes": 2188862405,
+   "index_ratio": 0.0916,
+   "segments_after_ingest": 55,
+   "killed": [
+    {
+     "at_seconds": 150.3,
+     "node": 0
+    }
+   ],
+   "lease_seconds": 60.0,
+   "ok": true,
+   "objects_by_node": [
+    null,
+    49,
+    53,
+    48,
+    35
+   ],
+   "seconds_by_node": [
+    null,
+    552.551,
+    552.721,
+    550.817,
+    400.622
+   ],
+   "bucket_requests": {
+    "bytes_in": 6490090492,
+    "bytes_out": 7397208749,
+    "delete": 913,
+    "get": 10954,
+    "head": 0,
+    "list": 4983,
+    "missing": 65,
+    "put": 3466,
+    "refused": 41
+   }
+  }
+ ],
+ "writer_killed_before_the_lease_fix": {
+  "what": "The first run of the kill drill, on the code as it was before it: the node that was killed held the lease that lets one writer at a time merge the index, and that lease lasted 600 s and was never given up. No event was lost and 16,000 were ingested twice, as designed, but nobody merged for the rest of the run and the index ended with 904 segments. The lease is now 90 s, written again every 30 s by its holder and taken with a conditional write; the run above is the drill on that code.",
+  "run": {
+   "what": "the drill before the fix",
+   "nodes": 4,
+   "workers_per_node": 2,
+   "processes": 8,
+   "partitions": 64,
+   "batch_events": 16000,
+   "wall_seconds": 535.3,
+   "mb_per_second": 44.6,
+   "cpu_seconds": 3582.7,
+   "cpu_seconds_per_gb": 150.0,
+   "raw_bytes": 23892234520,
+   "objects": 200,
+   "objects_done": 200,
+   "objects_failed": 0,
+   "events_expected": 19392070,
+   "events_in_index": 19408070,
+   "events_twice": 16000,
+   "index_bytes": 2230144850,
+   "index_ratio": 0.0933,
+   "segments_after_ingest": 904,
+   "killed": [
+    {
+     "at_seconds": 150.1,
+     "node": 0
+    }
+   ],
+   "lease_seconds": 60.0,
+   "ok": true,
+   "objects_by_node": [
+    null,
+    51,
+    48,
+    51,
+    37
+   ],
+   "seconds_by_node": [
+    null,
+    530.765,
+    532.579,
+    534.781,
+    383.764
+   ],
+   "bucket_requests": {
+    "bytes_in": 3394621917,
+    "bytes_out": 5090495264,
+    "delete": 59,
+    "get": 8185,
+    "head": 0,
+    "list": 4123,
+    "missing": 114,
+    "put": 2905,
+    "refused": 19
+   }
+  },
+  "merged_afterwards": {
+   "waited_and_merged_seconds": 140.1,
+   "merges": 28,
+   "segments_before": 904,
+   "segments_after": 43,
+   "events": 19408070,
+   "bytes_before": 2230144850,
+   "bytes_after": 2189534174
+  }
+ },
+ "search": [
+  {
+   "what": "one process: the planner reads every chunk itself",
+   "nodes": 0,
+   "workers_per_node": 0,
+   "local_workers": 0,
+   "queries": [
+    {
+     "label": "rare word",
+     "query": "_index=flaws CreateKeyPair",
+     "cold_ms": 21151.8,
+     "warm_ms": 18251.5,
+     "matched": 45000,
+     "rows": 100,
+     "cold_bucket_gets": 1115,
+     "cold_bucket_bytes": 2030523546
+    },
+    {
+     "label": "ip address",
+     "query": "_index=flaws 5.205.62.253",
+     "cold_ms": 33921.6,
+     "warm_ms": 31146.5,
+     "matched": 13219190,
+     "rows": 100,
+     "cold_bucket_gets": 1117,
+     "cold_bucket_bytes": 1679091647
+    },
+    {
+     "label": "field value",
+     "query": "_index=flaws eventName=RunInstances userIdentity.userName=backup",
+     "cold_ms": 22979.7,
+     "warm_ms": 19542.9,
+     "matched": 6407670,
+     "rows": 100,
+     "cold_bucket_gets": 1099,
+     "cold_bucket_bytes": 2112727246
+    },
+    {
+     "label": "common word, newest 100",
+     "query": "_index=flaws AccessDenied",
+     "cold_ms": 14023.8,
+     "warm_ms": 12157.8,
+     "matched": 1209880,
+     "rows": 100,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701109
+    },
+    {
+     "label": "phrase",
+     "query": "_index=flaws \"not authorized to perform\"",
+     "cold_ms": 39531.0,
+     "warm_ms": 37107.5,
+     "matched": 4354260,
+     "rows": 100,
+     "cold_bucket_gets": 968,
+     "cold_bucket_bytes": 2363341034
+    },
+    {
+     "label": "count of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "cold_ms": 6334.3,
+     "warm_ms": 4267.5,
+     "matched": 1209880,
+     "rows": 1,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701108
+    },
+    {
+     "label": "top values of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 9617.5,
+     "warm_ms": 7563.6,
+     "matched": 1209880,
+     "rows": 10,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701109
+    },
+    {
+     "label": "top values, all events",
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 25013.8,
+     "warm_ms": 21836.3,
+     "matched": 19392070,
+     "rows": 10,
+     "cold_bucket_gets": 948,
+     "cold_bucket_bytes": 2389052206
+    },
+    {
+     "label": "timechart, all events",
+     "query": "_index=flaws | timechart span=1d count()",
+     "cold_ms": 34619.4,
+     "warm_ms": 32214.8,
+     "matched": 19392070,
+     "rows": 1330,
+     "cold_bucket_gets": 896,
+     "cold_bucket_bytes": 2074030854
+    },
+    {
+     "label": "one event by id",
+     "query": "_index=flaws _id={id}",
+     "cold_ms": 1269.1,
+     "warm_ms": 42.4,
+     "matched": 1,
+     "rows": 1,
+     "cold_bucket_gets": 810,
+     "cold_bucket_bytes": 514393917
+    }
+   ]
+  },
+  {
+   "what": "one machine: the planner and 8 local worker processes",
+   "nodes": 0,
+   "workers_per_node": 0,
+   "local_workers": 8,
+   "queries": [
+    {
+     "label": "rare word",
+     "query": "_index=flaws CreateKeyPair",
+     "cold_ms": 7336.9,
+     "warm_ms": 4489.9,
+     "matched": 45000,
+     "rows": 100,
+     "cold_bucket_gets": 1115,
+     "cold_bucket_bytes": 2030523526
+    },
+    {
+     "label": "ip address",
+     "query": "_index=flaws 5.205.62.253",
+     "cold_ms": 8853.3,
+     "warm_ms": 6352.2,
+     "matched": 13219190,
+     "rows": 100,
+     "cold_bucket_gets": 1117,
+     "cold_bucket_bytes": 1679091647
+    },
+    {
+     "label": "field value",
+     "query": "_index=flaws eventName=RunInstances userIdentity.userName=backup",
+     "cold_ms": 7822.4,
+     "warm_ms": 5251.1,
+     "matched": 6407670,
+     "rows": 100,
+     "cold_bucket_gets": 1099,
+     "cold_bucket_bytes": 2112727246
+    },
+    {
+     "label": "common word, newest 100",
+     "query": "_index=flaws AccessDenied",
+     "cold_ms": 5353.9,
+     "warm_ms": 3272.8,
+     "matched": 1209880,
+     "rows": 100,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701109
+    },
+    {
+     "label": "phrase",
+     "query": "_index=flaws \"not authorized to perform\"",
+     "cold_ms": 12207.2,
+     "warm_ms": 9657.8,
+     "matched": 4354260,
+     "rows": 100,
+     "cold_bucket_gets": 968,
+     "cold_bucket_bytes": 2363341034
+    },
+    {
+     "label": "count of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "cold_ms": 2642.5,
+     "warm_ms": 548.9,
+     "matched": 1209880,
+     "rows": 1,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701108
+    },
+    {
+     "label": "top values of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 3270.0,
+     "warm_ms": 1067.4,
+     "matched": 1209880,
+     "rows": 10,
+     "cold_bucket_gets": 1168,
+     "cold_bucket_bytes": 1320701109
+    },
+    {
+     "label": "top values, all events",
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 6782.5,
+     "warm_ms": 3173.5,
+     "matched": 19392070,
+     "rows": 10,
+     "cold_bucket_gets": 948,
+     "cold_bucket_bytes": 2389052206
+    },
+    {
+     "label": "timechart, all events",
+     "query": "_index=flaws | timechart span=1d count()",
+     "cold_ms": 7595.9,
+     "warm_ms": 5051.6,
+     "matched": 19392070,
+     "rows": 1330,
+     "cold_bucket_gets": 896,
+     "cold_bucket_bytes": 2074030854
+    },
+    {
+     "label": "one event by id",
+     "query": "_index=flaws _id={id}",
+     "cold_ms": 1242.5,
+     "warm_ms": 43.4,
+     "matched": 1,
+     "rows": 1,
+     "cold_bucket_gets": 810,
+     "cold_bucket_bytes": 514393917
+    }
+   ]
+  },
+  {
+   "what": "two search nodes with 4 worker processes each",
+   "nodes": 2,
+   "workers_per_node": 4,
+   "local_workers": 0,
+   "queries": [
+    {
+     "label": "rare word",
+     "query": "_index=flaws CreateKeyPair",
+     "cold_ms": 7923.6,
+     "warm_ms": 4844.2,
+     "matched": 45000,
+     "rows": 100,
+     "cold_bucket_gets": 2196,
+     "cold_bucket_bytes": 2187449631,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "ip address",
+     "query": "_index=flaws 5.205.62.253",
+     "cold_ms": 10357.6,
+     "warm_ms": 7175.4,
+     "matched": 13219190,
+     "rows": 100,
+     "cold_bucket_gets": 1973,
+     "cold_bucket_bytes": 1716496842,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "field value",
+     "query": "_index=flaws eventName=RunInstances userIdentity.userName=backup",
+     "cold_ms": 9494.7,
+     "warm_ms": 6226.6,
+     "matched": 6407670,
+     "rows": 100,
+     "cold_bucket_gets": 2127,
+     "cold_bucket_bytes": 2146709385,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "common word, newest 100",
+     "query": "_index=flaws AccessDenied",
+     "cold_ms": 5927.4,
+     "warm_ms": 3580.9,
+     "matched": 1209880,
+     "rows": 100,
+     "cold_bucket_gets": 1529,
+     "cold_bucket_bytes": 1351217419,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "phrase",
+     "query": "_index=flaws \"not authorized to perform\"",
+     "cold_ms": 14169.6,
+     "warm_ms": 10844.4,
+     "matched": 4354260,
+     "rows": 100,
+     "cold_bucket_gets": 2154,
+     "cold_bucket_bytes": 2392189941,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "count of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "cold_ms": 2868.9,
+     "warm_ms": 567.1,
+     "matched": 1209880,
+     "rows": 1,
+     "cold_bucket_gets": 1525,
+     "cold_bucket_bytes": 1347964085,
+     "node_requests": 6,
+     "node_failures": 0
+    },
+    {
+     "label": "top values of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 3613.4,
+     "warm_ms": 1325.9,
+     "matched": 1209880,
+     "rows": 10,
+     "cold_bucket_gets": 1525,
+     "cold_bucket_bytes": 1347964085,
+     "node_requests": 6,
+     "node_failures": 0
+    },
+    {
+     "label": "top values, all events",
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 7851.9,
+     "warm_ms": 4084.6,
+     "matched": 19392070,
+     "rows": 10,
+     "cold_bucket_gets": 2193,
+     "cold_bucket_bytes": 2416315182,
+     "node_requests": 6,
+     "node_failures": 0
+    },
+    {
+     "label": "timechart, all events",
+     "query": "_index=flaws | timechart span=1d count()",
+     "cold_ms": 8254.6,
+     "warm_ms": 5692.6,
+     "matched": 19392070,
+     "rows": 1330,
+     "cold_bucket_gets": 2141,
+     "cold_bucket_bytes": 2101293831,
+     "node_requests": 6,
+     "node_failures": 0
+    },
+    {
+     "label": "one event by id",
+     "query": "_index=flaws _id={id}",
+     "cold_ms": 1233.3,
+     "warm_ms": 46.2,
+     "matched": 1,
+     "rows": 1,
+     "cold_bucket_gets": 810,
+     "cold_bucket_bytes": 514393918,
+     "node_requests": 0,
+     "node_failures": 0
+    }
+   ]
+  },
+  {
+   "what": "four search nodes with 2 worker processes each",
+   "nodes": 4,
+   "workers_per_node": 2,
+   "local_workers": 0,
+   "queries": [
+    {
+     "label": "rare word",
+     "query": "_index=flaws CreateKeyPair",
+     "cold_ms": 8135.9,
+     "warm_ms": 4532.5,
+     "matched": 45000,
+     "rows": 100,
+     "cold_bucket_gets": 2953,
+     "cold_bucket_bytes": 2286566101,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "ip address",
+     "query": "_index=flaws 5.205.62.253",
+     "cold_ms": 10083.7,
+     "warm_ms": 6958.7,
+     "matched": 13219190,
+     "rows": 100,
+     "cold_bucket_gets": 2558,
+     "cold_bucket_bytes": 1746021636,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "field value",
+     "query": "_index=flaws eventName=RunInstances userIdentity.userName=backup",
+     "cold_ms": 9483.7,
+     "warm_ms": 5920.2,
+     "matched": 6407670,
+     "rows": 100,
+     "cold_bucket_gets": 2861,
+     "cold_bucket_bytes": 2181817336,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "common word, newest 100",
+     "query": "_index=flaws AccessDenied",
+     "cold_ms": 5782.0,
+     "warm_ms": 3478.6,
+     "matched": 1209880,
+     "rows": 100,
+     "cold_bucket_gets": 1842,
+     "cold_bucket_bytes": 1380936085,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "phrase",
+     "query": "_index=flaws \"not authorized to perform\"",
+     "cold_ms": 14435.3,
+     "warm_ms": 10494.9,
+     "matched": 4354260,
+     "rows": 100,
+     "cold_bucket_gets": 3096,
+     "cold_bucket_bytes": 2422009204,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "count of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "cold_ms": 2925.5,
+     "warm_ms": 550.7,
+     "matched": 1209880,
+     "rows": 1,
+     "cold_bucket_gets": 1834,
+     "cold_bucket_bytes": 1374702773,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "top values of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 3462.9,
+     "warm_ms": 1242.8,
+     "matched": 1209880,
+     "rows": 10,
+     "cold_bucket_gets": 1834,
+     "cold_bucket_bytes": 1374702773,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "top values, all events",
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 7875.2,
+     "warm_ms": 3856.3,
+     "matched": 19392070,
+     "rows": 10,
+     "cold_bucket_gets": 3119,
+     "cold_bucket_bytes": 2443578158,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "timechart, all events",
+     "query": "_index=flaws | timechart span=1d count()",
+     "cold_ms": 8456.7,
+     "warm_ms": 5231.8,
+     "matched": 19392070,
+     "rows": 1330,
+     "cold_bucket_gets": 3067,
+     "cold_bucket_bytes": 2128556807,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "one event by id",
+     "query": "_index=flaws _id={id}",
+     "cold_ms": 1209.9,
+     "warm_ms": 45.1,
+     "matched": 1,
+     "rows": 1,
+     "cold_bucket_gets": 810,
+     "cold_bucket_bytes": 514393918,
+     "node_requests": 0,
+     "node_failures": 0
+    }
+   ]
+  },
+  {
+   "what": "four search nodes with 3 worker processes each",
+   "nodes": 4,
+   "workers_per_node": 3,
+   "local_workers": 0,
+   "queries": [
+    {
+     "label": "rare word",
+     "query": "_index=flaws CreateKeyPair",
+     "cold_ms": 7286.8,
+     "warm_ms": 3613.2,
+     "matched": 45000,
+     "rows": 100,
+     "cold_bucket_gets": 2643,
+     "cold_bucket_bytes": 2261379833,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "ip address",
+     "query": "_index=flaws 5.205.62.253",
+     "cold_ms": 8883.3,
+     "warm_ms": 5774.4,
+     "matched": 13219190,
+     "rows": 100,
+     "cold_bucket_gets": 2290,
+     "cold_bucket_bytes": 1745759492,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "field value",
+     "query": "_index=flaws eventName=RunInstances userIdentity.userName=backup",
+     "cold_ms": 8633.6,
+     "warm_ms": 5275.1,
+     "matched": 6407670,
+     "rows": 100,
+     "cold_bucket_gets": 2590,
+     "cold_bucket_bytes": 2196946356,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "common word, newest 100",
+     "query": "_index=flaws AccessDenied",
+     "cold_ms": 5161.5,
+     "warm_ms": 2771.4,
+     "matched": 1209880,
+     "rows": 100,
+     "cold_bucket_gets": 1728,
+     "cold_bucket_bytes": 1377511827,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "phrase",
+     "query": "_index=flaws \"not authorized to perform\"",
+     "cold_ms": 12937.4,
+     "warm_ms": 9062.8,
+     "matched": 4354260,
+     "rows": 100,
+     "cold_bucket_gets": 2703,
+     "cold_bucket_bytes": 2425796351,
+     "node_requests": 24,
+     "node_failures": 0
+    },
+    {
+     "label": "count of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count()",
+     "cold_ms": 2812.5,
+     "warm_ms": 443.8,
+     "matched": 1209880,
+     "rows": 1,
+     "cold_bucket_gets": 1723,
+     "cold_bucket_bytes": 1373916341,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "top values of a filter",
+     "query": "_index=flaws errorCode=AccessDenied | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 4910.6,
+     "warm_ms": 1101.1,
+     "matched": 1209880,
+     "rows": 10,
+     "cold_bucket_gets": 1723,
+     "cold_bucket_bytes": 1373916341,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "top values, all events",
+     "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+     "cold_ms": 7421.2,
+     "warm_ms": 3442.6,
+     "matched": 19392070,
+     "rows": 10,
+     "cold_bucket_gets": 2751,
+     "cold_bucket_bytes": 2443578158,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "timechart, all events",
+     "query": "_index=flaws | timechart span=1d count()",
+     "cold_ms": 7619.4,
+     "warm_ms": 4478.5,
+     "matched": 19392070,
+     "rows": 1330,
+     "cold_bucket_gets": 2699,
+     "cold_bucket_bytes": 2128556807,
+     "node_requests": 12,
+     "node_failures": 0
+    },
+    {
+     "label": "one event by id",
+     "query": "_index=flaws _id={id}",
+     "cold_ms": 1285.5,
+     "warm_ms": 49.0,
+     "matched": 1,
+     "rows": 1,
+     "cold_bucket_gets": 810,
+     "cold_bucket_bytes": 514393918,
+     "node_requests": 0,
+     "node_failures": 0
+    }
+   ]
+  }
+ ],
+ "search_note": "Index of run 'a' after merging (52 segments, 19,392,070 events). cold_ms: first run with empty caches everywhere (planner and nodes started anew for each query, so it includes starting worker processes); warm_ms: the faster of two repeats. Each search returns at most 100 events.",
+ "reader_killed": {
+  "first_run_ms": 7605.8,
+  "local_workers": 2,
+  "next_search_on_the_nodes_left_ms": 5752.4,
+  "node_killed_after_seconds": 1.0,
+  "nodes": 4,
+  "planner_counts": {
+   "failed": 1,
+   "local_chunks": 0,
+   "moved_chunks": 610,
+   "requests": 15
+  },
+  "planner_counts_at_the_end": {
+   "failed": 4,
+   "local_chunks": 2434,
+   "moved_chunks": 610,
+   "requests": 21
+  },
+  "query": "_index=flaws | stats count() as n by eventName | sort -n | head 10",
+  "same_answer": true,
+  "same_answer_after": true,
+  "same_answer_with_every_node_gone": true,
+  "with_a_node_killed_ms": 5103.8,
+  "with_every_node_gone_ms": 14362.1,
+  "without_failure_ms": 3805.0,
+  "workers_per_node": 2
+ }
+}

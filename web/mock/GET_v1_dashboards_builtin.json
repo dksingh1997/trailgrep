@@ -1,0 +1,169 @@
+{
+ "items": [
+  {
+   "name": "aws-activity",
+   "title": "AWS activity",
+   "description": "API calls recorded by CloudTrail: who called what, and what was refused.",
+   "tags": [
+    "aws",
+    "cloudtrail"
+   ],
+   "panel_count": 10,
+   "variables": [
+    "account",
+    "user"
+   ],
+   "installed": [
+    "dash_0003"
+   ]
+  },
+  {
+   "name": "detections-alerts",
+   "title": "Detections and alerts",
+   "description": "What the rules found: how many, how serious, and which rules.",
+   "tags": [
+    "detections"
+   ],
+   "panel_count": 7,
+   "variables": [
+    "severity"
+   ],
+   "installed": [
+    "dash_0009"
+   ]
+  },
+  {
+   "name": "dns-activity",
+   "title": "DNS activity",
+   "description": "DNS queries from Zeek, Route 53 Resolver and Cloudflare: response codes, the names asked for, who asks, and names that stand out.",
+   "tags": [
+    "dns",
+    "network"
+   ],
+   "panel_count": 8,
+   "variables": [
+    "client"
+   ],
+   "installed": [
+    "dash_0006"
+   ]
+  },
+  {
+   "name": "github-activity",
+   "title": "GitHub activity",
+   "description": "The GitHub audit log: who did what in which repository.",
+   "tags": [
+    "github"
+   ],
+   "panel_count": 8,
+   "variables": [
+    "user"
+   ],
+   "installed": [
+    "dash_0008"
+   ]
+  },
+  {
+   "name": "identity-sign-ins",
+   "title": "Identity sign-ins",
+   "description": "Sign-in activity from the identity providers: failures, who and from where.",
+   "tags": [
+    "identity"
+   ],
+   "panel_count": 8,
+   "variables": [
+    "user"
+   ],
+   "installed": [
+    "dash_0004"
+   ]
+  },
+  {
+   "name": "ingest-usage",
+   "title": "Ingest and usage",
+   "description": "How much data arrives, from which sources, and how much is searched.",
+   "tags": [
+    "usage"
+   ],
+   "panel_count": 8,
+   "variables": [],
+   "installed": [
+    "dash_0010"
+   ]
+  },
+  {
+   "name": "kubernetes-audit",
+   "title": "Kubernetes audit",
+   "description": "API server audit events: who asked for what, and what was refused.",
+   "tags": [
+    "kubernetes"
+   ],
+   "panel_count": 8,
+   "variables": [
+    "namespace"
+   ],
+   "installed": [
+    "dash_0005"
+   ]
+  },
+  {
+   "name": "network-flows",
+   "title": "Network flows",
+   "description": "Flow logs: who talks to whom, on which ports, and what was rejected.",
+   "tags": [
+    "network"
+   ],
+   "panel_count": 8,
+   "variables": [
+    "address"
+   ],
+   "installed": [
+    "dash_0007"
+   ]
+  },
+  {
+   "name": "overview",
+   "title": "Overview",
+   "description": "Everything that arrived: how much, from where, and what failed.",
+   "tags": [
+    "overview"
+   ],
+   "panel_count": 8,
+   "variables": [],
+   "installed": [
+    "dash_0002"
+   ]
+  },
+  {
+   "name": "product-audit",
+   "title": "Audit of this product",
+   "description": "What people and keys did in this product itself.",
+   "tags": [
+    "audit"
+   ],
+   "panel_count": 9,
+   "variables": [
+    "actor"
+   ],
+   "installed": [
+    "dash_0011"
+   ]
+  },
+  {
+   "name": "web-traffic",
+   "title": "Web traffic",
+   "description": "HTTP requests from load balancers, CDNs, web servers and Zeek: status, hosts, paths, clients and user agents.",
+   "tags": [
+    "network",
+    "web"
+   ],
+   "panel_count": 10,
+   "variables": [
+    "host"
+   ],
+   "installed": []
+  }
+ ],
+ "total": 11,
+ "next": null
+}

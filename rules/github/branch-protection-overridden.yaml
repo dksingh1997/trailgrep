@@ -1,0 +1,54 @@
+id: github.branch-protection-overridden
+name: Administrator overrode branch protection
+description: >
+  A repository administrator pushed or merged in spite of a branch protection requirement. The
+  override is allowed by design, and it is also exactly what a compromised admin account does to
+  land code without review.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=protected_branch.policy_override
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, security-setting]
+alert:
+  title: "{{ actor }} overrode branch protection on {{ repo }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Branch, value: "{{ branch }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Emergency fixes pushed by an on-call administrator."
+investigation:
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: override
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: protected_branch.policy_override, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, repo: example-org/payments-api,
+         branch: refs/heads/main}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: push rejected by protection
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: protected_branch.rejected_ref_update, actor: alice-example,
+         actor_ip: "198.51.100.24", actor_location: {country_code: IE}, org: example-org,
+         repo: example-org/payments-api}
+    expect: {alerts: 0}

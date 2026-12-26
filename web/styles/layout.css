@@ -1,0 +1,338 @@
+/* Application shell: navigation rail, top bar, content area. */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--nav-w) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-template-areas: "nav top" "nav main";
+  height: 100vh;
+}
+
+.shell-bare {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Navigation rail */
+.nav {
+  grid-area: nav;
+  display: flex;
+  flex-direction: column;
+  background: var(--nav-bg);
+  color: var(--nav-text);
+  border-right: 1px solid var(--nav-border);
+  overflow-y: auto;
+}
+
+.nav-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--topbar-h);
+  padding: 0 var(--s-4);
+  color: var(--nav-active-text);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  flex: 0 0 auto;
+}
+
+.nav-brand:hover {
+  color: var(--nav-active-text);
+}
+
+.logo-mark {
+  flex: 0 0 auto;
+}
+
+.logo-tile {
+  fill: var(--logo-tile);
+  stroke: var(--nav-border);
+}
+
+.logo-line {
+  fill: var(--logo-line);
+}
+
+.logo-hit {
+  fill: var(--logo-hit);
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-2);
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 2.25rem;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius);
+  color: var(--nav-text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav-item:hover {
+  background: var(--nav-hover);
+  color: var(--nav-active-text);
+}
+
+/* The current page is marked by a bar and bold text as well as colour. */
+.nav-item[aria-current="page"] {
+  background: var(--nav-active);
+  color: var(--nav-active-text);
+  font-weight: 650;
+  box-shadow: inset 3px 0 0 var(--nav-mark);
+}
+
+.nav-item .icon {
+  flex: 0 0 auto;
+  color: var(--nav-text-dim);
+}
+
+.nav-item[aria-current="page"] .icon,
+.nav-item:hover .icon {
+  color: var(--nav-mark);
+}
+
+.nav-foot {
+  margin-top: auto;
+  padding: var(--s-3) var(--s-4);
+  color: var(--nav-text-dim);
+  font-size: var(--fs-xs);
+  border-top: 1px solid var(--nav-border);
+}
+
+.nav-foot a {
+  color: var(--nav-text);
+}
+
+/* Top bar */
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 var(--s-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.topbar-workspace {
+  font-weight: 650;
+  max-width: 12rem;
+}
+
+.topbar-search {
+  flex: 1 1 20rem;
+  max-width: 44rem;
+  min-width: 8rem;
+  position: relative;
+}
+
+.topbar-search input {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 2.25rem 0 2rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.topbar-search .icon {
+  position: absolute;
+  left: var(--s-2);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.topbar-search kbd {
+  position: absolute;
+  right: var(--s-2);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.health-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--control-h);
+  padding: 0 var(--s-2);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-decoration: none;
+  font-size: var(--fs-sm);
+}
+
+.health-link:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.health-link {
+  position: relative;
+}
+
+.health-link.is-trouble {
+  color: var(--text);
+}
+
+/* The reason, at once on hover and on keyboard focus (a title waits a second and is
+   not shown on focus at all). */
+.health-link[data-tip]:hover::after,
+.health-link[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + var(--s-1));
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: 24rem;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  white-space: normal;
+  box-shadow: var(--shadow-2);
+}
+
+.user-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--control-h);
+  padding: 0 var(--s-2) 0 var(--s-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+
+.user-button:hover {
+  background: var(--surface-2);
+}
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+/* Content */
+.main {
+  grid-area: main;
+  overflow: auto;
+  min-width: 0;
+  position: relative;
+}
+
+.main:focus-visible {
+  outline-offset: -2px;
+}
+
+.route-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: route-progress 1.2s ease-in-out infinite;
+  z-index: 5;
+}
+
+@keyframes route-progress {
+  0% {
+    transform: scaleX(0.05);
+  }
+  60% {
+    transform: scaleX(0.8);
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+/* Narrow laptop: the rail shows icons only; labels stay available to screen readers
+   and appear as tooltips. */
+@media (max-width: 68rem) {
+  .shell {
+    grid-template-columns: var(--nav-w-narrow) minmax(0, 1fr);
+  }
+
+  .nav-brand {
+    padding: 0;
+    justify-content: center;
+  }
+
+  .nav-brand .nav-label,
+  .nav-item .nav-label,
+  .nav-foot {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .topbar-workspace,
+  .health-link .health-word,
+  .user-button .user-name {
+    display: none;
+  }
+
+  .page {
+    padding: var(--s-4);
+  }
+}
+
+@media (max-width: 48rem) {
+  .topbar-search kbd {
+    display: none;
+  }
+
+  .topbar {
+    gap: var(--s-2);
+    padding: 0 var(--s-2);
+  }
+}

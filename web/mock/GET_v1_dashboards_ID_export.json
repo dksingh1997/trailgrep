@@ -1,0 +1,42 @@
+{
+ "format": "trailgrep.dashboard/v1",
+ "dashboard": {
+  "name": "Sign-ins",
+  "description": "",
+  "tags": [],
+  "range": {
+   "start": "-24h",
+   "end": "now"
+  },
+  "refresh_seconds": null,
+  "variables": [],
+  "panels": [
+   {
+    "id": "pnl_01",
+    "title": "Okta events",
+    "description": "",
+    "query": "_type=okta:system | stats count() by eventType",
+    "chart": "bar",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   {
+    "id": "pnl_02",
+    "title": "Sign-in failures",
+    "description": "",
+    "query": "_type=okta:system outcome.result=FAILURE | timechart span=1h count()",
+    "chart": "timechart",
+    "range": null,
+    "options": {},
+    "x": 0,
+    "y": 8,
+    "w": 6,
+    "h": 4
+   }
+  ]
+ }
+}

@@ -1,0 +1,67 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "counts": {
+  "failing": 1,
+  "healthy": 1
+ },
+ "detail": "1 delivering, 1 failing",
+ "fix": "Fix the destination \"SOAR intake\": 1 of 1 delivery failed in 24 hours. Last error: HTTP 403",
+ "history": [
+  {
+   "at": "2026-12-24T10:00:00Z",
+   "id": "sinks",
+   "level": "warn",
+   "name": "Alert destinations",
+   "previous": null,
+   "status": "degraded",
+   "summary": "1 delivering, 1 failing"
+  }
+ ],
+ "id": "sinks",
+ "items": [
+  {
+   "delivered_24h": 0,
+   "deliveries_24h": 1,
+   "enabled": true,
+   "failure_rate": 1.0,
+   "failures_24h": 1,
+   "kind": "webhook",
+   "last_delivery_at": null,
+   "last_error": "HTTP 403",
+   "last_failure_at": "2026-12-24T10:00:00Z",
+   "level": "fail",
+   "name": "SOAR intake",
+   "retries_24h": 0,
+   "sink_id": "snk_01makqwh80d73p8h6fy1y54y75",
+   "skipped_24h": 0,
+   "status": "failing"
+  },
+  {
+   "delivered_24h": 1,
+   "deliveries_24h": 1,
+   "enabled": true,
+   "failure_rate": 0.0,
+   "failures_24h": 0,
+   "kind": "slack",
+   "last_delivery_at": "2026-12-24T10:00:00Z",
+   "last_error": null,
+   "last_failure_at": null,
+   "level": "ok",
+   "name": "Security alerts",
+   "retries_24h": 0,
+   "sink_id": "snk_01makqwh80ec25khetgv5pm40k",
+   "skipped_24h": 0,
+   "status": "healthy"
+  }
+ ],
+ "level": "warn",
+ "name": "Alert destinations",
+ "next": null,
+ "path": "/settings/sinks",
+ "since": "2026-12-24T10:00:00Z",
+ "status": "degraded",
+ "summary": "1 delivering, 1 failing",
+ "total": 2,
+ "truncated": false,
+ "window_seconds": 86400
+}

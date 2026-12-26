@@ -1,0 +1,23 @@
+{
+ "columns": [
+  "ip",
+  "owner",
+  "team"
+ ],
+ "items": [
+  {
+   "ip": "198.51.100.7",
+   "owner": "ana",
+   "team": "web"
+  },
+  {
+   "ip": "198.51.100.0/24",
+   "owner": "ben",
+   "team": "platform"
+  }
+ ],
+ "limit": 2,
+ "next": "2",
+ "offset": 0,
+ "total": 3
+}

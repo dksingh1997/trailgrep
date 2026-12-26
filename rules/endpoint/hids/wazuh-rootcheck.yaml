@@ -1,0 +1,61 @@
+id: endpoint.wazuh.rootkit-or-trojan-indicator
+name: Wazuh rootcheck reported a rootkit or trojan indicator
+description: >
+  The rootcheck module reported a hidden process, hidden port, known rootkit file or a trojaned
+  system binary. These checks compare what the kernel reports with what user space tools show, so a
+  hit means something is hiding.
+severity: high
+status: active
+data_sources: ["wazuh:alerts"]
+query: |
+  _type=wazuh:alerts rule.groups=rootcheck rule.level>=7
+  (rule.description:(rootkit trojan trojaned hidden) or full_log:(rootkit trojan trojaned hidden))
+window: 5m
+every: 1m
+group_by: [agent.name]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1014, attack.persistence]
+alert:
+  title: "Rootkit or trojan indicator on {{ agent.name }}: {{ rule.description }}"
+  fields:
+    - {label: "Agent", value: "{{ agent.name }}"}
+    - {label: "Rule", value: "{{ rule.id }}"}
+    - {label: "Description", value: "{{ rule.description }}"}
+    - {label: "Level", value: "{{ rule.level }}"}
+false_positives:
+  - "Short-lived processes that exit between the two rootcheck scans."
+investigation:
+  - "Alerts for the agent today: _type=wazuh:alerts agent.name=\"{{ agent.name }}\" | stats count()
+    as alerts by rule.id, rule.description, rule.level | sort -rule.level"
+  - "The same rule on other agents: _type=wazuh:alerts rule.id={{ rule.id }} | stats count() as
+    alerts by agent.name"
+  - "File integrity changes on the agent: _type=wazuh:alerts agent.name=\"{{ agent.name }}\"
+    rule.groups=syscheck | table _time, syscheck.path, syscheck.event"
+references:
+  - "https://documentation.wazuh.com/current/user-manual/ruleset/index.html"
+  - "https://attack.mitre.org/techniques/T1014/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a hidden process"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 7,
+         "description": "Host-based anomaly detection event (rootcheck).", "id": "510",
+         "firedtimes": 1, "groups": ["ossec", "rootcheck"]}, "agent": {"id": "001",
+         "name": "web-01", "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"},
+         "id": "1797761220.123456",
+         "full_log": "Process '20417' hidden from /proc. Possible kernel level rootkit.",
+         "data": {"title": "Process '20417' hidden from /proc."}, "location": "/var/log/auth.log"}
+    expect: {alerts: 1, groups: ["web-01"]}
+  - name: "quiet for a policy check"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "wazuh:alerts",
+         "timestamp": "2026-12-20T10:07:00.000+0000", "rule": {"level": 3,
+         "description": "System audit: password policy check.", "id": "516", "firedtimes": 1,
+         "groups": ["ossec", "rootcheck"]}, "agent": {"id": "001", "name": "web-01",
+         "ip": "10.0.1.25"}, "manager": {"name": "wazuh-manager"}, "id": "1797761220.123456",
+         "location": "/var/log/auth.log"}
+    expect: {alerts: 0}

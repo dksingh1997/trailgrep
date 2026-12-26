@@ -1,0 +1,263 @@
+"""Aggregations worked out from distinct documents and the number of events each stands
+for (`chunk/weighted.py`), against the reference, which reads one document per event.
+The two must agree to the last digit and in the spelling of every key, or the counts
+must decline and leave the work to the reference."""
+
+import json
+import random
+from collections import Counter
+
+import pytest
+
+from trailgrep.engine import EngineError, fake, open_engine
+from trailgrep.engine.chunk import search, weighted
+from trailgrep.engine.chunk.rows import ThinDoc
+from trailgrep.engine.fake import FakeEngine
+
+HOUR = 3600 * 10 ** 9
+T0 = 1797760800 * 10 ** 9
+
+
+def _things():
+    """Documents that differ in what aggregations look at: strings, two spellings of
+    one instant, whole numbers small and huge, booleans, lists with a value twice."""
+    names = ["GetObject", "PutObject", "ConsoleLogin", "2026-12-20T10:00:00Z",
+             "2026-12-20T10:00:00.000Z", "", "ß"]
+    numbers = [0, 1, -7, 250, 2 ** 60, -(2 ** 61), 10 ** 30]
+    out = []
+    for at in range(40):
+        leaves = {"eventName": [names[at % len(names)]],
+                  "_type": ["aws:cloudtrail" if at % 3 else "k8s:audit"],
+                  "tags": [["a", "b", "a"], ["b"], [], ["c", "a"]][at % 4]}
+        if at % 5:
+            leaves["n"] = [numbers[at % len(numbers)]]
+        if at % 6 == 0:
+            leaves["flag"] = [at % 4 == 0]
+        if at % 9 == 0:
+            leaves["n"] = [numbers[at % len(numbers)], 3, "text"]
+        out.append(ThinDoc(leaves, None if at % 11 == 10 else T0 + (at % 7) * HOUR + at, None))
+    return out
+
+
+def _events(things, seed, count=600):
+    """Which document each event is, in the order the events came in."""
+    rng = random.Random(seed)
+    return [rng.randrange(len(things)) if rng.random() < 0.7 else rng.randrange(5)
+            for _ in range(count)]
+
+
+def _reference(spec, things, codes):
+    budget = [0]
+    docs = [things[code] for code in codes]
+    return dict((name, run(docs, budget)) for name, run in fake._compile_aggs(spec))
+
+
+def _counted(spec, things, codes):
+    runs = weighted.compile_aggs(spec)
+    if runs is None:
+        return None
+    counts = Counter(codes)
+    return weighted.aggregate(runs, [(things[code], counts[code])
+                                     for code in dict.fromkeys(codes)])
+
+
+def _text(answer):
+    """An answer as text: `1` and `1.0` differ in it, and so does the order of keys."""
+    return json.dumps(answer, ensure_ascii=False)
+
+
+METRICS = {"total": {"sum": {"field": "n"}}, "mean": {"avg": {"field": "n"}},
+           "least": {"min": {"field": "n"}}, "most": {"max": {"field": "n"}},
+           "all": {"stats": {"field": "n"}}, "kinds": {"cardinality": {"field": "tags"}}}
+SPECS = [
+    {"names": {"terms": {"field": "eventName"}}},
+    {"names": {"terms": {"field": "eventName", "size": 2}}},
+    {"names": {"terms": {"field": "eventName", "size": 3, "order": {"_count": "asc"}}}},
+    {"names": {"terms": {"field": "eventName", "order": {"_key": "asc"}}}},
+    {"names": {"terms": {"field": "eventName", "size": 4, "order": {"_key": "desc"}}}},
+    {"types": {"terms": {"field": "_type"}}, "tags": {"terms": {"field": "tags"}}},
+    {"numbers": {"terms": {"field": "n", "size": 20}}, "flags": {"terms": {"field": "flag"}}},
+    {"distinct": {"cardinality": {"field": "eventName"}},
+     "types": {"cardinality": {"field": "_type"}}, "numbers": {"cardinality": {"field": "n"}}},
+    dict(METRICS),
+    {"first": {"min": {"field": "_time"}}, "last": {"max": {"field": "_time"}}},
+    {"hours": {"date_histogram": {"field": "_time", "fixed_interval": "1h"}}},
+    {"hours": {"date_histogram": {"field": "_time", "fixed_interval": "2h"}, "aggs": METRICS}},
+    {"names": {"terms": {"field": "eventName", "size": 3}, "aggs": {
+        "hours": {"date_histogram": {"field": "_time", "fixed_interval": "90m"},
+                  "aggs": {"tags": {"terms": {"field": "tags", "size": 2}, "aggs": METRICS}}},
+        "types": {"terms": {"field": "_type"}, "aggregations": {
+            "first": {"min": {"field": "_time"}}}}}}},
+]
+
+
+@pytest.mark.parametrize("spec", SPECS, ids=[str(at) for at in range(len(SPECS))])
+def test_counts_give_what_the_events_give(spec):
+    things = _things()
+    for seed in range(6):
+        codes = _events(things, seed)
+        got = _counted(spec, things, codes)
+        assert got is not None
+        assert _text(got) == _text(_reference(spec, things, codes)), seed
+    for codes in ([], [3], [3] * 50):
+        assert _text(_counted(spec, things, codes)) == _text(_reference(spec, things, codes))
+
+
+def test_the_first_event_spells_a_number_key():
+    """`1` and `1.0` are one bucket, spelled as the first event that has it spells it:
+    the documents must be counted in the order their first events came in."""
+    things = [ThinDoc({"n": [1]}, T0, None), ThinDoc({"n": [1.0]}, T0, None),
+              ThinDoc({"n": [2.5]}, T0, None)]
+    spec = {"numbers": {"terms": {"field": "n"}}}
+    for codes, key in (([0, 1, 1, 2], "1"), ([1, 0, 0, 2], "1.0"), ([2, 1, 0, 1], "1.0")):
+        got = _counted(spec, things, codes)
+        assert _text(got) == _text(_reference(spec, things, codes))
+        assert json.dumps(got["numbers"]["buckets"][0]["key"]) == key
+        assert got["numbers"]["buckets"][0]["doc_count"] == 3
+
+
+@pytest.mark.parametrize("what", ["min", "max"])
+def test_the_least_and_the_most_of_fractions(what):
+    things = [ThinDoc({"n": [value]}, T0, None) for value in (0.1, 7, -2.75, 7.0, 3)]
+    spec = {"it": {what: {"field": "n"}}}
+    for seed in range(4):
+        codes = _events(things, seed, 80)
+        assert _text(_counted(spec, things, codes)) == _text(_reference(spec, things, codes))
+
+
+@pytest.mark.parametrize("spec, values", [
+    ({"it": {"sum": {"field": "n"}}}, [1, 0.5]),               # a fraction in a sum
+    ({"it": {"avg": {"field": "n"}}}, [0.1, 0.2, 0.3]),
+    ({"it": {"stats": {"field": "n"}}}, [2, 2.0]),
+    ({"it": {"min": {"field": "n"}}}, [1, float("nan")]),      # no order places it
+    ({"it": {"max": {"field": "n"}}}, [1, float("inf")]),
+    ({"it": {"max": {"field": "n"}}}, [0.5, 2 ** 70]),         # the reference adds them up
+    ({"by": {"terms": {"field": "eventName"}, "aggs": {"it": {"sum": {"field": "n"}}}}},
+     [1, 0.5]),
+])
+def test_what_the_counts_cannot_answer_is_declined(spec, values):
+    """A sum of fractions depends on the order of its terms in its last digit. The
+    counts say so (None) and the caller runs the reference over the events."""
+    things = [ThinDoc({"n": [value], "eventName": ["GetObject"]}, T0, None) for value in values]
+    assert weighted.compile_aggs(spec) is not None
+    assert _counted(spec, things, [0, 1, 0, 1, 1][:len(values) + 2]) is None
+
+
+@pytest.mark.parametrize("spec", [
+    {"it": {"percentiles": {"field": "n"}}},
+    {"it": {"stats": {"field": "_time"}}},
+    {"by": {"terms": {"field": "eventName"}, "aggs": {"it": {"percentiles": {"field": "n"}}}}},
+    {"it": {"something_else": {"field": "n"}}},
+    {"it": "not an aggregation"},
+])
+def test_an_aggregation_that_reads_event_by_event_is_not_compiled(spec):
+    assert weighted.compile_aggs(spec) is None
+
+
+def test_whole_numbers_beyond_a_float_fail_as_the_reference_does():
+    things = [ThinDoc({"n": [10 ** 400]}, T0, None), ThinDoc({"n": [1]}, T0, None)]
+    for what in ("sum", "min", "stats"):
+        spec = {"it": {what: {"field": "n"}}}
+        with pytest.raises(OverflowError):
+            _reference(spec, things, [0, 1, 1])
+        with pytest.raises(OverflowError):
+            _counted(spec, things, [0, 1, 1])
+
+
+def test_the_limit_on_buckets_is_the_reference_s(monkeypatch):
+    monkeypatch.setattr(fake, "MAX_BUCKETS", 6)
+    things = [ThinDoc({"eventName": ["name%d" % at]}, T0 + at * HOUR, None) for at in range(9)]
+    codes = list(range(9)) * 3
+    for spec in ({"names": {"terms": {"field": "eventName"}}},
+                 {"hours": {"date_histogram": {"field": "_time", "fixed_interval": "1h"}}},
+                 {"few": {"terms": {"field": "_type"}},
+                  "hours": {"date_histogram": {"field": "_time", "fixed_interval": "2h"},
+                            "aggs": {"names": {"terms": {"field": "eventName"}}}}}):
+        with pytest.raises(EngineError) as expected:
+            _reference(spec, things, codes)
+        with pytest.raises(EngineError) as got:
+            _counted(spec, things, codes)
+        assert str(got.value) == str(expected.value)
+        assert got.value.status == expected.value.status == 400
+    small = {"names": {"terms": {"field": "eventName"}}}
+    assert _text(_counted(small, things, codes[:5])) == _text(_reference(small, things, codes[:5]))
+
+
+INDEX = "weighted"
+
+
+def _stored(count=900):
+    """Events whose times do not follow the order they arrive in, with a number that
+    is `1` in some chunks and `1.0` in others."""
+    out = []
+    for number in range(count):
+        minute = (number * 37) % 240
+        out.append({"_id": "w%05d" % number,
+                    "_time": "2026-12-22T%02d:%02d:%02d.000Z" % (8 + minute // 60, minute % 60,
+                                                                 number % 60),
+                    "eventName": ["GetObject", "PutObject", "ConsoleLogin", "AssumeRole"][number % 4],
+                    "bytes": number % 13 * 100,
+                    "ratio": 1.0 if number < 300 else 1 if number < 600 else number % 5 / 4.0,
+                    "user": {"name": "user%d" % (number % 6)}})
+    return out
+
+
+BODIES = [
+    {"size": 0, "aggs": {"names": {"terms": {"field": "eventName"}}}},
+    {"size": 0, "aggs": {"ratios": {"terms": {"field": "ratio", "order": {"_key": "asc"}}}}},
+    {"size": 0, "aggs": {"users": {"terms": {"field": "user.name", "size": 3}, "aggs": {
+        "sent": {"sum": {"field": "bytes"}}, "mean": {"avg": {"field": "bytes"}},
+        "names": {"cardinality": {"field": "eventName"}}}}}},
+    {"size": 0, "aggs": {"hours": {"date_histogram": {"field": "_time", "fixed_interval": "1h"},
+                                   "aggs": {"sent": {"stats": {"field": "bytes"}}}}}},
+    {"size": 5, "sort": [{"_time": "desc"}], "track_total_hits": True,
+     "query": {"match_phrase": {"eventName": "PutObject"}},
+     "aggs": {"users": {"terms": {"field": "user.name"}},
+              "first": {"min": {"field": "_time"}}, "last": {"max": {"field": "_time"}}}},
+    {"size": 0, "query": {"match_phrase": {"eventName": "nothing has this"}},
+     "aggs": {"names": {"terms": {"field": "eventName"}}, "sent": {"sum": {"field": "bytes"}}}},
+]
+#: Bodies the counts decline: answered by the reference over one document per event.
+DECLINED = [
+    {"size": 0, "aggs": {"mean": {"avg": {"field": "ratio"}}}},
+    {"size": 0, "aggs": {"users": {"terms": {"field": "user.name"},
+                                   "aggs": {"sum": {"sum": {"field": "ratio"}}}}}},
+    {"size": 0, "aggs": {"spread": {"percentiles": {"field": "bytes"}}}},
+]
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_a_search_aggregates_from_counts(tmp_path, monkeypatch, workers):
+    """The engine's answers with aggregations, in one process and with worker
+    processes that return their chunks in any order: equal to the reference in every
+    digit and key, whether the counts answered or declined."""
+    events = _stored()
+    engine = open_engine("chunk", str(tmp_path / "chunks"), chunk_rows=64,
+                         scan_workers=workers, scan_min_rows=0)
+    known = FakeEngine()
+    for one in (engine, known):
+        one.create_index(INDEX)
+        for start in range(0, len(events), 150):
+            one.ingest(INDEX, events[start:start + 150])
+    answered = []
+    real = search.aggregate
+
+    def spy(runs, pairs):
+        out = real(runs, pairs)
+        answered.append(out is not None)
+        return out
+
+    monkeypatch.setattr(search, "aggregate", spy)
+    try:
+        for round_ in range(2):
+            for body in BODIES + DECLINED:
+                del answered[:]
+                got = engine.search([INDEX], body)
+                expected = known.search([INDEX], body)
+                assert _text(got["aggregations"]) == _text(expected["aggregations"]), body
+                assert got["hits"]["total"] == expected["hits"]["total"], body
+                compiled = weighted.compile_aggs(body["aggs"]) is not None
+                assert answered == ([body in BODIES] if compiled else []), body
+            engine.compact(INDEX)       # the same again from merged chunks
+    finally:
+        engine.close()

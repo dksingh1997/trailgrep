@@ -1,0 +1,56 @@
+id: google-workspace.super-admin-granted
+name: Google Workspace super administrator granted
+description: >
+  A user was made super administrator. A super admin can reset any password, read any mailbox
+  through delegation or Vault, change SSO and remove other admins, so the grant is the goal of
+  most Workspace intrusions.
+severity: critical
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin
+    (events.name=GRANT_ADMIN_PRIVILEGE or (events.name=ASSIGN_ROLE events.parameters.value=_SEED_ADMIN_ROLE))
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor.email }} granted super admin ({{ events.parameters.value }})"
+  fields:
+    - {label: Granted by, value: "{{ actor.email }}"}
+    - {label: Role and user, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Planned addition of a break-glass or second super admin."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Admin changes that name the affected user: _type=google:workspace id.applicationName=admin
+    events.parameters.value=\"<target>\" | table _time, events.name, actor.email, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-delegated-admin-settings
+  - https://knowledge.workspace.google.com/admin/users/prebuilt-administrator-roles
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: super admin role assigned
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: ASSIGN_ROLE, parameters: [{name: ROLE_NAME,
+         value: _SEED_ADMIN_ROLE}, {name: USER_EMAIL, value: carol@example.com}]}],
+         ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: groups admin role assigned
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: DELEGATED_ADMIN_SETTINGS, name: ASSIGN_ROLE, parameters: [{name: ROLE_NAME,
+         value: _GROUPS_ADMIN_ROLE}, {name: USER_EMAIL, value: carol@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

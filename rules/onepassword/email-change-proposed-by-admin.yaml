@@ -1,0 +1,54 @@
+id: onepassword.email-change-proposed-by-admin
+name: Administrator proposed an email change for a 1Password user
+description: >
+  An administrator proposed a new email address for a member. Followed by a recovery, the
+  recovery mail goes to the new address instead of the owner's.
+severity: medium
+status: active
+data_sources: ["1password:events"]
+query: |
+  _type=1password:events object_type=ec action=propose
+window: 5m
+every: 1m
+group_by: [object_details.name]
+dedup: 6h
+tags: [attack.persistence, attack.t1098, account-takeover]
+alert:
+  title: "Email change proposed for {{ object_details.name }} by {{ actor_details.email }}"
+  fields:
+    - {label: User, value: "{{ object_details.name }}"}
+    - {label: Proposed by, value: "{{ actor_details.email }}"}
+    - {label: Source IP, value: "{{ session.ip }}"}
+    - {label: Country, value: "{{ location.country }}"}
+false_positives:
+  - "Name changes and domain migrations."
+investigation:
+  - "Other administrative actions by the actor: _type=1password:events object_type:*
+    actor_details.email=\"<actor>\" | table _time, action, object_type, object_details.name,
+    aux_details.email, session.ip"
+  - "Account changes in the same period: _type=1password:events object_type:* | stats count() by
+    action, object_type, actor_details.email"
+  - "Other accounts seen from the address: _type=1password:events client.ip_address=\"<ip>\" | stats
+    count() by target_user.email, user.email, category, action"
+references:
+  - https://www.1password.dev/events-api/v2/audit-events
+  - https://www.1password.dev/events-api/v2/reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: email change proposed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: propose, object_type: ec,
+         actor_details: {uuid: EXAMPLEUSERHELPDESK, name: Hana Helpdesk,
+         email: helpdesk@example.com}, object_details: {name: Grace Example},
+         session: {ip: "203.0.113.80"}, location: {country: NL}}
+    expect: {alerts: 1, groups: [Grace Example]}
+  - name: user began own email change
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "1password:events", action: begin, object_type: ec,
+         actor_details: {uuid: EXAMPLEUSERGRACE, name: Grace Example, email: grace@example.com},
+         object_details: {name: Grace Example}, session: {ip: "198.51.100.77"},
+         location: {country: IE}}
+    expect: {alerts: 0}

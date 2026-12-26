@@ -1,0 +1,85 @@
+{
+ "rule_id": "rul_006",
+ "range": {
+  "start": "2026-11-24T12:00:00Z",
+  "end": "2026-12-24T12:00:00Z"
+ },
+ "would_raise": 7,
+ "events_scanned": 1840200,
+ "took_ms": 2140,
+ "by_day": [
+  {
+   "day": "2026-12-11T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-12T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-13T00:00:00Z",
+   "alerts": 3
+  },
+  {
+   "day": "2026-12-14T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-15T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-16T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-17T00:00:00Z",
+   "alerts": 1
+  },
+  {
+   "day": "2026-12-18T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-19T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-20T00:00:00Z",
+   "alerts": 2
+  },
+  {
+   "day": "2026-12-21T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-22T00:00:00Z",
+   "alerts": 0
+  },
+  {
+   "day": "2026-12-23T00:00:00Z",
+   "alerts": 1
+  },
+  {
+   "day": "2026-12-24T00:00:00Z",
+   "alerts": 0
+  }
+ ],
+ "samples": [
+  {
+   "group_value": "svc-backup",
+   "count": 24,
+   "first_event_at": "2026-12-24T09:04:00Z",
+   "last_event_at": "2026-12-24T09:08:00Z"
+  },
+  {
+   "group_value": "data-pipeline",
+   "count": 212,
+   "first_event_at": "2026-12-20T10:00:00Z",
+   "last_event_at": "2026-12-20T11:00:00Z"
+  }
+ ],
+ "notes": [
+  "With the current exceptions applied, 2 of the 7 would be suppressed."
+ ]
+}

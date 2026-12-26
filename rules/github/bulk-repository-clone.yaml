@@ -1,0 +1,137 @@
+id: github.bulk-repository-clone
+name: One account cloned many repositories
+description: >
+  One account cloned twenty or more different repositories in thirty minutes. Developers clone
+  the few repositories they work on; cloning the organisation is how source code and the secrets
+  in it are taken with a stolen token.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=git.clone
+  | stats dc(repository) as repos, values(actor_ip) as source_ips, values(user_agent) as agents by actor
+  | where repos >= 20
+window: 30m
+every: 5m
+group_by: [actor]
+dedup: 6h
+tags: [attack.collection, attack.t1213.003, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor }} cloned {{ repos }} repositories in thirty minutes"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Repositories, value: "{{ repos }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Clients, value: "{{ agents }}"}
+false_positives:
+  - "CI runners, backup tools and code search indexers; exclude their service accounts."
+investigation:
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+  - "Git traffic by the actor: _type=github:audit actor=\"<actor>\" action=(git.clone git.fetch
+    git.push) | stats count() by repository, actor_ip"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/streaming-the-audit-log-for-your-enterprise
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: twenty repositories
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-00, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:06:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-01, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:07:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-02, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:08:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-03, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:09:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-04, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:10:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-05, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:11:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-06, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:12:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-07, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:13:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-08, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:14:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-09, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:15:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-10, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:16:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-11, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:17:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-12, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:18:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-13, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:19:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-14, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:20:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-15, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:21:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-16, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:22:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-17, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:23:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-18, repository_public: false,
+         user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:24:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org, repository: example-org/service-19, repository_public: false,
+         user_agent: git/2.39.3}
+    expect: {alerts: 1, groups: [carol-example]}
+  - name: three repositories
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repository: example-org/service-00, user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:06:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repository: example-org/service-01, user_agent: git/2.39.3}
+      - {_time: "2026-12-20T10:07:00Z", _type: "github:audit", action: git.clone,
+         actor: carol-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, repository: example-org/service-02, user_agent: git/2.39.3}
+    expect: {alerts: 0}

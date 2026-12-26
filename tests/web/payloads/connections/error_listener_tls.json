@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "tls",
+   "message": "A tls listener needs `tls`: {\"cert\": \"/path/to/fullchain.crt\", \"key\": \"/path/to/private\"}: the PEM file with the certificate and its intermediates, and the PEM file with its private key."
+  }
+ },
+ "status": 400
+}

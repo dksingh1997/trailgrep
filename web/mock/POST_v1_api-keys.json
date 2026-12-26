@@ -1,0 +1,13 @@
+{
+ "id": "key_05",
+ "name": "ci pipeline",
+ "prefix": "tgk_52af",
+ "roles": [
+  "detection_engineer"
+ ],
+ "created_by": "dana@example.com",
+ "created_at": "2026-11-29T12:00:00Z",
+ "last_used_at": null,
+ "expires_at": "2027-03-24T12:00:00Z",
+ "key": "tgk_0123456789abcdef0123456789abcdef"
+}

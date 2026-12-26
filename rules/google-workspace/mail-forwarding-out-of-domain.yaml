@@ -1,0 +1,55 @@
+id: google-workspace.mail-forwarding-out-of-domain
+name: Mail forwarding to an address outside the domain enabled
+description: >
+  A user turned on automatic forwarding of their mail to an outside address. Every message,
+  including password resets and invoices, is then copied out, and the copy keeps flowing after
+  the account's password is changed.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=(login user_accounts) events.name=email_forwarding_out_of_domain
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.collection, attack.t1114.003, attack.exfiltration, attack.t1567, data-exposure]
+alert:
+  title: "{{ actor.email }} forwards mail to {{ events.parameters.value }}"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Destination, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Staff forwarding to a personal mailbox against policy; still worth stopping."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+  - https://knowledge.workspace.google.com/admin/gmail/let-users-automatically-forward-their-own-gmail-emails
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: forwarding to an outside mailbox
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com},
+         events: [{type: email_forwarding_change, name: email_forwarding_out_of_domain,
+         parameters: [{name: email_forwarding_destination_address,
+         value: archive-bob@example.net}]}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: recovery email change
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace",
+         id: {applicationName: user_accounts, customerId: C01exmpl2},
+         actor: {email: bob@example.com}, events: [{type: recovery_info_change,
+         name: recovery_email_edit}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

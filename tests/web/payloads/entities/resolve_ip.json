@@ -1,0 +1,20 @@
+{
+ "candidates": [
+  {
+   "kind": "ip",
+   "reason": "an IPv4 address",
+   "value": "198.51.100.7"
+  }
+ ],
+ "kind": "ip",
+ "kinds": [
+  "user",
+  "ip",
+  "host",
+  "access_key",
+  "domain",
+  "hash"
+ ],
+ "q": "198.51.100.7",
+ "value": "198.51.100.7"
+}

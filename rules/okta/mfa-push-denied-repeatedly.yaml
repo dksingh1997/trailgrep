@@ -1,0 +1,64 @@
+id: okta.mfa-push-denied-repeatedly
+name: User rejected several Okta Verify pushes
+description: >
+  A user denied two or more push prompts within ten minutes. A denial means the user did not
+  start the sign-in, so somebody else has the password and is trying to get past MFA.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.mfa.okta_verify.deny_push
+  | stats count() as denials, values(client.ipAddress) as source_ips, values(client.geographicalContext.country) as countries by actor.alternateId
+  | where denials >= 2
+window: 10m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.credential-access, attack.t1621, attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} denied {{ denials }} Okta Verify pushes"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Denials, value: "{{ denials }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+    - {label: Countries, value: "{{ countries }}"}
+false_positives:
+  - "A user who taps Deny by mistake twice while signing in themselves."
+investigation:
+  - "Where the password was accepted from: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, client.ipAddress,
+    client.geographicalContext.country"
+  - "Whether a later prompt succeeded: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.auth_via_mfa outcome.result=SUCCESS | table _time,
+    client.ipAddress"
+  - "Which other accounts the address touched: _type=okta:system client.ipAddress=\"<ip>\" | stats
+    count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/mfa/about-mfa.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: two denials
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u3cdefGHIJklmno7f9", type: User,
+         alternateId: carol@example.com, displayName: Carol Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u3cdefGHIJklmno7f9", type: User,
+         alternateId: carol@example.com, displayName: Carol Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: a single mistaken tap
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: user.mfa.okta_verify.deny_push, actor: {id: "00u3cdefGHIJklmno7f9", type: User,
+         alternateId: carol@example.com, displayName: Carol Example},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

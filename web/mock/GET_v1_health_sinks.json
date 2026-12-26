@@ -1,0 +1,39 @@
+{
+ "id": "sinks",
+ "name": "Alert destinations",
+ "status": "ok",
+ "level": "ok",
+ "summary": "1 disabled",
+ "detail": "1 disabled",
+ "fix": null,
+ "path": "/settings/sinks",
+ "items": [
+  {
+   "sink_id": "snk_0001",
+   "name": "Example: security team webhook",
+   "kind": "webhook",
+   "enabled": false,
+   "delivered_24h": 0,
+   "failures_24h": 0,
+   "retries_24h": 0,
+   "skipped_24h": 0,
+   "last_delivery_at": null,
+   "last_failure_at": null,
+   "last_error": null,
+   "deliveries_24h": 0,
+   "failure_rate": null,
+   "status": "paused",
+   "level": "ok"
+  }
+ ],
+ "total": 1,
+ "counts": {
+  "paused": 1
+ },
+ "window_seconds": 86400,
+ "truncated": false,
+ "checked_at": "2026-12-24T12:02:49Z",
+ "since": "2026-12-24T12:01:22Z",
+ "history": [],
+ "next": null
+}

@@ -1,0 +1,160 @@
+id: network.web.sensitive-file-probe
+name: Client probed for secret and configuration files
+description: >
+  One client asked for three or more different files that hold secrets or configuration (.env,
+  .git, wp-config.php, web.config, .htpasswd, private keys, database dumps) within five minutes and
+  every one of those requests was refused or not found. Nothing was handed over, but somebody is
+  looking for your credentials. The rule "Sensitive file served to a client" covers the request that
+  was answered with 200.
+severity: low
+status: active
+data_sources: ["aws:alb", "aws:cloudfront", "cloudflare:http", "nginx:access", "apache:access", "fastly:http",
+  "zeek:http", "suricata:eve"]
+query: |
+  _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.http.response.status_code>=400
+  ecs.url.path:(env git svn aws ssh rsa* config* htpasswd* npmrc sql*)
+  | where match(ecs.url.path, /(^|\/)\.env(\.[\w.-]+)?$|\/\.git\/|\/\.svn\/|\/\.aws\/|\/\.ssh\/|(^|\/)id_rsa|wp-config\.php|(^|\/)web\.config|\.htpasswd|\/\.npmrc$|\/\.docker\/config\.json$|\/(backup|dump|database|db)\.sql|\/config\.php\.(bak|old|save|swp)$/i)
+  | stats dc(ecs.url.path) as paths, count() as requests, values(ecs.url.path) as files, values(ecs.url.domain) as hosts by ecs.source.ip
+  | where paths >= 3
+window: 5m
+every: 1m
+group_by: [ecs.source.ip]
+dedup: 6h
+tags: [attack.reconnaissance, attack.t1595.003, attack.credential-access, attack.t1552.001]
+alert:
+  title: "{{ ecs.source.ip }} probed for {{ paths }} secret or configuration files"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Files", value: "{{ files }}"}
+    - {label: "Requests", value: "{{ requests }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+false_positives:
+  - "Your own scheduled vulnerability scans."
+investigation:
+  - "Requests from the client that succeeded: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }}
+    ecs.http.response.status_code<400 | table _time, ecs.http.request.method, ecs.url.domain,
+    ecs.url.path, ecs.http.response.status_code"
+  - "Everything the client requested: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }}
+    | stats count() as requests by ecs.url.path, ecs.http.request.method,
+    ecs.http.response.status_code | sort -requests"
+  - "The client address in other sources: ecs.source.ip={{ ecs.source.ip }} not _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve)
+    | stats count() as events by _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://owasp.org/www-project-web-security-testing-guide/"
+  - "https://attack.mitre.org/techniques/T1552/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on five secret files refused, seen by Zeek"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "zeek:http", "ts": 1797761200.0,
+         "uid": "CUM0KZ3MLUfNB0c000", "id.orig_h": "203.0.113.80", "id.orig_p": 40000,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/.env", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40000},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/.env"}, "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:06:50Z", "_type": "zeek:http", "ts": 1797761210.0,
+         "uid": "CUM0KZ3MLUfNB0c001", "id.orig_h": "203.0.113.80", "id.orig_p": 40001,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/.git/config", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 403, "status_msg": "Forbidden", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40001},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/.git/config"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 403}}, "resource": {"name": "shop.example.com",
+         "type": "host"}, "error": {"code": "403", "message": "Forbidden"}}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:http", "ts": 1797761220.0,
+         "uid": "CUM0KZ3MLUfNB0c002", "id.orig_h": "203.0.113.80", "id.orig_p": 40002,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/wp-config.php.bak", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40002},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/wp-config.php.bak"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "resource": {"name": "shop.example.com",
+         "type": "host"}, "error": {"code": "404", "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:10Z", "_type": "zeek:http", "ts": 1797761230.0,
+         "uid": "CUM0KZ3MLUfNB0c003", "id.orig_h": "203.0.113.80", "id.orig_p": 40003,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/web.config", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40003},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/web.config"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "resource": {"name": "shop.example.com",
+         "type": "host"}, "error": {"code": "404", "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:20Z", "_type": "zeek:http", "ts": 1797761240.0,
+         "uid": "CUM0KZ3MLUfNB0c004", "id.orig_h": "203.0.113.80", "id.orig_p": 40004,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/app/.env.production", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "203.0.113.80", "port": 40004},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/app/.env.production"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "resource": {"name": "shop.example.com",
+         "type": "host"}, "error": {"code": "404", "message": "Not Found"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for one stray request and for ordinary pages with similar names"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:06:40Z", "_type": "zeek:http", "ts": 1797761200.0,
+         "uid": "CUM0KZ3MLUfNB0c001", "id.orig_h": "198.51.100.24", "id.orig_p": 40001,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/.env", "version": "1.1", "user_agent": "python-requests/2.32.3",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "198.51.100.24", "port": 40001},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "python-requests/2.32.3"}, "url": {"domain": "shop.example.com",
+         "path": "/.env"}, "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:http", "ts": 1797761220.0,
+         "uid": "CUM0KZ3MLUfNB0c002", "id.orig_h": "198.51.100.25", "id.orig_p": 40002,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/blog/environment", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "198.51.100.25", "port": 40002},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/blog/environment"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:10Z", "_type": "zeek:http", "ts": 1797761230.0,
+         "uid": "CUM0KZ3MLUfNB0c003", "id.orig_h": "198.51.100.25", "id.orig_p": 40003,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/docs/git/config.html", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "198.51.100.25", "port": 40003},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/docs/git/config.html"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+      - {"_time": "2026-12-20T10:07:20Z", "_type": "zeek:http", "ts": 1797761240.0,
+         "uid": "CUM0KZ3MLUfNB0c004", "id.orig_h": "198.51.100.25", "id.orig_p": 40004,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/downloads/webconfig.pdf", "version": "1.1",
+         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "status_code": 404, "status_msg": "Not Found", "ecs": {"event": {"provider": "zeek",
+         "action": "GET", "outcome": "failure"}, "source": {"ip": "198.51.100.25", "port": 40004},
+         "destination": {"ip": "10.0.1.25", "port": 80},
+         "user_agent": {"original": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         "url": {"domain": "shop.example.com", "path": "/downloads/webconfig.pdf"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 404}},
+         "resource": {"name": "shop.example.com", "type": "host"}, "error": {"code": "404",
+         "message": "Not Found"}}}
+    expect: {alerts: 0}

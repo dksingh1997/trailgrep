@@ -1,0 +1,53 @@
+id: github.organization-owner-granted
+name: Organisation owner role granted
+description: >
+  A member was made an owner of the organisation. An owner can read and delete every repository,
+  change SSO and two-factor settings and add further owners, so the role is the main target
+  after an account with any admin rights is taken.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(org.update_member org.add_member) permission=admin
+window: 5m
+every: 1m
+group_by: [org]
+dedup: 1h
+tags: [attack.persistence, attack.privilege-escalation, attack.t1098.003, privilege-change]
+alert:
+  title: "{{ actor }} made {{ user }} an owner of {{ org }}"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: New owner, value: "{{ user }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "Planned handover of ownership."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "What the new owner did next: _type=github:audit actor=\"<user>\" | stats count() by action,
+    repo"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/roles-in-an-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: member promoted to owner
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: org.update_member,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, user: bob-example, permission: admin, old_permission: read}
+    expect: {alerts: 1, groups: [example-org]}
+  - name: member added with read
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: org.add_member,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org, user: bob-example, permission: read}
+    expect: {alerts: 0}

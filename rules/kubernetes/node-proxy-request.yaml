@@ -1,0 +1,84 @@
+id: k8s.node.proxy-request
+name: Kubelet API reached through the node proxy by an unexpected identity
+description: >
+  An identity outside the monitoring stack called the kubelet API through nodes/proxy. The kubelet
+  lists every pod on the node with its environment and can return container logs, so the proxy is a
+  discovery and collection path that ordinary RBAC reviews miss.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) objectRef.resource=nodes objectRef.subresource=proxy responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+  not user.username=(system:serviceaccount:monitoring:* system:serviceaccount:*:*prometheus* system:serviceaccount:*:metrics-server)
+  not requestURI:(metrics healthz stats)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.discovery, attack.t1613, attack.collection]
+alert:
+  title: "{{ user.username }} called the kubelet through the proxy of node {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Node", value: "{{ objectRef.name }}"}
+    - {label: "Request", value: "{{ requestURI }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - "Cluster dashboards and cost tools that read pod lists from the kubelet."
+  - "Engineers running kubectl get --raw against a node while debugging."
+investigation:
+  - "All node proxy requests by this identity: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" objectRef.resource=nodes objectRef.subresource=proxy | stats count() as
+    requests by objectRef.name, requestURI"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/"
+  - "https://attack.mitre.org/techniques/T1613/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a user lists pods from the kubelet"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/nodes/ip-10-0-1-25.eu-west-1.compute.internal/proxy/pods",
+         "verb": "get", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "nodes", "name": "ip-10-0-1-25.eu-west-1.compute.internal",
+         "apiVersion": "v1", "subresource": "proxy"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for Prometheus and for metrics paths"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/nodes/ip-10-0-1-25.eu-west-1.compute.internal/proxy/pods",
+         "verb": "get", "user": {"username": "system:serviceaccount:monitoring:prometheus",
+         "groups": ["system:serviceaccounts", "system:serviceaccounts:monitoring",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "nodes", "name": "ip-10-0-1-25.eu-west-1.compute.internal",
+         "apiVersion": "v1", "subresource": "proxy"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/nodes/ip-10-0-1-25.eu-west-1.compute.internal/proxy/metrics",
+         "verb": "get", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "nodes", "name": "ip-10-0-1-25.eu-west-1.compute.internal",
+         "apiVersion": "v1", "subresource": "proxy"}, "responseStatus": {"metadata": {},
+         "code": 200}, "requestReceivedTimestamp": "2026-12-20T10:08:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

@@ -1,0 +1,86 @@
+id: endpoint.windows.startup-folder-or-run-key-write
+name: File written to a Startup folder or value set under a Run key
+description: >
+  Sysmon recorded a file created in a Startup folder or a registry value set under a Run or RunOnce
+  key. Both make a program start at every logon, the oldest persistence technique and still the most
+  common.
+severity: medium
+status: active
+data_sources: ["windows:sysmon"]
+query: |
+  _type=windows:sysmon ecs.event.action=(FileCreate RegistryEvent) ecs.resource.name:("programs startup" "currentversion run" "currentversion runonce")
+  not ecs.resource.name:("desktop.ini" onedrive teams)
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.persistence, attack.t1547.001]
+alert:
+  title: "Autostart entry {{ ecs.resource.name }} written on {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Entry", value: "{{ ecs.resource.name }}"}
+false_positives:
+  - "Installers of chat, sync and update software that add a Run value."
+investigation:
+  - "The process that wrote the entry: _type=windows:sysmon ecs.event.action=ProcessCreate
+    ecs.user.name=\"{{ ecs.user.name }}\" | table _time, ecs.resource.name"
+  - "The same entry on other computers: _type=windows:sysmon ecs.event.action=(FileCreate
+    RegistryEvent) ecs.resource.name=\"{{ ecs.resource.name }}\" | stats count() as writes by
+    ecs.user.name"
+  - "Network connections Sysmon recorded for the user: _type=windows:sysmon
+    ecs.event.action=NetworkConnect ecs.user.name=\"{{ ecs.user.name }}\" | stats count() as
+    connections by ecs.resource.name, ecs.destination.ip, ecs.destination.port"
+references:
+  - "https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon"
+  - "https://attack.mitre.org/techniques/T1547/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a Run key value"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "13",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"EventType": "SetValue", "Image": "C:\\Users\\Public\\u.exe",
+         "TargetObject": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
+         "Details": "C:\\Users\\Public\\u.exe", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "RegistryEvent", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"},
+         "resource": {"name": "HKU\\S-1-5-21-1111111111-2222222222-3333333333-1104\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
+         "type": "registry"}}}
+    expect: {alerts: 1}
+  - name: "fires on a Startup folder file"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "11",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Windows\\System32\\cmd.exe",
+         "TargetFilename": "C:\\Users\\bob\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\u.lnk",
+         "User": "EXAMPLE\\bob"}}, "ecs": {"event": {"action": "FileCreate",
+         "provider": "Microsoft-Windows-Sysmon"}, "user": {"name": "bob"},
+         "resource": {"name": "C:\\Users\\bob\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\u.lnk",
+         "type": "file"}}}
+    expect: {alerts: 1}
+  - name: "quiet for a file in Documents"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "11",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Program Files\\Example\\notes.exe",
+         "TargetFilename": "C:\\Users\\bob\\Documents\\notes.txt", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "FileCreate", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Users\\bob\\Documents\\notes.txt",
+         "type": "file"}}}
+    expect: {alerts: 0}

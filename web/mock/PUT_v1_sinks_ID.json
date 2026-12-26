@@ -1,0 +1,23 @@
+{
+ "id": "snk_01",
+ "name": "#sec-alerts",
+ "kind": "slack",
+ "status": "healthy",
+ "config": {
+  "channel": "#sec-alerts",
+  "webhook_url": "set"
+ },
+ "routes": [
+  {
+   "severity": [
+    "critical",
+    "high",
+    "medium"
+   ]
+  }
+ ],
+ "last_delivery_at": "2026-12-24T11:29:00Z",
+ "failures_24h": 0,
+ "last_error": null,
+ "created_at": "2026-11-19T12:00:00Z"
+}

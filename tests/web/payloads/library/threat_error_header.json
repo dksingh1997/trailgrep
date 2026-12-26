@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "headers.X-Org",
+   "message": "Send the value of the header X-Org; only a header that is already saved can be left as ***."
+  }
+ },
+ "status": 400
+}

@@ -1,0 +1,444 @@
+# Evidence pack for NIST SP 800-53 Rev. 5. The control texts below are our own short
+# descriptions, not the wording of the publication. Read the publication for scope. The
+# controls are taken from the moderate baseline of SP 800-53B; an id with a number in
+# brackets, such as AC-6(9), is a control enhancement.
+id: nist-800-53
+title: NIST SP 800-53 Rev. 5, moderate baseline controls that logs can support
+framework: NIST SP 800-53 Rev. 5
+version: "Rev. 5"
+summary: >
+  Evidence for moderate baseline controls in seven families: access control (AC), audit
+  and accountability (AU), configuration management (CM), identification and
+  authentication (IA), incident response (IR), system and information integrity (SI) and
+  system and communications protection (SC). Only the controls that logs or Trailgrep's own
+  records can speak to are here. Left out: every other family, the policy and procedure
+  control of each family (the -1 controls), and in these seven families the controls
+  about plans, training, design or documents, among them time stamps (AU-8), baseline
+  configurations and inventories (CM-2, CM-8), incident response training, testing and
+  plans (IR-2, IR-3, IR-8), flaw remediation (SI-2) and protection of data in transit
+  (SC-8). Trailgrep does not read how your systems are configured: where a control
+  describes a setting, the evidence is the changes to it that the logs recorded.
+controls:
+  # ------------------------------------------------------------------ AC access control
+  - id: AC-2
+    title: Accounts are created, changed and removed under control
+    description: >
+      Every account has an owner and a reason to exist. Accounts are created, changed,
+      disabled and removed by people who are allowed to do so, and an account nobody
+      needs any more is taken away.
+    rule_tags: [offboarding-gap, account-removal, "attack.t1136*"]
+    evidence:
+      - use: accounts-created
+      - use: accounts-removed
+      - use: role-assignments
+      - use: access-changes
+      - use: rule-coverage
+
+  - id: AC-3
+    title: Access that was not granted is refused
+    description: >
+      Systems apply the access rules they were given: a request from an identity that
+      lacks the permission is turned down, and the refusal leaves a record.
+    rule_ids: [aws.cloudtrail.access-denied-burst, cross.access.denied-burst-by-user,
+               gcp.iam.permission-denied-burst, azure.activity.authorization-failure-burst,
+               k8s.auth.forbidden-burst]
+    evidence:
+      - use: denied-api-calls
+      - use: role-definitions
+      - use: rule-coverage
+
+  - id: AC-4
+    title: Movement of information between systems is controlled
+    description: >
+      Information moves between systems, and to other parties, only along approved paths.
+      Changes that open storage, snapshots or images to another account or to everyone
+      are deliberate and can be traced to a person.
+    rule_tags: [data-exposure, attack.t1537, "attack.t1567*"]
+    evidence:
+      - use: storage-policy-changes
+      - use: shared-outside
+      - use: rule-coverage
+
+  - id: AC-6
+    title: People and software hold only the access they need
+    description: >
+      Each identity has the permissions its task requires and no more. Grants of roles,
+      policies and group memberships are deliberate, and a grant that widens access can
+      be traced to who made it.
+    rule_tags: [privilege-change, attack.privilege-escalation, "attack.t1098*"]
+    evidence:
+      - use: privilege-grants
+      - use: iam-policy-changes
+      - use: k8s-rbac-changes
+      - use: role-assignments
+      - use: access-changes
+      - use: rule-coverage
+
+  - id: AC-6(9)
+    title: Use of privileged functions is logged
+    description: >
+      When an account with administrative rights uses them, a record says who did what
+      and when, including use of the root account and of administrative consoles.
+    rule_ids: ["aws.signin.root-*", aws.iam.root-account-used, aws.sts.assume-root,
+               "okta.admin-console-*", cross.cloud.console-sign-in]
+    evidence:
+      - use: admin-console-signins
+      - use: root-account-use
+      - use: rule-coverage
+
+  - id: AC-7
+    title: Repeated failed sign-ins are limited and noticed
+    description: >
+      After a run of failed attempts an account is locked or slowed down, and bursts of
+      failed sign-ins against one account or from one address are noticed.
+    rule_tags: ["attack.t1110*"]
+    evidence:
+      - use: failed-signins
+      - id: account-lockouts
+        title: Accounts locked after failed sign-ins
+        type: query
+        sources: [okta:system]
+        why: >
+          Each account that Okta locked in the period, and how often. Lockouts by other
+          identity providers are not in this table.
+        query: |
+          ecs.event.action=user.account.lock
+          | stats count() as lockouts, latest() as last_seen by ecs.user.name
+          | sort -lockouts
+      - use: rule-coverage
+
+  - id: AC-17
+    title: Remote access is approved and its sessions are recorded
+    description: >
+      The ways into systems from outside, such as remote shells, remote desktop and
+      tunnels, are approved, and the sessions opened over them leave a record that names
+      the person.
+    rule_tags: [attack.t1133, "attack.t1021*"]
+    evidence:
+      - use: remote-sessions
+      - use: rule-coverage
+
+  # ------------------------------------------------------- AU audit and accountability
+  - id: AU-2
+    title: The events that must be logged are chosen and logged
+    description: >
+      You decide which kinds of event each system has to record, and the systems record
+      them. A change that narrows what is recorded is noticed.
+    rule_ids: [aws.cloudtrail.management-events-excluded, aws.cloudtrail.trail-coverage-reduced,
+               aws.config.recorder-scope-reduced, gcp.logging.exclusion-created,
+               gcp.logging.data-access-audit-logs-disabled, endpoint.windows.audit-policy-changed,
+               endpoint.linux.audit-rules-removed-or-auditing-disabled]
+    evidence:
+      - use: events-by-source
+      - use: signins-by-source
+      - use: trail-changes
+        title: CloudTrail configuration changes, including event selectors
+      - use: rule-coverage
+
+  - id: AU-3
+    title: Each record says who did what, from where and with what result
+    description: >
+      An audit record holds enough to reconstruct the event: the kind of event, when it
+      happened, where it came from, the identity behind it, the object it touched and
+      whether it worked.
+    rule_ids: [github.source-ip-disclosure-disabled]
+    evidence:
+      - id: record-content
+        title: What the records of each log source hold
+        type: query
+        why: >
+          For every source type, how many of its events name an identity, a source
+          address, an outcome and an object. A column far below the event count means
+          that source does not record that part, or that its mapping does not fill it.
+        query: |
+          ecs.event.action:*
+          | stats count() as events, count(ecs.user.name) as with_identity,
+              count(ecs.source.ip) as with_source_address, count(ecs.event.outcome) as with_outcome,
+              count(ecs.resource.name) as with_object by _type
+          | sort -events
+      - use: rule-coverage
+
+  - id: AU-5
+    title: A failure of logging is noticed and acted on
+    description: >
+      When a system stops producing or delivering its logs, the people responsible are
+      told and something is done about it.
+    evidence:
+      - use: source-health
+      - use: events-by-source
+        title: First and last event of each log source in the period
+
+  - id: AU-6
+    title: Logs are reviewed and what is found is reported
+    description: >
+      Recorded activity is examined on a regular basis for signs of unusual or unwanted
+      behavior, and findings reach the people who have to act on them.
+    evidence:
+      - use: alert-handling
+      - use: case-handling
+      - use: rule-changes
+        title: Changes to the detection rules that do the review
+
+  - id: AU-9
+    title: Logs and logging tools are protected
+    description: >
+      Audit records and the tools that produce them cannot be read, changed or deleted
+      by people who have no business doing so, and attempts to switch logging off are
+      seen.
+    rule_tags: [audit-tampering, "attack.t1562.008", "attack.t1070*"]
+    evidence:
+      - use: logging-switched-off
+      - use: audit-log-reads
+      - use: role-definitions
+      - use: access-changes
+      - use: rule-coverage
+
+  - id: AU-11
+    title: Logs are kept for as long as required
+    description: >
+      Audit records stay available for the period your retention rules and the law ask
+      for, so that an event can still be looked into long after it happened.
+    rule_ids: [m365.audit-retention-policy-removed-or-changed, aws.logs.log-group-deleted,
+               gcp.logging.logs-or-log-bucket-deleted,
+               azure.monitor.log-analytics-workspace-deleted-or-purged,
+               aws.s3.lifecycle-rule-expires-objects-within-a-day]
+    evidence:
+      - use: retention
+      - use: events-by-source
+      - use: rule-coverage
+
+  - id: AU-12
+    title: Systems produce the audit records
+    description: >
+      Every system that should log does log the chosen events, and logging stays switched
+      on in every account, region and network.
+    rule_tags: ["attack.t1562.008"]
+    evidence:
+      - use: events-by-source
+      - use: trail-changes
+      - use: config-recorder-changes
+      - use: flow-log-changes
+      - use: source-health
+      - use: rule-coverage
+
+  # -------------------------------------------------------- CM configuration management
+  - id: CM-3
+    title: Changes to systems are controlled
+    description: >
+      A change to a system is proposed, approved and recorded before it is made. Changes
+      that go around the agreed path, such as code replaced by hand, are noticed.
+    rule_ids: ["aws.lambda.*-by-person", aws.ecr.image-pushed-by-person,
+               aws.cloudformation.stack-deployed-with-service-role-by-person,
+               aws.codebuild.build-started-with-buildspec-override]
+    evidence:
+      - use: deployments-by-identity
+      - use: system-objects
+      - use: rule-changes
+      - use: rule-coverage
+
+  - id: CM-5
+    title: Only approved people and tools can make changes
+    description: >
+      The ability to change production systems, and the code they are built from, is
+      limited to named people and tools. The safeguards around it, such as required
+      reviews, stay in place.
+    rule_ids: ["github.branch-protection-*", github.repository-ruleset-removed,
+               github.environment-protection-removed, gitlab.protected-branch-removed-or-weakened,
+               gitlab.merge-approval-rules-weakened]
+    evidence:
+      - use: code-protection-changes
+      - use: access-changes
+        title: Changes to who can change settings in Trailgrep
+      - use: rule-coverage
+
+  - id: CM-6
+    title: Security settings are defined and changes to them are recorded
+    description: >
+      Settings that matter for security have agreed values. A change away from those
+      values is recorded, and someone looks at it.
+    rule_tags: [policy-weakened, security-setting]
+    evidence:
+      - use: sign-in-policy-changes
+      - use: config-recorder-changes
+      - use: security-hub-changes
+      - use: rule-coverage
+
+  # ------------------------------------------- IA identification and authentication
+  - id: IA-2
+    title: People prove who they are before they get in
+    description: >
+      Every person who uses a system has an identity of their own and proves it at
+      sign-in. The identity providers that sign-in relies on are themselves protected
+      from quiet changes.
+    rule_tags: [account-takeover, "attack.t1078*", "attack.t1484.002"]
+    evidence:
+      - use: signins-by-source
+      - use: federation-changes
+      - use: rule-coverage
+
+  - id: IA-2(1)
+    title: Privileged accounts sign in with a second factor
+    description: >
+      An account with administrative rights cannot get in with a password alone; a
+      second factor is asked for every time.
+    rule_ids: [aws.signin.console-login-without-mfa, aws.signin.root-console-login-without-mfa,
+               entra.admin-tool-signin-without-conditional-access,
+               entra.export-admin-tool-signin-with-single-factor]
+    evidence:
+      - use: console-signin-without-mfa
+      - use: admin-console-signins
+      - use: rule-coverage
+
+  - id: IA-2(2)
+    title: All other accounts sign in with a second factor
+    description: >
+      Accounts without administrative rights are asked for a second factor too, and that
+      factor is not removed or weakened without a reason.
+    rule_tags: ["attack.t1556.006", attack.t1621]
+    evidence:
+      - use: mfa-changes
+      - use: sign-in-policy-changes
+      - use: rule-coverage
+
+  - id: IA-5
+    title: Passwords, keys and other authenticators are managed
+    description: >
+      The secrets that identities sign in with are issued, changed and withdrawn through
+      a controlled process, are strong enough, and are not left where others can read
+      them.
+    rule_tags: [credential-added, "attack.t1098.001", "attack.t1552*"]
+    rule_ids: [aws.iam.password-policy-weakened, okta.password-policy-changed]
+    evidence:
+      - use: password-changes
+      - use: credentials-created
+      - use: rule-coverage
+
+  # ----------------------------------------------------------------- IR incident response
+  - id: IR-4
+    title: Incidents are handled from detection to recovery
+    description: >
+      A security incident is detected, analyzed, contained and closed by people with
+      that responsibility, and the steps follow a defined way of working.
+    evidence:
+      - use: alert-handling
+      - use: case-handling
+
+  - id: IR-5
+    title: Incidents are tracked and documented
+    description: >
+      Each incident has a record that shows what it was, how serious, who owns it, its
+      state and when it was resolved.
+    evidence:
+      - use: case-handling
+        title: Cases with their severity, owner, state and time to resolve
+
+  - id: IR-6
+    title: Suspected incidents are reported
+    description: >
+      People who notice something suspicious report it quickly to those who handle
+      incidents, and reports reach the right place.
+    rule_ids: [okta.user-reported-suspicious-activity, email.sublime.user-reported-phish,
+               google-workspace.alert-phishing-reported-by-several-users]
+    evidence:
+      - use: user-reports
+      - use: rule-coverage
+
+  # -------------------------------------------- SI system and information integrity
+  - id: SI-3
+    title: Malicious code is detected and stopped
+    description: >
+      Software that should not run is detected where it enters and where it runs, the
+      protection that does this stays switched on, and what it finds is dealt with.
+    rule_tags: [malware, "attack.t1204*"]
+    rule_ids: ["endpoint.windows.defender-*", endpoint.sophos.protection-disabled,
+               endpoint.sentinelone.agent-uninstalled-or-disabled,
+               endpoint.crowdstrike.detection-sensor-tamper, aws.guardduty.malware-found]
+    evidence:
+      - use: malware-detections
+      - use: rule-coverage
+
+  - id: SI-4
+    title: Systems are monitored for attacks and unusual activity
+    description: >
+      Activity on your systems is collected and watched for signs of attack and of
+      misuse, the monitoring covers the places that matter, and gaps in it are known.
+    rule_tags: ["attack.*"]
+    evidence:
+      - use: events-by-source
+      - use: source-health
+      - use: rule-coverage
+        title: All enabled detection rules mapped to an attack technique
+      - use: alert-handling
+
+  - id: SI-4(4)
+    title: Traffic in and out of the network is monitored
+    description: >
+      Network traffic that enters and leaves is recorded and examined for unusual or
+      unapproved connections.
+    rule_tags: [attack.command-and-control]
+    rule_ids: ["network.flow.*", "network.dns.*", "network.ids.*", "aws.vpc.*"]
+    evidence:
+      - use: network-traffic-by-source
+      - use: flow-log-changes
+      - use: rule-coverage
+
+  - id: SI-7
+    title: Unapproved changes to software and data are detected
+    description: >
+      A change to software or to important files that nobody approved is noticed, by
+      tools that compare what is there with what should be there.
+    rule_tags: ["attack.t1565*"]
+    rule_ids: [endpoint.wazuh.critical-file-integrity-change, endpoint.osquery.new-setuid-binary]
+    evidence:
+      - id: file-integrity-alerts
+        title: File integrity alerts, by host
+        type: query
+        sources: [wazuh:alerts]
+        why: >
+          Changes to watched files that Wazuh file integrity monitoring reported. It
+          reads the Wazuh field rule.groups; other integrity tools are not in this table.
+        query: |
+          _type=wazuh:alerts rule.groups=syscheck
+          | stats count() as alerts, latest() as last_seen by ecs.resource.name, ecs.event.action
+          | sort -alerts
+      - use: rule-coverage
+
+  # ------------------------------------ SC system and communications protection
+  - id: SC-7
+    title: The boundary of the network is controlled
+    description: >
+      Traffic crosses the edge of your network, and the borders inside it, only where a
+      rule allows it. Changes to those rules, and to gateways and routes, are deliberate.
+    rule_tags: ["attack.t1562.007"]
+    rule_ids: ["aws.ec2.security-group-*", "aws.ec2.network-acl-*",
+               aws.networkfirewall.firewall-or-policy-removed]
+    evidence:
+      - use: network-rule-changes
+      - use: gateway-changes
+      - use: route-table-changes
+      - use: vpc-changes
+      - use: rule-coverage
+
+  - id: SC-12
+    title: Cryptographic keys are created, rotated and retired under control
+    description: >
+      Keys are made, handed out, rotated and destroyed following your rules, and a key
+      that data depends on is not disabled or deleted by accident or in secret.
+    rule_ids: ["aws.kms.*", gcp.kms.key-version-destroyed-or-disabled,
+               azure.keyvault.vault-deleted-or-purged]
+    evidence:
+      - use: key-rotation-changes
+      - use: key-disabled
+      - use: rule-coverage
+
+  - id: SC-28
+    title: Stored information is protected
+    description: >
+      Information at rest keeps its confidentiality and integrity, for example through
+      encryption, and the settings that provide this are not switched off unnoticed.
+    rule_ids: [aws.ec2.storage-safeguards-disabled,
+               aws.s3.bucket-default-encryption-with-external-key]
+    evidence:
+      - use: encryption-setting-changes
+      - use: key-disabled
+      - use: rule-coverage

@@ -1,0 +1,77 @@
+id: network.waf.cloudflare-likely-attack-not-blocked
+name: Cloudflare scored a request as a likely attack and did not block it
+description: >
+  A request with a WAF attack score of 20 or below (likely malicious) was served with a non-error
+  status and no blocking security action. The score is computed for every request, but nothing acts
+  on it unless a rule says so; this is the gap.
+severity: medium
+status: active
+data_sources: ["cloudflare:http"]
+query: |
+  _type=cloudflare:http WAFAttackScore>=1 WAFAttackScore<=20 EdgeResponseStatus<400
+  not SecurityAction=(block challenge managedChallenge jschallenge managed_challenge js_challenge)
+window: 5m
+every: 1m
+group_by: [ClientIP]
+dedup: 1h
+tags: [attack.initial-access, attack.t1190]
+alert:
+  title: "Likely attack from {{ ClientIP }} served by {{ ClientRequestHost }}"
+  fields:
+    - {label: "Client", value: "{{ ClientIP }}"}
+    - {label: "Host", value: "{{ ClientRequestHost }}"}
+    - {label: "Path", value: "{{ ClientRequestPath }}"}
+    - {label: "Attack score", value: "{{ WAFAttackScore }}"}
+    - {label: "Status", value: "{{ EdgeResponseStatus }}"}
+    - {label: "Country", value: "{{ ClientCountry }}"}
+false_positives:
+  - "Administrative interfaces that legitimately carry code or markup in parameters."
+investigation:
+  - "Everything the client sent: _type=cloudflare:http ClientIP={{ ClientIP }} | stats count() as
+    requests by SecurityAction, ClientRequestPath, EdgeResponseStatus | sort -requests"
+  - "Other low-score requests for the host: _type=cloudflare:http ClientRequestHost=\"{{
+    ClientRequestHost }}\" WAFAttackScore<=20 | stats count() as requests by ClientIP,
+    ClientRequestPath, SecurityAction"
+  - "The client in other sources: ecs.source.ip={{ ClientIP }} not _type=cloudflare:http | stats
+    count() as events by _type, ecs.event.action"
+references:
+  - "https://developers.cloudflare.com/logs/reference/log-fields/zone/http_requests/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an allowed request with score 4"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/api/items",
+         "ClientRequestURI": "/api/items?id=1%20OR%201=1",
+         "ClientRequestUserAgent": "python-requests/2.32.3", "ClientSrcPort": 44321,
+         "EdgeResponseBytes": 1843, "EdgeResponseStatus": 200,
+         "EdgeStartTimestamp": "2026-12-20T10:07:00Z", "OriginResponseStatus": 200,
+         "RayID": "8f2a1b9d0e0000b4", "SecurityAction": "", "ZoneName": "example.com",
+         "WAFAttackScore": 4}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet when blocked and for a clean request"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "203.0.113.80", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/api/items",
+         "ClientRequestURI": "/api/items",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 403,
+         "EdgeStartTimestamp": "2026-12-20T10:07:00Z", "OriginResponseStatus": 0,
+         "RayID": "8f2a1b9d0e0000b4", "SecurityAction": "block", "ZoneName": "example.com",
+         "SecuritySources": ["waf"], "WAFAttackScore": 4}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "cloudflare:http", "ClientASN": 64500,
+         "ClientCountry": "nl", "ClientIP": "198.51.100.24", "ClientRequestHost": "app.example.com",
+         "ClientRequestMethod": "GET", "ClientRequestPath": "/api/items",
+         "ClientRequestURI": "/api/items",
+         "ClientRequestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         "ClientSrcPort": 44321, "EdgeResponseBytes": 1843, "EdgeResponseStatus": 200,
+         "EdgeStartTimestamp": "2026-12-20T10:08:00Z", "OriginResponseStatus": 200,
+         "RayID": "8f2a1b9d0e000078", "SecurityAction": "", "ZoneName": "example.com",
+         "WAFAttackScore": 92}
+    expect: {alerts: 0}

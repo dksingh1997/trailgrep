@@ -1,0 +1,600 @@
+---
+title: Data lifecycle
+description: Set how long an index keeps events, place a legal hold, delete the events that match a filter and cap what is ingested in a month, and know what takes effect at once and what the search engine does later.
+order: 10
+---
+
+# Data lifecycle
+
+Four controls decide how long data stays and how much comes in:
+
+| Control | What it does | Request |
+|---|---|---|
+| Retention | The search engine removes events older than a number of days, per index | `PATCH /v1/indexes/{name}` |
+| Legal hold | Nothing in the index is removed, by anyone, until the hold is released | `POST /v1/indexes/{name}/legal-hold` |
+| Delete matching events | Remove the events of one index that match a filter, for an erasure request or a leaked secret | `POST /v1/indexes/{name}/deletions` |
+| Ingest budget | A ceiling on the GB ingested in a calendar month, with warnings and an optional pause | `PUT /v1/usage/budget` |
+
+All four are for administrators. Each change is written to the
+[audit log](audit.md) with who made it and why.
+
+## The shortest example
+
+Keep the events of the index `identity` for 90 days. The index kept everything before,
+so this removes data, and the request must repeat the name of the index in `confirm`:
+
+```bash
+curl -X PATCH http://127.0.0.1:8280/v1/indexes/identity \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"retention_days": 90, "confirm": "identity"}'
+```
+
+The server code answered 200 (the size and time span of the index are left out here):
+
+```json
+{
+  "name": "identity",
+  "retention_days": 90,
+  "retention_engine_days": 90,
+  "retention_applied": true,
+  "retention_applied_at": "2026-12-24T12:00:00Z",
+  "legal_hold": {"on": false, "reason": null, "reference": null, "by": null, "at": null, "until": null},
+  "applied": true
+}
+```
+
+`applied: true` means the search engine was asked, read back, and holds 90 days now.
+
+> **Note** The examples on this page were run on 24 December 2026 through the server
+> code with the in-memory test engine: an index named `identity` with twelve Okta
+> sign-in events of three people. No HTTP socket was opened and no search engine was
+> running. The requests the search engine receives for retention and for deletions
+> (reading and changing its index configuration, creating and listing delete tasks,
+> reading its index files) were measured against a Quickwit 0.9.3 node. The query text
+> inside a delete task, with its time range, follows the Quickwit 0.9 documentation.
+> The integration test `tests/lifecycle/test_lifecycle_live.py` runs this page's flow
+> against a Quickwit 0.9.3 node.
+
+## Retention
+
+Retention is set for each index: a whole number of days from 1 to 36,500, or `null` to
+keep events for ever.
+
+| Request | Body | Answer |
+|---|---|---|
+| `PATCH /v1/indexes/{name}` | `{"retention_days": 90, "confirm": "<index name>"}` | 200, the index with `applied` and, when something needs saying, `notes` |
+| `POST /v1/indexes` | `{"name": "netflow", "retention_days": 30}` | 201, the index |
+| `GET /v1/indexes` | | `{"items": [...], "next": null}`, each index with the fields below |
+
+What an index shows about its retention:
+
+| Field | Meaning |
+|---|---|
+| `retention_days` | The period that was asked for. `null`: keep for ever |
+| `retention_engine_days` | The period the search engine holds now. `null`: it keeps everything |
+| `retention_applied` | `true` when the engine enforces `retention_days`. `false` while a change has not reached the engine, and while a legal hold suspends the period. `null` when no period was ever set through this API |
+| `retention_applied_at` | When the engine last took a change |
+
+Rules:
+
+- **A shorter period deletes data, so it needs `confirm`.** When the new period is
+  shorter than the one in force, or the index kept everything before, the request must
+  carry `confirm` equal to the name of the index. Without it the answer is 400
+  `confirm_required` and nothing changes. A longer period, and `null`, need no `confirm`.
+- **The change is in the engine when the request answers.** The server reads the index
+  configuration from the engine, writes it back with the new period, and reads it
+  again. If the engine refuses or cannot be reached, the period is saved, the answer
+  has `applied: false` with the reason in `notes`, and the server tries again every
+  minute until it succeeds.
+- **Once a day the server compares every index with the engine** and puts back a period
+  that was changed behind its back, for example with the engine's own API.
+- **An index whose period was never set here is left alone.** A connection may have
+  created it with its own period. `retention_engine_days` still shows what the engine
+  holds.
+- The audit event `index.update` records the old and the new period.
+
+Retention counts from the time of the event (`_time`). With the built-in engine, the
+default, the server applies it once an hour and removes the events that are past the
+period. Quickwit applies it once a day and removes whole index files, so an event can
+stay searchable somewhat longer than the period. On no engine is an event removed
+before its period is over. More on where other kinds of data live is in
+[Retention and deletion](../operations/retention-and-deletion.md).
+
+## Legal hold
+
+A legal hold says: nothing in this index may be removed until someone releases the
+hold. Place one when a litigation notice, a regulator or an investigation requires
+data to be preserved.
+
+```bash
+curl -X POST http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"reason": "Litigation notice received 24 December", "reference": "MATTER-2026-17", "until": "2027-06-30T00:00:00Z"}'
+```
+
+```json
+{
+  "name": "identity",
+  "legal_hold": {
+    "on": true,
+    "reason": "Litigation notice received 24 December",
+    "reference": "MATTER-2026-17",
+    "by": "morgan",
+    "at": "2026-12-24T12:00:00Z",
+    "until": "2027-06-30T00:00:00Z"
+  },
+  "retention": {"days": 90, "engine_days": null, "applied": true}
+}
+```
+
+| Field of the request | Required | Meaning |
+|---|---|---|
+| `reason` | Yes | Why, in a sentence of at most 500 characters. It is written to the audit log |
+| `reference` | No | A case or matter number, at most 200 characters |
+| `until` | No | A date in the future on which the hold is to be reviewed. The hold does **not** end on that date |
+
+Release it with a reason, in the body or as `?reason=`:
+
+```bash
+curl -X DELETE http://127.0.0.1:8280/v1/indexes/identity/legal-hold \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"reason": "Matter closed"}'
+```
+
+```json
+{
+  "name": "identity",
+  "legal_hold": {"on": false, "reason": null, "reference": null, "by": null, "at": null, "until": null},
+  "retention": {"days": 90, "engine_days": 90, "applied": true}
+}
+```
+
+### What a hold blocks
+
+| While the hold is on | What happens |
+|---|---|
+| The engine's retention | Removed from the engine when the hold is placed, so the engine keeps every event. `retention.engine_days` is `null` in the answer. Put back when the hold is released |
+| `DELETE /v1/indexes/{name}` | Refused with 409 `legal_hold` |
+| `POST /v1/indexes/{name}/deletions`, preview or real | Refused with 409 `legal_hold` |
+| `PATCH /v1/indexes/{name}` with a new `retention_days` | Saved, not applied: `applied` is `false` and `notes` says why. The new period reaches the engine when the hold is released |
+| A second `POST /v1/indexes/{name}/legal-hold` | Refused with 409 `legal_hold`. Release and place again to change the reason |
+| The daily comparison with the engine | Removes a retention period that someone put back in the engine |
+
+A 409 `legal_hold` answer carries the hold, so the caller sees who placed it and why:
+
+```json
+{
+  "error": {
+    "code": "legal_hold",
+    "message": "The index identity is under legal hold since 2026-12-24T12:00:00Z, so no event in it can be deleted. Release the hold first (DELETE /v1/indexes/identity/legal-hold) if it no longer applies.",
+    "index": "identity",
+    "legal_hold": {
+      "on": true,
+      "reason": "Litigation notice received 24 December",
+      "reference": "MATTER-2026-17",
+      "by": "morgan",
+      "at": "2026-12-24T12:00:00Z",
+      "until": "2027-06-30T00:00:00Z"
+    }
+  }
+}
+```
+
+Everyone who can see the index sees the hold: `GET /v1/indexes` shows `legal_hold` as
+`{"on", "reason", "reference", "by", "at", "until"}` for each index.
+
+The built-in indexes can be held too, under their names `_audit`, `_usage` and
+`_detections`. Placing a hold writes the audit event `index.hold`, releasing one
+`index.hold_release`, each with the person, the time and the reason; the release also
+names who placed the hold and since when.
+
+If the answer to placing a hold has `notes`, read them: the hold is recorded and
+deletions are refused, but the engine could not be told to stop its retention, so it
+still removes old events until the server's next attempt succeeds.
+
+## Delete matching events
+
+Use this for a privacy erasure request, or to remove a secret that was logged by
+mistake. It works in two steps: a preview that counts and shows, then the deletion,
+which must repeat the count.
+
+### Step 1: preview
+
+```bash
+curl -X POST http://127.0.0.1:8280/v1/indexes/identity/deletions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "actor.alternateId=\"dana@example.com\"", "dry_run": true}'
+```
+
+The server code answered 200 (three of the four sample events are left out here):
+
+```json
+{
+  "index": "identity",
+  "query": "actor.alternateId=\"dana@example.com\"",
+  "start": null,
+  "end": "2026-12-24T12:10:01Z",
+  "count": 4,
+  "already_pending": 0,
+  "samples": [
+    {
+      "_time": "2026-12-24T11:00:00Z",
+      "_id": "evt-0000",
+      "_type": "okta:system",
+      "eventType": "user.session.start",
+      "actor": {"alternateId": "dana@example.com", "displayName": "dana"},
+      "client": {"ipAddress": "203.0.113.20"},
+      "outcome": {"result": "SUCCESS"},
+      "_index": "identity"
+    }
+  ],
+  "copies": {"alerts": 0, "detections": 0, "cases": 0, "events_checked": 0, "complete": true},
+  "engine_query": "(_all:\"dana example com\" AND actor.alternateId:[dana@example.com TO dana@example.com]) AND _time:[* TO 1798114201}",
+  "dry_run": true
+}
+```
+
+| Field of the request | Meaning |
+|---|---|
+| `query` | A filter in the query language, without `_index` and without stages (`\| stats ...`). Required |
+| `start`, `end` | Limit the deletion to events with `_time` in this range. Times as in a search: `-30d`, an RFC 3339 time, epoch seconds. `end` defaults to the moment of the request and is never later: events that arrive afterwards are not deleted |
+| `dry_run` | `true` for the preview. Nothing is deleted |
+| `reason` | Why. Required for a real deletion; written to the audit log |
+| `confirm` | The count the preview returned. Required for a real deletion |
+
+`samples` holds up to five of the matching events, newest first. `copies` is explained
+under "Copies in alerts and cases" below. `engine_query` is the request the search
+engine will receive. It carries the time range, as `_time` in epoch seconds: the engine
+uses the time range of a delete task itself only to choose which index files it
+rewrites, so the range has to be part of the filter. `already_pending` counts matching
+events that an earlier deletion of this index already hides; they are not counted again.
+
+### Step 2: delete
+
+```bash
+curl -X POST http://127.0.0.1:8280/v1/indexes/identity/deletions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "actor.alternateId=\"dana@example.com\"", "reason": "Erasure request ER-88", "confirm": 4}'
+```
+
+The answer is 201 with the deletion: the fields of the preview, plus
+
+```json
+{
+  "id": "del_01makzaje0en0g9ykzgpy3n5vz",
+  "reason": "Erasure request ER-88",
+  "count": 4,
+  "state": "pending",
+  "opstamp": 1,
+  "rounds": 1,
+  "created_at": "2026-12-24T12:10:00Z",
+  "created_by": "morgan",
+  "applied_at": null,
+  "note": null,
+  "attempts": 0,
+  "stuck": false
+}
+```
+
+`attempts` and `stuck` are explained under "When the engine does not confirm a
+deletion" below.
+
+If the number of matching events changed since the preview, the answer is 409
+`confirm_mismatch` with the count now, and nothing is deleted. Preview again.
+
+### What is immediate and what the engine does later
+
+**At once:** the events are gone from every search. The same search that showed three
+people before now shows two:
+
+```query
+_index=identity | stats count() as events by actor.displayName
+```
+
+```text
+actor.displayName  events
+lee                4
+sam                4
+```
+
+This holds for every caller, whatever their role and data scope, and for the search
+page, `POST /v1/query`, the histogram, exports, background query jobs, "show
+surrounding events", autocomplete and the field sidebar.
+
+**Later:** the search engine removes the events from its storage. The built-in engine,
+the default, removes them before the request returns.
+Quickwit applies a
+deletion only to index files that are no longer being merged, which by default is
+48 hours after they were written. Until then the events are still in the engine's
+storage and are left out of every query by the server. The deletion is `pending` during
+that time and becomes `applied` when the engine reports that every index file that
+existed at the time of the deletion has had it applied. The server checks once a
+minute.
+
+```bash
+curl http://127.0.0.1:8280/v1/indexes/identity/deletions -H "Authorization: Bearer $API_KEY"
+```
+
+returns `{"items": [...], "next": null}`, newest first, each item as above. States:
+
+| `state` | Meaning |
+|---|---|
+| `pending` | Hidden from every query; the engine has not removed the events from all its files yet. `progress` shows `{"splits", "splits_done"}` once the server has looked |
+| `applied` | The engine has removed them. `applied_at` says when |
+| `failed` | The engine turned the request down before it did anything: it answered 400, 401, 403, 404 or 405. Nothing is hidden and nothing was deleted; `note` says why |
+
+A deletion whose index is deleted meanwhile becomes `applied`, with a `note` that says
+so.
+
+### When the engine does not confirm a deletion
+
+The engine can fail to answer, lose its answer, or fail while it removes the events.
+The server then cannot tell whether the events are gone. On the built-in engine none
+or all of them are, because a deletion there is one step: one commit record takes
+every matching event out. The events are never shown again on a guess:
+
+- The request answers 502 `deletion_unconfirmed`. The error carries `deletion_id` and
+  `index`, and its message says to follow the deletion with
+  `GET /v1/indexes/{name}/deletions`.
+- The deletion is stored as `pending`, and its events are hidden from every query.
+  Do not make the deletion again: the same request finds nothing left to delete and
+  answers 409.
+- Once a minute the server counts what is left. When a complete count is zero, the
+  deletion becomes `applied`. Otherwise the server sends the request again.
+- `attempts` counts the requests in a row that the engine did not confirm, and `note`
+  has the last reason.
+- After 5 such requests the deletion has `stuck: true`. It stays hidden, the health
+  answer and Home list it as `deletion_stuck`, and the request is sent again once an
+  hour.
+
+The built-in engine does not confirm a deletion in three cases, and its message says
+which: the index is damaged, another writer rewrote the index while the deletion ran,
+or the index was deleted and created again while the deletion waited.
+[The chunk engine](../operations/chunk-engine.md) explains the first two. A pending
+deletion follows the name of its index: its events are hidden and removed in an index
+that was deleted and created again under the same name too.
+
+Events that match the filter and were ingested late, after the engine took the
+request but with an event time before `end`, are covered too: when the first pass is
+done and such events remain, the server sends a further request (`rounds` goes up) and
+keeps hiding them meanwhile.
+
+### Filters that can be used
+
+A deletion must remove exactly the events its preview counted. So the filter has to be
+one the search engine answers by itself, with no second check by the server:
+
+| Works | Example |
+|---|---|
+| A field equal to a value | `actor.alternateId="dana@example.com"`, `status=500` |
+| A comparison | `status>=500` |
+| A word or a quoted phrase anywhere in the event | `"AKIAIOSFODNN7EXAMPLE"` |
+| A field that is present | `user.name=*` |
+| These joined with `and`, `or`, `not` and parentheses | `user.name=dana not eventName=GetObject` |
+
+| Refused | Code | Why |
+|---|---|---|
+| A wildcard inside a value (`eventName=Console*`) | 400 `unsupported_filter` | The engine's delete request has no form for it |
+| A word inside one field (`actor.alternateId:dana`) on the `lean`, `compact` and `slim` index profiles | 400 `inexact_filter` | Those profiles keep no words per field, so the server checks each hit after the engine. A deletion cannot do that |
+| Any term on a field outside `ecs.*` on the `slim` index profile, such as `user.name=dana` or `status>=500` | 400 `inexact_filter` | That profile keeps a value column for the normalized `ecs.*` fields only, so the server checks each hit after the engine. A deletion cannot do that. A word anywhere in the event and a filter on an `ecs.*` field work as they do on `compact` |
+| Stages, subqueries, `_index` | 400 `unsupported_filter` | The index is in the path; a deletion is a filter |
+| Every event (`*`) without `start` or `end` | 400 `invalid_request` | Delete the index instead, or give a time range |
+| A filter the engine counts differently in its delete form | 409 `filter_mismatch` | The server counts the events three ways before it accepts a deletion. If the counts differ, nothing is deleted |
+
+### Copies in alerts and cases
+
+An alert stores sample events at the time it fired, and a case can pin an event. Those
+are copies outside the index. A deletion does **not** remove them. The preview and the
+deletion count them in `copies`:
+
+| Field | Meaning |
+|---|---|
+| `alerts` | Alerts whose stored sample events include one of the deleted events |
+| `detections` | Detection records, which are what a rule stored when it fired, that include one of them |
+| `cases` | Cases with a pinned copy of one of them |
+| `events_checked`, `complete` | How many of the matching events were compared, and whether everything was looked at. At most 10,000 events and 5,000 alerts, detection records and cases each are compared; beyond that `complete` is `false` |
+
+When a count is above zero, open those alerts and cases and decide what to do with
+them: close and delete the case, or record why the copy is kept.
+
+## Ingest budget
+
+A budget is a ceiling on the GB ingested in a calendar month (UTC). It exists so that
+the bill has a known upper bound.
+
+```bash
+curl -X PUT http://127.0.0.1:8280/v1/usage/budget \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"monthly_gb": 500, "warn_at": [0.8, 1.0], "on_exceed": "pause"}'
+```
+
+The server code answered 200, the same body `GET /v1/usage/budget` returns:
+
+```json
+{
+  "budget": {
+    "monthly_gb": 500.0,
+    "warn_at": [0.8, 1.0],
+    "on_exceed": "pause",
+    "budget_sink_id": null,
+    "connection_caps": []
+  },
+  "month": "2026-12",
+  "month_to_date_gb": 412.0,
+  "projected_gb": 543.3,
+  "used_fraction": 0.824,
+  "state": "warning",
+  "thresholds": [
+    {"at": 0.8, "gb": 400.0, "crossed": true, "crossed_at": "2026-12-24T12:11:00Z"},
+    {"at": 1.0, "gb": 500.0, "crossed": false, "crossed_at": null}
+  ],
+  "paused_connections": [],
+  "pause_unavailable": false,
+  "connection_caps": [],
+  "checked_at": "2026-12-24T12:11:00Z"
+}
+```
+
+| Field of the request | Default | Meaning |
+|---|---|---|
+| `monthly_gb` | | GB for a calendar month. 1 GB is 1,000,000,000 bytes, as on the usage page. `null` removes the monthly budget |
+| `warn_at` | `[0.8, 1.0]` | Fractions of the budget that are announced, at most ten |
+| `on_exceed` | `notify` | `notify`: announce only. `pause`: also pause every active connection when the budget is reached |
+| `budget_sink_id` | `null` | The alert destination that is told; `GET /v1/sinks` lists them |
+| `connection_caps` | `[]` | `[{"connection_id": "...", "daily_gb": 20}]`: a daily ceiling for single connections |
+
+`PUT` replaces the whole budget: a field that is left out goes back to its default.
+
+In the answer, `month_to_date_gb` comes from the usage counters the
+[usage page](../operations/usage-and-cost.md) reads. `projected_gb` is the month to
+date scaled to the length of the month, the same projection Home shows. `state` is
+`ok`, `warning` (the lowest threshold is reached) or `exceeded`.
+
+### When a threshold is crossed
+
+The server compares usage with the budget once a minute. Each threshold is announced
+once in a month:
+
+- an audit event `budget.threshold` with the figures;
+- an item for the health page and Home (the last section, Limits, says where it shows);
+- a notification through `budget_sink_id`, when one is set. It is sent directly: the
+  destination's routing rules, digest and rate limit do not apply to it.
+
+A new month starts from nothing and every threshold can be announced again.
+
+### Pausing
+
+With `on_exceed: "pause"`, reaching the budget pauses every active connection, the
+same way `POST /v1/connections/{id}/pause` does, and writes the audit event
+`budget.pause` with the connections it paused. **No data is dropped silently:**
+
+- A paused connection that reads a bucket, a queue or a vendor API keeps its position
+  and catches up from there when it is resumed. The data waits at the source. Mind the
+  source's own retention: a vendor API that keeps seven days of logs loses what is
+  older than that by the time the connection resumes.
+- A paused push connection (HTTP event collector and the other push endpoints) refuses
+  events with status 503 and the code `paused`. The sender has to keep and retry them.
+  A sender that does not retry loses those events, so check what yours does before
+  choosing `pause`.
+
+The connections are resumed, with the audit event `budget.resume`, when the next
+month begins or when the budget is raised above what was used (the `PUT` resumes them
+before it answers). A connection that was paused by hand before the budget was reached
+is not resumed by the budget. A connection that somebody resumes by hand while the
+budget is used up stays resumed for the rest of the month.
+
+If the connections service is not running, nothing can be paused. The answer then has
+`pause_unavailable: true`, the audit event `budget.pause` has the outcome `failure`,
+and the notification says that the connections are still collecting.
+
+### Daily caps for single connections
+
+A cap pauses one connection for the rest of the UTC day once it has ingested
+`daily_gb`, and resumes it the next day. `connection_caps` in the answer shows
+`today_gb`, `state` (`ok`, `exceeded` or `unknown`) and `paused` for each cap. The
+audit event is `budget.cap`.
+
+Usage is counted for each index and source type, not for each connection. A cap
+therefore works when its connection is the only one that writes its source type to its
+index. When two connections share both, the state is `unknown` and the cap pauses
+nothing.
+
+## Permissions
+
+| Request | Permission |
+|---|---|
+| `GET /v1/indexes`, `GET /v1/indexes/{name}/deletions` | `indexes:read` |
+| `PATCH /v1/indexes/{name}` (retention) | `settings:write` |
+| `POST` and `DELETE /v1/indexes/{name}/legal-hold` | `indexes:hold` |
+| `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete` |
+| `POST /v1/indexes/{name}/deletions` | `events:delete`, and the caller must be able to read the whole index |
+| `GET /v1/usage/budget` | `usage:read` |
+| `PUT /v1/usage/budget` | `settings:write` |
+
+`indexes:hold` and `events:delete` are separate permissions so that placing a hold and
+deleting events can be given to fewer people than other settings. A server whose
+permission list does not have them asks for `settings:write` instead. Among the
+built-in roles only `admin` holds any of the three; see
+[Roles and permissions](roles-and-permissions.md).
+
+A caller whose [data scope](data-scope.md) hides part of the index, through a
+restriction filter or because the index is outside the role's indexes, cannot delete
+from it: the answer is 403. A deletion would otherwise remove events its author cannot
+see.
+
+## Audit events
+
+| Action | When | Detail |
+|---|---|---|
+| `index.update` | Retention or description changed | `changed`, `before` and `after` with the old and the new `retention_days`; `detail`: `retention_in_force`, `applied`, `legal_hold` |
+| `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days` |
+| `index.hold_release` | Hold released | `reason`, `held_since`, `held_by`, `hold_reason`, `reference` |
+| `events.delete_preview` | Preview | `query`, `start`, `end`, `count` |
+| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies` |
+| `events.delete_applied` | The engine has removed the events | `deletion_id`, `query`, `count`, `rounds` |
+| `budget.update` | Budget changed | `from`, `to` |
+| `budget.threshold` | A threshold was crossed | `threshold`, `month`, `month_to_date_gb`, `monthly_gb`, `projected_gb` |
+| `budget.pause`, `budget.resume`, `budget.cap` | Connections paused or resumed | The connection ids |
+
+One request leaves one `index.update`. A hold and its release leave their own event
+and, beside it, one `index.update` for the change of the stored index record, whose
+`detail` says `legal_hold: placed` or `released`. The first change of an index that
+the server has stored nothing about also leaves one `index.create`.
+
+The query text of a deletion is in the audit log. When the filter itself is the
+sensitive value, for example a leaked key, restrict who holds `audit:read`.
+
+## Limits
+
+- **The engine removes deleted events up to 48 hours later**, and longer when its
+  index files take longer to settle. Until then they are in its storage, hidden by the
+  server. A backup or a copy of the engine's storage taken in that time contains them.
+- **Hidden at once covers every reader the server has**: searches, dashboard panels,
+  entity pages, MCP tools, backtests and scheduled detection rules. Two readers lag. A
+  dashboard panel keeps its answer for 30 seconds unless it is refreshed. A rule that
+  runs as events arrive may already have counted an event when its deletion is
+  requested, and can still raise an alert within that rule's window.
+- **The event count and size of an index are the engine's storage figures.** They
+  include events whose deletion is `pending`, until the engine has removed them.
+  `pending_deletion_events` on the index (`GET /v1/indexes`) says how many of `events`
+  those are: the sum of the counts of its pending deletions.
+- **Copies in alerts, detection records and cases are counted, not removed.** Copies in
+  the built-in `_detections` index, in reports that were already rendered, in exports
+  somebody downloaded and in notifications that were already sent are neither counted
+  nor removed. The same holds for the sample events that a rule running as events
+  arrive keeps in `detect.db`, up to five for each rule, group value and minute. They
+  leave when the rule drops that minute; see
+  [The detection engine](../overview/detection-engine.md).
+- **A deletion the engine did not confirm is hidden, not finished.** Its events stay
+  out of every query while some of them may still be in the engine's storage. After 5
+  requests in a row that the engine did not confirm, the server sends the request once
+  an hour only, and a person has to look at the engine.
+- **Events cannot be deleted from the built-in indexes** `_audit`, `_usage` and
+  `_detections` (409 `builtin_index`). They are the record of what happened here.
+- **Source files are never touched.** Objects in your S3 buckets, messages in your
+  queues and logs at a vendor are yours. A deletion removes events from the index
+  only; a backfill of the same objects brings them back.
+- **A legal hold covers the index, not the copies listed above** and not the source
+  files. `until` is a reminder; nothing ends a hold but a release.
+- **Retention is per index.** There is no retention per source type or per field.
+- **Deleting is for the occasional request, not for housekeeping.** The search engine
+  rewrites index files to remove events and is built for a few deletions a day. At
+  most 20 can be pending for one index, because each one adds a clause to every search
+  of that index; wait for the engine or combine filters with `or`. To drop old data,
+  use retention.
+- **While a deletion is pending, a search over several indexes can be slower.** When
+  the deletion's filter also matches events of another index in the same search, the
+  indexes are read apart, and a search with subqueries over them is refused with 400
+  `deletion_pending` and the advice to name one index.
+- **The budget counts GB ingested, not money**, and is checked once a minute: a burst
+  can pass the ceiling by what arrives in that minute before connections are paused.
+- **The budget item for the health page** is produced by the lifecycle service
+  (`health_items`); the health page shows it once it reads that list.
+- **Daily caps need one connection for each index and source type**, as described
+  above.

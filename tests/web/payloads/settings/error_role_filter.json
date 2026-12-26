@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_resource",
+   "field": "restriction_filter",
+   "message": "a restriction filter has unbalanced parentheses"
+  }
+ },
+ "status": 400
+}

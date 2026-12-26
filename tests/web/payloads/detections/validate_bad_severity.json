@@ -1,0 +1,12 @@
+{
+ "errors": [
+  {
+   "field": "severity",
+   "message": "must be one of info, low, medium, high, critical"
+  }
+ ],
+ "plan": null,
+ "rule": null,
+ "valid": false,
+ "warnings": []
+}

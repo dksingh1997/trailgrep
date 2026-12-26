@@ -1,0 +1,13 @@
+id: google-workspace
+name: "Google Workspace"
+description: >
+  Detections over Google Workspace audit activity (login, admin, token, Drive, user accounts and
+  related applications) and Alert Center alerts. Covers suspicious and unusual sign-ins, 2-Step
+  Verification changes, super admin and delegated admin grants, domain-wide delegation, OAuth
+  grants with risky scopes, SSO and security setting changes, public and external Drive sharing,
+  bulk download, mail forwarding and email monitors, data export, and Gemini setting changes.
+version: 1
+source_types:
+  - "google:workspace"
+  - "google:alerts"
+maintainer: Trailgrep

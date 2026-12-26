@@ -1,0 +1,666 @@
+{
+ "start": "2026-11-25T00:00:00Z",
+ "end": "2026-12-24T00:00:00Z",
+ "by": "day",
+ "currency": "USD",
+ "basis": "hosted_price",
+ "rates": [
+  {
+   "profile": "full",
+   "retention_days": null,
+   "retention_tier": null,
+   "rate_per_gb": 0.1
+  },
+  {
+   "profile": "lean",
+   "retention_days": null,
+   "retention_tier": null,
+   "rate_per_gb": 0.1
+  }
+ ],
+ "totals": {
+  "bytes_ingested": 2151397,
+  "gb_ingested": 0.002,
+  "events": 3114,
+  "bytes_collected": 0,
+  "bytes_scanned": 0,
+  "events_scanned": 4676143,
+  "queries": 909,
+  "usage_amount": 0.0,
+  "base_amount": 40.0,
+  "base_months": 2,
+  "amount": 40.0
+ },
+ "by_index": [
+  {
+   "index": "demo-cloud",
+   "profile": "full",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 1119468,
+   "gb": 0.001119,
+   "free_bytes": 0,
+   "billable_bytes": 1119468,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-endpoint",
+   "profile": "lean",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 41004,
+   "gb": 4.1e-05,
+   "free_bytes": 0,
+   "billable_bytes": 41004,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-identity",
+   "profile": "full",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 573959,
+   "gb": 0.000574,
+   "free_bytes": 0,
+   "billable_bytes": 573959,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  },
+  {
+   "index": "demo-network",
+   "profile": "lean",
+   "retention_days": null,
+   "retention_tier": null,
+   "bytes_ingested": 416966,
+   "gb": 0.000417,
+   "free_bytes": 0,
+   "billable_bytes": 416966,
+   "rate_per_gb": 0.1,
+   "amount": 0.0
+  }
+ ],
+ "series": [
+  {
+   "day": "2026-12-10T00:00:00Z",
+   "bytes_ingested": 113809,
+   "events": 156,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 332046,
+   "queries": 63,
+   "by_index": {
+    "demo-cloud": 54645,
+    "demo-endpoint": 2814,
+    "demo-identity": 36488,
+    "demo-network": 19862
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 39408,
+    "aws:vpcflow": 6052,
+    "github:audit": 4795,
+    "google:workspace": 7023,
+    "k8s:audit": 10442,
+    "okta:system": 25714,
+    "osquery:results": 2814,
+    "slack:audit": 1943,
+    "zeek:dns": 13810
+   }
+  },
+  {
+   "day": "2026-12-11T00:00:00Z",
+   "bytes_ingested": 160815,
+   "events": 225,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 668771,
+   "queries": 86,
+   "by_index": {
+    "demo-cloud": 86168,
+    "demo-endpoint": 3618,
+    "demo-identity": 42876,
+    "demo-network": 28153
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 61301,
+    "aws:vpcflow": 10638,
+    "github:audit": 6594,
+    "google:workspace": 7901,
+    "k8s:audit": 18273,
+    "okta:system": 31224,
+    "osquery:results": 3618,
+    "slack:audit": 1943,
+    "zeek:dns": 17515
+   }
+  },
+  {
+   "day": "2026-12-12T00:00:00Z",
+   "bytes_ingested": 68753,
+   "events": 107,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 80801,
+   "queries": 9,
+   "by_index": {
+    "demo-cloud": 47810,
+    "demo-endpoint": 804,
+    "demo-identity": 6680,
+    "demo-network": 13459
+   },
+   "by_source": {
+    "1password:events": 603,
+    "aws:cloudtrail": 35029,
+    "aws:vpcflow": 8070,
+    "github:audit": 599,
+    "google:workspace": 1756,
+    "k8s:audit": 12182,
+    "okta:system": 3673,
+    "osquery:results": 804,
+    "slack:audit": 648,
+    "zeek:dns": 5389
+   }
+  },
+  {
+   "day": "2026-12-13T00:00:00Z",
+   "bytes_ingested": 61332,
+   "events": 98,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 49119,
+   "queries": 10,
+   "by_index": {
+    "demo-cloud": 43712,
+    "demo-endpoint": 804,
+    "demo-identity": 4551,
+    "demo-network": 12265
+   },
+   "by_source": {
+    "aws:cloudtrail": 29191,
+    "aws:vpcflow": 7886,
+    "github:audit": 599,
+    "google:workspace": 878,
+    "k8s:audit": 13922,
+    "okta:system": 3673,
+    "osquery:results": 804,
+    "zeek:dns": 4379
+   }
+  },
+  {
+   "day": "2026-12-14T00:00:00Z",
+   "bytes_ingested": 278942,
+   "events": 293,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 209124,
+   "queries": 63,
+   "by_index": {
+    "demo-cloud": 164103,
+    "demo-endpoint": 3618,
+    "demo-identity": 85119,
+    "demo-network": 26102
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 141576,
+    "aws:vpcflow": 10271,
+    "github:audit": 5994,
+    "google:workspace": 7901,
+    "k8s:audit": 16533,
+    "okta:system": 73467,
+    "osquery:results": 3618,
+    "slack:audit": 1943,
+    "zeek:dns": 15831
+   }
+  },
+  {
+   "day": "2026-12-15T00:00:00Z",
+   "bytes_ingested": 155036,
+   "events": 222,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 377036,
+   "queries": 52,
+   "by_index": {
+    "demo-cloud": 84108,
+    "demo-endpoint": 3618,
+    "demo-identity": 39494,
+    "demo-network": 27816
+   },
+   "by_source": {
+    "1password:events": 2411,
+    "aws:cloudtrail": 59841,
+    "aws:vpcflow": 10638,
+    "github:audit": 5994,
+    "google:workspace": 8779,
+    "k8s:audit": 18273,
+    "okta:system": 25714,
+    "osquery:results": 3618,
+    "slack:audit": 2590,
+    "zeek:dns": 17178
+   }
+  },
+  {
+   "day": "2026-12-16T00:00:00Z",
+   "bytes_ingested": 151092,
+   "events": 220,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 668045,
+   "queries": 87,
+   "by_index": {
+    "demo-cloud": 84379,
+    "demo-endpoint": 3618,
+    "demo-identity": 34942,
+    "demo-network": 28153
+   },
+   "by_source": {
+    "1password:events": 2411,
+    "aws:cloudtrail": 59841,
+    "aws:vpcflow": 10638,
+    "github:audit": 5395,
+    "google:workspace": 7901,
+    "k8s:audit": 19143,
+    "okta:system": 22040,
+    "osquery:results": 3618,
+    "slack:audit": 2590,
+    "zeek:dns": 17515
+   }
+  },
+  {
+   "day": "2026-12-17T00:00:00Z",
+   "bytes_ingested": 162110,
+   "events": 225,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 542561,
+   "queries": 80,
+   "by_index": {
+    "demo-cloud": 83249,
+    "demo-endpoint": 3618,
+    "demo-identity": 47427,
+    "demo-network": 27816
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 58382,
+    "aws:vpcflow": 10638,
+    "github:audit": 6594,
+    "google:workspace": 8779,
+    "k8s:audit": 18273,
+    "okta:system": 34897,
+    "osquery:results": 3618,
+    "slack:audit": 1943,
+    "zeek:dns": 17178
+   }
+  },
+  {
+   "day": "2026-12-18T00:00:00Z",
+   "bytes_ingested": 189827,
+   "events": 277,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 361501,
+   "queries": 75,
+   "by_index": {
+    "demo-cloud": 109090,
+    "demo-endpoint": 4422,
+    "demo-identity": 45962,
+    "demo-network": 30353
+   },
+   "by_source": {
+    "1password:events": 2411,
+    "aws:cloudtrail": 62760,
+    "aws:vpcflow": 12838,
+    "github:audit": 24576,
+    "google:workspace": 7901,
+    "k8s:audit": 21754,
+    "okta:system": 33060,
+    "osquery:results": 4422,
+    "slack:audit": 2590,
+    "zeek:dns": 17515
+   }
+  },
+  {
+   "day": "2026-12-19T00:00:00Z",
+   "bytes_ingested": 66847,
+   "events": 106,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 70048,
+   "queries": 13,
+   "by_index": {
+    "demo-cloud": 46351,
+    "demo-endpoint": 1608,
+    "demo-identity": 5429,
+    "demo-network": 13459
+   },
+   "by_source": {
+    "aws:cloudtrail": 33570,
+    "aws:vpcflow": 8070,
+    "github:audit": 599,
+    "google:workspace": 1756,
+    "k8s:audit": 12182,
+    "okta:system": 3673,
+    "osquery:results": 1608,
+    "zeek:dns": 5389
+   }
+  },
+  {
+   "day": "2026-12-20T00:00:00Z",
+   "bytes_ingested": 64042,
+   "events": 101,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 84044,
+   "queries": 10,
+   "by_index": {
+    "demo-cloud": 45171,
+    "demo-endpoint": 804,
+    "demo-identity": 5802,
+    "demo-network": 12265
+   },
+   "by_source": {
+    "1password:events": 603,
+    "aws:cloudtrail": 30650,
+    "aws:vpcflow": 7886,
+    "github:audit": 599,
+    "google:workspace": 878,
+    "k8s:audit": 13922,
+    "okta:system": 3673,
+    "osquery:results": 804,
+    "slack:audit": 648,
+    "zeek:dns": 4379
+   }
+  },
+  {
+   "day": "2026-12-21T00:00:00Z",
+   "bytes_ingested": 150174,
+   "events": 209,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 422632,
+   "queries": 88,
+   "by_index": {
+    "demo-cloud": 77980,
+    "demo-endpoint": 3216,
+    "demo-identity": 42876,
+    "demo-network": 26102
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 56922,
+    "aws:vpcflow": 10271,
+    "github:audit": 5395,
+    "google:workspace": 7901,
+    "k8s:audit": 15663,
+    "okta:system": 31224,
+    "osquery:results": 3216,
+    "slack:audit": 1943,
+    "zeek:dns": 15831
+   }
+  },
+  {
+   "day": "2026-12-22T00:00:00Z",
+   "bytes_ingested": 253654,
+   "events": 488,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 240466,
+   "queries": 77,
+   "by_index": {
+    "demo-cloud": 84978,
+    "demo-endpoint": 4020,
+    "demo-identity": 49264,
+    "demo-network": 115392
+   },
+   "by_source": {
+    "1password:events": 1808,
+    "aws:cloudtrail": 59841,
+    "aws:vpcflow": 10638,
+    "github:audit": 5994,
+    "google:workspace": 8779,
+    "k8s:audit": 19143,
+    "okta:system": 36734,
+    "osquery:results": 4020,
+    "slack:audit": 1943,
+    "zeek:dns": 104754
+   }
+  },
+  {
+   "day": "2026-12-23T00:00:00Z",
+   "bytes_ingested": 153438,
+   "events": 222,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 261408,
+   "queries": 63,
+   "by_index": {
+    "demo-cloud": 82649,
+    "demo-endpoint": 4020,
+    "demo-identity": 38616,
+    "demo-network": 28153
+   },
+   "by_source": {
+    "1password:events": 2411,
+    "aws:cloudtrail": 58382,
+    "aws:vpcflow": 10638,
+    "github:audit": 5994,
+    "google:workspace": 7901,
+    "k8s:audit": 18273,
+    "okta:system": 25714,
+    "osquery:results": 4020,
+    "slack:audit": 2590,
+    "zeek:dns": 17515
+   }
+  },
+  {
+   "day": "2026-12-24T00:00:00Z",
+   "bytes_ingested": 121526,
+   "events": 165,
+   "bytes_collected": 0,
+   "bytes_scanned": 0,
+   "events_scanned": 308541,
+   "queries": 133,
+   "by_index": {
+    "demo-cloud": 25075,
+    "demo-endpoint": 402,
+    "demo-identity": 88433,
+    "demo-network": 7616
+   },
+   "by_source": {
+    "1password:events": 21698,
+    "aws:cloudtrail": 17515,
+    "aws:vpcflow": 4585,
+    "github:audit": 599,
+    "google:workspace": 60577,
+    "k8s:audit": 6961,
+    "okta:system": 5510,
+    "osquery:results": 402,
+    "slack:audit": 648,
+    "zeek:dns": 3031
+   }
+  }
+ ],
+ "items": [
+  {
+   "day": "2026-12-10",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 113809,
+   "events_ingested": 156,
+   "bytes_indexed": 0,
+   "queries_run": 63,
+   "bytes_scanned": 0,
+   "events_scanned": 332046
+  },
+  {
+   "day": "2026-12-11",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 160815,
+   "events_ingested": 225,
+   "bytes_indexed": 0,
+   "queries_run": 86,
+   "bytes_scanned": 0,
+   "events_scanned": 668771
+  },
+  {
+   "day": "2026-12-12",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 68753,
+   "events_ingested": 107,
+   "bytes_indexed": 0,
+   "queries_run": 9,
+   "bytes_scanned": 0,
+   "events_scanned": 80801
+  },
+  {
+   "day": "2026-12-13",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 61332,
+   "events_ingested": 98,
+   "bytes_indexed": 0,
+   "queries_run": 10,
+   "bytes_scanned": 0,
+   "events_scanned": 49119
+  },
+  {
+   "day": "2026-12-14",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 278942,
+   "events_ingested": 293,
+   "bytes_indexed": 0,
+   "queries_run": 63,
+   "bytes_scanned": 0,
+   "events_scanned": 209124
+  },
+  {
+   "day": "2026-12-15",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 155036,
+   "events_ingested": 222,
+   "bytes_indexed": 0,
+   "queries_run": 52,
+   "bytes_scanned": 0,
+   "events_scanned": 377036
+  },
+  {
+   "day": "2026-12-16",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 151092,
+   "events_ingested": 220,
+   "bytes_indexed": 0,
+   "queries_run": 87,
+   "bytes_scanned": 0,
+   "events_scanned": 668045
+  },
+  {
+   "day": "2026-12-17",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 162110,
+   "events_ingested": 225,
+   "bytes_indexed": 0,
+   "queries_run": 80,
+   "bytes_scanned": 0,
+   "events_scanned": 542561
+  },
+  {
+   "day": "2026-12-18",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 189827,
+   "events_ingested": 277,
+   "bytes_indexed": 0,
+   "queries_run": 75,
+   "bytes_scanned": 0,
+   "events_scanned": 361501
+  },
+  {
+   "day": "2026-12-19",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 66847,
+   "events_ingested": 106,
+   "bytes_indexed": 0,
+   "queries_run": 13,
+   "bytes_scanned": 0,
+   "events_scanned": 70048
+  },
+  {
+   "day": "2026-12-20",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 64042,
+   "events_ingested": 101,
+   "bytes_indexed": 0,
+   "queries_run": 10,
+   "bytes_scanned": 0,
+   "events_scanned": 84044
+  },
+  {
+   "day": "2026-12-21",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 150174,
+   "events_ingested": 209,
+   "bytes_indexed": 0,
+   "queries_run": 88,
+   "bytes_scanned": 0,
+   "events_scanned": 422632
+  },
+  {
+   "day": "2026-12-22",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 253654,
+   "events_ingested": 488,
+   "bytes_indexed": 0,
+   "queries_run": 77,
+   "bytes_scanned": 0,
+   "events_scanned": 240466
+  },
+  {
+   "day": "2026-12-23",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 153438,
+   "events_ingested": 222,
+   "bytes_indexed": 0,
+   "queries_run": 63,
+   "bytes_scanned": 0,
+   "events_scanned": 261408
+  },
+  {
+   "day": "2026-12-24",
+   "bytes_collected": 0,
+   "events_collected": 0,
+   "bytes_ingested": 121526,
+   "events_ingested": 165,
+   "bytes_indexed": 0,
+   "queries_run": 133,
+   "bytes_scanned": 0,
+   "events_scanned": 308541
+  }
+ ],
+ "formula": "base fee of the price table for each calendar month in the range + sum over indexes (GB ingested in a month, less any free allowance, x rate of that index's profile and retention)",
+ "not_metered": [
+  "queries",
+  "scanned bytes",
+  "users",
+  "API calls",
+  "rules",
+  "alerts",
+  "sources",
+  "agents"
+ ],
+ "note": "Amounts use the list price of the hosted Startup plan: 20 USD a month for the workspace, counted once for each calendar month in the range, plus 0.10 USD per GB ingested with the index in your own bucket. Nothing else is charged. A self-hosted deployment pays only its own cloud bill. Save your own table in the `pricing` setting to use other rates, for example for internal chargeback."
+}

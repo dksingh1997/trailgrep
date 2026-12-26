@@ -1,0 +1,107 @@
+id: k8s.pod.sensitive-hostpath-mount
+name: Workload mounts a sensitive host directory
+description: >
+  A pod or pod template mounts a hostPath that exposes the node: the root file system, /etc, /proc,
+  /sys, /root, the kubelet directory or the Kubernetes PKI. Reading these gives node credentials and
+  other pods' secrets; writing to them gives code execution on the node. Needs an audit policy that
+  records request bodies (level Request or RequestResponse) for workload resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) responseStatus.code<400
+  requestObject.**.hostPath.path=(/ /etc /etc/* /proc /proc/* /sys /sys/* /root /root/* /var/lib/kubelet /var/lib/kubelet/* /var/lib/etcd /var/lib/etcd/* /etc/kubernetes/* /home /var/log /boot /dev)
+  not user.username=(system:serviceaccount:kube-system:* system:node:* system:kube-*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1611, attack.execution, attack.t1610, attack.credential-access, attack.t1552.001]
+alert:
+  title: "{{ user.username }} mounted host path {{ requestObject.spec.volumes.hostPath.path }} in {{
+    objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Name", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Image", value: "{{ requestObject.spec.containers.image }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "Host path", value: "{{ requestObject.spec.volumes.hostPath.path }}"}
+false_positives:
+  - "Log collectors that mount /var/log read-only."
+  - "Backup and node maintenance jobs run by the platform team."
+investigation:
+  - "Other workloads mounting host paths: _type=(k8s:audit aws:eksaudit) verb=(create update patch)
+    objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs
+    replicationcontrollers) requestObject.**.hostPath.path:* | stats count() as objects by
+    user.username, objectRef.namespace, requestObject.spec.volumes.hostPath.path"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://kubernetes.io/docs/concepts/storage/volumes/#hostpath"
+  - "https://attack.mitre.org/techniques/T1611/"
+  - "https://attack.mitre.org/techniques/T1610/"
+  - "https://attack.mitre.org/techniques/T1552/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when the node root is mounted"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "volumeMounts": [{"name": "host", "mountPath": "/host"}]}], "volumes": [{"name": "host",
+         "hostPath": {"path": "/"}}]}}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires on the kubelet directory"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "volumeMounts": [{"name": "host", "mountPath": "/host"}]}], "volumes": [{"name": "host",
+         "hostPath": {"path": "/var/lib/kubelet/pods"}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for an application data directory"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "volumeMounts": [{"name": "host", "mountPath": "/host"}]}], "volumes": [{"name": "host",
+         "hostPath": {"path": "/mnt/data/cache"}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

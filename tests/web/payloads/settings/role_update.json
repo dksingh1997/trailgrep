@@ -1,0 +1,35 @@
+{
+ "builtin": false,
+ "created_at": "2026-12-24T10:00:00.000000Z",
+ "data_scope": {
+  "indexes": [
+   "aws-*"
+  ],
+  "masked_fields": [
+   "userIdentity.accessKeyId",
+   "*.email"
+  ],
+  "restriction_filter": "cloud.account.id=111122223333"
+ },
+ "description": "Outside responders: cloud audit logs only.",
+ "id": "contractor",
+ "indexes": [
+  "aws-*"
+ ],
+ "masked_fields": [
+  "userIdentity.accessKeyId",
+  "*.email"
+ ],
+ "name": "contractor",
+ "permissions": [
+  "query:run",
+  "alerts:read",
+  "cases:read",
+  "entities:read",
+  "dashboards:read"
+ ],
+ "restriction_filter": "cloud.account.id=111122223333",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "user_count": 0,
+ "version": 2
+}

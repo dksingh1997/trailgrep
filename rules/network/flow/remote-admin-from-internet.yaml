@@ -1,0 +1,67 @@
+id: network.flow.remote-admin-accepted-from-internet
+name: SSH or RDP session accepted from the internet
+description: >
+  A flow to port 22 or 3389 from a public address was accepted and carried enough packets to be a
+  session rather than a probe. Remote administration open to the internet is the entry point of most
+  opportunistic compromises of cloud hosts.
+severity: high
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=ACCEPT dstport=(22 3389) protocol=6 packets>=20
+  | where not is_private_ip(srcaddr) and is_private_ip(dstaddr)
+window: 5m
+every: 1m
+group_by: [dstaddr, dstport]
+dedup: 6h
+tags: [attack.initial-access, attack.t1133, attack.lateral-movement, attack.t1021]
+alert:
+  title: "Remote administration session from {{ srcaddr }} to {{ dstaddr }}:{{ dstport }}"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Destination", value: "{{ dstaddr }}"}
+    - {label: "Port", value: "{{ dstport }}"}
+    - {label: "Packets", value: "{{ packets }}"}
+    - {label: "Bytes", value: "{{ bytes }}"}
+    - {label: "Interface", value: "{{ interface-id }}"}
+false_positives:
+  - "Bastion hosts that are meant to accept SSH from anywhere."
+  - "Administrators connecting from an address not yet on the allow list."
+investigation:
+  - "Everything that reached the destination: _type=aws:vpcflow log-status=OK dstaddr={{ dstaddr }}
+    | stats count() as flows, sum(bytes) as bytes by srcaddr, dstport, action | sort -flows"
+  - "What the destination host sent afterwards: _type=aws:vpcflow log-status=OK srcaddr={{ dstaddr
+    }} | stats count() as flows, sum(bytes) as bytes by dstaddr, dstport"
+  - "Security group changes that opened the port: _type=aws:cloudtrail
+    eventName=AuthorizeSecurityGroupIngress | table _time, userIdentity.arn,
+    requestParameters.groupId, requestParameters.ipPermissions"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1133/"
+  - "https://attack.mitre.org/techniques/T1021/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an accepted SSH session from a public address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.1.25", "srcport": 44321, "dstport": 22,
+         "protocol": 6, "packets": 240, "bytes": 48211, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 1, groups: ["10.0.1.25|22"]}
+  - name: "quiet for a short probe and for an internal session"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.1.25", "srcport": 44321, "dstport": 22,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.4.9", "dstaddr": "10.0.1.25", "srcport": 44321, "dstport": 22,
+         "protocol": 6, "packets": 240, "bytes": 48211, "start": 1797761280, "end": 1797761340,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 0}

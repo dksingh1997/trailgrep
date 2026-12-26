@@ -1,0 +1,52 @@
+id: google-workspace.suspicious-login
+name: Google flagged a sign-in as suspicious
+description: >
+  Google marked a sign-in as suspicious, or blocked one from a less secure app or a script. The
+  verdict uses signals a log cannot show (device reputation, cookie age, typing patterns), so it
+  is one of the better hints that a password is in the wrong hands.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=(suspicious_login suspicious_login_less_secure_app suspicious_programmatic_login)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 6h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "Suspicious sign-in for {{ actor.email }} from {{ ipAddress }}"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "First sign-in from a new country while travelling."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: suspicious login
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: account_warning,
+         name: suspicious_login}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: ordinary login
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: login,
+         name: login_success, parameters: [{name: login_type, value: google_password}]}],
+         ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

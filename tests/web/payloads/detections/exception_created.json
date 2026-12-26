@@ -1,0 +1,10 @@
+{
+ "author": "admin-user",
+ "created_at": "2026-12-24T03:59:09.536820Z",
+ "enabled": true,
+ "expires_at": "2027-03-18T12:00:00.000Z",
+ "filter": "userIdentity.userName=deploy-bot",
+ "id": "exc_01mak37t7073q71w6pnkgy8c31",
+ "reason": "The deploy pipeline rotates keys for service users.",
+ "rule_id": "aws.iam.access-key-created-for-another-user"
+}

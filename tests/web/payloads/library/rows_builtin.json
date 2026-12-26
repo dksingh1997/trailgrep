@@ -1,0 +1,50 @@
+{
+ "columns": [
+  "tactic_id",
+  "name",
+  "shortname",
+  "order",
+  "url"
+ ],
+ "items": [
+  {
+   "name": "Reconnaissance",
+   "order": "1",
+   "shortname": "reconnaissance",
+   "tactic_id": "TA0043",
+   "url": "https://attack.mitre.org/tactics/TA0043/"
+  },
+  {
+   "name": "Resource Development",
+   "order": "2",
+   "shortname": "resource-development",
+   "tactic_id": "TA0042",
+   "url": "https://attack.mitre.org/tactics/TA0042/"
+  },
+  {
+   "name": "Initial Access",
+   "order": "3",
+   "shortname": "initial-access",
+   "tactic_id": "TA0001",
+   "url": "https://attack.mitre.org/tactics/TA0001/"
+  },
+  {
+   "name": "Execution",
+   "order": "4",
+   "shortname": "execution",
+   "tactic_id": "TA0002",
+   "url": "https://attack.mitre.org/tactics/TA0002/"
+  },
+  {
+   "name": "Persistence",
+   "order": "5",
+   "shortname": "persistence",
+   "tactic_id": "TA0003",
+   "url": "https://attack.mitre.org/tactics/TA0003/"
+  }
+ ],
+ "limit": 5,
+ "next": "5",
+ "offset": 0,
+ "total": 14
+}

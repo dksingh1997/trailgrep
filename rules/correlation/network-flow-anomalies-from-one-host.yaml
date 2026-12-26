@@ -1,0 +1,77 @@
+id: correlation.network.flow-anomalies-from-one-host
+type: correlation
+name: Several network flow anomalies from one internal address
+description: >
+  Two or more different flow rules fired for one source address within an hour: a port scan, a host
+  sweep, refused connections to internal administration ports, sessions to uncommon outbound ports,
+  SMB or remote administration to the internet, or unusual ICMP and DNS volume. One of them is often
+  a misconfigured service; a host that both looks around and reaches out is behaving like an
+  intruder's foothold.
+severity: high
+status: active
+entity: srcaddr
+within: 1h
+any_of:
+  count: 2
+  rules:
+    - network.flow.port-scan
+    - network.flow.host-sweep
+    - network.flow.internal-admin-port-rejects
+    - network.flow.outbound-uncommon-port
+    - network.flow.smb-to-internet
+    - network.flow.outbound-remote-admin-session
+    - network.flow.icmp-volume-outlier
+    - network.flow.dns-to-public-resolver-volume
+dedup: 1h
+tags: [attack.discovery, attack.t1046, attack.lateral-movement, attack.t1021, attack.command-and-control, attack.t1571]
+alert:
+  title: "{{ srcaddr }} triggered {{ count }} different flow anomaly alerts"
+  fields:
+    - {label: "Source address", value: "{{ srcaddr }}"}
+    - {label: "Alerts joined", value: "{{ count }}"}
+    - {label: "Latest alert", value: "{{ title }}"}
+    - {label: "Period", value: "{{ window }}"}
+false_positives:
+  - "Vulnerability scanners and network monitoring hosts; exclude their addresses."
+investigation:
+  - "The alerts that make up this one: _index=trailgrep-detections rule_id=(network.flow.*) \"{{
+    srcaddr }}\" | table _time, rule_id, severity, title"
+  - "Flows from the address by destination port: _type=aws:vpcflow srcaddr={{ srcaddr }} | stats
+    count() as flows, dc(dstaddr) as destinations by dstport, action | sort -flows"
+  - "What the address is: _type=aws:vpcflow (srcaddr={{ srcaddr }} or dstaddr={{ srcaddr }}) | stats
+    count() as flows by `interface-id`, `account-id`, `vpc-id`"
+references:
+  - "https://attack.mitre.org/techniques/T1046/"
+  - "https://attack.mitre.org/techniques/T1021/"
+  - "https://attack.mitre.org/techniques/T1571/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on 2 different alerts for one source address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.host-sweep", "group": {"srcaddr": "10.0.4.17", "dstport": "22"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.outbound-uncommon-port", "group": {"srcaddr": "10.0.4.17",
+         "dstaddr": "203.0.113.80"}}
+    expect: {alerts: 1, groups: ["10.0.4.17"]}
+  - name: "quiet when one rule fired several times"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.host-sweep", "group": {"srcaddr": "10.0.4.17", "dstport": "22"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.host-sweep", "group": {"srcaddr": "10.0.4.17", "dstport": "22"}}
+      - {"_time": "2026-12-20T09:46:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.host-sweep", "group": {"srcaddr": "10.0.4.17", "dstport": "22"}}
+    expect: {alerts: 0}
+  - name: "quiet when the alerts belong to different values"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.host-sweep", "group": {"srcaddr": "10.0.4.17", "dstport": "22"}}
+      - {"_time": "2026-12-20T09:38:00Z", "_type": "trailgrep:detection",
+         "rule_id": "network.flow.outbound-uncommon-port", "group": {"srcaddr": "10.0.4.18",
+         "dstaddr": "203.0.113.80"}}
+    expect: {alerts: 0}

@@ -1,0 +1,90 @@
+id: aws.sagemaker.presigned-notebook-url-created-outside-console
+name: SageMaker notebook sign-in link created outside the console
+description: >
+  A presigned URL for a notebook instance or Studio domain was created by a call that did not
+  come from a console session. The link opens Jupyter with no further authentication. From there
+  the holder has a terminal that runs as the notebook's execution role.
+severity: medium
+query: |
+  _type=aws:cloudtrail eventSource=sagemaker.amazonaws.com
+    eventName:(CreatePresignedNotebookInstanceUrl CreatePresignedDomainUrl) not errorCode:*
+    not sessionCredentialFromConsole=true not userIdentity.invokedBy:*
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 6h
+tags: [attack.privilege-escalation, attack.lateral-movement, attack.t1550.001, attack.t1548.005]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} created a notebook sign-in link from {{ sourceIPAddress }}"
+  fields:
+    - {label: Notebook, value: "{{ requestParameters.notebookInstanceName }}{{ requestParameters.domainId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Internal portals that hand out notebook links through the API; exclude their role.
+investigation:
+  - |-
+    What did the notebook's execution role do afterwards?
+    _type=aws:cloudtrail userIdentity.arn:"SageMaker" readOnly=false | stats count() as calls by userIdentity.arn, eventSource, eventName, sourceIPAddress | sort -calls
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    Where has this access key been used from, and since when?
+    _type=aws:cloudtrail userIdentity.accessKeyId="{{ userIdentity.accessKeyId }}" | stats count() as calls, earliest() as first_seen, latest() as last_seen by sourceIPAddress, userAgent | sort first_seen
+references:
+  - https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_CreatePresignedNotebookInstanceUrl.html
+  - https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_CreatePresignedDomainUrl.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a link created with an access key
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sagemaker.amazonaws.com,
+         eventName: CreatePresignedNotebookInstanceUrl, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69",
+         userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/deploy-bot", accountId: "111122223333",
+         accessKeyId: AKIA3P5TXUAUREXAMPLE, userName: deploy-bot},
+         requestParameters: {notebookInstanceName: research}, responseElements: null,
+         eventID: c3625520-cb29-4567-ac0e-153b81248506, readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreatePresignedNotebookInstanceUrl, outcome: success,
+         provider: sagemaker.amazonaws.com}, user: {name: deploy-bot,
+         id: "arn:aws:iam::111122223333:user/deploy-bot"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "Boto3/1.34.69 Python/3.12.2 Linux/6.1.0 Botocore/1.34.69"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet for a link opened from the console
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: sagemaker.amazonaws.com,
+         eventName: CreatePresignedNotebookInstanceUrl, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         userIdentity: {type: AssumedRole, principalId: "AROASXLCIWZVQEEXAMPLE:alice@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_DataScientist_0123456789abcdef/alice@example.com",
+         accountId: "111122223333", accessKeyId: ASIAEONOJPSCOEXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROASXLCIWZVQEEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_DataScientist_0123456789abcdef",
+         accountId: "111122223333", userName: AWSReservedSSO_DataScientist_0123456789abcdef},
+         attributes: {creationDate: "2026-12-20T11:15:00Z", mfaAuthenticated: "false"}}},
+         requestParameters: {notebookInstanceName: research}, responseElements: null,
+         eventID: "0541465e-3919-4923-a79d-cc69b22500ed", readOnly: false, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         sessionCredentialFromConsole: "true",
+         ecs: {event: {action: CreatePresignedNotebookInstanceUrl, outcome: success,
+         provider: sagemaker.amazonaws.com}, user: {name: "alice@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_DataScientist_0123456789abcdef/alice@example.com",
+         email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

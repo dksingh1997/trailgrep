@@ -1,0 +1,88 @@
+{
+ "source_type": "okta:system",
+ "items": [
+  {
+   "id": "grove",
+   "tool": "grove",
+   "tool_name": "Grove",
+   "title": "Grove: collect the audit log and write it to a bucket",
+   "licence": "MPL-2.0",
+   "home": "https://github.com/hashicorp-forge/grove",
+   "kind": "collector",
+   "route": "Bucket connection (S3, Cloud Storage, Azure Blob Storage or a folder)",
+   "route_id": "bucket",
+   "lands_on": "s3",
+   "source_type": "okta:system",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": true,
+   "language": "shell",
+   "text": "# Grove: collect Okta System Log and write it to a bucket that Trailgrep reads.\nmkdir -p grove/config grove/cache\ncat > grove/config/okta-system.json <<'EOF'\n{\n  \"name\": \"okta-system\",\n  \"connector\": \"okta_system_log\",\n  \"identity\": \"<the identity this connector asks for>\",\n  \"key\": \"<the API credential>\"\n}\nEOF\nexport GROVE_CONFIG_HANDLER=local_file\nexport GROVE_CONFIG_LOCAL_FILE_PATH=\"$PWD/grove/config/\"\nexport GROVE_CACHE_HANDLER=local_file\nexport GROVE_CACHE_LOCAL_FILE_PATH=\"$PWD/grove/cache/\"\nexport GROVE_OUTPUT_HANDLER=aws_s3\nexport GROVE_OUTPUT_AWS_S3_BUCKET=\"example-logs-bucket\"\nexport GROVE_OUTPUT_AWS_S3_BUCKET_REGION=\"us-east-1\"\ngrove",
+   "steps": [
+    "Install Grove where it can reach the vendor's API and your bucket: `pip install grove` in a virtual environment (Python 3.10 or later).",
+    "Fill in `identity` and `key` of the configuration document as the page of the okta_system_log connector says, and set the bucket and its region.",
+    "Run the commands. Grove keeps its place in the cache folder and writes gzip files of JSON lines under logs/okta_system_log/<identity>/.",
+    "Create a bucket connection for Okta System Log: POST https://trailgrep.example.com/v1/storage-accounts/link with the bucket returns what creates a read-only role, then POST https://trailgrep.example.com/v1/connections with {\"source_type\": \"okta:system\", \"method\": \"s3\", \"prefix\": \"logs/okta_system_log/\"} and the storage account. GET https://trailgrep.example.com/v1/sources/okta:system shows every field.",
+    "Confirm that events arrive: search for _type=\"okta:system\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": "Grove adds its own bookkeeping object to every event. For production keep the credential in one of Grove's secret backends, not in the document.",
+   "docs_url": "https://hashicorp-forge.github.io/grove/configuration.html",
+   "token_included": false
+  },
+  {
+   "id": "built_in",
+   "tool": "trailgrep",
+   "tool_name": "Trailgrep built-in collector",
+   "title": "Trailgrep's built-in collector polls the Okta API",
+   "licence": "Apache-2.0",
+   "home": "docs/site/ingestion/api-pull.md",
+   "kind": "built_in",
+   "route": "Pull connection: Trailgrep calls the vendor's API",
+   "route_id": "pull",
+   "lands_on": "pull",
+   "source_type": "okta:system",
+   "available": true,
+   "unavailable_reason": null,
+   "recommended": false,
+   "language": "json",
+   "text": "{\n  \"source_type\": \"okta:system\",\n  \"method\": \"pull\",\n  \"name\": \"Okta System Log\",\n  \"config\": {\n    \"domain\": \"<Okta domain>\",\n    \"api_token\": \"<API token>\"\n  }\n}",
+   "steps": [
+    "Sign in to the Okta admin console as a super admin or a read-only admin. The System Log can be read with the read-only admin role, so prefer a dedicated service user that holds only that role.",
+    "Go to **Security > API > Tokens** and create a token. Copy it once; Okta does not show it again. The token inherits the permissions of the user who created it.",
+    "Okta rate limits the log endpoint per organization. If other tools read the same log, expect Trailgrep to wait when the limit is reached.",
+    "Check the body with POST https://trailgrep.example.com/v1/connections/test, then create the connection with POST https://trailgrep.example.com/v1/connections and the same body.",
+    "Confirm that events arrive: search for _type=\"okta:system\", or read GET https://trailgrep.example.com/v1/connections/<connection id>/health."
+   ],
+   "note": "The fallback: Trailgrep maintains this integration itself, and every built-in collector is beta.",
+   "docs_url": "docs/site/ingestion/api-pull.md",
+   "token_included": false
+  }
+ ],
+ "next": null,
+ "total": 2,
+ "recommended": "grove",
+ "tools": {
+  "grove": {
+   "name": "Grove",
+   "licence": "MPL-2.0",
+   "home": "https://github.com/hashicorp-forge/grove",
+   "good_at": "Audit logs of SaaS products that offer only an API: Okta, GitHub, Google Workspace, Slack, 1Password, Atlassian, Snowflake and more. Writes gzip files of JSON lines to S3 or a local folder.",
+   "checked": "Grove 1.6.0 documentation and its pyproject.toml on the main branch: connector names, configuration documents, the aws_s3 and local_file outputs.",
+   "open_source": true
+  },
+  "trailgrep": {
+   "name": "Trailgrep built-in collector",
+   "licence": "Apache-2.0",
+   "home": "docs/site/ingestion/api-pull.md",
+   "good_at": "The fallback for a vendor that has only an API and no open-source collector Trailgrep can take files from. Every built-in collector is beta.",
+   "checked": "Part of Trailgrep.",
+   "open_source": true
+  }
+ },
+ "placeholders": {
+  "host": "<host>",
+  "receiver_id": "<receiver_id>",
+  "token": "<token>"
+ },
+ "docs": "docs/site/ingestion/open-source-collectors.md"
+}

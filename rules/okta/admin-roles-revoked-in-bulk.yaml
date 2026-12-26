@@ -1,0 +1,73 @@
+id: okta.admin-roles-revoked-in-bulk
+name: Admin roles removed from several administrators
+description: >
+  One actor removed all admin roles from three or more accounts in thirty minutes. Stripping the
+  other administrators is how an attacker locks defenders out before making further changes.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=user.account.privilege.revoke outcome.result=SUCCESS
+  | eval user = target.alternateId
+  | stats dc(user) as admins, values(user) as accounts by actor.alternateId
+  | where admins >= 3
+window: 30m
+every: 5m
+group_by: [actor.alternateId]
+dedup: 2h
+tags: [attack.impact, attack.t1531, privilege-change]
+alert:
+  title: "{{ actor.alternateId }} removed admin roles from {{ admins }} accounts"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Accounts, value: "{{ accounts }}"}
+false_positives:
+  - "A quarterly access review that removes unused admin roles."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Everything the actor did around the alert: _type=okta:system actor.alternateId=\"<actor>\" |
+    stats count() by eventType, client.ipAddress, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/administrators-admin-comparison.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: three admins stripped
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:10:00Z", _type: "okta:system",
+         eventType: user.account.privilege.revoke, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example}]}
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system",
+         eventType: user.account.privilege.revoke, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u3cdefGHIJklmno7f9", type: User,
+         alternateId: carol@example.com, displayName: Carol Example}]}
+      - {_time: "2026-12-20T10:12:00Z", _type: "okta:system",
+         eventType: user.account.privilege.revoke, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u6fghiJKLMnopqr0i2", type: User,
+         alternateId: dave@example.com, displayName: Dave Example}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: one leaver
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:11:00Z", _type: "okta:system",
+         eventType: user.account.privilege.revoke, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{id: "00u2bcdeFGHIjklmn6e8", type: User,
+         alternateId: bob@example.com, displayName: Bob Example}]}
+    expect: {alerts: 0}

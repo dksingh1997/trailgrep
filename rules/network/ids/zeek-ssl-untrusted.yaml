@@ -1,0 +1,64 @@
+id: network.ids.zeek-untrusted-certificate-on-unusual-port
+name: TLS to a public server with an untrusted certificate on an unusual port
+description: >
+  An internal host completed a TLS handshake with a public address on a port other than 443 or 8443,
+  and the certificate was self-signed or did not chain to a known issuer. Throwaway
+  command-and-control servers look like this; public services use real certificates.
+severity: medium
+status: active
+data_sources: ["zeek:ssl"]
+query: |
+  _type=zeek:ssl established=true validation_status:("self signed" "unable to get local issuer" "unable to verify")
+  not id.resp_p=(443 8443 993 995 465 587 636 853)
+  | where is_private_ip(id.orig_h) and not is_private_ip(id.resp_h)
+window: 5m
+every: 1m
+group_by: [id.orig_h, id.resp_h]
+dedup: 24h
+tags: [attack.command-and-control, attack.t1573.002, attack.t1571]
+alert:
+  title: "{{ id.orig_h }} completed TLS with untrusted certificate at {{ id.resp_h }}:{{ id.resp_p }}"
+  fields:
+    - {label: "Client", value: "{{ id.orig_h }}"}
+    - {label: "Server", value: "{{ id.resp_h }}"}
+    - {label: "Port", value: "{{ id.resp_p }}"}
+    - {label: "Subject", value: "{{ subject }}"}
+    - {label: "Validation", value: "{{ validation_status }}"}
+false_positives:
+  - "Appliances and development servers with self-signed certificates."
+investigation:
+  - "Volume exchanged with the server: _type=zeek:conn id.orig_h={{ id.orig_h }} id.resp_h={{
+    id.resp_h }} | stats count() as connections, sum(orig_bytes) as sent, sum(resp_bytes) as
+    received"
+  - "Other clients of the server: _type=zeek:ssl id.resp_h={{ id.resp_h }} | stats count() as
+    handshakes by id.orig_h, server_name"
+  - "Names the client resolved: _type=zeek:dns id.orig_h={{ id.orig_h }} | stats count() as lookups
+    by query | sort lookups"
+references:
+  - "https://docs.zeek.org/en/master/logs/ssl.html"
+  - "https://attack.mitre.org/techniques/T1573/002/"
+  - "https://attack.mitre.org/techniques/T1571/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a self-signed certificate on port 4443"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:ssl", "ts": 1797761220.0,
+         "uid": "CNBx9t2ZuSIVlOhB00", "id.orig_h": "10.0.4.142", "id.orig_p": 49812,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 4443, "version": "TLSv12", "established": true,
+         "subject": "CN=localhost", "issuer": "CN=localhost",
+         "validation_status": "self signed certificate"}
+    expect: {alerts: 1, groups: ["10.0.4.142|203.0.113.80"]}
+  - name: "quiet for a valid certificate and for port 443"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "zeek:ssl", "ts": 1797761220.0,
+         "uid": "CNBx9t2ZuSIVlOhB00", "id.orig_h": "10.0.4.142", "id.orig_p": 49812,
+         "id.resp_h": "203.0.113.10", "id.resp_p": 443, "version": "TLSv12",
+         "server_name": "www.example.com", "established": true, "validation_status": "ok"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "zeek:ssl", "ts": 1797761280.0,
+         "uid": "CNBx9t2ZuSIVlOhB00", "id.orig_h": "10.0.4.142", "id.orig_p": 49812,
+         "id.resp_h": "203.0.113.80", "id.resp_p": 443, "version": "TLSv12", "established": true,
+         "subject": "CN=localhost", "validation_status": "self signed certificate"}
+    expect: {alerts: 0}

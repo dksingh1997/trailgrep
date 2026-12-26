@@ -1,0 +1,135 @@
+id: endpoint.crowdstrike.detection-burst-on-host
+name: Several CrowdStrike detections on one host
+description: >
+  One host produced three or more Falcon detections, of any severity, covering at least two
+  techniques within an hour. Single low-severity detections are often noise; several different
+  techniques on the same machine in a short time describe an intrusion progressing through its
+  stages.
+severity: high
+status: active
+data_sources: ["crowdstrike:events"]
+query: |
+  _type=crowdstrike:events metadata.eventType=DetectionSummaryEvent
+  | stats count() as detections, dc(event.Technique) as techniques, values(event.Technique) as technique_names, max(event.Severity) as top_severity by event.ComputerName
+  | where detections >= 3 and techniques >= 2
+window: 1h
+every: 5m
+group_by: [event.ComputerName]
+dedup: 6h
+tags: [attack.execution, attack.t1204]
+alert:
+  title: "{{ detections }} CrowdStrike detections on {{ event.ComputerName }} covering {{ techniques }}
+    techniques"
+  fields:
+    - {label: "Host", value: "{{ event.ComputerName }}"}
+    - {label: "Detections", value: "{{ detections }}"}
+    - {label: "Techniques", value: "{{ technique_names }}"}
+    - {label: "Highest severity", value: "{{ top_severity }}"}
+false_positives:
+  - "A software deployment that trips the same behavioural rule on first run."
+  - "Security testing on a single host."
+investigation:
+  - "All Falcon detections on this host in the surrounding day: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent event.ComputerName=\"{{ event.ComputerName }}\" | table
+    _time, event.SeverityName, event.DetectName, event.Tactic, event.Technique, event.CommandLine"
+  - "Users involved in the detections: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent event.ComputerName=\"{{ event.ComputerName }}\" | stats
+    count() as detections by event.UserName, event.Tactic, event.Technique"
+  - "Other hosts with the same techniques today: _type=crowdstrike:events
+    metadata.eventType=DetectionSummaryEvent | stats dc(event.ComputerName) as hosts, count() as
+    detections by event.Technique | sort -hosts"
+references:
+  - "https://www.falconpy.io/Service-Collections/Event-Streams.html"
+  - "https://attack.mitre.org/techniques/T1204/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on three detections with different techniques"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947806,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797759000000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 2, "SeverityName": "Low", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Discovery", "Technique": "System Owner/User Discovery",
+         "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234570290"}}
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947791,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797759900000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 3, "SeverityName": "Medium", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Credential Access", "Technique": "OS Credential Dumping",
+         "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234569390"}}
+      - {"_time": "2026-12-20T10:05:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947771,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797761100000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 3, "SeverityName": "Medium", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Lateral Movement", "Technique": "Remote Services",
+         "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234568190"}}
+    expect: {alerts: 1, groups: ["LAPTOP-EXAMPLE01"]}
+  - name: "quiet when one technique repeats"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947806,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797759000000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 2, "SeverityName": "Low", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234570290"}}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947796,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797759600000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 2, "SeverityName": "Low", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234569690"}}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "crowdstrike:events",
+         "metadata": {"customerIDString": "f9e8d7c6b5a4039281706f5e4d3c2b1a", "offset": 14947786,
+         "eventType": "DetectionSummaryEvent", "eventCreationTime": 1797760200000,
+         "version": "1.0"}, "event": {"ComputerName": "LAPTOP-EXAMPLE01", "UserName": "alice",
+         "DetectName": "Suspicious Activity",
+         "DetectDescription": "A PowerShell script launched with an encoded command.",
+         "Severity": 2, "SeverityName": "Low", "FileName": "powershell.exe",
+         "CommandLine": "powershell.exe -NoProfile -EncodedCommand SQBFAFgA",
+         "SensorId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "LocalIP": "10.0.4.17",
+         "Tactic": "Execution", "Technique": "PowerShell", "Objective": "Follow Through",
+         "PatternDispositionDescription": "Detection, standard detection.",
+         "PatternDispositionValue": 0,
+         "DetectId": "ldt:0a1b2c3d4e5f60718293a4b5c6d7e8f9:1234569090"}}
+    expect: {alerts: 0}

@@ -1,0 +1,188 @@
+"""The readings on the metrics page that are read when the page is asked for, not
+counted as things happen: the scheduler's lag, whether the engine answers, alerts and
+deliveries in the store, the audit backlog, free disk space.
+
+    register_collectors(app)        # called once by `App`
+
+Each collector is cheap or remembers its answer for a few seconds, because a scraper
+asks every 15 seconds or so and must never slow the server down. The engine is not
+called here: its state is the one the platform monitor (`trailgrep.health.platform`) or the
+health service last saw, and one direct check is made only when neither has run yet.
+"""
+
+import shutil
+import threading
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .metrics import Sample
+
+__all__ = ["register_collectors", "scheduler_lag", "CACHE_SECONDS", "DELIVERY_STATES"]
+
+CACHE_SECONDS = 15.0
+DELIVERY_STATES = ("delivered", "failed", "retrying", "skipped")
+ALERT_STATES = ("open", "acknowledged", "closed")
+
+
+def scheduler_lag(scheduler: Any, now: float) -> Tuple[float, List[Tuple[str, float]]]:
+    """`Scheduler.lag(now)`, or no lag for a scheduler that cannot say."""
+    lag = getattr(scheduler, "lag", None)
+    if not callable(lag):
+        return 0.0, []
+    return lag(now)
+
+
+class _Cached(object):
+    """Remembers what a slow reading returned for a few seconds of the app's clock."""
+
+    def __init__(self, app: Any, read: Callable[[], Any], seconds: float = CACHE_SECONDS):
+        self.app = app
+        self.read = read
+        self.seconds = seconds
+        self._lock = threading.Lock()
+        self._at = None  # type: Optional[float]
+        self._value = None  # type: Any
+
+    def __call__(self) -> Any:
+        now = self.app.now()
+        with self._lock:
+            if self._at is None or now < self._at or now - self._at >= self.seconds:
+                self._value = self.read()
+                self._at = now
+            return self._value
+
+
+def _engine_up(app: Any) -> Optional[int]:
+    """1 when the engine answered its last check, 0 when it did not, None when nothing
+    has checked it and it cannot be asked."""
+    monitor = getattr(app.services.get("health"), "platform", None)
+    state = getattr(monitor, "engine_reachable", None)
+    if state is not None:
+        return 1 if state else 0
+    engine = getattr(app, "engine", None)
+    if engine is None:
+        return None
+    try:
+        alive = getattr(engine, "health", None)
+        if callable(alive):
+            return 1 if alive() else 0
+        engine.list_indexes()
+        return 1
+    except Exception:  # noqa: BLE001 - not answering is the reading
+        return 0
+
+
+def register_collectors(app: Any) -> None:
+    """Add the server's read-time samples to `app.metrics`."""
+    metrics = app.metrics
+
+    def build() -> List[Sample]:
+        from .app import VERSION
+        return [
+            Sample("trailgrep_build_info", "gauge", "Always 1; the version is the label.",
+                   [({"version": VERSION}, 1)]),
+            Sample("trailgrep_uptime_seconds", "gauge", "Seconds since the server started.",
+                   [({}, max(0.0, app.now() - app.started_at))]),
+        ]
+
+    def scheduler() -> List[Sample]:
+        found = app.scheduler
+        worst, lags = scheduler_lag(found, app.now())
+        jobs = list(found.jobs)
+        return [
+            Sample("trailgrep_scheduler_running", "gauge",
+                   "1 when the scheduler thread is alive, 0 when it is not.",
+                   [({}, 1 if found.running else 0)]),
+            Sample("trailgrep_scheduler_lag_seconds", "gauge",
+                   "The longest any job has been due without starting, or has run past "
+                   "its interval.", [({}, worst)]),
+            Sample("trailgrep_scheduler_job_lag_seconds", "gauge",
+                   "The same, for each job.", [({"job": name}, lag) for name, lag in lags]),
+            Sample("trailgrep_scheduler_job_runs_total", "counter", "Runs of each job.",
+                   [({"job": job.name}, job.runs) for job in jobs]),
+            Sample("trailgrep_scheduler_job_failures_total", "counter",
+                   "Runs of each job that raised.",
+                   [({"job": job.name}, job.failures) for job in jobs]),
+            Sample("trailgrep_scheduler_job_skipped_total", "counter",
+                   "Times a job came due while its last run was still going.",
+                   [({"job": job.name}, job.skipped) for job in jobs]),
+        ]
+
+    engine_state = _Cached(app, lambda: _engine_up(app))
+
+    def engine() -> List[Sample]:
+        return [Sample("trailgrep_engine_up", "gauge",
+                       "1 when the search engine answered its last check, 0 when it did "
+                       "not.", [({}, engine_state())])]
+
+    def read_store() -> Dict[str, Any]:
+        store = app.store
+        found = {"alerts": store.count("alerts"),
+                 "alerts_by_status": [(state, store.count("alerts", {"status": state}))
+                                      for state in ALERT_STATES],
+                 "deliveries": [(state, store.count("deliveries", {"status": state}))
+                                for state in DELIVERY_STATES],
+                 "audit_backlog": store.audit_backlog()}  # type: Dict[str, Any]
+        return found
+
+    store_state = _Cached(app, read_store)
+
+    def store() -> List[Sample]:
+        found = store_state()
+        deliveries = dict(found["deliveries"])
+        return [
+            Sample("trailgrep_alerts_raised_total", "counter",
+                   "Alerts raised: the alerts in the store, whatever their status.",
+                   [({}, found["alerts"])]),
+            Sample("trailgrep_alerts", "gauge", "Alerts in the store, by status.",
+                   [({"status": state}, count) for state, count in found["alerts_by_status"]]),
+            Sample("trailgrep_sink_deliveries_total", "counter",
+                   "Deliveries of alerts to sinks recorded in the store, by status.",
+                   [({"status": state}, count) for state, count in found["deliveries"]]),
+            Sample("trailgrep_sink_delivery_failures_total", "counter",
+                   "Deliveries to sinks that failed for good.",
+                   [({}, deliveries.get("failed", 0))]),
+            Sample("trailgrep_audit_backlog_events", "gauge",
+                   "Audit events that wait in the store to be indexed.",
+                   [({}, found["audit_backlog"])]),
+        ]
+
+    def process() -> List[Sample]:
+        audit = app.audit_state
+        samples = [
+            Sample("trailgrep_audit_writer_consecutive_failures", "gauge",
+                   "Audit events lost in a row; 0 when the last one was written.",
+                   [({}, audit["consecutive_failures"])]),
+            Sample("trailgrep_usage_backlog_events", "gauge",
+                   "Usage events that wait in memory to be indexed.",
+                   [({}, len(app._usage_outbox))]),  # noqa: SLF001 - the app's own queue
+            Sample("trailgrep_rate_limit_callers", "gauge",
+                   "Callers the rate limiter remembers.", [({}, app.limiter.callers())]),
+            Sample("trailgrep_idempotency_keys", "gauge",
+                   "Idempotency keys held in memory.", [({}, len(app.idempotency))]),
+            Sample("trailgrep_services", "gauge", "Services that are loaded.",
+                   [({}, len(app.services))]),
+        ]
+        return samples
+
+    def read_disk() -> Optional[Tuple[int, int]]:
+        try:
+            usage = shutil.disk_usage(app.config["data_dir"])
+        except (OSError, KeyError, TypeError):
+            return None
+        return int(usage.free), int(usage.total)
+
+    disk_state = _Cached(app, read_disk)
+
+    def disk() -> List[Sample]:
+        found = disk_state()
+        if found is None:
+            return []
+        return [
+            Sample("trailgrep_data_dir_free_bytes", "gauge",
+                   "Free bytes on the disk that holds the data directory.", [({}, found[0])]),
+            Sample("trailgrep_data_dir_total_bytes", "gauge",
+                   "Size of the disk that holds the data directory.", [({}, found[1])]),
+        ]
+
+    for collect in (build, scheduler, engine, store, process, disk):
+        metrics.add_collector(collect, collect.__name__)

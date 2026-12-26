@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "bucket",
+   "message": "`bucket` must be the name of the Cloud Storage bucket only, for example example-org-audit-logs: no gs:// in front and no folder behind it (the folder is the `prefix`)."
+  }
+ },
+ "status": 400
+}

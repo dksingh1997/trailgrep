@@ -1,0 +1,17 @@
+# Shown on the use-case page only while docs/site/use-cases/ has no pages. Once those
+# pages exist, the cards come from their front matter (title, description, order).
+# The six use cases are the ones named in docs/spec/docs-style.md.
+
+fallback:
+  - title: Incident response
+    summary: Start from one alert or indicator and build a timeline across every source.
+  - title: Detection engineering
+    summary: Write rules as YAML with inline tests, keep them in Git, and stage them before they alert.
+  - title: Threat hunting
+    summary: Search the full retention period for one IP address, user or access key.
+  - title: SIEM augmentation
+    summary: Keep high-volume logs in object storage and search them next to the SIEM you have.
+  - title: Primary SIEM
+    summary: Collect, search, detect and alert in one self-hosted platform.
+  - title: Compliance and audit
+    summary: Keep logs in your own storage and show who searched what from the audit index.

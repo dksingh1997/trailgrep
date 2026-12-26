@@ -1,0 +1,88 @@
+id: endpoint.windows.proxy-binary-network-connection
+name: Signed Windows proxy binary connected to a public address
+description: >
+  mshta, regsvr32, rundll32, wscript, cscript, certutil, msbuild or installutil opened a connection
+  to an address outside the private ranges. These binaries can fetch and run remote code while
+  appearing as trusted Microsoft processes.
+severity: high
+status: active
+data_sources: ["windows:sysmon"]
+query: |
+  _type=windows:sysmon ecs.event.action=NetworkConnect ecs.resource.name:("mshta.exe" "regsvr32.exe" "rundll32.exe" "wscript.exe" "cscript.exe" "certutil.exe" "msbuild.exe" "installutil.exe" "msiexec.exe")
+  | where not is_private_ip(ecs.destination.ip)
+  | eval computer = coalesce(Hostname, host.name, winlog.computer_name, Event.System.Computer)
+window: 5m
+every: 1m
+group_by: [computer]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1218, attack.command-and-control, attack.t1105]
+alert:
+  title: "{{ ecs.resource.name }} connected to {{ ecs.destination.ip }} from {{ computer }}"
+  fields:
+    - {label: "Computer", value: "{{ computer }}"}
+    - {label: "User", value: "{{ ecs.user.name }}"}
+    - {label: "Image", value: "{{ ecs.resource.name }}"}
+    - {label: "Destination", value: "{{ ecs.destination.ip }}"}
+    - {label: "Port", value: "{{ ecs.destination.port }}"}
+false_positives:
+  - "msiexec installing from a vendor URL."
+  - "certutil fetching certificate revocation lists."
+investigation:
+  - "Process creation with the command line: _type=windows:sysmon ecs.event.action=ProcessCreate
+    ecs.user.name=\"{{ ecs.user.name }}\" | table _time, ecs.resource.name"
+  - "Other computers that contacted the address: ecs.destination.ip={{ ecs.destination.ip }} | stats
+    count() as events by _type, ecs.source.ip"
+  - "DNS queries by the same process: _type=windows:sysmon ecs.event.action=DnsQuery
+    ecs.user.name=\"{{ ecs.user.name }}\" | stats count() as queries by ecs.dns.question.name"
+references:
+  - "https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon"
+  - "https://lolbas-project.github.io/"
+  - "https://attack.mitre.org/techniques/T1218/"
+  - "https://attack.mitre.org/techniques/T1105/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when regsvr32 connects out"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "3",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Windows\\System32\\regsvr32.exe", "Protocol": "tcp",
+         "SourceIp": "10.0.4.142", "SourcePort": "50412", "DestinationIp": "203.0.113.80",
+         "DestinationPort": "443", "Initiated": "true", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "NetworkConnect", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Windows\\System32\\regsvr32.exe",
+         "type": "process"}, "source": {"ip": "10.0.4.142", "port": 50412},
+         "destination": {"ip": "203.0.113.80", "port": 443}, "network": {"transport": "tcp"}}}
+    expect: {alerts: 1}
+  - name: "quiet for an internal destination and for a browser"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "3",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310180,
+         "event_data": {"Image": "C:\\Windows\\System32\\regsvr32.exe", "Protocol": "tcp",
+         "SourceIp": "10.0.4.142", "SourcePort": "50412", "DestinationIp": "10.0.9.20",
+         "DestinationPort": "443", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "NetworkConnect", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Windows\\System32\\regsvr32.exe",
+         "type": "process"}, "source": {"ip": "10.0.4.142", "port": 50412},
+         "destination": {"ip": "10.0.9.20", "port": 443}, "network": {"transport": "tcp"}}}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "windows:sysmon",
+         "@timestamp": "2026-12-20T10:08:00Z", "host": {"name": "ws-0142.example.com"},
+         "winlog": {"channel": "Microsoft-Windows-Sysmon/Operational",
+         "computer_name": "ws-0142.example.com", "event_id": "3",
+         "provider_name": "Microsoft-Windows-Sysmon", "record_id": 310120,
+         "event_data": {"Image": "C:\\Program Files\\Example\\browser.exe", "Protocol": "tcp",
+         "SourceIp": "10.0.4.142", "SourcePort": "50413", "DestinationIp": "203.0.113.80",
+         "DestinationPort": "443", "User": "EXAMPLE\\bob"}},
+         "ecs": {"event": {"action": "NetworkConnect", "provider": "Microsoft-Windows-Sysmon"},
+         "user": {"name": "bob"}, "resource": {"name": "C:\\Program Files\\Example\\browser.exe",
+         "type": "process"}, "source": {"ip": "10.0.4.142", "port": 50413},
+         "destination": {"ip": "203.0.113.80", "port": 443}, "network": {"transport": "tcp"}}}
+    expect: {alerts: 0}

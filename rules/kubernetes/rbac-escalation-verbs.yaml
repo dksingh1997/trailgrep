@@ -1,0 +1,80 @@
+id: k8s.rbac.escalation-verbs-granted
+name: "Role grants escalate, bind or impersonate"
+description: >
+  A role was written that allows escalate, bind or impersonate. These three verbs are the RBAC
+  escape hatches: escalate and bind let the holder give themselves any permission, and impersonate
+  lets them act as any user or group, including system:masters.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(clusterroles roles) responseStatus.code<400
+  requestObject.rules.verbs=(escalate bind impersonate) not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1098.006, attack.t1548]
+alert:
+  title: "{{ user.username }} wrote role {{ objectRef.name }} with RBAC escalation verbs"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Role", value: "{{ objectRef.resource }} {{ objectRef.name }}"}
+    - {label: "Verbs", value: "{{ requestObject.rules.verbs }}"}
+false_positives:
+  - "Identity gateways and multi-tenant platforms that impersonate users by design."
+  - "Operators that manage RBAC for the applications they install."
+investigation:
+  - "RBAC objects this identity created or changed: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" objectRef.resource=(roles clusterroles rolebindings
+    clusterrolebindings) verb=(create update patch delete) | table _time, verb, objectRef.resource,
+    objectRef.name, objectRef.namespace, responseStatus.code"
+  - "Impersonated requests in the cluster since the change: _type=(k8s:audit aws:eksaudit)
+    impersonatedUser.username:* | stats count() as requests by user.username,
+    impersonatedUser.username"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping"
+  - "https://kubernetes.io/docs/concepts/security/rbac-good-practices/"
+  - "https://attack.mitre.org/techniques/T1098/006/"
+  - "https://attack.mitre.org/techniques/T1548/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a role that allows impersonate"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterroles/ops-tools",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterroles", "name": "ops-tools",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "ClusterRole",
+         "metadata": {"name": "ops-tools"}, "rules": [{"apiGroups": [""], "resources": ["users",
+         "groups"], "verbs": ["impersonate"]}]}, "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for ordinary write verbs"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/apis/rbac.authorization.k8s.io/v1/clusterroles/ops-tools",
+         "verb": "create", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "clusterroles", "name": "ops-tools",
+         "apiGroup": "rbac.authorization.k8s.io", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "ClusterRole",
+         "metadata": {"name": "ops-tools"}, "rules": [{"apiGroups": ["apps"],
+         "resources": ["deployments"], "verbs": ["get", "update", "patch"]}]},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

@@ -1,0 +1,64 @@
+id: entra.application-redirect-address-changed
+name: Reply address of an application changed
+description: >
+  The redirect addresses of an application registration were changed. Adding an address the
+  attacker controls lets them receive authorization codes and tokens issued to a trusted
+  application.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Update application" result=success targetResources.modifiedProperties.displayName=AppAddress
+window: 5m
+every: 1m
+group_by: [targetResources.displayName]
+dedup: 1d
+tags: [attack.persistence, attack.t1098, attack.credential-access, attack.t1528, oauth-abuse]
+alert:
+  title: "Redirect addresses of {{ targetResources.displayName }} changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Application, value: "{{ targetResources.displayName }}"}
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: New addresses, value: "{{ targetResources.modifiedProperties.newValue }}"}
+false_positives:
+  - "Deployments that add a new environment's callback address."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "Other changes to the same object: _type=entra:audit targetResources.displayName=\"<name>\" |
+    table _time, activityDisplayName, initiatedBy.user.userPrincipalName,
+    initiatedBy.app.displayName"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-applications
+  - https://learn.microsoft.com/en-us/entra/identity-platform/reply-url
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: redirect address added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update application, category: ApplicationManagement, result: success,
+         loggedByService: Core Directory, initiatedBy: {user: {userPrincipalName: admin@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: Application,
+         displayName: expense-reports, id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: AppAddress,
+         oldValue: "[{\"AddressType\":0,\"Address\":\"https://expenses.example.com/callback\"}]",
+         newValue: "[{\"AddressType\":0,\"Address\":\"https://expenses.example.com/callback\"},{\"AddressType\":0,\"Address\":\"https://login.example.net/cb\"}]"}]}]}
+    expect: {alerts: 1, groups: [expense-reports]}
+  - name: display name changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update application, category: ApplicationManagement, result: success,
+         loggedByService: Core Directory, initiatedBy: {user: {userPrincipalName: admin@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: Application,
+         displayName: expense-reports, id: c2f1a6d0-7b6e-4a57-8a44-0d7c8a1e55aa,
+         modifiedProperties: [{displayName: DisplayName, oldValue: "[\"expenses\"]",
+         newValue: "[\"expense-reports\"]"}]}]}
+    expect: {alerts: 0}

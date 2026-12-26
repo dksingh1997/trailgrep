@@ -1,0 +1,2247 @@
+{
+  "source": {
+    "copies": 10,
+    "gzip_bytes": 2509185597,
+    "objects": 200,
+    "raw_bytes": 23892234520,
+    "dataset": "flaws_cloudtrail_logs",
+    "events": 19392070,
+    "errorCode_AccessDenied": 1209880,
+    "top_event_names": {
+      "RunInstances": 13231050,
+      "DescribeSnapshots": 1025100,
+      "AssumeRole": 793220,
+      "GetBucketAcl": 426510,
+      "DescribeInstances": 189350,
+      "GetCallerIdentity": 171280,
+      "GetPolicyVersion": 147830,
+      "ListBuckets": 133620,
+      "DescribeSpotPriceHistory": 107200,
+      "DescribeSnapshotAttribute": 91140
+    }
+  },
+  "description": "Local Docker Desktop, network-isolated repository S3 stand-in. Nearest-rank latency percentiles. Rates use wall time and decimal bytes.",
+  "runs": {
+    "pilot": {
+      "snapshot": "in-progress fixes, before 62942a1",
+      "expected_events": 19392070,
+      "source_files": 200,
+      "write": {
+        "seconds": 1152.37,
+        "rows_per_second": 16828.0,
+        "raw_MB_per_second": 20.733,
+        "exit_codes": [
+          137,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ingested": 19392070,
+        "rejected": 0,
+        "errors": [
+          "chunk engine: the index 'flaws' was deleted while events were written to it: the events of this call are not in it. Send them again.",
+          "chunk engine: the index 'flaws' was deleted while events were written to it: the events of this call are not in it. Send them again."
+        ],
+        "all_calls": {
+          "n": 1230,
+          "p50_ms": 3664.261,
+          "p95_ms": 6764.3,
+          "p99_ms": 13284.379,
+          "max_ms": 23694.61,
+          "mean_ms": 4069.858
+        },
+        "full_batches": {
+          "n": 1184,
+          "p50_ms": 3692.167,
+          "p95_ms": 6844.471,
+          "p99_ms": 13991.232,
+          "max_ms": 23694.61,
+          "mean_ms": 4123.323
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 38.84
+        },
+        {
+          "action": "kill_requested",
+          "role": "reader2",
+          "after_start_s": 208.209
+        }
+      ],
+      "planner_exit_codes": {
+        "drill": 0,
+        "mixed0": 137,
+        "mixed1": 137
+      },
+      "size": [
+        {
+          "storage": {
+            "chunks": 1877656286,
+            "token_index": 314703316,
+            "footers": 215985,
+            "total": 2192575587,
+            "segments": 27,
+            "chunk_count": 2438,
+            "events": 19392070
+          }
+        }
+      ],
+      "id_audit": {
+        "expected": 19392070,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 68.378341458
+      },
+      "mixed": {
+        "completed": 478,
+        "errors": 0,
+        "partial": 0,
+        "exact": 478,
+        "seconds": 1102.853,
+        "qps": 0.4334,
+        "by_query": {
+          "count": {
+            "n": 180,
+            "p50_ms": 123.446,
+            "p95_ms": 728.346,
+            "p99_ms": 1526.341,
+            "max_ms": 1859.21,
+            "mean_ms": 222.16,
+            "partial": 0,
+            "first_ms": 110.847
+          },
+          "filtered": {
+            "n": 30,
+            "p50_ms": 1119.03,
+            "p95_ms": 3328.852,
+            "p99_ms": 3432.357,
+            "max_ms": 3432.357,
+            "mean_ms": 1265.817,
+            "partial": 0,
+            "first_ms": 295.24
+          },
+          "group": {
+            "n": 29,
+            "p50_ms": 4805.279,
+            "p95_ms": 10823.082,
+            "p99_ms": 11856.853,
+            "max_ms": 11856.853,
+            "mean_ms": 5425.314,
+            "partial": 0,
+            "first_ms": 882.496
+          },
+          "recent": {
+            "n": 120,
+            "p50_ms": 4820.855,
+            "p95_ms": 8795.952,
+            "p99_ms": 9471.356,
+            "max_ms": 11898.149,
+            "mean_ms": 4742.216,
+            "partial": 0,
+            "first_ms": 2636.186
+          },
+          "word": {
+            "n": 119,
+            "p50_ms": 5304.763,
+            "p95_ms": 11891.353,
+            "p99_ms": 12977.83,
+            "max_ms": 13957.577,
+            "mean_ms": 5677.892,
+            "partial": 0,
+            "first_ms": 3112.475
+          }
+        },
+        "all_reads": {
+          "n": 478,
+          "p50_ms": 1438.73,
+          "p95_ms": 9485.244,
+          "p99_ms": 12246.837,
+          "max_ms": 13957.577,
+          "mean_ms": 3096.302
+        },
+        "failovers": [
+          {
+            "query": "group",
+            "seconds": 3.4672,
+            "exact": true,
+            "matched": 4242414,
+            "requests": 5,
+            "failed": 1,
+            "moved_chunks": 178,
+            "local_chunks": 0
+          },
+          {
+            "query": "recent",
+            "seconds": 4.2047,
+            "exact": true,
+            "matched": 298875,
+            "requests": 7,
+            "failed": 1,
+            "moved_chunks": 69,
+            "local_chunks": 0
+          }
+        ]
+      },
+      "drill": {
+        "completed": 6,
+        "errors": 0,
+        "partial": 0,
+        "exact": 6,
+        "seconds": 9.966,
+        "qps": 0.602,
+        "by_query": {
+          "count": {
+            "n": 3,
+            "p50_ms": 376.421,
+            "p95_ms": 441.646,
+            "p99_ms": 441.646,
+            "max_ms": 441.646,
+            "mean_ms": 309.011,
+            "partial": 0,
+            "first_ms": 376.421
+          },
+          "group": {
+            "n": 3,
+            "p50_ms": 2499.852,
+            "p95_ms": 4106.728,
+            "p99_ms": 4106.728,
+            "max_ms": 4106.728,
+            "mean_ms": 3012.619,
+            "partial": 0,
+            "first_ms": 4106.728
+          }
+        },
+        "all_reads": {
+          "n": 6,
+          "p50_ms": 441.646,
+          "p95_ms": 4106.728,
+          "p99_ms": 4106.728,
+          "max_ms": 4106.728,
+          "mean_ms": 1660.815
+        },
+        "failovers": [
+          {
+            "query": "group",
+            "seconds": 4.1067,
+            "exact": true,
+            "matched": 4210414,
+            "requests": 5,
+            "failed": 1,
+            "moved_chunks": 176,
+            "local_chunks": 0
+          }
+        ]
+      }
+    },
+    "full": {
+      "snapshot": "62942a1",
+      "expected_events": 19392070,
+      "source_files": 200,
+      "interrupted_write": {
+        "seconds": 1300.396,
+        "rows_per_second": 14715.57,
+        "exit_codes": [
+          137,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "ingested": 19136070,
+        "rejected": 0,
+        "errors": [
+          "chunk engine: the index 'flaws' was deleted while events were written to it: the events of this call are not in it. Send them again."
+        ],
+        "all_calls": {
+          "n": 1214,
+          "p50_ms": 3848.76,
+          "p95_ms": 8756.912,
+          "p99_ms": 13690.3,
+          "max_ms": 35738.924,
+          "mean_ms": 4592.494
+        },
+        "full_batches": {
+          "n": 1168,
+          "p50_ms": 3892.758,
+          "p95_ms": 8879.435,
+          "p99_ms": 14477.749,
+          "max_ms": 35738.924,
+          "mean_ms": 4650.832
+        }
+      },
+      "operator_proof": [
+        {
+          "t": 1798287391.2407827,
+          "uid": "3ea159c7247d7865",
+          "object": "copy-06/flaws_cloudtrail03.json.gz",
+          "etag": "76fe25-18f4ca75be8b0369",
+          "expected": 44000,
+          "actual": 44000,
+          "missing": 0,
+          "extra": 0
+        }
+      ],
+      "write": {
+        "seconds": 1380.391,
+        "rows_per_second": 14048.25,
+        "raw_MB_per_second": 17.308,
+        "recovery_seconds": 79.99,
+        "recovery_rows": 256000,
+        "ingested": 19392070,
+        "rejected": 0,
+        "all_calls": {
+          "n": 1230,
+          "p50_ms": 3779.724,
+          "p95_ms": 8693.85,
+          "p99_ms": 13690.3,
+          "max_ms": 35738.924,
+          "mean_ms": 4560.028
+        },
+        "full_batches": {
+          "n": 1184,
+          "p50_ms": 3863.869,
+          "p95_ms": 8828.424,
+          "p99_ms": 14477.749,
+          "max_ms": 35738.924,
+          "mean_ms": 4616.316
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "published_before_ack",
+          "role": "writer0",
+          "after_start_s": 47.464
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 47.465
+        },
+        {
+          "action": "kill_requested",
+          "role": "reader2",
+          "after_start_s": 231.971
+        },
+        {
+          "action": "kill_requested",
+          "role": "upreader2",
+          "after_start_s": 1734.432
+        }
+      ],
+      "planner_exit_codes": {
+        "drill": 0,
+        "mixed1": 0,
+        "newmixed": 0,
+        "mixed0": 0,
+        "bench": 0,
+        "pressure2": 0,
+        "pressure3": 0,
+        "pressure0": 0,
+        "pressure1": 0,
+        "final_reads": 0,
+        "cold": 0,
+        "stable": 0
+      },
+      "inventories": [
+        {
+          "t": 1798287447.221023,
+          "action": "inventory",
+          "role": "postcompact",
+          "bytes": {
+            "segments": 2756267960,
+            "auxiliary": 264094,
+            "job": 35190
+          },
+          "objects": {
+            "segments": 218,
+            "auxiliary": 5,
+            "job": 129
+          },
+          "total": 2756567244
+        },
+        {
+          "t": 1798287753.883439,
+          "action": "inventory",
+          "role": "swept",
+          "bytes": {
+            "segments": 2189612831,
+            "auxiliary": 264094,
+            "job": 35190
+          },
+          "objects": {
+            "segments": 17,
+            "auxiliary": 5,
+            "job": 129
+          },
+          "total": 2189912115
+        }
+      ],
+      "observed_peak": {
+        "t": 1798287291.198011,
+        "sizes": {
+          "segments": 2972166931,
+          "metadata": 263031,
+          "jobs": 35128
+        },
+        "counts": {
+          "segments": 274,
+          "metadata": 6,
+          "jobs": 129
+        },
+        "total": 2972465090
+      },
+      "size": [
+        {
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          }
+        }
+      ],
+      "compact": [
+        {
+          "stage": "before",
+          "storage": {
+            "chunks": 1877363551,
+            "token_index": 313230470,
+            "footers": 203244,
+            "total": 2190797265,
+            "segments": 30,
+            "chunk_count": 2438,
+            "events": 19392070
+          }
+        },
+        {
+          "stage": "after",
+          "seconds": 3.7576568350000343,
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          },
+          "merges": 1
+        }
+      ],
+      "sweep": [
+        {
+          "stage": "swept",
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          }
+        }
+      ],
+      "resumed_size": [
+        {
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          }
+        }
+      ],
+      "final_size": [
+        {
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          }
+        }
+      ],
+      "current_size": [
+        {
+          "storage": {
+            "chunks": 1876659515,
+            "token_index": 312762535,
+            "footers": 190781,
+            "total": 2189612831,
+            "segments": 17,
+            "chunk_count": 2434,
+            "events": 19392070
+          }
+        }
+      ],
+      "id_audit": {
+        "expected": 19392070,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 57.5659359010001
+      },
+      "status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 200,
+        "done": 197,
+        "failed": 0,
+        "partial": 1,
+        "left": 3,
+        "events": 19120070,
+        "raw_bytes": 23524066476,
+        "held": 0,
+        "holders": []
+      },
+      "recovered": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 200,
+        "done": 200,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 19392070,
+        "raw_bytes": 23892234520,
+        "held": 0,
+        "holders": []
+      },
+      "restatus": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 200,
+        "done": 200,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 19392070,
+        "raw_bytes": 23892234520,
+        "held": 0,
+        "holders": []
+      },
+      "final_writer": {
+        "objects": 0,
+        "events": 0,
+        "raw_bytes": 0,
+        "failed": 0,
+        "bad_records": 0,
+        "rejected": 0,
+        "changed": 0,
+        "parts": 0,
+        "busy_seconds": 0.0,
+        "errors": [],
+        "files_seen": 200,
+        "files_matching": 200,
+        "cpu_seconds": 0.781,
+        "seconds": 0.105,
+        "workers": 1,
+        "ok": true,
+        "job": "flaws-7a2d80fb",
+        "index": "flaws",
+        "path": "s3://fleet/raw"
+      },
+      "current_status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 200,
+        "done": 200,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 19392070,
+        "raw_bytes": 23892234520,
+        "held": 0,
+        "holders": []
+      },
+      "resume": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "mixed": {
+        "completed": 470,
+        "errors": 0,
+        "partial": 8,
+        "exact": 462,
+        "seconds": 1284.43,
+        "qps": 0.3659,
+        "by_query": {
+          "count": {
+            "n": 177,
+            "p50_ms": 103.498,
+            "p95_ms": 642.144,
+            "p99_ms": 1252.47,
+            "max_ms": 1534.023,
+            "mean_ms": 194.842,
+            "partial": 0,
+            "first_ms": 219.03
+          },
+          "filtered": {
+            "n": 30,
+            "p50_ms": 852.569,
+            "p95_ms": 6692.237,
+            "p99_ms": 6774.993,
+            "max_ms": 6774.993,
+            "mean_ms": 1746.875,
+            "partial": 0,
+            "first_ms": 99.86
+          },
+          "group": {
+            "n": 28,
+            "p50_ms": 2834.304,
+            "p95_ms": 18266.098,
+            "p99_ms": 20373.287,
+            "max_ms": 20373.287,
+            "mean_ms": 6202.774,
+            "partial": 1,
+            "first_ms": 473.159
+          },
+          "recent": {
+            "n": 118,
+            "p50_ms": 3515.059,
+            "p95_ms": 18993.014,
+            "p99_ms": 20468.906,
+            "max_ms": 20872.909,
+            "mean_ms": 6052.135,
+            "partial": 3,
+            "first_ms": 253.141
+          },
+          "word": {
+            "n": 117,
+            "p50_ms": 3726.057,
+            "p95_ms": 26237.837,
+            "p99_ms": 32212.174,
+            "max_ms": 35427.258,
+            "mean_ms": 7593.719,
+            "partial": 4,
+            "first_ms": 1713.412
+          }
+        },
+        "all_reads": {
+          "n": 470,
+          "p50_ms": 839.204,
+          "p95_ms": 18555.765,
+          "p99_ms": 27689.207,
+          "max_ms": 35427.258,
+          "mean_ms": 3964.23
+        },
+        "failovers": [
+          {
+            "query": "word",
+            "seconds": 5.4933,
+            "exact": true,
+            "matched": 12327,
+            "requests": 7,
+            "failed": 1,
+            "moved_chunks": 189,
+            "local_chunks": 0
+          },
+          {
+            "query": "recent",
+            "seconds": 3.996,
+            "exact": true,
+            "matched": 404608,
+            "requests": 7,
+            "failed": 1,
+            "moved_chunks": 92,
+            "local_chunks": 0
+          }
+        ]
+      },
+      "drill": {
+        "completed": 6,
+        "errors": 0,
+        "partial": 0,
+        "exact": 6,
+        "seconds": 9.715,
+        "qps": 0.6176,
+        "by_query": {
+          "count": {
+            "n": 3,
+            "p50_ms": 40.178,
+            "p95_ms": 73.312,
+            "p99_ms": 73.312,
+            "max_ms": 73.312,
+            "mean_ms": 48.866,
+            "partial": 0,
+            "first_ms": 40.178
+          },
+          "group": {
+            "n": 3,
+            "p50_ms": 2640.698,
+            "p95_ms": 4440.303,
+            "p99_ms": 4440.303,
+            "max_ms": 4440.303,
+            "mean_ms": 3188.763,
+            "partial": 0,
+            "first_ms": 4440.303
+          }
+        },
+        "all_reads": {
+          "n": 6,
+          "p50_ms": 73.312,
+          "p95_ms": 4440.303,
+          "p99_ms": 4440.303,
+          "max_ms": 4440.303,
+          "mean_ms": 1618.814
+        },
+        "failovers": [
+          {
+            "query": "group",
+            "seconds": 4.4403,
+            "exact": true,
+            "matched": 5555207,
+            "requests": 5,
+            "failed": 1,
+            "moved_chunks": 232,
+            "local_chunks": 0
+          }
+        ]
+      },
+      "bench": {
+        "completed": 48,
+        "errors": 0,
+        "partial": 0,
+        "exact": 48,
+        "seconds": 87.805,
+        "qps": 0.5467,
+        "by_query": {
+          "count": {
+            "n": 8,
+            "p50_ms": 9.8,
+            "p95_ms": 10.822,
+            "p99_ms": 10.822,
+            "max_ms": 10.822,
+            "mean_ms": 9.944,
+            "partial": 0,
+            "first_ms": 10.822
+          },
+          "filtered": {
+            "n": 8,
+            "p50_ms": 683.999,
+            "p95_ms": 777.444,
+            "p99_ms": 777.444,
+            "max_ms": 777.444,
+            "mean_ms": 693.051,
+            "partial": 0,
+            "first_ms": 707.529
+          },
+          "group": {
+            "n": 8,
+            "p50_ms": 3899.837,
+            "p95_ms": 4636.857,
+            "p99_ms": 4636.857,
+            "max_ms": 4636.857,
+            "mean_ms": 4045.193,
+            "partial": 0,
+            "first_ms": 4636.857
+          },
+          "id": {
+            "n": 8,
+            "p50_ms": 24.989,
+            "p95_ms": 44.182,
+            "p99_ms": 44.182,
+            "max_ms": 44.182,
+            "mean_ms": 28.484,
+            "partial": 0,
+            "first_ms": 44.182
+          },
+          "recent": {
+            "n": 8,
+            "p50_ms": 2928.157,
+            "p95_ms": 3088.064,
+            "p99_ms": 3088.064,
+            "max_ms": 3088.064,
+            "mean_ms": 2932.155,
+            "partial": 0,
+            "first_ms": 3059.419
+          },
+          "word": {
+            "n": 8,
+            "p50_ms": 3213.705,
+            "p95_ms": 3690.647,
+            "p99_ms": 3690.647,
+            "max_ms": 3690.647,
+            "mean_ms": 3265.473,
+            "partial": 0,
+            "first_ms": 3347.231
+          }
+        },
+        "all_reads": {
+          "n": 48,
+          "p50_ms": 777.444,
+          "p95_ms": 4100.833,
+          "p99_ms": 4636.857,
+          "max_ms": 4636.857,
+          "mean_ms": 1829.05
+        },
+        "failovers": []
+      },
+      "pressure": {
+        "completed": 41,
+        "errors": 0,
+        "partial": 0,
+        "exact": 41,
+        "seconds": 64.327,
+        "qps": 0.6374,
+        "by_query": {
+          "count": {
+            "n": 10,
+            "p50_ms": 17.028,
+            "p95_ms": 24.542,
+            "p99_ms": 24.542,
+            "max_ms": 24.542,
+            "mean_ms": 18.076,
+            "partial": 0,
+            "first_ms": 24.542
+          },
+          "id": {
+            "n": 9,
+            "p50_ms": 45.576,
+            "p95_ms": 84.502,
+            "p99_ms": 84.502,
+            "max_ms": 84.502,
+            "mean_ms": 47.122,
+            "partial": 0,
+            "first_ms": 84.502
+          },
+          "recent": {
+            "n": 11,
+            "p50_ms": 12012.895,
+            "p95_ms": 20377.01,
+            "p99_ms": 20377.01,
+            "max_ms": 20377.01,
+            "mean_ms": 12758.958,
+            "partial": 0,
+            "first_ms": 12281.503
+          },
+          "word": {
+            "n": 11,
+            "p50_ms": 10626.388,
+            "p95_ms": 12274.444,
+            "p99_ms": 12274.444,
+            "max_ms": 12274.444,
+            "mean_ms": 10504.24,
+            "partial": 0,
+            "first_ms": 12159.609
+          }
+        },
+        "all_reads": {
+          "n": 41,
+          "p50_ms": 8556.223,
+          "p95_ms": 14279.386,
+          "p99_ms": 20377.01,
+          "max_ms": 20377.01,
+          "mean_ms": 6256.098
+        },
+        "failovers": []
+      },
+      "stable": {
+        "completed": 6,
+        "errors": 0,
+        "partial": 0,
+        "exact": 6,
+        "seconds": 13.842,
+        "qps": 0.4335,
+        "by_query": {
+          "count": {
+            "n": 3,
+            "p50_ms": 8.9,
+            "p95_ms": 15.942,
+            "p99_ms": 15.942,
+            "max_ms": 15.942,
+            "mean_ms": 10.636,
+            "partial": 0,
+            "first_ms": 7.066
+          },
+          "group": {
+            "n": 3,
+            "p50_ms": 4687.454,
+            "p95_ms": 4740.693,
+            "p99_ms": 4740.693,
+            "max_ms": 4740.693,
+            "mean_ms": 4602.825,
+            "partial": 0,
+            "first_ms": 4687.454
+          }
+        },
+        "all_reads": {
+          "n": 6,
+          "p50_ms": 15.942,
+          "p95_ms": 4740.693,
+          "p99_ms": 4740.693,
+          "max_ms": 4740.693,
+          "mean_ms": 2306.731
+        },
+        "failovers": [
+          {
+            "query": "group",
+            "seconds": 4.6875,
+            "exact": true,
+            "matched": 19392070,
+            "requests": 5,
+            "failed": 1,
+            "moved_chunks": 812,
+            "local_chunks": 0
+          }
+        ]
+      },
+      "cold": {
+        "completed": 12,
+        "errors": 0,
+        "partial": 0,
+        "exact": 12,
+        "seconds": 24.836,
+        "qps": 0.4832,
+        "by_query": {
+          "count": {
+            "n": 2,
+            "p50_ms": 6.683,
+            "p95_ms": 7.933,
+            "p99_ms": 7.933,
+            "max_ms": 7.933,
+            "mean_ms": 7.308,
+            "partial": 0,
+            "first_ms": 6.683
+          },
+          "filtered": {
+            "n": 2,
+            "p50_ms": 578.681,
+            "p95_ms": 603.836,
+            "p99_ms": 603.836,
+            "max_ms": 603.836,
+            "mean_ms": 591.259,
+            "partial": 0,
+            "first_ms": 578.681
+          },
+          "group": {
+            "n": 2,
+            "p50_ms": 3669.339,
+            "p95_ms": 6155.891,
+            "p99_ms": 6155.891,
+            "max_ms": 6155.891,
+            "mean_ms": 4912.615,
+            "partial": 0,
+            "first_ms": 6155.891
+          },
+          "id": {
+            "n": 2,
+            "p50_ms": 21.328,
+            "p95_ms": 53.309,
+            "p99_ms": 53.309,
+            "max_ms": 53.309,
+            "mean_ms": 37.318,
+            "partial": 0,
+            "first_ms": 53.309
+          },
+          "recent": {
+            "n": 2,
+            "p50_ms": 2693.323,
+            "p95_ms": 3378.769,
+            "p99_ms": 3378.769,
+            "max_ms": 3378.769,
+            "mean_ms": 3036.046,
+            "partial": 0,
+            "first_ms": 3378.769
+          },
+          "word": {
+            "n": 2,
+            "p50_ms": 3014.278,
+            "p95_ms": 4648.892,
+            "p99_ms": 4648.892,
+            "max_ms": 4648.892,
+            "mean_ms": 3831.585,
+            "partial": 0,
+            "first_ms": 4648.892
+          }
+        },
+        "all_reads": {
+          "n": 12,
+          "p50_ms": 603.836,
+          "p95_ms": 6155.891,
+          "p99_ms": 6155.891,
+          "max_ms": 6155.891,
+          "mean_ms": 2069.355
+        },
+        "failovers": []
+      },
+      "newmixed": {
+        "completed": 19,
+        "errors": 0,
+        "partial": 0,
+        "exact": 19,
+        "seconds": 200.779,
+        "qps": 0.0946,
+        "by_query": {
+          "count": {
+            "n": 7,
+            "p50_ms": 170.463,
+            "p95_ms": 637.818,
+            "p99_ms": 637.818,
+            "max_ms": 637.818,
+            "mean_ms": 263.945,
+            "partial": 0,
+            "first_ms": 637.818
+          },
+          "filtered": {
+            "n": 1,
+            "p50_ms": 10376.841,
+            "p95_ms": 10376.841,
+            "p99_ms": 10376.841,
+            "max_ms": 10376.841,
+            "mean_ms": 10376.841,
+            "partial": 0,
+            "first_ms": 10376.841
+          },
+          "group": {
+            "n": 1,
+            "p50_ms": 9338.101,
+            "p95_ms": 9338.101,
+            "p99_ms": 9338.101,
+            "max_ms": 9338.101,
+            "mean_ms": 9338.101,
+            "partial": 0,
+            "first_ms": 9338.101
+          },
+          "recent": {
+            "n": 5,
+            "p50_ms": 12454.149,
+            "p95_ms": 16855.898,
+            "p99_ms": 16855.898,
+            "max_ms": 16855.898,
+            "mean_ms": 12017.135,
+            "partial": 0,
+            "first_ms": 16855.898
+          },
+          "word": {
+            "n": 5,
+            "p50_ms": 17500.215,
+            "p95_ms": 31224.523,
+            "p99_ms": 31224.523,
+            "max_ms": 31224.523,
+            "mean_ms": 18410.504,
+            "partial": 0,
+            "first_ms": 21084.693
+          }
+        },
+        "all_reads": {
+          "n": 19,
+          "p50_ms": 9338.101,
+          "p95_ms": 31224.523,
+          "p99_ms": 31224.523,
+          "max_ms": 31224.523,
+          "mean_ms": 9142.145
+        },
+        "failovers": []
+      },
+      "final_reads": {
+        "completed": 6,
+        "errors": 0,
+        "partial": 0,
+        "exact": 6,
+        "seconds": 13.586,
+        "qps": 0.4416,
+        "by_query": {
+          "count": {
+            "n": 1,
+            "p50_ms": 16.983,
+            "p95_ms": 16.983,
+            "p99_ms": 16.983,
+            "max_ms": 16.983,
+            "mean_ms": 16.983,
+            "partial": 0,
+            "first_ms": 16.983
+          },
+          "filtered": {
+            "n": 1,
+            "p50_ms": 874.184,
+            "p95_ms": 874.184,
+            "p99_ms": 874.184,
+            "max_ms": 874.184,
+            "mean_ms": 874.184,
+            "partial": 0,
+            "first_ms": 874.184
+          },
+          "group": {
+            "n": 1,
+            "p50_ms": 5200.338,
+            "p95_ms": 5200.338,
+            "p99_ms": 5200.338,
+            "max_ms": 5200.338,
+            "mean_ms": 5200.338,
+            "partial": 0,
+            "first_ms": 5200.338
+          },
+          "id": {
+            "n": 1,
+            "p50_ms": 79.73,
+            "p95_ms": 79.73,
+            "p99_ms": 79.73,
+            "max_ms": 79.73,
+            "mean_ms": 79.73,
+            "partial": 0,
+            "first_ms": 79.73
+          },
+          "recent": {
+            "n": 1,
+            "p50_ms": 3665.398,
+            "p95_ms": 3665.398,
+            "p99_ms": 3665.398,
+            "max_ms": 3665.398,
+            "mean_ms": 3665.398,
+            "partial": 0,
+            "first_ms": 3665.398
+          },
+          "word": {
+            "n": 1,
+            "p50_ms": 3748.434,
+            "p95_ms": 3748.434,
+            "p99_ms": 3748.434,
+            "max_ms": 3748.434,
+            "mean_ms": 3748.434,
+            "partial": 0,
+            "first_ms": 3748.434
+          }
+        },
+        "all_reads": {
+          "n": 6,
+          "p50_ms": 874.184,
+          "p95_ms": 5200.338,
+          "p99_ms": 5200.338,
+          "max_ms": 5200.338,
+          "mean_ms": 2264.178
+        },
+        "failovers": []
+      },
+      "current": {
+        "completed": 12,
+        "errors": 0,
+        "partial": 0,
+        "exact": 12,
+        "seconds": 33.365,
+        "qps": 0.3597,
+        "by_query": {
+          "count": {
+            "n": 2,
+            "p50_ms": 7.365,
+            "p95_ms": 8.53,
+            "p99_ms": 8.53,
+            "max_ms": 8.53,
+            "mean_ms": 7.948,
+            "partial": 0,
+            "first_ms": 8.53
+          },
+          "filtered": {
+            "n": 2,
+            "p50_ms": 891.037,
+            "p95_ms": 967.622,
+            "p99_ms": 967.622,
+            "max_ms": 967.622,
+            "mean_ms": 929.33,
+            "partial": 0,
+            "first_ms": 891.037
+          },
+          "group": {
+            "n": 2,
+            "p50_ms": 4642.878,
+            "p95_ms": 7372.232,
+            "p99_ms": 7372.232,
+            "max_ms": 7372.232,
+            "mean_ms": 6007.555,
+            "partial": 0,
+            "first_ms": 7372.232
+          },
+          "id": {
+            "n": 2,
+            "p50_ms": 20.353,
+            "p95_ms": 60.155,
+            "p99_ms": 60.155,
+            "max_ms": 60.155,
+            "mean_ms": 40.254,
+            "partial": 0,
+            "first_ms": 60.155
+          },
+          "recent": {
+            "n": 2,
+            "p50_ms": 3705.831,
+            "p95_ms": 4490.161,
+            "p99_ms": 4490.161,
+            "max_ms": 4490.161,
+            "mean_ms": 4097.996,
+            "partial": 0,
+            "first_ms": 4490.161
+          },
+          "word": {
+            "n": 2,
+            "p50_ms": 3873.969,
+            "p95_ms": 7321.162,
+            "p99_ms": 7321.162,
+            "max_ms": 7321.162,
+            "mean_ms": 5597.566,
+            "partial": 0,
+            "first_ms": 7321.162
+          }
+        },
+        "all_reads": {
+          "n": 12,
+          "p50_ms": 967.622,
+          "p95_ms": 7372.232,
+          "p99_ms": 7372.232,
+          "max_ms": 7372.232,
+          "mean_ms": 2780.108
+        },
+        "failovers": []
+      },
+      "partial_window": {
+        "first_start_s": 693.384,
+        "last_start_s": 1228.797,
+        "last_response_s": 1241.005,
+        "groups": {
+          "n": 1,
+          "p50_ms": 18266.098,
+          "p95_ms": 18266.098,
+          "p99_ms": 18266.098,
+          "max_ms": 18266.098,
+          "mean_ms": 18266.098
+        }
+      },
+      "current_revision": "4a47b74",
+      "current_writers": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "restart_reader_revision": "2fd2604",
+      "latest_planner_revision": "1b9886f",
+      "benchmark_matches": {
+        "id": 1,
+        "count": 19392070,
+        "word": 45000,
+        "recent": 1209880,
+        "filtered": 1209880,
+        "group": 19392070
+      },
+      "request_counters": {
+        "before": {
+          "bytes_in": 13132299455,
+          "bytes_out": 44269441076,
+          "delete": 5508,
+          "get": 69210,
+          "head": 32,
+          "list": 14251,
+          "missing": 24,
+          "put": 11962,
+          "refused": 129
+        },
+        "after": {
+          "bytes_in": 13156769602,
+          "bytes_out": 44337475972,
+          "delete": 5519,
+          "get": 69552,
+          "head": 32,
+          "list": 14328,
+          "missing": 24,
+          "put": 11969,
+          "refused": 130
+        }
+      }
+    },
+    "during_receipt_before": {
+      "snapshot": "2fd2604",
+      "expected_events": 1939207,
+      "source_files": 20,
+      "write": {
+        "seconds": 233.1,
+        "rows_per_second": 8319.2,
+        "raw_MB_per_second": 10.25,
+        "exit_codes": [
+          137,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ingested": 1939207,
+        "rejected": 0,
+        "errors": [],
+        "all_calls": {
+          "n": 136,
+          "p50_ms": 4029.915,
+          "p95_ms": 7893.178,
+          "p99_ms": 12041.929,
+          "max_ms": 19151.893,
+          "mean_ms": 4366.588
+        },
+        "full_batches": {
+          "n": 116,
+          "p50_ms": 4376.621,
+          "p95_ms": 8193.775,
+          "p99_ms": 12041.929,
+          "max_ms": 19151.893,
+          "mean_ms": 4829.908
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "checkpoint_before_receipt",
+          "role": "writer0",
+          "after_start_s": 31.146
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 31.147
+        }
+      ],
+      "planner_exit_codes": {
+        "mixed0": 137,
+        "mixed1": 137
+      },
+      "size": [
+        {
+          "storage": {
+            "chunks": 187897975,
+            "token_index": 30340212,
+            "footers": 22825,
+            "total": 218261012,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        }
+      ],
+      "compact": [
+        {
+          "stage": "before",
+          "storage": {
+            "chunks": 187897975,
+            "token_index": 30751751,
+            "footers": 31678,
+            "total": 218681404,
+            "segments": 8,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        },
+        {
+          "stage": "after",
+          "seconds": 38.518577183999696,
+          "storage": {
+            "chunks": 187897975,
+            "token_index": 30340212,
+            "footers": 22825,
+            "total": 218261012,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          },
+          "merges": 1
+        }
+      ],
+      "id_audit": {
+        "expected": 1939207,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 21.37924171800023
+      },
+      "status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 20,
+        "done": 20,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 1939207,
+        "raw_bytes": 2389223452,
+        "held": 0,
+        "holders": []
+      },
+      "resume": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "mixed": {
+        "completed": 57,
+        "errors": 0,
+        "partial": 37,
+        "exact": 20,
+        "seconds": 121.153,
+        "qps": 0.4705,
+        "by_query": {
+          "count": {
+            "n": 22,
+            "p50_ms": 57.888,
+            "p95_ms": 130.815,
+            "p99_ms": 337.128,
+            "max_ms": 337.128,
+            "mean_ms": 75.039,
+            "partial": 14,
+            "first_ms": 71.359
+          },
+          "filtered": {
+            "n": 4,
+            "p50_ms": 249.564,
+            "p95_ms": 1237.57,
+            "p99_ms": 1237.57,
+            "max_ms": 1237.57,
+            "mean_ms": 563.617,
+            "partial": 2,
+            "first_ms": 1237.57
+          },
+          "group": {
+            "n": 2,
+            "p50_ms": 40020.258,
+            "p95_ms": 53860.415,
+            "p99_ms": 53860.415,
+            "max_ms": 53860.415,
+            "mean_ms": 46940.336,
+            "partial": 2,
+            "first_ms": 40020.258
+          },
+          "recent": {
+            "n": 15,
+            "p50_ms": 660.597,
+            "p95_ms": 1666.487,
+            "p99_ms": 1666.487,
+            "max_ms": 1666.487,
+            "mean_ms": 786.175,
+            "partial": 10,
+            "first_ms": 199.995
+          },
+          "word": {
+            "n": 14,
+            "p50_ms": 1542.444,
+            "p95_ms": 3078.775,
+            "p99_ms": 3078.775,
+            "max_ms": 3078.775,
+            "mean_ms": 1507.516,
+            "partial": 9,
+            "first_ms": 2477.056
+          }
+        },
+        "all_reads": {
+          "n": 57,
+          "p50_ms": 409.871,
+          "p95_ms": 3078.775,
+          "p99_ms": 53860.415,
+          "max_ms": 53860.415,
+          "mean_ms": 2292.699
+        },
+        "failovers": []
+      },
+      "partial_window": {
+        "first_start_s": 30.881,
+        "last_start_s": 132.133,
+        "last_response_s": 133.559,
+        "groups": {
+          "n": 2,
+          "p50_ms": 40020.258,
+          "p95_ms": 53860.415,
+          "p99_ms": 53860.415,
+          "max_ms": 53860.415,
+          "mean_ms": 46940.336
+        }
+      }
+    },
+    "during_receipt_after": {
+      "snapshot": "ea0e8ba",
+      "expected_events": 1939207,
+      "source_files": 20,
+      "write": {
+        "seconds": 344.112,
+        "rows_per_second": 5635.4,
+        "raw_MB_per_second": 6.943,
+        "exit_codes": [
+          137,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ingested": 1939207,
+        "rejected": 0,
+        "errors": [],
+        "all_calls": {
+          "n": 136,
+          "p50_ms": 5939.663,
+          "p95_ms": 11128.419,
+          "p99_ms": 21717.3,
+          "max_ms": 23893.853,
+          "mean_ms": 6333.034
+        },
+        "full_batches": {
+          "n": 116,
+          "p50_ms": 6078.246,
+          "p95_ms": 11464.188,
+          "p99_ms": 21717.3,
+          "max_ms": 23893.853,
+          "mean_ms": 6924.792
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "checkpoint_before_receipt",
+          "role": "writer0",
+          "after_start_s": 64.35
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 64.35
+        }
+      ],
+      "planner_exit_codes": {
+        "mixed0": 0,
+        "mixed1": 0
+      },
+      "size": [
+        {
+          "storage": {
+            "chunks": 187902350,
+            "token_index": 30340212,
+            "footers": 22861,
+            "total": 218265423,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        }
+      ],
+      "compact": [
+        {
+          "stage": "before",
+          "storage": {
+            "chunks": 187902350,
+            "token_index": 30683058,
+            "footers": 31150,
+            "total": 218616558,
+            "segments": 7,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        },
+        {
+          "stage": "after",
+          "seconds": 25.35520534399984,
+          "storage": {
+            "chunks": 187902350,
+            "token_index": 30340212,
+            "footers": 22861,
+            "total": 218265423,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          },
+          "merges": 1
+        }
+      ],
+      "id_audit": {
+        "expected": 1939207,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 14.975140716000169
+      },
+      "status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 20,
+        "done": 20,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 1939207,
+        "raw_bytes": 2389223452,
+        "held": 0,
+        "holders": []
+      },
+      "resume": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "mixed": {
+        "completed": 202,
+        "errors": 0,
+        "partial": 49,
+        "exact": 153,
+        "seconds": 315.298,
+        "qps": 0.6407,
+        "by_query": {
+          "count": {
+            "n": 76,
+            "p50_ms": 250.11,
+            "p95_ms": 1078.222,
+            "p99_ms": 1565.112,
+            "max_ms": 1565.112,
+            "mean_ms": 338.954,
+            "partial": 18,
+            "first_ms": 363.167
+          },
+          "filtered": {
+            "n": 13,
+            "p50_ms": 1555.302,
+            "p95_ms": 3800.812,
+            "p99_ms": 3800.812,
+            "max_ms": 3800.812,
+            "mean_ms": 1642.02,
+            "partial": 3,
+            "first_ms": 256.107
+          },
+          "group": {
+            "n": 12,
+            "p50_ms": 1945.786,
+            "p95_ms": 5102.009,
+            "p99_ms": 5102.009,
+            "max_ms": 5102.009,
+            "mean_ms": 2466.207,
+            "partial": 3,
+            "first_ms": 1646.696
+          },
+          "recent": {
+            "n": 51,
+            "p50_ms": 2008.489,
+            "p95_ms": 3697.231,
+            "p99_ms": 5162.743,
+            "max_ms": 5162.743,
+            "mean_ms": 2107.452,
+            "partial": 13,
+            "first_ms": 1835.322
+          },
+          "word": {
+            "n": 50,
+            "p50_ms": 2533.338,
+            "p95_ms": 4931.212,
+            "p99_ms": 6736.318,
+            "max_ms": 6736.318,
+            "mean_ms": 2891.16,
+            "partial": 12,
+            "first_ms": 6736.318
+          }
+        },
+        "all_reads": {
+          "n": 202,
+          "p50_ms": 1415.619,
+          "p95_ms": 4558.094,
+          "p99_ms": 5102.009,
+          "max_ms": 6736.318,
+          "mean_ms": 1627.423
+        },
+        "failovers": []
+      },
+      "first_exact_started_after_kill_s": 66.214,
+      "partial_window": {
+        "first_start_s": 64.429,
+        "last_start_s": 286.228,
+        "last_response_s": 286.459,
+        "groups": {
+          "n": 3,
+          "p50_ms": 1208.54,
+          "p95_ms": 1891.665,
+          "p99_ms": 1891.665,
+          "max_ms": 1891.665,
+          "mean_ms": 1421.4
+        }
+      }
+    },
+    "repeated_compaction": {
+      "snapshot": "4a47b74",
+      "expected_events": 1939207,
+      "source_files": 20,
+      "write": {
+        "seconds": 128.766,
+        "rows_per_second": 15059.91,
+        "raw_MB_per_second": 18.555,
+        "exit_codes": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "ingested": 1939207,
+        "rejected": 0,
+        "errors": [],
+        "all_calls": {
+          "n": 136,
+          "p50_ms": 2084.679,
+          "p95_ms": 3403.076,
+          "p99_ms": 5339.641,
+          "max_ms": 8047.398,
+          "mean_ms": 2122.716
+        },
+        "full_batches": {
+          "n": 116,
+          "p50_ms": 2229.331,
+          "p95_ms": 3442.065,
+          "p99_ms": 5339.641,
+          "max_ms": 8047.398,
+          "mean_ms": 2369.291
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "published_before_ack",
+          "role": "writer0",
+          "after_start_s": 13.816
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 13.816
+        },
+        {
+          "action": "published_before_ack",
+          "role": "writer1",
+          "after_start_s": 25.564
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer1",
+          "after_start_s": 25.564
+        }
+      ],
+      "planner_exit_codes": {},
+      "size": [
+        {
+          "storage": {
+            "chunks": 188172160,
+            "token_index": 30340212,
+            "footers": 22806,
+            "total": 218535178,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        }
+      ],
+      "compact": [
+        {
+          "stage": "before",
+          "storage": {
+            "chunks": 188172160,
+            "token_index": 30805353,
+            "footers": 31038,
+            "total": 219008551,
+            "segments": 8,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        },
+        {
+          "stage": "after",
+          "seconds": 7.492671670999698,
+          "storage": {
+            "chunks": 188172160,
+            "token_index": 30340212,
+            "footers": 22806,
+            "total": 218535178,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          },
+          "merges": 1
+        }
+      ],
+      "id_audit": {
+        "expected": 1939207,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 4.277814253000088
+      },
+      "status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 20,
+        "done": 20,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 1939207,
+        "raw_bytes": 2389223452,
+        "held": 0,
+        "holders": []
+      },
+      "resume": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "checkpoint_counts": [
+        1,
+        2
+      ],
+      "proof": {
+        "segments": 1,
+        "target": "001a2b24b734b-530d419504fd",
+        "removed": false,
+        "receipt": false,
+        "direct": false,
+        "confirmed": true,
+        "stored": false
+      },
+      "forced": [
+        {
+          "chunks": 5163775,
+          "token_index": 961347,
+          "footers": 1472,
+          "total": 6126594,
+          "segments": 1,
+          "chunk_count": 8,
+          "events": 64000
+        },
+        {
+          "chunks": 7943773,
+          "token_index": 1602460,
+          "footers": 3360,
+          "total": 9549593,
+          "segments": 1,
+          "chunk_count": 16,
+          "events": 128000
+        }
+      ]
+    },
+    "combined_failure": {
+      "snapshot": "4a47b74",
+      "expected_events": 1939207,
+      "source_files": 20,
+      "write": {
+        "seconds": 103.22,
+        "rows_per_second": 18787.04,
+        "raw_MB_per_second": 23.147,
+        "exit_codes": [
+          137,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ingested": 1939207,
+        "rejected": 0,
+        "errors": [],
+        "all_calls": {
+          "n": 136,
+          "p50_ms": 1946.028,
+          "p95_ms": 2808.848,
+          "p99_ms": 4434.925,
+          "max_ms": 5759.853,
+          "mean_ms": 1947.34
+        },
+        "full_batches": {
+          "n": 116,
+          "p50_ms": 2036.285,
+          "p95_ms": 2808.848,
+          "p99_ms": 4115.8,
+          "max_ms": 5759.853,
+          "mean_ms": 2138.016
+        }
+      },
+      "failures_injected": [
+        {
+          "action": "checkpoint_before_receipt",
+          "role": "writer0",
+          "after_start_s": 24.207
+        },
+        {
+          "action": "kill_requested",
+          "role": "writer0",
+          "after_start_s": 24.208
+        },
+        {
+          "action": "kill_requested",
+          "role": "reader2",
+          "after_start_s": 28.104
+        }
+      ],
+      "planner_exit_codes": {
+        "mixed0": 0,
+        "mixed1": 0
+      },
+      "size": [
+        {
+          "storage": {
+            "chunks": 187902410,
+            "token_index": 30340212,
+            "footers": 22601,
+            "total": 218265223,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        }
+      ],
+      "compact": [
+        {
+          "stage": "before",
+          "storage": {
+            "chunks": 187902410,
+            "token_index": 30738989,
+            "footers": 30327,
+            "total": 218671726,
+            "segments": 3,
+            "chunk_count": 252,
+            "events": 1939207
+          }
+        },
+        {
+          "stage": "after",
+          "seconds": 7.172807545000069,
+          "storage": {
+            "chunks": 187902410,
+            "token_index": 30340212,
+            "footers": 22601,
+            "total": 218265223,
+            "segments": 1,
+            "chunk_count": 252,
+            "events": 1939207
+          },
+          "merges": 1
+        }
+      ],
+      "id_audit": {
+        "expected": 1939207,
+        "missing": 0,
+        "extra": 0,
+        "unexpected_files": 0,
+        "seconds": 4.553202460000193
+      },
+      "status": {
+        "job": "flaws-7a2d80fb",
+        "partitions": 64,
+        "objects": 20,
+        "done": 20,
+        "failed": 0,
+        "partial": 0,
+        "left": 0,
+        "events": 1939207,
+        "raw_bytes": 2389223452,
+        "held": 0,
+        "holders": []
+      },
+      "resume": [
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        },
+        {
+          "objects": 0,
+          "events": 0,
+          "failed": 0,
+          "rejected": 0,
+          "changed": 0,
+          "errors": [],
+          "ok": true
+        }
+      ],
+      "mixed": {
+        "completed": 107,
+        "errors": 0,
+        "partial": 38,
+        "exact": 69,
+        "seconds": 92.644,
+        "qps": 1.155,
+        "by_query": {
+          "count": {
+            "n": 40,
+            "p50_ms": 22.386,
+            "p95_ms": 110.962,
+            "p99_ms": 366.346,
+            "max_ms": 366.346,
+            "mean_ms": 39.887,
+            "partial": 14,
+            "first_ms": 83.697
+          },
+          "filtered": {
+            "n": 7,
+            "p50_ms": 96.404,
+            "p95_ms": 199.615,
+            "p99_ms": 199.615,
+            "max_ms": 199.615,
+            "mean_ms": 103.187,
+            "partial": 3,
+            "first_ms": 96.404
+          },
+          "group": {
+            "n": 6,
+            "p50_ms": 321.681,
+            "p95_ms": 694.72,
+            "p99_ms": 694.72,
+            "max_ms": 694.72,
+            "mean_ms": 389.783,
+            "partial": 3,
+            "first_ms": 694.72
+          },
+          "recent": {
+            "n": 27,
+            "p50_ms": 258.397,
+            "p95_ms": 496.051,
+            "p99_ms": 1078.199,
+            "max_ms": 1078.199,
+            "mean_ms": 310.637,
+            "partial": 9,
+            "first_ms": 122.155
+          },
+          "word": {
+            "n": 27,
+            "p50_ms": 407.131,
+            "p95_ms": 1196.037,
+            "p99_ms": 1884.579,
+            "max_ms": 1884.579,
+            "mean_ms": 511.638,
+            "partial": 9,
+            "first_ms": 1884.579
+          }
+        },
+        "all_reads": {
+          "n": 107,
+          "p50_ms": 237.457,
+          "p95_ms": 694.72,
+          "p99_ms": 1196.037,
+          "max_ms": 1884.579,
+          "mean_ms": 251.009
+        },
+        "failovers": [
+          {
+            "query": "recent",
+            "seconds": 0.457,
+            "exact": false,
+            "matched": 130,
+            "requests": 6,
+            "failed": 1,
+            "moved_chunks": 2,
+            "local_chunks": 0
+          },
+          {
+            "query": "word",
+            "seconds": 0.3179,
+            "exact": false,
+            "matched": 1140,
+            "requests": 7,
+            "failed": 1,
+            "moved_chunks": 17,
+            "local_chunks": 0
+          }
+        ]
+      },
+      "first_exact_started_after_kill_s": 33.836,
+      "partial_window": {
+        "first_start_s": 24.013,
+        "last_start_s": 56.689,
+        "last_response_s": 57.006,
+        "groups": {
+          "n": 3,
+          "p50_ms": 317.019,
+          "p95_ms": 694.72,
+          "p99_ms": 694.72,
+          "max_ms": 694.72,
+          "mean_ms": 422.067
+        }
+      }
+    }
+  }
+}

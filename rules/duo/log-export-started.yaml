@@ -1,0 +1,53 @@
+id: duo.log-export-started
+name: Duo log export started
+description: >
+  An administrator started an export of Duo logs. The export lists who authenticates to what and
+  from where, and shows an intruder what has been recorded.
+severity: low
+status: active
+data_sources: ["duo:admin"]
+query: |
+  _type=duo:admin ecs.event.action=log_export_start
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.discovery, attack.t1654, attack.collection, audit-tampering]
+alert:
+  title: "Duo log export started by {{ ecs.user.name }}"
+  fields:
+    - {label: Administrator, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+false_positives:
+  - "Audits and manual investigations."
+investigation:
+  - "Everything the administrator did: _type=duo:admin ecs.user.name=\"<actor>\" | stats count() by
+    ecs.event.action, ecs.resource.type, ecs.source.ip"
+  - "How the administrator signed in: _type=duo:admin ecs.event.action=(admin_login
+    admin_login_error admin_2fa_error) ecs.user.name=\"<actor>\" | table _time, ecs.event.action,
+    ecs.source.ip, access_device.location.country"
+  - "Administrator actions around the alert: _type=duo:admin | table _time, ecs.event.action,
+    ecs.user.name, ecs.resource.name, ecs.source.ip"
+references:
+  - https://duo.com/docs/adminapi
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: log export started
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: log_export_start,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "203.0.113.80"}, location: {country: Netherlands}},
+         outcome: {result: SUCCESS}, ecs: {event: {action: log_export_start, outcome: success,
+         provider: duo}, user: {name: Erin Admin}, source: {ip: "203.0.113.80"}}}
+    expect: {alerts: 1, groups: [Erin Admin]}
+  - name: administrator signed in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:admin", action: {name: admin_login,
+         details: null}, actor: {name: Erin Admin, type: admin},
+         access_device: {ip: {address: "198.51.100.77"}, location: {country: Ireland}},
+         outcome: {result: SUCCESS}, ecs: {event: {action: admin_login, outcome: success,
+         provider: duo}, user: {name: Erin Admin}, source: {ip: "198.51.100.77"}}}
+    expect: {alerts: 0}

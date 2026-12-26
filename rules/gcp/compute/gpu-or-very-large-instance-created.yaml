@@ -1,0 +1,115 @@
+id: gcp.compute.gpu-or-very-large-instance-created
+name: GPU or very large instance created
+description: >
+  An instance was created with a GPU attached or of an accelerator-optimized or very large
+  machine type. These are what cryptocurrency miners and model-training thieves launch with
+  stolen credentials, and they are the most expensive capacity to leave running.
+severity: medium
+query: |
+  _type=gcp:audit protoPayload.serviceName=compute.googleapis.com
+    protoPayload.methodName=(*.compute.instances.insert *.compute.instances.bulkInsert)
+    operation.first=true (protoPayload.request.guestAccelerators.acceleratorCount>=1
+    or protoPayload.request.machineType=(*/a2-* */a3-* */a4-* */g2-* */g4-* */m1-* */m2-* */m3-*
+    */*-standard-96 */*-highcpu-96 */*-standard-112 */*-highcpu-176 */*-standard-224))
+window: 5m
+every: 1m
+group_by: [protoPayload.authenticationInfo.principalEmail]
+dedup: 6h
+tags: [attack.impact, attack.t1496.001, attack.t1578.002]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.authenticationInfo.principalEmail }} created a GPU or very large instance in {{ resource.labels.zone }}"
+  fields:
+    - {label: "Machine type", value: "{{ protoPayload.request.machineType }}"}
+    - {label: Zone, value: "{{ resource.labels.zone }}"}
+    - {label: Accelerators, value: "{{ protoPayload.request.guestAccelerators.acceleratorCount }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Machine-learning and rendering teams; exclude their projects or service accounts.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/compute/docs/gpus
+  - https://docs.cloud.google.com/compute/docs/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on an a2-highgpu instance
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "web-frontend@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         serviceAccountKeyName: "//iam.googleapis.com/projects/example-project/serviceAccounts/web-frontend@example-project.iam.gserviceaccount.com/keys/0a1b2c3d4e5f"},
+         requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-01,
+         machineType: "projects/example-project/zones/us-central1-a/machineTypes/a2-highgpu-8g",
+         guestAccelerators: [{acceleratorCount: 8,
+         acceleratorType: "projects/example-project/zones/us-central1-a/acceleratorTypes/nvidia-tesla-a100"}]}},
+         insertId: d2359e0b98496fcd, resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: us-central1-a}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "web-frontend@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:web-frontend@example-project.iam.gserviceaccount.com",
+         email: "web-frontend@example-project.iam.gserviceaccount.com"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1-a},
+         resource: {name: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         type: gce_instance}}}
+    expect: {alerts: 1}
+  - name: quiet on an e2-medium instance
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "deploy@example-project.iam.gserviceaccount.com",
+         principalSubject: "serviceAccount:deploy@example-project.iam.gserviceaccount.com"},
+         requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: compute.googleapis.com, methodName: v1.compute.instances.insert,
+         authorizationInfo: [{resource: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         permission: compute.insert, granted: true}],
+         resourceName: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         request: {"@type": "type.googleapis.com/compute.instances.insert", name: worker-01,
+         machineType: "projects/example-project/zones/us-central1-a/machineTypes/e2-medium"}},
+         insertId: d2359e0b98496fcd, resource: {type: gce_instance,
+         labels: {project_id: example-project, zone: us-central1-a}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         operation: {id: operation-1766232000000-63a1b2c3d4e5f-0a1b2c3d,
+         producer: compute.googleapis.com, first: true},
+         ecs: {event: {action: v1.compute.instances.insert, outcome: success,
+         provider: compute.googleapis.com},
+         user: {name: "deploy@example-project.iam.gserviceaccount.com",
+         id: "serviceAccount:deploy@example-project.iam.gserviceaccount.com",
+         email: "deploy@example-project.iam.gserviceaccount.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}, region: us-central1-a},
+         resource: {name: "projects/example-project/zones/us-central1-a/instances/worker-01",
+         type: gce_instance}}}
+    expect: {alerts: 0}

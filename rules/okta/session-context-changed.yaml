@@ -1,0 +1,56 @@
+id: okta.session-context-changed
+name: Okta flagged a session whose context changed
+description: >
+  Okta reported a roaming session, a significant change of session context or a failed policy
+  re-evaluation for a signed-in user. These events are raised when the address or device behind
+  a live session changes, which is how a hijacked session shows up.
+severity: medium
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=(security.session.detect_client_roaming user.session.context.change policy.auth_reevaluate.fail)
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.credential-access, attack.t1539, attack.defense-evasion, attack.t1550.004, account-takeover]
+alert:
+  title: "Session context changed for {{ actor.alternateId }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+    - {label: Event, value: "{{ eventType }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "Laptops that move between office Wi-Fi and a mobile hotspot during a session."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Other accounts and actions from the same address: _type=okta:system client.ipAddress=\"<ip>\" |
+    stats count() by actor.alternateId, eventType, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/oie/en-us/content/topics/itp/overview.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: context change
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: user.session.context.change, actor: {id: "00u1abcdEFGHijklm5d7", type: User,
+         alternateId: alice@example.com, displayName: Alice Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 1, groups: [alice@example.com]}
+  - name: ordinary sign-in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u1abcdEFGHijklm5d7", type: User, alternateId: alice@example.com,
+         displayName: Alice Example}, client: {ipAddress: "198.51.100.24",
+         geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

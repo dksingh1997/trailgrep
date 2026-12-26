@@ -1,0 +1,9 @@
+{
+ "body": {
+  "error": {
+   "code": "self_change",
+   "message": "You cannot disable your own account."
+  }
+ },
+ "status": 409
+}

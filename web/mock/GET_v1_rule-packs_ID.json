@@ -1,0 +1,287 @@
+{
+ "id": "atlassian",
+ "name": "Atlassian",
+ "description": "Detections over the Atlassian organisation audit log. Covers sign-in failures and sign-ins from two countries, admin group and organisation role grants, API tokens, administrators logging in as users, identity provider, authentication policy, IP allowlist and domain changes, data exports, and AI feature settings.",
+ "version": "1",
+ "source_types": [
+  "atlassian:audit"
+ ],
+ "maintainer": "Trailgrep",
+ "rule_count": 14,
+ "installed_version": null,
+ "installed_at": null,
+ "status": "available",
+ "update_available": false,
+ "update": {
+  "new": 0,
+  "changed": 0,
+  "removed": 0
+ },
+ "added": [],
+ "changed": [],
+ "removed": [],
+ "outdated": [],
+ "kept_modified": [],
+ "rules": [
+  {
+   "id": "atlassian.activity-by-deactivated-user",
+   "name": "Activity by an Atlassian account after it was deactivated",
+   "severity": "high",
+   "description": "An account that was deactivated or suspended in the last day still performed actions afterwards. An API token or session issued before the deactivation is still accepted.",
+   "tactics": [
+    "persistence",
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1078.004"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.admin-logged-in-as-user",
+   "name": "Atlassian administrator logged in as another user",
+   "severity": "high",
+   "description": "An administrator used the log in as user feature. For the length of that session they act with the other person's identity and access, and what they do is recorded under it.",
+   "tactics": [
+    "privilege-escalation",
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1078.004",
+    "T1134"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.ai-feature-settings-changed",
+   "name": "Atlassian Rovo or Atlassian Intelligence settings changed",
+   "severity": "low",
+   "description": "Rovo or Atlassian Intelligence was activated, deactivated or reconfigured for a product or the organisation. The assistant searches and summarizes whatever the connected products and third-party connectors expose to it.",
+   "tactics": [
+    "persistence",
+    "collection"
+   ],
+   "techniques": [
+    "T1098",
+    "T1213"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.api-token-created",
+   "name": "Atlassian API token or API key created",
+   "severity": "medium",
+   "description": "An API token or organisation API key was created. It works without the identity provider, without MFA and from anywhere, with the rights of the user or organisation it belongs to.",
+   "tactics": [
+    "persistence",
+    "credential-access"
+   ],
+   "techniques": [
+    "T1098.001",
+    "T1528"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.authentication-policy-changed",
+   "name": "Atlassian authentication policy or two-step verification requirement changed",
+   "severity": "high",
+   "description": "An authentication policy was created, changed or deleted, or the two-step verification requirement was changed. Policies decide who must use single sign-on and a second factor and how long sessions last.",
+   "tactics": [
+    "defense-evasion",
+    "persistence",
+    "credential-access"
+   ],
+   "techniques": [
+    "T1556.006"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.data-export-started",
+   "name": "Atlassian data export started",
+   "severity": "high",
+   "description": "An export of site, product or user data was started. An export gathers issues, pages, attachments or the user directory into one downloadable archive.",
+   "tactics": [
+    "collection",
+    "exfiltration"
+   ],
+   "techniques": [
+    "T1213.001",
+    "T1530"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.domain-claim-changed",
+   "name": "Atlassian verified domain added or removed",
+   "severity": "medium",
+   "description": "A domain was verified, claimed or removed from the organisation. Claiming a domain makes every account on it a managed account under the organisation's policies; removing one takes its accounts out from under single sign-on and MFA enforcement.",
+   "tactics": [
+    "defense-evasion",
+    "persistence"
+   ],
+   "techniques": [
+    "T1484.002"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.ip-allowlist-changed",
+   "name": "Atlassian IP allowlist changed",
+   "severity": "medium",
+   "description": "An IP allowlist was created, changed or deleted. The allowlist limits product access to known networks; adding a range or removing the list opens the products to the internet.",
+   "tactics": [
+    "defense-evasion"
+   ],
+   "techniques": [
+    "T1562.007"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.login-failures-many-users-one-source",
+   "name": "One address failed Atlassian sign-in for many users",
+   "severity": "medium",
+   "description": "One address had failed sign-ins for eight or more Atlassian accounts in fifteen minutes. Someone is trying passwords across the organisation's accounts.",
+   "tactics": [
+    "credential-access"
+   ],
+   "techniques": [
+    "T1110.003"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.login-failures-then-success",
+   "name": "Repeated failed Atlassian sign-ins for one user, then a success",
+   "severity": "high",
+   "description": "An account had six or more failed sign-ins in fifteen minutes and then signed in. Check whether the success came from the address that was failing.",
+   "tactics": [
+    "credential-access",
+    "initial-access"
+   ],
+   "techniques": [
+    "T1110.001",
+    "T1078.004"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.organization-admin-role-granted",
+   "name": "Atlassian organisation or product admin role granted",
+   "severity": "high",
+   "description": "A user was granted an administrator role for the organisation or a product. Organisation admins control authentication policy, domains, API keys and every site.",
+   "tactics": [
+    "privilege-escalation",
+    "persistence"
+   ],
+   "techniques": [
+    "T1098"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.signin-from-two-countries",
+   "name": "Atlassian sign-ins from two countries within an hour",
+   "severity": "medium",
+   "description": "One account signed in from two or more countries within an hour. One of the sessions is probably not the owner's.",
+   "tactics": [
+    "initial-access"
+   ],
+   "techniques": [
+    "T1078.004"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.sso-or-identity-provider-changed",
+   "name": "Atlassian SAML single sign-on or identity provider configuration changed",
+   "severity": "high",
+   "description": "The SAML single sign-on configuration or an identity provider connection was added, changed or removed. Pointing sign-in at another identity provider lets its owner sign in as any managed account.",
+   "tactics": [
+    "defense-evasion",
+    "persistence",
+    "credential-access"
+   ],
+   "techniques": [
+    "T1556.007",
+    "T1484.002"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  },
+  {
+   "id": "atlassian.user-added-to-admin-group",
+   "name": "User added to an Atlassian administrators group",
+   "severity": "high",
+   "description": "A user was added to a group whose name marks it as administrative, such as site-admins or org-admins. Members can manage users, product access and site settings.",
+   "tactics": [
+    "privilege-escalation",
+    "persistence"
+   ],
+   "techniques": [
+    "T1098"
+   ],
+   "source_types": [
+    "atlassian:audit"
+   ],
+   "state": "not_installed",
+   "status": null
+  }
+ ],
+ "lookup_tables": [],
+ "maintenance_windows": [],
+ "muted": false
+}

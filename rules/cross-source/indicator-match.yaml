@@ -1,0 +1,71 @@
+id: cross.threat-intel.indicator-match
+name: Event matched a threat intelligence indicator
+description: >
+  The enrichment step found an address, domain or hash from a threat intelligence table in an event
+  and wrote `threat.indicator`. The match says a known-bad thing touched your environment; which
+  field matched says whether it was knocking or being called.
+severity: medium
+status: active
+query: |
+  threat.indicator.value:*
+window: 5m
+every: 1m
+group_by: [threat.indicator.value]
+dedup: 6h
+tags: [attack.command-and-control, attack.t1071, attack.reconnaissance, attack.t1595]
+alert:
+  title: "Indicator {{ threat.indicator.value }} from {{ threat.indicator.source }} seen in {{ _type }}"
+  fields:
+    - {label: "Indicator", value: "{{ threat.indicator.value }}"}
+    - {label: "Type", value: "{{ threat.indicator.type }}"}
+    - {label: "Feed", value: "{{ threat.indicator.source }}"}
+    - {label: "Matched field", value: "{{ threat.indicator.matched_field }}"}
+    - {label: "Log source", value: "{{ _type }}"}
+false_positives:
+  - "Inbound scanning from listed addresses against public services."
+  - "Stale indicators on shared hosting or cloud addresses."
+investigation:
+  - "Every event with the indicator: threat.indicator.value={{ threat.indicator.value }} | stats
+    count() as events by _type, ecs.source.ip, ecs.destination.ip, ecs.event.action"
+  - "Whether an internal host started the conversation: ecs.destination.ip={{ threat.indicator.value
+    }} | stats count() as events by ecs.source.ip, ecs.destination.port"
+  - "Successful sign-ins or accepted requests involving it: threat.indicator.value={{
+    threat.indicator.value }} ecs.event.outcome=success | table _time, _type, ecs.user.name,
+    ecs.event.action"
+references:
+  - "https://feodotracker.abuse.ch/"
+  - "https://attack.mitre.org/techniques/T1071/"
+  - "https://attack.mitre.org/techniques/T1595/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a flow to a listed address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK", "ecs": {"event": {"action": "ACCEPT",
+         "outcome": "success", "provider": "vpc-flow-logs.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 44321}, "destination": {"ip": "203.0.113.80",
+         "port": 443}, "network": {"transport": "tcp"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}}, "resource": {"name": "eni-0a1b2c3d4e5f60718",
+         "type": "AWS::EC2::NetworkInterface"}}, "threat": {"indicator": {"value": "203.0.113.80",
+         "type": "ip", "source": "feodo_tracker", "matched_field": "ecs.destination.ip",
+         "matched_value": "203.0.113.80", "tags": ["botnet"]}}}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for an event without an indicator"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "198.51.100.7", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK", "ecs": {"event": {"action": "ACCEPT",
+         "outcome": "success", "provider": "vpc-flow-logs.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 44321}, "destination": {"ip": "198.51.100.7",
+         "port": 443}, "network": {"transport": "tcp"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}}, "resource": {"name": "eni-0a1b2c3d4e5f60718",
+         "type": "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}

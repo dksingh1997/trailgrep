@@ -1,0 +1,20 @@
+{
+ "id": "bt_0001",
+ "state": "done",
+ "rules_total": 4,
+ "rules_done": 4,
+ "rules_fired": 3,
+ "would_raise": 17,
+ "started_at": "2026-12-24T12:03:24.000Z",
+ "finished_at": "2026-12-24T12:03:24.000Z",
+ "started_by": "admin@example.com",
+ "request": {
+  "end": "2026-12-24T12:03:24.000Z",
+  "index": null,
+  "notify": false,
+  "open_alerts": false,
+  "rules": 4,
+  "start": "2026-12-17T12:03:24.000Z"
+ },
+ "error": null
+}

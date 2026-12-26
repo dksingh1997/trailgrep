@@ -1,0 +1,83 @@
+id: endpoint.windows.rdp-logon-from-public-address
+name: Windows remote desktop logon from a public address
+description: >
+  A remote interactive logon (type 10) succeeded from an address outside the private ranges. RDP on
+  this computer is reachable from the internet and somebody holds working credentials for it.
+severity: high
+status: active
+data_sources: ["windows:security"]
+query: |
+  _type=windows:security ecs.event.action=logon ecs.event.outcome=success ecs.source.ip:* (LogonType=10 or **.LogonType=10)
+  | where not is_private_ip(ecs.source.ip)
+window: 5m
+every: 1m
+group_by: [ecs.resource.name, ecs.user.name]
+dedup: 1h
+tags: [attack.initial-access, attack.t1133, attack.lateral-movement, attack.t1021.001]
+alert:
+  title: "RDP logon by {{ ecs.user.name }} from {{ ecs.source.ip }} on {{ ecs.resource.name }}"
+  fields:
+    - {label: "Computer", value: "{{ ecs.resource.name }}"}
+    - {label: "Account", value: "{{ ecs.user.name }}"}
+    - {label: "Action", value: "{{ ecs.event.action }}"}
+    - {label: "Source address", value: "{{ ecs.source.ip }}"}
+false_positives:
+  - "Cloud virtual machines reached through a public address with source restrictions."
+investigation:
+  - "Failures from the address before it succeeded: _type=windows:security ecs.event.action=logon
+    ecs.event.outcome=failure ecs.source.ip={{ ecs.source.ip }} | stats count() as failures by
+    ecs.user.name, ecs.resource.name"
+  - "Processes started on the computer after the logon: _type=windows:security
+    ecs.event.action=process-created | stats count() as processes by ecs.resource.name,
+    ecs.user.name"
+  - "What the account did on other computers: _type=windows:security ecs.user.name=\"{{
+    ecs.user.name }}\" | stats count() as events by ecs.resource.name, ecs.event.action,
+    ecs.source.ip"
+references:
+  - "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor"
+  - "https://attack.mitre.org/techniques/T1133/"
+  - "https://attack.mitre.org/techniques/T1021/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a type 10 logon from the internet"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4624",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "10", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0x0",
+         "SubStatus": "0x0"}}, "ecs": {"event": {"action": "logon", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "fires for the NXLog layout"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "EventTime": "2026-12-20T10:07:00Z", "Hostname": "dc01.example.com", "EventID": 4624,
+         "SourceName": "Microsoft-Windows-Security-Auditing", "Channel": "Security",
+         "RecordNumber": 310180, "TargetUserName": "administrator", "TargetDomainName": "EXAMPLE",
+         "LogonType": "10", "IpAddress": "203.0.113.80", "IpPort": "49732", "Status": "0x0",
+         "SubStatus": "0x0", "ecs": {"event": {"action": "logon", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "administrator"},
+         "source": {"ip": "203.0.113.80", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 1}
+  - name: "quiet for RDP from the internal network"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "windows:security",
+         "@timestamp": "2026-12-20T10:07:00Z", "host": {"name": "dc01.example.com"},
+         "winlog": {"channel": "Security", "computer_name": "dc01.example.com", "event_id": "4624",
+         "provider_name": "Microsoft-Windows-Security-Auditing", "record_id": 310180,
+         "event_data": {"TargetUserName": "alice", "TargetDomainName": "EXAMPLE", "LogonType": "10",
+         "IpAddress": "10.0.4.9", "IpPort": "49732", "Status": "0x0", "SubStatus": "0x0"}},
+         "ecs": {"event": {"action": "logon", "outcome": "success",
+         "provider": "Microsoft-Windows-Security-Auditing"}, "user": {"name": "alice"},
+         "source": {"ip": "10.0.4.9", "port": 49732}, "resource": {"name": "dc01.example.com",
+         "type": "host"}}}
+    expect: {alerts: 0}

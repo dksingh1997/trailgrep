@@ -1,0 +1,55 @@
+{
+ "name": "pricing",
+ "updated_at": "2026-12-24T10:00:00.000000Z",
+ "value": {
+  "currency": "USD",
+  "rates": [
+   {
+    "profile": "full",
+    "rate_per_gb": "0.30",
+    "retention": "30d"
+   },
+   {
+    "profile": "full",
+    "rate_per_gb": "0.40",
+    "retention": "90d"
+   },
+   {
+    "profile": "full",
+    "rate_per_gb": "0.60",
+    "retention": "1y"
+   },
+   {
+    "profile": "lean",
+    "rate_per_gb": "0.18",
+    "retention": "30d"
+   },
+   {
+    "profile": "lean",
+    "rate_per_gb": "0.24",
+    "retention": "90d"
+   },
+   {
+    "profile": "lean",
+    "rate_per_gb": "0.36",
+    "retention": "1y"
+   },
+   {
+    "profile": "compact",
+    "rate_per_gb": "0.12",
+    "retention": "30d"
+   },
+   {
+    "profile": "compact",
+    "rate_per_gb": "0.16",
+    "retention": "90d"
+   },
+   {
+    "profile": "compact",
+    "rate_per_gb": "0.25",
+    "retention": "1y"
+   }
+  ]
+ },
+ "version": 1
+}

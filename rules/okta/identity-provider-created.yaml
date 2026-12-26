@@ -1,0 +1,60 @@
+id: okta.identity-provider-created
+name: External identity provider added to Okta
+description: >
+  A new identity provider was created. Anyone who controls an inbound IdP can assert to be any
+  user of the tenant, so adding one is a way to sign in as an administrator without their
+  password or factors.
+severity: high
+status: active
+data_sources: ["okta:system"]
+query: |
+  _type=okta:system eventType=system.idp.lifecycle.create outcome.result=SUCCESS
+window: 5m
+every: 1m
+group_by: [actor.alternateId]
+dedup: 1h
+tags: [attack.persistence, attack.defense-evasion, attack.t1484.002, attack.t1556.007, idp-tampering]
+alert:
+  title: "{{ actor.alternateId }} added identity provider {{ target.displayName }}"
+  fields:
+    - {label: Actor, value: "{{ actor.alternateId }}"}
+    - {label: Identity provider, value: "{{ target.displayName }}"}
+    - {label: Source IP, value: "{{ client.ipAddress }}"}
+    - {label: Country, value: "{{ client.geographicalContext.country }}"}
+false_positives:
+  - "A planned federation with a partner or an acquired company."
+investigation:
+  - "How the actor signed in before the change: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result,
+    client.ipAddress, client.geographicalContext.country, debugContext.debugData.behaviors"
+  - "Other administrative changes by the actor: _type=okta:system actor.alternateId=\"<actor>\"
+    eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create
+    policy.rule.update policy.lifecycle.update system.idp.lifecycle.create zone.update) | table
+    _time, eventType, target.displayName, client.ipAddress"
+  - "Sign-ins that came through an external IdP since: _type=okta:system
+    eventType=user.authentication.auth_via_IDP | stats count() by actor.alternateId,
+    target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://help.okta.com/en-us/content/topics/security/identity_providers.htm
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: new SAML IdP
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: system.idp.lifecycle.create, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}, target: [{type: IdentityProvider, displayName: partner-sso}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: IdP deleted
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "okta:system",
+         eventType: system.idp.lifecycle.delete, actor: {id: "00u4defgHIJKlmnop8g0", type: User,
+         alternateId: admin@example.com, displayName: Erin Admin},
+         client: {ipAddress: "198.51.100.24", geographicalContext: {country: Ireland}},
+         outcome: {result: SUCCESS}, target: [{type: IdentityProvider, displayName: partner-sso}]}
+    expect: {alerts: 0}

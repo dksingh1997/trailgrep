@@ -1,0 +1,235 @@
+"""Small parts the running side is built from.
+
+    Claims, ClaimedState   two runners never read the same object at the same time
+    RecordingBuffer        a push buffer that reports every object it writes
+    PrefixedStreamState    one checkpoint table shared by many stream connections
+    explain                what went wrong in a run, in words, and what to do
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
+
+from trailgrep.collect.errors import AuthError, CollectorError, RateLimited
+from trailgrep.ingest import DONE, FileRecord, RunAborted
+
+from .checks import pull_failure, queue_failure, scrub, storage_failure
+from .errors import ConnectionsError
+
+#: The status `ClaimedState` reports for an object another runner is reading. It is not
+#: one of the ingest statuses, so the ingest runner treats the object as needing no work.
+BUSY = "busy"
+_AUTH_CODES = ("AccessDenied", "AccessDeniedException", "InvalidAccessKeyId",
+               "SignatureDoesNotMatch", "ExpiredToken", "InvalidToken",
+               "InvalidClientTokenId", "UnrecognizedClientException", "403")
+
+
+class Claims(object):
+    """Which runner is reading which object. Shared by every runner in the process."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._owners: Dict[Tuple[str, str, str], str] = {}
+
+    def claim(self, slot: Tuple[str, str, str], owner: str) -> bool:
+        """True when `owner` holds the object now (it was free, or already its own)."""
+        with self._lock:
+            return self._owners.setdefault(slot, owner) == owner
+
+    def release(self, slot: Tuple[str, str, str], owner: str) -> None:
+        with self._lock:
+            if self._owners.get(slot) == owner:
+                del self._owners[slot]
+
+    def release_all(self, owner: str) -> None:
+        with self._lock:
+            for slot in [slot for slot, held in self._owners.items() if held == owner]:
+                del self._owners[slot]
+
+
+class ClaimedState(object):
+    """A `FileState` for one runner that hides objects another runner is reading.
+
+    A live run and a backfill of the same index rule share the record of what is done,
+    which stops an object from being read twice one after the other. This stops it
+    from being read twice at once: the first runner to ask about an object holds it
+    until it records the outcome, and the other one is told the object needs no work.
+    """
+
+    def __init__(self, inner: Any, claims: Claims, owner: str):
+        self.inner = inner
+        self.claims = claims
+        self.owner = owner
+
+    def get(self, rule_id: str, key: str, etag: str) -> Optional[FileRecord]:
+        slot = (rule_id, key, etag)
+        if not self.claims.claim(slot, self.owner):
+            return FileRecord(rule_id=rule_id, key=key, etag=etag, status=BUSY)
+        found = self.inner.get(rule_id, key, etag)
+        if found is not None and found.status == DONE:
+            self.claims.release(slot, self.owner)
+        return found
+
+    def put(self, record: FileRecord) -> None:
+        self.inner.put(record)
+        self.claims.release((record.rule_id, record.key, record.etag), self.owner)
+
+    def checkpoint(self, records: List[FileRecord]) -> None:
+        """Persist a request still in progress without releasing its object claims."""
+        save = getattr(self.inner, "checkpoint", None)
+        if callable(save):
+            save(records)
+        else:
+            for record in records:
+                self.inner.put(record)
+
+    def release_all(self) -> None:
+        """Give up every object still held, at the end of a run."""
+        self.claims.release_all(self.owner)
+
+
+class RecordingBuffer(object):
+    """A `PushBuffer` that tells `on_key` about every object it writes.
+
+    `flush_if_due` always flushes: the caller decides when a batch ends (the end of a
+    push request, the end of a stream read), so nothing waits in memory for a timer.
+    """
+
+    def __init__(self, inner: Any, on_key: Callable[[str], Any]):
+        self.inner = inner
+        self.on_key = on_key
+        self.lock = threading.Lock()  # one request or one stream read at a time
+
+    def __len__(self) -> int:
+        return len(self.inner)
+
+    def _note(self, key: Optional[str]) -> Optional[str]:
+        if key:
+            self.on_key(key)
+        return key
+
+    def add(self, event: Dict[str, Any]) -> Optional[str]:
+        return self._note(self.inner.add(event))
+
+    def add_many(self, events: Any) -> List[str]:
+        keys = []
+        for event in events:
+            key = self.add(event)
+            if key:
+                keys.append(key)
+        return keys
+
+    def flush(self) -> Optional[str]:
+        return self._note(self.inner.flush())
+
+    def flush_if_due(self) -> Optional[str]:
+        return self.flush()
+
+
+class PrefixedStreamState(object):
+    """A stream checkpoint store whose keys all start with one connection's id."""
+
+    def __init__(self, inner: Any, prefix: str):
+        self.inner = inner
+        self.prefix = prefix
+
+    def get(self, key: str) -> Optional[str]:
+        return self.inner.get(self.prefix + key)
+
+    def put(self, key: str, value: str) -> None:
+        self.inner.put(self.prefix + key, value)
+
+    def put_many(self, items: Dict[str, str]) -> None:
+        self.inner.put_many({self.prefix + key: value for key, value in items.items()})
+
+    def items(self, prefix: str = "") -> Iterator[Tuple[str, str]]:
+        cut = len(self.prefix)
+        for key, value in self.inner.items(self.prefix + prefix):
+            yield key[cut:], value
+
+
+def _secret_values(values: Optional[Mapping[str, Any]]) -> List[str]:
+    found: List[str] = []
+    for value in (values or {}).values():
+        if isinstance(value, str):
+            found.append(value)
+        elif isinstance(value, dict):
+            found.extend(_secret_values(value))
+    return found
+
+
+def explain(err: BaseException, method: str, source_type: str,
+            settings: Optional[Mapping[str, Any]] = None, prefix: str = "",
+            stage: str = "") -> Dict[str, Any]:
+    """Why a run failed: `{"kind", "message", "fix", "retry_after"}`.
+
+    kind: `auth` (credentials rejected or not allowed), `throttled` (the vendor asked
+    Trailgrep to slow down), `engine` (the search engine did not take the events),
+    `config` (a saved setting cannot be used) or `other`.
+    settings: the storage account or the collector config, for wording and so that no
+    secret in it can appear in the message. stage: `queue` when reading the queue.
+    """
+    secrets = _secret_values(settings)
+    if isinstance(err, RunAborted):
+        cause = err.__cause__ or err
+        return {"kind": "engine", "retry_after": None,
+                "message": "The search engine did not accept the events: %s"
+                           % (scrub(cause, secrets),),
+                "fix": "Check that the engine is running (GET /v1/status). Nothing is "
+                       "lost: Trailgrep continues from where it stopped."}
+    if isinstance(err, ConnectionsError):
+        return {"kind": "config", "retry_after": None, "message": err.message,
+                "fix": "Edit the connection and correct that setting."}
+    if isinstance(err, CollectorError):
+        found = pull_failure(err, source_type, secrets)
+        kind = "other"
+        if isinstance(err, RateLimited):
+            kind = "throttled"
+        elif isinstance(err, AuthError):
+            kind = "auth"
+        fix = found["fix"]
+        if kind == "auth":
+            fix = "Rotate the credentials of this connection. " + (fix or "")
+        return {"kind": kind, "message": found["detail"], "fix": fix,
+                "retry_after": getattr(err, "retry_after", None)}
+    if method == "s3":
+        found = queue_failure(err, settings or {}) if stage == "queue" \
+            else storage_failure(err, settings or {}, prefix)
+        code = str(getattr(err, "code", "") or "")
+        auth = code in _AUTH_CODES or type(err).__name__ == "CredentialsError"
+        throttled = code in ("SlowDown", "Throttling", "ThrottlingException",
+                             "RequestLimitExceeded", "TooManyRequestsException")
+        if (settings or {}).get("type") in ("gcs", "azure"):
+            # Google and Azure have their own codes; the check already sorted them.
+            auth = found["cause"] in ("bad_credentials", "no_permission")
+            throttled = found["cause"] == "rate_limited"
+        return {"kind": "auth" if auth else "throttled" if throttled else "other",
+                "message": found["detail"], "fix": found["fix"], "retry_after": None}
+    code = str(getattr(err, "code", "") or "")
+    kind = "auth" if code in _AUTH_CODES or type(err).__name__ in (
+        "CredentialsError", "KafkaAuthError") else "other"
+    return {"kind": kind, "retry_after": None,
+            "message": "The %s could not be read: %s: %s"
+                       % ("stream" if method == "stream" else "source",
+                          type(err).__name__, scrub(err, secrets)),
+            "fix": "Test the connection (POST /v1/connections/test with its "
+                   "connection_id) to see which step fails. Trailgrep keeps retrying."}
+
+
+__all__ = ["BUSY", "ClaimedState", "Claims", "PrefixedStreamState", "RecordingBuffer",
+           "event_hook", "explain"]
+
+
+def event_hook(detect: Any, plan: Any) -> Any:
+    """The hook ingest calls with every event of one index rule: the detection service's
+    stream matcher, told which index the events go to (an alert has to know where its
+    events came from so that a reader's data scope can be applied to it). None when
+    there is no detection service."""
+    if detect is None:
+        return None
+    index = getattr(getattr(plan, "rule", None), "index", None)
+    observer = getattr(detect, "observer", None)
+    if callable(observer) and isinstance(index, str) and index:
+        return observer(index)
+    return getattr(detect, "observe", None)

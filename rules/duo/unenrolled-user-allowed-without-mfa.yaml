@@ -1,0 +1,54 @@
+id: duo.unenrolled-user-allowed-without-mfa
+name: User without a Duo enrolment allowed in without MFA
+description: >
+  A sign-in succeeded because policy lets users who have not enrolled a device through without a
+  second factor. A password for any unenrolled account, including dormant ones, is then enough.
+severity: medium
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth result=success reason=(allow_unenrolled_user allow_unenrolled_user_on_trusted_network)
+window: 5m
+every: 1m
+group_by: [user.name]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1556.006, attack.initial-access, attack.t1078, policy-weakened]
+alert:
+  title: "Unenrolled user {{ user.name }} allowed without MFA into {{ application.name }}"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Application, value: "{{ application.name }}"}
+    - {label: Source IP, value: "{{ access_device.ip }}"}
+    - {label: Country, value: "{{ access_device.location.country }}"}
+false_positives:
+  - "Service accounts on an application whose policy is meant to allow this."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: unenrolled user let through
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: svc-backup, key: DUEXAMPLESVC-BA}, email: svc-backup@example.com,
+         result: success, reason: allow_unenrolled_user, factor: not_available,
+         application: {name: Example VPN}, access_device: {ip: "203.0.113.80",
+         location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [svc-backup]}
+  - name: enrolled user approved a push
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: svc-backup, key: DUEXAMPLESVC-BA}, email: svc-backup@example.com,
+         result: success, reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+    expect: {alerts: 0}

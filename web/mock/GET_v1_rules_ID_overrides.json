@@ -1,0 +1,5 @@
+{
+ "rule_id": "onepassword.account-recovery-started-or-completed",
+ "overrides": null,
+ "effective_severity": "medium"
+}

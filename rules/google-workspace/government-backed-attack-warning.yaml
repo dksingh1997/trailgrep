@@ -1,0 +1,49 @@
+id: google-workspace.government-backed-attack-warning
+name: Government-backed attack warning for a user
+description: >
+  Google warned that a government-backed group may be trying to compromise a user. These
+  warnings are sent to a tiny share of accounts and mean the user is being targeted personally.
+severity: critical
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=gov_attack_warning
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.initial-access, attack.t1566, attack.reconnaissance, attack.t1598, account-takeover]
+alert:
+  title: "Government-backed attack warning for {{ actor.email }}"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+false_positives:
+  - "None expected."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Everything the account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+  - https://knowledge.workspace.google.com/admin/reports/government-backed-attack-alerts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: warning
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: attack_warning,
+         name: gov_attack_warning}]}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: suspicious login
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: carol@example.com}, events: [{type: account_warning,
+         name: suspicious_login}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

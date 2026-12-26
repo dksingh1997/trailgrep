@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "allow",
+   "message": "`allow`: 'ten dot zero' is not a CIDR block such as 10.0.0.0/8 or an address such as 192.0.2.10."
+  }
+ },
+ "status": 400
+}

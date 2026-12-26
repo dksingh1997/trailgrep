@@ -1,0 +1,33 @@
+{
+ "ok": false,
+ "checks": [
+  {
+   "id": "sts:AssumeRole",
+   "label": "Assume the role with the external id",
+   "status": "pass",
+   "detail": null,
+   "fix": null
+  },
+  {
+   "id": "s3:GetBucketLocation",
+   "label": "Find the bucket's region",
+   "status": "pass",
+   "detail": "us-east-1",
+   "fix": null
+  },
+  {
+   "id": "s3:ListBucket",
+   "label": "List objects under the prefix",
+   "status": "fail",
+   "detail": "AccessDenied",
+   "fix": "Add s3:ListBucket on arn:aws:s3:::example-org-trail to the role's policy, then check again."
+  },
+  {
+   "id": "s3:GetObject",
+   "label": "Read one object",
+   "status": "skipped",
+   "detail": "Needs the list permission first",
+   "fix": null
+  }
+ ]
+}

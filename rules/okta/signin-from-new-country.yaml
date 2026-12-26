@@ -1,0 +1,97 @@
+id: okta.signin-from-new-country
+name: Sign-in from a country that is new for the user
+description: >
+  A user signed in from a country they had not signed in from in the last thirty days, after at
+  least a week of sign-ins from elsewhere. Trailgrep keeps the countries of every user itself, so the
+  rule also works where Okta's own behaviour detection is switched off, and the alert lists the
+  countries that were known.
+severity: low
+status: active
+data_sources: ["okta:system"]
+type: new_value
+query: |
+  _type=okta:system eventType=user.session.start outcome.result=SUCCESS
+    client.geographicalContext.country:*
+fields: [client.geographicalContext.country]
+scope: [actor.alternateId]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [actor.alternateId, client.geographicalContext.country]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "{{ actor.alternateId }} signed in from {{ new_value }} for the first time"
+  fields:
+    - {label: "User", value: "{{ actor.alternateId }}"}
+    - {label: "New", value: "{{ new_value }}"}
+    - {label: "Seen before", value: "{{ known_before }}"}
+    - {label: "History since", value: "{{ history_since }}"}
+false_positives:
+  - >-
+    Travel, and people who work through a VPN with exits in other countries.
+  - >-
+    Mobile networks whose addresses are registered in a neighbouring country.
+investigation:
+  - "How the user signed in around the alert: _type=okta:system actor.alternateId=\"<actor>\" eventType=(user.session.start user.authentication.auth_via_mfa) | table _time, outcome.result, client.ipAddress, client.geographicalContext.country, client.userAgent.os, client.userAgent.browser, securityContext.asOrg"
+  - "What the user has been seen with over the last month: _type=okta:system actor.alternateId=\"<actor>\" eventType=user.session.start | stats count() as events, earliest() as first_seen, latest() as last_seen by client.geographicalContext.country | sort first_seen"
+  - "Changes made by the user after it: _type=okta:system actor.alternateId=\"<actor>\" eventType=(user.account.privilege.grant group.privilege.grant system.api_token.create user.mfa.factor.activate user.mfa.factor.deactivate policy.rule.update) | table _time, eventType, target.displayName, client.ipAddress"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a value that is new for the user
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         203.0.113.80, geographicalContext: {country: Brazil}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+    expect: {alerts: 1, groups: [alice@example.com|Brazil]}
+  - name: quiet for what the user always signs in with
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: alice@example.com, displayName:
+         Alice}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+    expect: {alerts: 0}
+  - name: quiet for a user with less than a week of history
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-18T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: bob@example.com, displayName:
+         Bob}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         198.51.100.24, geographicalContext: {country: Ireland}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'okta:system', eventType: user.session.start, severity:
+         INFO, actor: {id: 00u1abcdEFGHijklm5d7, type: User, alternateId: bob@example.com, displayName:
+         Bob}, client: {userAgent: {os: Mac OS X, browser: CHROME}, device: Computer, ipAddress:
+         203.0.113.80, geographicalContext: {country: Brazil}}, outcome: {result: SUCCESS},
+         securityContext: {asNumber: 64496, asOrg: example broadband, isProxy: false}}
+    expect: {alerts: 0}

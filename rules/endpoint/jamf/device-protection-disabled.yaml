@@ -1,0 +1,75 @@
+id: endpoint.jamf.device-protection-disabled
+name: "Mac reports System Integrity Protection, Gatekeeper or FileVault off"
+description: >
+  An inventory report shows System Integrity Protection or Gatekeeper disabled, or the boot volume
+  not encrypted. Each control has to be switched off deliberately (SIP needs recovery mode), and
+  macOS malware installers ask users to do exactly that.
+severity: medium
+status: active
+data_sources: ["jamf:inventory"]
+query: |
+  _type=jamf:inventory (security.sipStatus=DISABLED or security.gatekeeperStatus=DISABLED or operatingSystem.fileVault2Status=NOT_ENCRYPTED)
+window: 1h
+every: 15m
+group_by: [general.name]
+dedup: 24h
+tags: [attack.defense-evasion, attack.t1553.001, attack.t1562.001]
+alert:
+  title: "macOS protection disabled on {{ general.name }}"
+  fields:
+    - {label: "Computer", value: "{{ general.name }}"}
+    - {label: "User", value: "{{ userAndLocation.username }}"}
+    - {label: "SIP", value: "{{ security.sipStatus }}"}
+    - {label: "Gatekeeper", value: "{{ security.gatekeeperStatus }}"}
+    - {label: "FileVault", value: "{{ operatingSystem.fileVault2Status }}"}
+false_positives:
+  - "Developer and kernel-extension test machines with SIP off by agreement."
+  - "New machines reporting before FileVault enrolment completes."
+investigation:
+  - "Earlier inventory reports for the computer: _type=jamf:inventory general.name=\"{{ general.name
+    }}\" | table _time, security.sipStatus, security.gatekeeperStatus,
+    operatingSystem.fileVault2Status"
+  - "Other computers in the same state: _type=jamf:inventory (security.sipStatus=DISABLED or
+    security.gatekeeperStatus=DISABLED) | stats count() as reports by general.name"
+  - "Endpoint detections for the user: ecs.user.name={{ userAndLocation.username }}
+    _type=(crowdstrike:events sentinelone:threats sophos:alerts) | table _time, _type,
+    ecs.event.action, ecs.resource.name"
+references:
+  - "https://developer.jamf.com/jamf-pro/docs"
+  - "https://attack.mitre.org/techniques/T1553/001/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when SIP is disabled"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "jamf:inventory", "id": "101",
+         "udid": "55900BDC-347C-58B1-D249-F32244B11D30", "general": {"name": "alice-mbp",
+         "lastIpAddress": "198.51.100.24", "lastReportedIpV4": "10.20.4.17", "platform": "Mac",
+         "remoteManagement": {"managed": true}, "supervised": true,
+         "reportDate": "2026-12-20T10:07:00Z", "lastLoggedInUsernameBinary": "alice"},
+         "userAndLocation": {"username": "alice", "email": "alice@example.com"},
+         "hardware": {"make": "Apple", "model": "MacBook Pro (14-inch, 2024)",
+         "serialNumber": "EXAMPLESER0101"}, "operatingSystem": {"name": "macOS", "version": "15.2",
+         "fileVault2Status": "ALL_ENCRYPTED"}, "security": {"sipStatus": "DISABLED",
+         "gatekeeperStatus": "APP_STORE_AND_IDENTIFIED_DEVELOPERS", "firewallEnabled": true,
+         "autoLoginDisabled": true, "remoteDesktopEnabled": false,
+         "secureBootLevel": "FULL_SECURITY"}}
+    expect: {alerts: 1, groups: ["alice-mbp"]}
+  - name: "quiet for a healthy Mac"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "jamf:inventory", "id": "101",
+         "udid": "55900BDC-347C-58B1-D249-F32244B11D30", "general": {"name": "alice-mbp",
+         "lastIpAddress": "198.51.100.24", "lastReportedIpV4": "10.20.4.17", "platform": "Mac",
+         "remoteManagement": {"managed": true}, "supervised": true,
+         "reportDate": "2026-12-20T10:07:00Z", "lastLoggedInUsernameBinary": "alice"},
+         "userAndLocation": {"username": "alice", "email": "alice@example.com"},
+         "hardware": {"make": "Apple", "model": "MacBook Pro (14-inch, 2024)",
+         "serialNumber": "EXAMPLESER0101"}, "operatingSystem": {"name": "macOS", "version": "15.2",
+         "fileVault2Status": "ALL_ENCRYPTED"}, "security": {"sipStatus": "ENABLED",
+         "gatekeeperStatus": "APP_STORE_AND_IDENTIFIED_DEVELOPERS", "firewallEnabled": true,
+         "autoLoginDisabled": true, "remoteDesktopEnabled": false,
+         "secureBootLevel": "FULL_SECURITY"}}
+    expect: {alerts: 0}

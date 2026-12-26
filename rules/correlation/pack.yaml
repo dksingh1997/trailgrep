@@ -1,0 +1,12 @@
+id: correlation
+name: "Correlation"
+description: >
+  Correlation rules that join the alerts of other rules for one account, host, address, repository
+  or cluster identity: multi-step account takeover, endpoint detections followed by data leaving,
+  intrusion stages on one machine, web and DNS attack chains and Kubernetes escalation. They read
+  the detections store, so the member rules from the cross-source, endpoint, network, email,
+  m365, kubernetes, aws, okta and github packs must be installed for them to fire.
+version: 1
+source_types:
+  - "trailgrep:detection"
+maintainer: Trailgrep

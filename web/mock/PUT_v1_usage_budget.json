@@ -1,0 +1,35 @@
+{
+ "budget": {
+  "monthly_gb": 500.0,
+  "warn_at": [
+   0.8,
+   1.0
+  ],
+  "on_exceed": "notify",
+  "budget_sink_id": null,
+  "connection_caps": []
+ },
+ "month": "2026-12",
+ "month_to_date_gb": 0.002151,
+ "projected_gb": 0.0,
+ "used_fraction": 0.0,
+ "state": "ok",
+ "thresholds": [
+  {
+   "at": 0.8,
+   "gb": 400.0,
+   "crossed": false,
+   "crossed_at": null
+  },
+  {
+   "at": 1.0,
+   "gb": 500.0,
+   "crossed": false,
+   "crossed_at": null
+  }
+ ],
+ "paused_connections": [],
+ "pause_unavailable": false,
+ "connection_caps": [],
+ "checked_at": "2026-12-24T12:03:55Z"
+}

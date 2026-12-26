@@ -1,0 +1,51 @@
+id: google-workspace.directory-list-downloaded
+name: User or group member list downloaded
+description: >
+  An administrator downloaded the list of users, groups or group members. The export is a ready
+  target list for phishing and spraying, and one of the first things taken from a compromised
+  admin session.
+severity: low
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=(DOWNLOAD_USERLIST_CSV DOWNLOAD_USERLIST GROUP_MEMBERS_DOWNLOAD GROUP_LIST_DOWNLOAD)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.discovery, attack.t1087.004, attack.t1069.003, data-exposure]
+alert:
+  title: "{{ actor.email }} downloaded a directory list ({{ events.name }})"
+  fields:
+    - {label: Admin, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Licence audits and HR reconciliation."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-user-settings
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: user list downloaded
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: DOWNLOAD_USERLIST_CSV}], ipAddress: "203.0.113.80"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: user created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com}, events: [{type: USER_SETTINGS,
+         name: CREATE_USER, parameters: [{name: USER_EMAIL, value: newhire@example.com}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

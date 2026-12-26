@@ -1,0 +1,60 @@
+id: entra.cross-tenant-access-settings-changed
+name: Cross-tenant access settings changed
+description: >
+  A partner organisation was added to cross-tenant access settings, or the default or a
+  partner's settings were changed. Trusting another tenant's MFA and device claims, or opening
+  inbound access, lets accounts you do not manage satisfy your policies.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName:"cross-tenant access setting" result=success
+window: 5m
+every: 1m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1484.002, attack.persistence, attack.t1098, idp-tampering]
+alert:
+  title: "Cross-tenant access settings changed by {{ initiatedBy.user.userPrincipalName }}"
+  fields:
+    - {label: Changed by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Activity, value: "{{ activityDisplayName }}"}
+    - {label: Setting, value: "{{ targetResources.displayName }}"}
+false_positives:
+  - "A new business partner onboarded for collaboration."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Guest and external sign-ins since the change: _type=entra:signin status.errorCode=0
+    crossTenantAccessType:* | stats count() by userPrincipalName, homeTenantId, appDisplayName"
+references:
+  - https://learn.microsoft.com/en-us/entra/external-id/cross-tenant-access-overview
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-infrastructure
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: partner tenant added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Add a partner to cross-tenant access setting, category: Policy,
+         result: success, loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: admin@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Policy, displayName: "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f",
+         modifiedProperties: [{displayName: tenantId, oldValue: null,
+         newValue: "\"9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f\""}]}]}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: authorization policy updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Update authorization policy, category: Policy, result: success,
+         loggedByService: Core Directory, initiatedBy: {user: {userPrincipalName: admin@example.com,
+         ipAddress: "198.51.100.61"}}, targetResources: [{type: Policy,
+         displayName: Authorization Policy}]}
+    expect: {alerts: 0}

@@ -1,0 +1,86 @@
+id: network.web.sensitive-file-served
+name: "Server returned a secrets, key or repository file"
+description: >
+  A request for an environment file, Git metadata, a credentials or key file, a database dump or a
+  backup of a configuration file was answered with status 200. If the body was the real file, its
+  secrets are now public and must be rotated.
+severity: high
+status: active
+data_sources: ["aws:alb", "aws:cloudfront", "cloudflare:http", "nginx:access", "apache:access", "fastly:http",
+  "zeek:http", "suricata:eve"]
+query: |
+  _type=(aws:alb aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) ecs.http.response.status_code=200 ecs.url.path=(/.env /.env.* /.git/config /.git/HEAD /.aws/credentials /.ssh/id_rsa /id_rsa /.htpasswd /.npmrc /.docker/config.json /wp-config.php.bak /wp-config.php~ /config.php.bak /backup.sql /dump.sql /database.sql /db.sql /server.key /phpinfo.php /.DS_Store)
+window: 5m
+every: 1m
+group_by: [ecs.source.ip, ecs.url.path]
+dedup: 1h
+tags: [attack.credential-access, attack.t1552.001, attack.initial-access, attack.t1190]
+alert:
+  title: "{{ ecs.url.path }} served to {{ ecs.source.ip }}"
+  fields:
+    - {label: "Client", value: "{{ ecs.source.ip }}"}
+    - {label: "Host", value: "{{ ecs.url.domain }}"}
+    - {label: "Path", value: "{{ ecs.url.path }}"}
+    - {label: "Status", value: "{{ ecs.http.response.status_code }}"}
+    - {label: "User agent", value: "{{ ecs.user_agent.original }}"}
+false_positives:
+  - "Applications that answer every path with a 200 landing page (check the response size)."
+investigation:
+  - "Other clients requesting the path: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access
+    apache:access fastly:http zeek:http suricata:eve) ecs.url.path=\"{{ ecs.url.path }}\" | stats count() as requests by
+    ecs.source.ip, ecs.http.response.status_code"
+  - "Everything the client requested: _type=(aws:alb aws:cloudfront cloudflare:http nginx:access
+    apache:access fastly:http zeek:http suricata:eve) ecs.source.ip={{ ecs.source.ip }} | stats count() as requests by
+    ecs.url.path, ecs.http.request.method, ecs.http.response.status_code | sort -requests"
+  - "The client address in other sources: ecs.source.ip={{ ecs.source.ip }} not _type=(aws:alb
+    aws:cloudfront cloudflare:http nginx:access apache:access fastly:http zeek:http suricata:eve) | stats count() as events
+    by _type, ecs.event.action, ecs.event.outcome"
+references:
+  - "https://owasp.org/www-project-web-security-testing-guide/"
+  - "https://attack.mitre.org/techniques/T1552/001/"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when /.env returns 200"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:cloudfront", "date": "2026-12-20",
+         "time": "10:07:00", "x_edge_location": "DUB2-C1", "sc_bytes": 812, "c_ip": "203.0.113.80",
+         "cs_method": "GET", "cs_host": "d111111abcdef8.cloudfront.net", "cs_uri_stem": "/.env",
+         "sc_status": 200, "cs_user_agent": "curl/8.5.0", "x_edge_result_type": "Miss",
+         "x_host_header": "www.example.com", "cs_protocol": "https", "cs_bytes": 387,
+         "c_port": 25260, "timestamp": "2026-12-20T10:07:00Z", "ecs": {"event": {"action": "GET",
+         "outcome": "success", "provider": "cloudfront.amazonaws.com"},
+         "source": {"ip": "203.0.113.80", "port": 25260}, "user_agent": {"original": "curl/8.5.0"},
+         "url": {"domain": "www.example.com", "path": "/.env"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 200}},
+         "cloud": {"provider": "aws"}, "resource": {"name": "d111111abcdef8.cloudfront.net",
+         "type": "AWS::CloudFront::Distribution"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80|/.env"]}
+  - name: "quiet when it returns 404"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "nginx:access", "remote_addr": "203.0.113.80",
+         "timestamp": "2026-12-20T10:07:00Z", "request": "GET /.env HTTP/1.1",
+         "request_method": "GET", "request_uri": "/.env", "server_protocol": "HTTP/1.1",
+         "status": 404, "body_bytes_sent": 5120, "http_user_agent": "curl/8.5.0",
+         "ecs": {"event": {"action": "GET", "outcome": "failure", "provider": "nginx"},
+         "source": {"ip": "203.0.113.80"}, "user_agent": {"original": "curl/8.5.0"},
+         "url": {"path": "/.env"}, "http": {"request": {"method": "GET"},
+         "response": {"status_code": 404}}, "error": {"code": "404"}}}
+    expect: {alerts: 0}
+  - name: "fires when Zeek sees /.git/config answered with 200"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "zeek:http", "ts": 1797761280.0,
+         "uid": "CUM0KZ3MLUfNB0c001", "id.orig_h": "203.0.113.80", "id.orig_p": 40001,
+         "id.resp_h": "10.0.1.25", "id.resp_p": 80, "method": "GET", "host": "shop.example.com",
+         "uri": "/.git/config", "version": "1.1", "user_agent": "curl/8.5.0", "status_code": 200,
+         "status_msg": "OK", "ecs": {"event": {"provider": "zeek", "action": "GET",
+         "outcome": "success"}, "source": {"ip": "203.0.113.80", "port": 40001},
+         "destination": {"ip": "10.0.1.25", "port": 80}, "user_agent": {"original": "curl/8.5.0"},
+         "url": {"domain": "shop.example.com", "path": "/.git/config"},
+         "http": {"request": {"method": "GET"}, "response": {"status_code": 200}},
+         "resource": {"name": "shop.example.com", "type": "host"}}}
+    expect: {alerts: 1, groups: ["203.0.113.80|/.git/config"]}

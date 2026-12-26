@@ -1,0 +1,120 @@
+id: endpoint.sentinelone.same-threat-on-many-hosts
+name: Same SentinelOne threat on three or more hosts
+description: >
+  One file hash was reported as a threat on three or more hosts within an hour. That is either
+  malware spreading through shares or remote execution, or a deployment tool pushing something the
+  agent dislikes; both need a decision quickly.
+severity: high
+status: active
+data_sources: ["sentinelone:threats"]
+query: |
+  _type=sentinelone:threats threatInfo.sha1:*
+  | stats dc(agentRealtimeInfo.agentComputerName) as hosts, values(agentRealtimeInfo.agentComputerName) as host_names, values(threatInfo.threatName) as names by threatInfo.sha1
+  | where hosts >= 3
+window: 1h
+every: 5m
+group_by: [threatInfo.sha1]
+dedup: 4h
+tags: [attack.lateral-movement, attack.t1570, attack.t1080]
+alert:
+  title: "Threat {{ threatInfo.sha1 }} seen on {{ hosts }} hosts"
+  fields:
+    - {label: "SHA-1", value: "{{ threatInfo.sha1 }}"}
+    - {label: "Hosts", value: "{{ host_names }}"}
+    - {label: "Names", value: "{{ names }}"}
+false_positives:
+  - "Software distribution of an internal tool that needs an exclusion."
+investigation:
+  - "Each detection of the file: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }} |
+    table _time, agentRealtimeInfo.agentComputerName, threatInfo.filePath,
+    threatInfo.originatorProcess, threatInfo.mitigationStatus"
+  - "Where it is not mitigated: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }} not
+    threatInfo.mitigationStatus=mitigated | stats count() as open by
+    agentRealtimeInfo.agentComputerName"
+  - "Process users that started it: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }}
+    | stats count() as detections by threatInfo.processUser"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1570/"
+  - "https://attack.mitre.org/techniques/T1080/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when three hosts report one hash"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:45:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000001500", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000001500", "threatName": "upd.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\upd.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T09:45:00Z"}, "indicators": []}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000001200", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE02",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000001200", "threatName": "upd.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\upd.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T09:50:00Z"}, "indicators": []}
+      - {"_time": "2026-12-20T09:55:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000900", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE03",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000900", "threatName": "upd.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\upd.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T09:55:00Z"}, "indicators": []}
+    expect: {alerts: 1, groups: ["da39a3ee5e6b4b0d3255bfef95601890afd80709"]}
+  - name: "quiet for one host"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000001800", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000001800", "threatName": "upd.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\upd.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T09:40:00Z"}, "indicators": []}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000001200", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000001200", "threatName": "upd.exe",
+         "classification": "Malware", "confidenceLevel": "malicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\upd.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T09:50:00Z"}, "indicators": []}
+    expect: {alerts: 0}

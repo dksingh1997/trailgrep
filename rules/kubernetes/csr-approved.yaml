@@ -1,0 +1,73 @@
+id: k8s.csr.approved-by-user
+name: Certificate signing request approved outside the control plane
+description: >
+  A user or outside service account approved a CertificateSigningRequest. The signed client
+  certificate authenticates as whatever name and groups the request asked for, cannot be revoked,
+  and stays valid after the approver's own access is removed.
+severity: medium
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(update patch) objectRef.resource=certificatesigningrequests
+  objectRef.subresource=approval responseStatus.code<400 not user.username=(system:apiserver system:kube-controller-manager system:kube-scheduler system:kube-proxy system:node:* system:serviceaccount:kube-system:* eks:*)
+window: 5m
+every: 1m
+group_by: [user.username]
+dedup: 1h
+tags: [attack.persistence, attack.t1098, attack.credential-access, attack.t1649]
+alert:
+  title: "{{ user.username }} approved certificate signing request {{ objectRef.name }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+    - {label: "Request name", value: "{{ objectRef.name }}"}
+false_positives:
+  - "Administrators issuing client certificates for new users or kubelet serving certificates."
+investigation:
+  - "Who created the request and what it asked for: _type=(k8s:audit aws:eksaudit)
+    objectRef.resource=certificatesigningrequests objectRef.name=\"{{ objectRef.name }}\" | table
+    _time, verb, user.username, objectRef.subresource, sourceIPs"
+  - "Everything this identity did in the cluster around the alert: _type=(k8s:audit aws:eksaudit)
+    user.username=\"{{ user.username }}\" | stats count() as requests by verb, objectRef.resource,
+    objectRef.namespace | sort -requests"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/"
+  - "https://attack.mitre.org/techniques/T1098/"
+  - "https://attack.mitre.org/techniques/T1649/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an approval"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/certificates.k8s.io/v1/certificatesigningrequests/mallory-client/approval",
+         "verb": "update", "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "certificatesigningrequests", "name": "mallory-client",
+         "apiGroup": "certificates.k8s.io", "apiVersion": "v1", "subresource": "approval"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for the controller manager's automatic approvals"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "stage": "ResponseComplete",
+         "requestURI": "/apis/certificates.k8s.io/v1/certificatesigningrequests/csr-8xk2p/approval",
+         "verb": "update", "user": {"username": "system:kube-controller-manager",
+         "groups": ["developers", "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "certificatesigningrequests", "name": "csr-8xk2p",
+         "apiGroup": "certificates.k8s.io", "apiVersion": "v1", "subresource": "approval"},
+         "responseStatus": {"metadata": {}, "code": 200},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

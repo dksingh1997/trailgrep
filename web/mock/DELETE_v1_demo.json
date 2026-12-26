@@ -1,0 +1,37 @@
+{
+ "removed": {
+  "cases": 2,
+  "alerts": 95,
+  "detections": 294,
+  "saved_queries": 7,
+  "dashboards": 10,
+  "entities": 3,
+  "sinks": 1,
+  "users": 6,
+  "connections": 10,
+  "index_rules": 10,
+  "storage_accounts": 1,
+  "rules": 698,
+  "rule_packs": 11,
+  "indexes": 4,
+  "files": 1739
+ },
+ "left": [
+  {
+   "what": "_detections",
+   "count": 294,
+   "why": "The detections of the demo's rules. The built-in indexes take no deletions (`builtin_index`), and the engine removes single events only once their splits are mature. These documents leave when the retention of the index removes them."
+  },
+  {
+   "what": "_usage",
+   "count": null,
+   "why": "The ingest and query usage of the days the demo covers, and the daily usage counters behind the usage pages. The built-in indexes take no deletions (`builtin_index`), and the engine removes single events only once their splits are mature. These documents leave when the retention of the index removes them."
+  },
+  {
+   "what": "_audit",
+   "count": null,
+   "why": "What was recorded while the demo was loaded, used and removed. An audit log is not edited. The built-in indexes take no deletions (`builtin_index`), and the engine removes single events only once their splits are mature. These documents leave when the retention of the index removes them."
+  }
+ ],
+ "line": "Demo data removed: 95 alerts, 2 cases, 10 connections, 10 dashboards, 294 detections, 3 entities, 1739 files, 10 index rules, 4 indexes, 11 rule packs, 698 rules, 7 saved queries, 1 sink, 1 storage account, 6 users. Its documents in the built-in indexes _detections, _usage, _audit stay until the retention of each index removes them: built-in indexes take no deletions."
+}

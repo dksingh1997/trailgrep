@@ -1,0 +1,58 @@
+id: atlassian.data-export-started
+name: Atlassian data export started
+description: >
+  An export of site, product or user data was started. An export gathers issues, pages,
+  attachments or the user directory into one downloadable archive.
+severity: high
+status: active
+data_sources: ["atlassian:audit"]
+query: |
+  _type=atlassian:audit attributes.action:(export exported exports)
+window: 5m
+every: 1m
+group_by: [attributes.actor.email]
+dedup: 6h
+tags: [attack.collection, attack.t1213.001, attack.t1530, attack.exfiltration, data-exposure]
+alert:
+  title: "Atlassian export by {{ attributes.actor.email }} ({{ attributes.action }})"
+  fields:
+    - {label: Started by, value: "{{ attributes.actor.email }}"}
+    - {label: Action, value: "{{ attributes.action }}"}
+    - {label: Object, value: "{{ attributes.context.attributes.name }}"}
+    - {label: Source IP, value: "{{ attributes.location.ip }}"}
+    - {label: Country, value: "{{ attributes.location.countryName }}"}
+false_positives:
+  - "Site migrations and backups."
+investigation:
+  - "Everything the actor did around the alert: _type=atlassian:audit
+    attributes.actor.email=\"<actor>\" | stats count() by attributes.action, attributes.location.ip"
+  - "Sign-ins of the actor: _type=atlassian:audit attributes.action=(user_login user_login_failed)
+    attributes.actor.email=\"<actor>\" | table _time, attributes.action, attributes.location.ip,
+    attributes.location.countryName"
+  - "Other accounts active from the address: _type=atlassian:audit attributes.location.ip=\"<ip>\" |
+    stats count() by attributes.actor.email, attributes.action"
+references:
+  - https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+  - https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: site export started
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: site_export_started,
+         actor: {name: Erin Admin, email: admin@example.com}, context: [{type: sites,
+         attributes: {name: example}}], container: [{type: organizations,
+         attributes: {name: Example Corp}}], location: {ip: "203.0.113.80",
+         countryName: Netherlands}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: site renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "atlassian:audit", type: events,
+         attributes: {time: "2026-12-20T10:27:00Z", action: site_renamed, actor: {name: Erin Admin,
+         email: admin@example.com}, context: [{type: sites, attributes: {name: example}}],
+         container: [{type: organizations, attributes: {name: Example Corp}}],
+         location: {ip: "198.51.100.77", countryName: Ireland}}}
+    expect: {alerts: 0}

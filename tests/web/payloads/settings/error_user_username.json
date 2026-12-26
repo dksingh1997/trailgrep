@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_request",
+   "field": "username",
+   "message": "A user needs a username or an email address."
+  }
+ },
+ "status": 400
+}

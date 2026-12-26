@@ -1,0 +1,13 @@
+id: kubernetes
+name: "Kubernetes"
+description: >
+  Detections over the Kubernetes API server audit log, self-managed or from Amazon EKS: interactive
+  access to pods and nodes, pods that can escape to the host, theft of secrets and service account
+  tokens, anonymous access, RBAC escalation, changes to admission control and to the audit trail,
+  persistence through scheduled workloads, and discovery. Rules that inspect pod specifications or
+  RBAC objects need an audit policy that records request bodies for those resources.
+version: 1
+source_types:
+  - "k8s:audit"
+  - "aws:eksaudit"
+maintainer: Trailgrep

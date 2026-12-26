@@ -1,0 +1,85 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Detections and alerts",
+    "description": "What the rules found: how many, how serious, and which rules.",
+    "tags": [
+      "detections"
+    ],
+    "range": {
+      "start": "-7d",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "severity",
+        "label": "Severity",
+        "type": "list",
+        "multi": true,
+        "all": true,
+        "values": [
+          "critical",
+          "high",
+          "medium",
+          "low",
+          "info"
+        ],
+        "default": {
+          "all": true
+        }
+      }
+    ],
+    "panels": [
+      {
+        "title": "Detections per hour by severity",
+        "chart": "area",
+        "query": "_index=_detections severity=$severity | timechart span=1h count() by severity",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Detections",
+        "chart": "stat",
+        "query": "_index=_detections severity=$severity | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Rules that fired most",
+        "chart": "bar",
+        "query": "_index=_detections severity=$severity | stats count() by rule_name | sort -count | head 15",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "By severity",
+        "chart": "pie",
+        "query": "_index=_detections severity=$severity | stats count() by severity",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Rules by day",
+        "chart": "heatmap",
+        "query": "_index=_detections severity=$severity | timechart span=1d count() by rule_name",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Time from event to detection",
+        "chart": "table",
+        "query": "_index=_detections severity=$severity latency_ms:* | stats p50(latency_ms) as p50_ms, p95(latency_ms) as p95_ms, count() as detections by rule_name | sort -p95_ms | head 15",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Latest detections",
+        "chart": "table",
+        "query": "_index=_detections severity=$severity | fields _time, severity, rule_name, title, status | head 50",
+        "w": 12,
+        "h": 6
+      }
+    ]
+  }
+}

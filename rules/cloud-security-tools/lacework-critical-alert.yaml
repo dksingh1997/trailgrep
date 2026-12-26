@@ -1,0 +1,76 @@
+id: cloudsec.lacework.critical-alert
+name: Lacework critical alert
+description: >
+  Lacework FortiCNAPP opened an alert of severity Critical. The vendor reserves that level for
+  known-malicious files, active compromise indicators and policy violations that expose an account,
+  so it is passed through as a page.
+severity: critical
+status: active
+data_sources: ["lacework:alerts"]
+query: |
+  _type=lacework:alerts severity=Critical status=Open
+window: 5m
+every: 1m
+group_by: [policyId]
+dedup: 1h
+tags: [attack.execution, attack.t1204, attack.impact]
+alert:
+  title: "Lacework critical alert: {{ alertInfo.subject }}"
+  fields:
+    - {label: "Alert", value: "{{ alertName }}"}
+    - {label: "Type", value: "{{ alertType }}"}
+    - {label: "Severity", value: "{{ severity }}"}
+    - {label: "Subject", value: "{{ alertInfo.subject }}"}
+    - {label: "Source", value: "{{ derivedFields.source }}"}
+    - {label: "Policy", value: "{{ policyId }}"}
+false_positives:
+  - "Known test resources; close the alert in Lacework with a reason."
+investigation:
+  - "Earlier alerts from the same policy: _type=lacework:alerts policyId={{ policyId }} | table
+    _time, severity, status, alertInfo.subject"
+  - "Other open alerts at high or critical severity: _type=lacework:alerts status=Open
+    severity=(Critical High) | stats count() as alerts by alertType, derivedFields.source"
+  - "Cloud audit activity in the same hour: _type=(aws:cloudtrail gcp:audit azure:activity)
+    ecs.event.outcome=failure | stats count() as failures by _type, ecs.user.name, ecs.event.action
+    | sort -failures"
+references:
+  - "https://docs.fortinet.com/product/lacework-forticnapp/"
+  - "https://attack.mitre.org/techniques/T1204/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an open critical alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:alerts", "alertId": 855628,
+         "startTime": "2026-12-20T10:07:00Z", "endTime": "2026-12-20T10:00:00.000Z",
+         "alertType": "MaliciousFile", "severity": "Critical",
+         "internetExposure": "UnknownInternetExposure", "reachability": "UnknownReachability",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "lastUserUpdatedTime": "", "status": "Open", "alertName": "Malicious file detected",
+         "alertInfo": {"subject": "Malicious file detected: `/tmp/.x/kworker` on `web-01`",
+         "description": "A file with a known malicious hash was found on web-01"},
+         "policyId": "LW_HE_FILES_1"}
+    expect: {alerts: 1, groups: ["LW_HE_FILES_1"]}
+  - name: "quiet for a high alert and a closed critical one"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "lacework:alerts", "alertId": 855629,
+         "startTime": "2026-12-20T10:07:00Z", "endTime": "2026-12-20T11:00:00.000Z",
+         "alertType": "UnauthorizedAPICall", "severity": "High",
+         "internetExposure": "UnknownInternetExposure", "reachability": "UnknownReachability",
+         "derivedFields": {"category": "Policy", "sub_category": "Cloud Activity", "source": "AWS"},
+         "lastUserUpdatedTime": "2026-12-20T11:26:51.392Z", "status": "Open",
+         "alertName": "Unauthorized API Call",
+         "alertInfo": {"subject": "Unauthorized API Call: For account: `111122223333`: Unauthorized API call was attempted `4` times",
+         "description": "For account: 111122223333: Unauthorized API call was attempted 4 times by user deploy-bot"},
+         "policyId": "LW_AWS_CT_3"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "lacework:alerts", "alertId": 855120,
+         "startTime": "2026-12-20T10:08:00Z", "endTime": "2026-12-20T10:08:00Z",
+         "alertType": "MaliciousFile", "severity": "Critical",
+         "derivedFields": {"category": "Anomaly", "sub_category": "File", "source": "Agent"},
+         "status": "Closed", "alertName": "Malicious file detected",
+         "alertInfo": {"subject": "Malicious file detected: `/tmp/.x/kworker` on `web-01`",
+         "description": "Malicious file detected: `/tmp/.x/kworker` on `web-01`"},
+         "policyId": "LW_HE_FILES_1"}
+    expect: {alerts: 0}

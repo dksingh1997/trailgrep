@@ -1,0 +1,89 @@
+id: aws.ec2.traffic-mirroring-session-created
+name: VPC traffic mirroring session created
+description: >
+  A traffic mirror session or target was created. Mirroring copies the packets of a network
+  interface to another destination, which lets its creator read unencrypted traffic and capture
+  credentials without touching the monitored host.
+severity: high
+query: |
+  _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName:(CreateTrafficMirrorSession
+    CreateTrafficMirrorTarget) not errorCode:* not userIdentity.invokedBy:*
+window: 5m
+every: 1m
+group_by: [userIdentity.arn]
+dedup: 1h
+tags: [attack.credential-access, attack.collection, attack.discovery, attack.t1040]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ eventName }} in {{ awsRegion }} by {{ userIdentity.arn }}"
+  fields:
+    - {label: "Mirrored interface", value: "{{ requestParameters.CreateTrafficMirrorSessionRequest.NetworkInterfaceId }}"}
+    - {label: Actor, value: "{{ userIdentity.arn }}"}
+    - {label: "Source IP", value: "{{ sourceIPAddress }}"}
+    - {label: Region, value: "{{ awsRegion }}"}
+    - {label: Account, value: "{{ recipientAccountId }}"}
+    - {label: "User agent", value: "{{ userAgent }}"}
+false_positives:
+  - Network detection appliances set up by the security or network team.
+investigation:
+  - |-
+    Where do the mirrored packets go?
+    _type=aws:cloudtrail eventSource=ec2.amazonaws.com eventName:(CreateTrafficMirrorTarget CreateTrafficMirrorSession CreateTrafficMirrorFilter) | table _time, userIdentity.arn, eventName, awsRegion, sourceIPAddress
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" | stats count() as calls, values(errorCode) as errors by eventSource, eventName | sort -calls
+  - |-
+    How was the session obtained, and by whom?
+    _type=aws:cloudtrail eventSource=sts.amazonaws.com eventName=AssumeRole* responseElements.credentials.accessKeyId="{{ userIdentity.accessKeyId }}" | table _time, userIdentity.arn, sourceIPAddress, userAgent, requestParameters.roleArn, requestParameters.roleSessionName
+references:
+  - https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateTrafficMirrorSession.html
+  - https://docs.aws.amazon.com/vpc/latest/mirroring/what-is-traffic-mirroring.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when a mirror session is created
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: CreateTrafficMirrorSession, awsRegion: us-east-1,
+         sourceIPAddress: "203.0.113.80",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: IAMUser, principalId: AIDAT6OVDPDQ54EXAMPLE,
+         arn: "arn:aws:iam::111122223333:user/bob", accountId: "111122223333",
+         accessKeyId: AKIAT6OVDPDQ5EXAMPLE, userName: bob},
+         requestParameters: {CreateTrafficMirrorSessionRequest: {NetworkInterfaceId: eni-0a1b2c3d4e5f60718,
+         TrafficMirrorTargetId: tmt-0a1b2c3d4e5f60718, TrafficMirrorFilterId: tmf-0a1b2c3d4e5f60718,
+         SessionNumber: 1}}, responseElements: null, eventID: b3781c90-6c96-4ec2-a95f-325aba001cc0,
+         readOnly: false, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: CreateTrafficMirrorSession, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: bob, id: "arn:aws:iam::111122223333:user/bob"},
+         source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 1}
+  - name: quiet when sessions are described
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:cloudtrail", eventVersion: "1.09",
+         eventTime: "2026-12-20T11:58:00Z", eventSource: ec2.amazonaws.com,
+         eventName: DescribeTrafficMirrorSessions, awsRegion: us-east-1,
+         sourceIPAddress: "198.51.100.24",
+         userAgent: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64",
+         userIdentity: {type: AssumedRole, principalId: "AROAM4WK6J7VGYEXAMPLE:bob@example.com",
+         arn: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         accountId: "111122223333", accessKeyId: ASIAQKZ2FO3R2EXAMPLE,
+         sessionContext: {sessionIssuer: {type: Role, principalId: AROAM4WK6J7VGYEXAMPLE,
+         arn: "arn:aws:iam::111122223333:role/Developer", accountId: "111122223333",
+         userName: Developer}, attributes: {creationDate: "2026-12-20T11:15:00Z",
+         mfaAuthenticated: "false"}}}, requestParameters: null, responseElements: null,
+         eventID: "59d5c97e-e5c5-40b2-a203-9142e99f1a11", readOnly: true, eventType: AwsApiCall,
+         managementEvent: true, recipientAccountId: "111122223333", eventCategory: Management,
+         ecs: {event: {action: DescribeTrafficMirrorSessions, outcome: success,
+         provider: ec2.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"},
+         cloud: {provider: aws, account: {id: "111122223333"}, region: us-east-1}}}
+    expect: {alerts: 0}

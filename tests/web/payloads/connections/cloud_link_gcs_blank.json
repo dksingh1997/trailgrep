@@ -1,0 +1,129 @@
+{
+ "bucket": null,
+ "cli": [
+  "gcloud iam service-accounts create trailgrep-reader --project=PROJECT_ID --display-name='Trailgrep log reader'",
+  "gcloud storage buckets add-iam-policy-binding gs://BUCKET --member=serviceAccount:trailgrep-reader@PROJECT_ID.iam.gserviceaccount.com --role=roles/storage.objectViewer",
+  "gcloud storage hmac create trailgrep-reader@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID"
+ ],
+ "fields": [
+  {
+   "default": null,
+   "example": "example-org-audit-logs",
+   "generated": false,
+   "hint": "The Cloud Storage bucket the logs are written to, without gs://.",
+   "label": "Bucket name",
+   "name": "bucket",
+   "required": true,
+   "secret": false,
+   "where": "Google Cloud console: Cloud Storage > Buckets. The name only, not gs:// and no folder.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "cloudaudit.googleapis.com/",
+   "generated": false,
+   "hint": "Only objects whose name starts with this are read. Discover proposes one for each kind of log it recognises.",
+   "label": "Object name prefix",
+   "name": "prefix",
+   "required": false,
+   "secret": false,
+   "where": "Google Cloud console: Cloud Storage > the bucket > the folder the logs are under. POST /v1/connections/discover lists the prefixes and what each holds.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "GOOG1E… (61 characters)",
+   "generated": false,
+   "hint": "The access ID of an HMAC key of a service account that may read the bucket. A service-account JSON key file cannot be used.",
+   "label": "HMAC access ID",
+   "name": "access_key_id",
+   "required": true,
+   "secret": false,
+   "where": "The accessId line that gcloud storage hmac create prints, or Google Cloud console: Cloud Storage > Settings > Interoperability > Access keys for service accounts.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "40 characters, shown once",
+   "generated": false,
+   "hint": "The secret of the same HMAC key. Trailgrep stores it encrypted and never shows it again.",
+   "label": "HMAC secret",
+   "name": "secret_access_key",
+   "required": true,
+   "secret": true,
+   "where": "The secret line that gcloud storage hmac create prints. Google shows it only when the key is created; create a new key when it is lost.",
+   "where_url": null
+  },
+  {
+   "default": null,
+   "example": "https://storage.googleapis.com",
+   "generated": false,
+   "hint": "Leave empty for Google Cloud Storage. Set it only for a private endpoint that speaks the same XML API.",
+   "label": "Endpoint",
+   "name": "endpoint",
+   "required": false,
+   "secret": false,
+   "where": "Leave empty. Your network team names another address only when Cloud Storage is reached through a private endpoint.",
+   "where_url": null
+  }
+ ],
+ "flow": [
+  "POST /v1/storage-accounts/link with \"type\": \"gcs\" and the bucket: the gcloud commands that create a read-only service account and its HMAC key",
+  "POST /v1/connections/test with the request below: each access check, and what to change when one fails",
+  "POST /v1/connections/preview with the same body (optional): how the newest files parse",
+  "POST /v1/connections with the same body and a name; add \"backfill\": {\"last\": \"7d\"} to read the files of the last 7 days that are already there"
+ ],
+ "label": "Google Cloud Storage",
+ "limits": [
+  "Only an HMAC key can sign in. A service-account JSON key file, workload identity and the metadata server are not built.",
+  "New objects are found by listing the prefix once a minute. Pub/Sub notifications are not read.",
+  "A bucket with Requester Pays cannot be read.",
+  "Tested against a fake of the service, not run against a real Google Cloud Storage bucket."
+ ],
+ "missing": [
+  {
+   "field": "bucket",
+   "fix": "Send `bucket`: the bucket's name without gs://. Until then the commands say BUCKET."
+  },
+  {
+   "field": "project",
+   "fix": "Send `project`: the ID of the project that owns the bucket (gcloud config get-value project). Until then the commands say PROJECT_ID."
+  }
+ ],
+ "next": "Run the three commands in the project that owns the bucket. The first creates a service account, the second lets it read this bucket and nothing else, the third prints an HMAC key once: its accessId is `access_key_id` and its secret is `secret_access_key`. With Terraform, read the two outputs (terraform output -raw trailgrep_secret_access_key).",
+ "not_run": "These commands were written from the vendor's documentation. They were not run against a real account, so read them before you run them.",
+ "permissions": [
+  "storage.objects.list on the bucket and storage.objects.get on its objects. Both are in the role Storage Object Viewer (roles/storage.objectViewer).",
+  "Grant that role to one service account, on this one bucket. It allows nothing that writes or deletes.",
+  "The HMAC key belongs to that service account and can do only what the service account may do."
+ ],
+ "prefix": "",
+ "project": null,
+ "revoke": [
+  "gcloud storage hmac update ACCESS_ID --deactivate",
+  "gcloud storage hmac delete ACCESS_ID"
+ ],
+ "role": "roles/storage.objectViewer",
+ "service_account": "trailgrep-reader@PROJECT_ID.iam.gserviceaccount.com",
+ "terraform": "resource \"google_service_account\" \"trailgrep_reader\" {\n  project      = \"PROJECT_ID\"\n  account_id   = \"trailgrep-reader\"\n  display_name = \"Trailgrep log reader\"\n}\n\nresource \"google_storage_bucket_iam_member\" \"trailgrep_reader\" {\n  bucket = \"BUCKET\"\n  role   = \"roles/storage.objectViewer\"\n  member = \"serviceAccount:${google_service_account.trailgrep_reader.email}\"\n}\n\nresource \"google_storage_hmac_key\" \"trailgrep_reader\" {\n  project               = \"PROJECT_ID\"\n  service_account_email = google_service_account.trailgrep_reader.email\n}\n\noutput \"trailgrep_access_key_id\" {\n  value = google_storage_hmac_key.trailgrep_reader.access_id\n}\n\noutput \"trailgrep_secret_access_key\" {\n  value     = google_storage_hmac_key.trailgrep_reader.secret\n  sensitive = true\n}\n",
+ "test": {
+  "body": {
+   "prefix": "",
+   "storage_account": {
+    "access_key_id": "<accessId printed by the last command>",
+    "bucket": "<bucket name>",
+    "secret_access_key": "<secret printed by the last command>",
+    "type": "gcs"
+   }
+  },
+  "fill_in": [
+   "storage_account.bucket",
+   "storage_account.access_key_id",
+   "storage_account.secret_access_key"
+  ],
+  "method": "POST",
+  "note": "Run this after the commands. It lists the prefix and reads one object with the HMAC key, and says what to change when a step fails. Replace `storage_account.bucket` and `storage_account.access_key_id` and `storage_account.secret_access_key` first.",
+  "path": "/v1/storage-accounts/test"
+ },
+ "type": "gcs"
+}

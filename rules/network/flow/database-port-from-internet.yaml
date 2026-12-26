@@ -1,0 +1,64 @@
+id: network.flow.database-port-accepted-from-internet
+name: Database or cache port accepted from the internet
+description: >
+  A flow from a public address to a database, search or cache port (MySQL, PostgreSQL, SQL Server,
+  MongoDB, Redis, Elasticsearch, Memcached) was accepted. Data stores exposed to the internet are
+  found by scanners within hours and are often unauthenticated.
+severity: high
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=ACCEPT protocol=6 dstport=(1433 3306 5432 6379 9200 9300 11211 27017 5984)
+  | where not is_private_ip(srcaddr) and is_private_ip(dstaddr)
+window: 5m
+every: 1m
+group_by: [dstaddr, dstport]
+dedup: 6h
+tags: [attack.initial-access, attack.t1190, attack.collection, attack.t1213]
+alert:
+  title: "Data store port {{ dstport }} on {{ dstaddr }} reached from {{ srcaddr }}"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Destination", value: "{{ dstaddr }}"}
+    - {label: "Port", value: "{{ dstport }}"}
+    - {label: "Bytes", value: "{{ bytes }}"}
+    - {label: "Interface", value: "{{ interface-id }}"}
+false_positives:
+  - "Managed database endpoints that partners reach from fixed addresses."
+investigation:
+  - "Everything that reached the destination: _type=aws:vpcflow log-status=OK dstaddr={{ dstaddr }}
+    | stats count() as flows, sum(bytes) as bytes by srcaddr, dstport, action | sort -flows"
+  - "What the destination host sent afterwards: _type=aws:vpcflow log-status=OK srcaddr={{ dstaddr
+    }} | stats count() as flows, sum(bytes) as bytes by dstaddr, dstport"
+  - "Volume sent back to the client: _type=aws:vpcflow log-status=OK srcaddr={{ dstaddr }}
+    dstaddr={{ srcaddr }} | stats sum(bytes) as bytes, sum(packets) as packets by srcport"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1190/"
+  - "https://attack.mitre.org/techniques/T1213/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on PostgreSQL reached from a public address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.2.14", "srcport": 44321, "dstport": 5432,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": 1797761220, "end": 1797761280,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 1}
+  - name: "quiet when rejected and for internal clients"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.2.14", "srcport": 44321, "dstport": 5432,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797761220, "end": 1797761280,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.2.14", "srcport": 44321, "dstport": 5432,
+         "protocol": 6, "packets": 12, "bytes": 3180, "start": 1797761280, "end": 1797761340,
+         "action": "ACCEPT", "log-status": "OK"}
+    expect: {alerts: 0}

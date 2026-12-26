@@ -1,0 +1,171 @@
+id: network.flow.internal-admin-port-rejects
+name: Internal host refused on administrative ports of many hosts
+description: >
+  A private address was rejected on SSH, RDP, SMB, WinRM or RPC ports of ten or more other private
+  addresses in ten minutes. Segmentation is doing its job; the question is why that host is trying
+  to administer its neighbours.
+severity: high
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=REJECT dstport=(22 135 445 3389 5985 5986)
+  | where is_private_ip(srcaddr) and is_private_ip(dstaddr)
+  | stats dc(dstaddr) as hosts, count() as rejected, values(dstport) as ports by srcaddr
+  | where hosts >= 10
+window: 10m
+every: 1m
+group_by: [srcaddr]
+dedup: 1h
+tags: [attack.lateral-movement, attack.t1021, attack.discovery, attack.t1018]
+alert:
+  title: "{{ srcaddr }} refused on administrative ports of {{ hosts }} hosts"
+  fields:
+    - {label: "Source", value: "{{ srcaddr }}"}
+    - {label: "Hosts", value: "{{ hosts }}"}
+    - {label: "Ports", value: "{{ ports }}"}
+    - {label: "Rejected flows", value: "{{ rejected }}"}
+false_positives:
+  - "A new bastion or automation host that is not yet allowed in security groups."
+investigation:
+  - "Connections from the source that were accepted: _type=aws:vpcflow log-status=OK srcaddr={{
+    srcaddr }} action=ACCEPT | stats count() as flows, sum(bytes) as bytes by dstaddr, dstport"
+  - "The source address in other sources: ecs.source.ip={{ srcaddr }} | stats count() as events by
+    _type, ecs.event.action, ecs.event.outcome"
+  - "Which instance owns the address: _type=aws:cloudtrail eventName=(RunInstances
+    CreateNetworkInterface AttachNetworkInterface) | table _time, userIdentity.arn,
+    requestParameters, responseElements"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1021/"
+  - "https://attack.mitre.org/techniques/T1018/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on twelve internal hosts"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.10", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760920, "end": 1797760980,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:55Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.11", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760915, "end": 1797760975,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.12", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760910, "end": 1797760970,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:45Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.13", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760905, "end": 1797760965,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.14", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760900, "end": 1797760960,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:35Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.15", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760895, "end": 1797760955,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.16", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760890, "end": 1797760950,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:25Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.17", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760885, "end": 1797760945,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.18", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760880, "end": 1797760940,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:15Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.19", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760875, "end": 1797760935,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.20", "srcport": 44321, "dstport": 445,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760870, "end": 1797760930,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:05Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.3.21", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760865, "end": 1797760925,
+         "action": "REJECT", "log-status": "OK"}
+    expect: {alerts: 1, groups: ["10.0.1.25"]}
+  - name: "quiet for an internet source"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:02:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.10", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760920, "end": 1797760980,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:55Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.11", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760915, "end": 1797760975,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:50Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.12", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760910, "end": 1797760970,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:45Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.13", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760905, "end": 1797760965,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:40Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.14", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760900, "end": 1797760960,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:35Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.15", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760895, "end": 1797760955,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:30Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.16", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760890, "end": 1797760950,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:25Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.17", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760885, "end": 1797760945,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:20Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.18", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760880, "end": 1797760940,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:15Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.19", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760875, "end": 1797760935,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:10Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.20", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760870, "end": 1797760930,
+         "action": "REJECT", "log-status": "OK"}
+      - {"_time": "2026-12-20T10:01:05Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "203.0.113.80", "dstaddr": "10.0.3.21", "srcport": 44321, "dstport": 3389,
+         "protocol": 6, "packets": 3, "bytes": 180, "start": 1797760865, "end": 1797760925,
+         "action": "REJECT", "log-status": "OK"}
+    expect: {alerts: 0}

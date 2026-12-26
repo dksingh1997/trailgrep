@@ -1,0 +1,13 @@
+{
+ "by_actor": {
+  "alice": "alr_01mak37eh7fs259f0yez5pxypa",
+  "bob": "alr_01mak37eh5yxz2a75dyvd8frcn",
+  "carol": "alr_01mak37eh66fadkxdfm5cdtes2",
+  "dave": "alr_01mak37eh6efavqnfnrnyc0p8w",
+  "erin": "alr_01mak37eh7ky7baa70036r60em"
+ },
+ "first_alice": "alr_01mak37eh5m7wtgw1dg31rtcjt",
+ "later_alice": "alr_01mak37eh7fs259f0yez5pxypa",
+ "now": "2026-12-20T11:20:00.000Z",
+ "rule_id": "aws.iam.access-key-created-for-another-user"
+}

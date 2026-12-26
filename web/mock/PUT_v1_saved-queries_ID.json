@@ -1,0 +1,16 @@
+{
+ "id": "sq_001",
+ "name": "Failed API calls by user",
+ "description": "Who is being denied, and for what.",
+ "query": "_type=aws:cloudtrail errorCode:* | stats count() as failures by ecs.user.name, errorCode | sort -failures",
+ "start": "-24h",
+ "end": "now",
+ "owner": "priya@example.com",
+ "shared": true,
+ "tags": [
+  "aws",
+  "triage"
+ ],
+ "created_at": "2026-12-03T12:00:00Z",
+ "updated_at": "2026-12-23T12:00:00Z"
+}

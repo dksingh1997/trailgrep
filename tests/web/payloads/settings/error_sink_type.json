@@ -1,0 +1,10 @@
+{
+ "body": {
+  "error": {
+   "code": "invalid_sink",
+   "field": "type",
+   "message": "unknown sink type 'fax' (known: email, github, jira, objstore, opsgenie, pagerduty, slack, sns, splunk_hec, syslog, teams, tines, torq, webhook)"
+  }
+ },
+ "status": 400
+}

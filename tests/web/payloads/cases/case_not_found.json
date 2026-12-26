@@ -1,0 +1,8 @@
+{
+ "error": {
+  "code": "not_found",
+  "id": "case_missing",
+  "kind": "cases",
+  "message": "no case with id 'case_missing'"
+ }
+}

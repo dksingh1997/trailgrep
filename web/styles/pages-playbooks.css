@@ -1,0 +1,309 @@
+/* Playbooks (pages/playbooks): the list with the off switch, one playbook, one run and
+   the editor. They sit in the Alerts area. Colours come from tokens.css. */
+
+.playbooks-switch,
+.playbooks-waiting {
+  margin-bottom: var(--s-3);
+}
+
+.playbooks-switch:empty,
+.playbooks-waiting:empty {
+  display: none;
+}
+
+.playbooks-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.playbooks-waiting-line {
+  margin: 0;
+}
+
+.playbooks-list {
+  margin-bottom: var(--s-4);
+}
+
+.playbooks-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.playbooks-detail > .notice,
+.playbooks-run > .notice,
+.playbooks-editor-slot > .notice {
+  margin-bottom: var(--s-3);
+}
+
+/* --- Steps: of a playbook, of a run and of a dry run ------------------------- */
+
+.playbooks-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-step {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-3);
+  background: var(--surface-2);
+  display: grid;
+  gap: var(--s-2);
+}
+
+.playbooks-step p {
+  margin: 0;
+}
+
+.playbooks-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.playbooks-step-title {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  margin: 0;
+  margin-right: auto;
+}
+
+.playbooks-step-error {
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+
+/* --- The run dialog ----------------------------------------------------------- */
+
+.playbooks-run-form {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-dry-slot:empty {
+  display: none;
+}
+
+.playbooks-dry {
+  display: grid;
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--border);
+}
+
+/* --- The editor --------------------------------------------------------------- */
+
+.playbooks-editor .alerts-kit-section-body {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-editor-match {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-editor-match:empty {
+  display: none;
+}
+
+.playbooks-editor-match p {
+  margin: 0;
+}
+
+.playbooks-editor-severity {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-2) var(--s-3);
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+.playbooks-editor-severity legend {
+  padding: 0 var(--s-1);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.playbooks-editor-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-editor-step {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-3);
+  background: var(--surface-2);
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-editor-step p {
+  margin: 0;
+}
+
+.playbooks-editor-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.playbooks-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+
+.playbooks-editor-approval {
+  color: var(--text-2);
+}
+
+/* --- On the alert page --------------------------------------------------------- */
+
+.playbooks-alert-runs p {
+  margin: 0;
+}
+
+.playbooks-alert-runs {
+  margin-bottom: var(--s-3);
+}
+
+.playbooks-alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+}
+
+.playbooks-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+}
+
+.playbooks-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.playbooks-choice p {
+  margin: var(--s-1) 0 0;
+}
+
+.playbooks-choice-text {
+  min-width: 0;
+}
+
+/* --- What the catalogue says about an action: what it changes, how to undo it --- */
+
+.playbooks-fact {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.playbooks-fact-key {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.playbooks-ticket {
+  font-weight: 600;
+}
+
+/* --- Templates: the gallery on the list, the block above the editor ------------ */
+
+.playbooks-templates {
+  margin-bottom: var(--s-4);
+}
+
+.playbooks-templates-slot > p {
+  margin: 0 0 var(--s-3);
+}
+
+.playbooks-template-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.playbooks-template {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-3);
+  background: var(--surface-2);
+  display: grid;
+  gap: var(--s-2);
+}
+
+.playbooks-template p {
+  margin: 0;
+}
+
+.playbooks-template-steps {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: grid;
+  gap: var(--s-1);
+}
+
+.playbooks-template-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.playbooks-template-from {
+  margin-bottom: var(--s-3);
+}
+
+.playbooks-template-from .alerts-kit-section-body {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.playbooks-template-todo p {
+  margin: 0 0 var(--s-1);
+}
+
+.playbooks-template-todo ul {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: grid;
+  gap: var(--s-1);
+}

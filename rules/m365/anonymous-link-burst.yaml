@@ -1,0 +1,125 @@
+id: m365.anonymous-link-burst
+name: Many anonymous sharing links created by one account
+description: >
+  One account created anonymous links for ten or more items in an hour. Anyone who has such a
+  link can open the item without signing in, and the audit trail then shows only an anonymous
+  visitor.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=(SharePoint OneDrive) Operation=AnonymousLinkCreated
+  | stats dc(ObjectId) as items, values(ClientIP) as source_ips, values(SiteUrl) as sites by UserId
+  | where items >= 10
+window: 1h
+every: 5m
+group_by: [UserId]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567.002, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ UserId }} created anonymous links for {{ items }} items in an hour"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Items, value: "{{ items }}"}
+    - {label: Sites, value: "{{ sites }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Marketing staff publishing public material."
+investigation:
+  - "File activity by the user: _type=m365:audit Workload=(SharePoint OneDrive) UserId=\"<user>\" |
+    stats count() by Operation, SiteUrl, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Whether the links were used: _type=m365:audit Operation=AnonymousLinkUsed | stats count() by
+    ObjectId, ClientIP"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-sharing
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: ten anonymous links
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-00.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-00.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:06:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-01.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-01.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:07:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-02.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-02.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:08:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-03.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-03.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:09:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-04.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-04.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:10:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-05.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-05.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:11:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-06.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-06.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:12:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-07.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-07.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:13:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-08.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-08.docx,
+         ItemType: File, EventSource: SharePoint}
+      - {_time: "2026-12-20T10:14:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/plan-09.docx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: plan-09.docx,
+         ItemType: File, EventSource: SharePoint}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: one anonymous link
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "m365:audit", Operation: AnonymousLinkCreated,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/brochure.pdf",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: brochure.pdf,
+         ItemType: File, EventSource: SharePoint}
+    expect: {alerts: 0}

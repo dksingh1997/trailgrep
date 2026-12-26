@@ -1,0 +1,177 @@
+{
+ "backfill": null,
+ "collect_rule_id": null,
+ "compression": null,
+ "created_at": "2026-12-24T12:41:15.646630Z",
+ "created_by": "system",
+ "credential": {
+  "expires_at": "2036-12-31T00:00:00Z",
+  "kind": "sas_token",
+  "last_rotated_at": null
+ },
+ "credential_expires_at": "2036-12-31T00:00:00Z",
+ "events_24h": 0,
+ "expected_cadence": null,
+ "expected_cadence_seconds": null,
+ "format": null,
+ "gb_24h": 0.0,
+ "health": {
+  "api_errors_24h": 0,
+  "bad_records_24h": 0,
+  "bytes_24h": 0,
+  "delay": null,
+  "events_1h": 0,
+  "events_24h": 0,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "last_arrival_at": null,
+  "last_event_at": null,
+  "reason": "Starting. Within a minute Trailgrep reads the newest file under the bucket, when one was written in the last 24 hours. Older files are read by a backfill.",
+  "status": "waiting",
+  "throttled_24h": 0,
+  "warnings": []
+ },
+ "id": "con_01mam13t3y26f8st3c59k62dz1",
+ "index": "azure-activity",
+ "index_rule_id": "ir_01mam13t3xc18fqz76fbdv3k9b",
+ "keep_rejects": true,
+ "key_regex": ".*\\.json(\\.gz)?$",
+ "kind": "s3",
+ "last_event_at": null,
+ "managed_by": "api",
+ "method": "s3",
+ "name": "Azure activity",
+ "prefix": "",
+ "reason": "Starting. Within a minute Trailgrep reads the newest file under the bucket, when one was written in the last 24 hours. Older files are read by a backfill.",
+ "rejects": {
+  "count_24h": 0,
+  "last_at": null,
+  "top_reasons": []
+ },
+ "retention_days": null,
+ "rules": {
+  "active": null,
+  "available": 39,
+  "pack_id": "azure",
+  "packs": [
+   {
+    "api": "/v1/rule-packs/azure",
+    "description": "Detections over the Azure Activity Log. One subfolder per resource provider. Covers privileged role assignments and elevated access, custom roles, federated credentials, removal of diagnostic settings, alerts, Defender for Cloud plans and Microsoft Sentinel content, network security group and firewall changes, Run Command and VM extensions, disk export links, key listing on storage, Cosmos DB and AI accounts, Key Vault and backup deletion, SQL exposure, and resource hijacking with GPU virtual machines.",
+    "href": "/detections?pack=azure",
+    "lookup_tables": [],
+    "name": "Microsoft Azure",
+    "pack_id": "azure",
+    "rules_active": 0,
+    "rules_available": 39,
+    "rules_installed": 0,
+    "rules_paused": 0,
+    "rules_staging": 0,
+    "rules_total": 39,
+    "source_types": [
+     "azure:activity"
+    ],
+    "state": "not_installed",
+    "try_first": {
+     "body": {
+      "status": "staging"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write"
+     ],
+     "path": "/v1/rule-packs/azure/install"
+    },
+    "turn_on": {
+     "body": {
+      "activate": true,
+      "status": "active"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ],
+     "path": "/v1/rule-packs/azure/install"
+    },
+    "update_available": false,
+    "version": "1"
+   },
+   {
+    "api": "/v1/rule-packs/cross-source",
+    "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+    "href": "/detections?pack=cross-source",
+    "lookup_tables": [
+     {
+      "name": "feodo_tracker",
+      "provided_by": "threat_feed"
+     },
+     {
+      "name": "tor_exit_nodes",
+      "provided_by": "threat_feed"
+     }
+    ],
+    "name": "Cross-source",
+    "pack_id": "cross-source",
+    "rules_active": 0,
+    "rules_available": 1,
+    "rules_installed": 0,
+    "rules_paused": 0,
+    "rules_staging": 0,
+    "rules_total": 20,
+    "source_types": [
+     "azure:activity"
+    ],
+    "state": "not_installed",
+    "try_first": {
+     "body": {
+      "status": "staging"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write"
+     ],
+     "path": "/v1/rule-packs/cross-source/install"
+    },
+    "turn_on": {
+     "body": {
+      "activate": true,
+      "status": "active"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ],
+     "path": "/v1/rule-packs/cross-source/install"
+    },
+    "update_available": false,
+    "version": "1"
+   }
+  ]
+ },
+ "source_name": "Azure Activity Log",
+ "source_type": "azure:activity",
+ "state": "active",
+ "status": "waiting",
+ "storage_account": {
+  "account": "exampleorglogs",
+  "container": "insights-activity-logs",
+  "created_at": "2026-12-24T12:41:15.645116Z",
+  "id": "sa_01mam13t3wewn3zrj1vff3m1mf",
+  "name": "insights-activity-logs",
+  "sas_token": {
+   "has_secret": true,
+   "redacted": "********",
+   "source": "inline"
+  },
+  "type": "azure",
+  "updated_at": "2026-12-24T12:41:15.645116Z",
+  "version": 1
+ },
+ "storage_account_id": "sa_01mam13t3wewn3zrj1vff3m1mf",
+ "transforms": [],
+ "updated_at": "2026-12-24T12:41:15.646630Z",
+ "vendor": "Microsoft",
+ "version": 1,
+ "waiting_for_first_event": true
+}

@@ -1,0 +1,304 @@
+{
+ "start": "2026-11-24T12:01:52.000Z",
+ "end": "2026-12-24T12:01:52.000Z",
+ "now": "2026-12-24T12:01:52.000Z",
+ "group_by": "severity",
+ "totals": {
+  "opened": 95,
+  "acknowledged": 78,
+  "resolved": 60,
+  "reopened": 0,
+  "open": 35,
+  "sla": {
+   "acknowledge": {
+    "met": 47,
+    "breached": 11,
+    "pending": 6,
+    "no_target": 31,
+    "met_percent": 81.0
+   },
+   "resolve": {
+    "met": 38,
+    "breached": 11,
+    "pending": 15,
+    "no_target": 31,
+    "met_percent": 77.6
+   }
+  },
+  "open_by_age": {
+   "under_1h": 0,
+   "1h_to_4h": 12,
+   "4h_to_1d": 4,
+   "1d_to_7d": 13,
+   "over_7d": 6
+  },
+  "time_to_acknowledge": {
+   "count": 78,
+   "median_seconds": 10856,
+   "p90_seconds": 33069,
+   "mean_seconds": 14733
+  },
+  "time_to_resolve": {
+   "count": 60,
+   "median_seconds": 60350,
+   "p90_seconds": 120229,
+   "mean_seconds": 67445
+  }
+ },
+ "groups": [
+  {
+   "key": "critical",
+   "label": null,
+   "opened": 5,
+   "acknowledged": 4,
+   "resolved": 2,
+   "reopened": 0,
+   "open": 3,
+   "sla": {
+    "acknowledge": {
+     "met": 4,
+     "breached": 1,
+     "pending": 0,
+     "no_target": 0,
+     "met_percent": 80.0
+    },
+    "resolve": {
+     "met": 2,
+     "breached": 2,
+     "pending": 1,
+     "no_target": 0,
+     "met_percent": 50.0
+    }
+   },
+   "open_by_age": {
+    "under_1h": 0,
+    "1h_to_4h": 1,
+    "4h_to_1d": 0,
+    "1d_to_7d": 2,
+    "over_7d": 0
+   },
+   "time_to_acknowledge": {
+    "count": 4,
+    "median_seconds": 438,
+    "p90_seconds": 578,
+    "mean_seconds": 452
+   },
+   "time_to_resolve": {
+    "count": 2,
+    "median_seconds": 8438,
+    "p90_seconds": 10552,
+    "mean_seconds": 8438
+   }
+  },
+  {
+   "key": "high",
+   "label": null,
+   "opened": 22,
+   "acknowledged": 16,
+   "resolved": 14,
+   "reopened": 0,
+   "open": 8,
+   "sla": {
+    "acknowledge": {
+     "met": 16,
+     "breached": 6,
+     "pending": 0,
+     "no_target": 0,
+     "met_percent": 72.7
+    },
+    "resolve": {
+     "met": 14,
+     "breached": 2,
+     "pending": 6,
+     "no_target": 0,
+     "met_percent": 87.5
+    }
+   },
+   "open_by_age": {
+    "under_1h": 0,
+    "1h_to_4h": 6,
+    "4h_to_1d": 0,
+    "1d_to_7d": 2,
+    "over_7d": 0
+   },
+   "time_to_acknowledge": {
+    "count": 16,
+    "median_seconds": 1263,
+    "p90_seconds": 2504,
+    "mean_seconds": 1474
+   },
+   "time_to_resolve": {
+    "count": 14,
+    "median_seconds": 20720,
+    "p90_seconds": 46355,
+    "mean_seconds": 24345
+   }
+  },
+  {
+   "key": "medium",
+   "label": null,
+   "opened": 21,
+   "acknowledged": 15,
+   "resolved": 11,
+   "reopened": 0,
+   "open": 10,
+   "sla": {
+    "acknowledge": {
+     "met": 13,
+     "breached": 4,
+     "pending": 4,
+     "no_target": 0,
+     "met_percent": 76.5
+    },
+    "resolve": {
+     "met": 11,
+     "breached": 5,
+     "pending": 5,
+     "no_target": 0,
+     "met_percent": 68.8
+    }
+   },
+   "open_by_age": {
+    "under_1h": 0,
+    "1h_to_4h": 4,
+    "4h_to_1d": 1,
+    "1d_to_7d": 5,
+    "over_7d": 0
+   },
+   "time_to_acknowledge": {
+    "count": 15,
+    "median_seconds": 8389,
+    "p90_seconds": 18696,
+    "mean_seconds": 9338
+   },
+   "time_to_resolve": {
+    "count": 11,
+    "median_seconds": 96149,
+    "p90_seconds": 116969,
+    "mean_seconds": 79741
+   }
+  },
+  {
+   "key": "low",
+   "label": null,
+   "opened": 16,
+   "acknowledged": 14,
+   "resolved": 11,
+   "reopened": 0,
+   "open": 5,
+   "sla": {
+    "acknowledge": {
+     "met": 14,
+     "breached": 0,
+     "pending": 2,
+     "no_target": 0,
+     "met_percent": 100.0
+    },
+    "resolve": {
+     "met": 11,
+     "breached": 2,
+     "pending": 3,
+     "no_target": 0,
+     "met_percent": 84.6
+    }
+   },
+   "open_by_age": {
+    "under_1h": 0,
+    "1h_to_4h": 1,
+    "4h_to_1d": 1,
+    "1d_to_7d": 1,
+    "over_7d": 2
+   },
+   "time_to_acknowledge": {
+    "count": 14,
+    "median_seconds": 14049,
+    "p90_seconds": 24750,
+    "mean_seconds": 15888
+   },
+   "time_to_resolve": {
+    "count": 11,
+    "median_seconds": 59611,
+    "p90_seconds": 114032,
+    "mean_seconds": 72604
+   }
+  },
+  {
+   "key": "info",
+   "label": null,
+   "opened": 31,
+   "acknowledged": 29,
+   "resolved": 22,
+   "reopened": 0,
+   "open": 9,
+   "sla": {
+    "acknowledge": {
+     "met": 0,
+     "breached": 0,
+     "pending": 0,
+     "no_target": 31,
+     "met_percent": null
+    },
+    "resolve": {
+     "met": 0,
+     "breached": 0,
+     "pending": 0,
+     "no_target": 31,
+     "met_percent": null
+    }
+   },
+   "open_by_age": {
+    "under_1h": 0,
+    "1h_to_4h": 0,
+    "4h_to_1d": 2,
+    "1d_to_7d": 3,
+    "over_7d": 4
+   },
+   "time_to_acknowledge": {
+    "count": 29,
+    "median_seconds": 27763,
+    "p90_seconds": 36745,
+    "mean_seconds": 26252
+   },
+   "time_to_resolve": {
+    "count": 22,
+    "median_seconds": 101124,
+    "p90_seconds": 126837,
+    "mean_seconds": 91509
+   }
+  }
+ ],
+ "age_buckets": [
+  "under_1h",
+  "1h_to_4h",
+  "4h_to_1d",
+  "1d_to_7d",
+  "over_7d"
+ ],
+ "sla_targets": {
+  "critical": {
+   "acknowledge": "15m",
+   "acknowledge_seconds": 900,
+   "resolve": "4h",
+   "resolve_seconds": 14400
+  },
+  "high": {
+   "acknowledge": "1h",
+   "acknowledge_seconds": 3600,
+   "resolve": "1d",
+   "resolve_seconds": 86400
+  },
+  "medium": {
+   "acknowledge": "4h",
+   "acknowledge_seconds": 14400,
+   "resolve": "3d",
+   "resolve_seconds": 259200
+  },
+  "low": {
+   "acknowledge": "1d",
+   "acknowledge_seconds": 86400,
+   "resolve": "7d",
+   "resolve_seconds": 604800
+  }
+ },
+ "problems": []
+}

@@ -1,0 +1,88 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Audit of this product",
+    "description": "What people and keys did in this product itself.",
+    "tags": [
+      "audit"
+    ],
+    "range": {
+      "start": "-7d",
+      "end": "now"
+    },
+    "refresh_seconds": 300,
+    "variables": [
+      {
+        "name": "actor",
+        "label": "Person or key",
+        "type": "text",
+        "all": true
+      }
+    ],
+    "panels": [
+      {
+        "title": "Actions per hour by outcome",
+        "chart": "area",
+        "query": "_index=_audit actor.name=$actor | timechart span=1h count() by outcome",
+        "w": 8,
+        "h": 4
+      },
+      {
+        "title": "Refused or failed",
+        "chart": "stat",
+        "query": "_index=_audit actor.name=$actor outcome!=success | count",
+        "w": 4,
+        "h": 4
+      },
+      {
+        "title": "Most active people and keys",
+        "chart": "bar",
+        "query": "_index=_audit actor.name=$actor | top 10 actor.name",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Actions",
+        "chart": "bar",
+        "query": "_index=_audit actor.name=$actor | top 15 action",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Refused requests",
+        "chart": "table",
+        "query": "_index=_audit actor.name=$actor outcome=denied | stats count() as refusals, latest() as last_seen by actor.name, action | sort -refusals | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "What was changed",
+        "chart": "pie",
+        "query": "_index=_audit actor.name=$actor target.kind:* not action=query.run | stats count() by target.kind",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Queries by where they came from",
+        "chart": "bar",
+        "query": "_index=_audit actor.name=$actor action=query.run | stats count() by source | sort -count",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Sign-ins by address",
+        "chart": "table",
+        "query": "_index=_audit actor.name=$actor action:auth* | stats count() as events, latest() as last_seen by actor.name, actor.ip, action, outcome | sort -events | head 25",
+        "w": 6,
+        "h": 5
+      },
+      {
+        "title": "Latest changes",
+        "chart": "table",
+        "query": "_index=_audit actor.name=$actor not action=query.run | fields _time, actor.name, action, target.kind, target.name, outcome | head 50",
+        "w": 12,
+        "h": 6
+      }
+    ]
+  }
+}

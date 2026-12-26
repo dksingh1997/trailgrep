@@ -1,0 +1,113 @@
+{
+ "items": [
+  {
+   "tactic_id": "TA0043",
+   "name": "Reconnaissance",
+   "shortname": "reconnaissance",
+   "order": "1",
+   "url": "https://attack.mitre.org/tactics/TA0043/"
+  },
+  {
+   "tactic_id": "TA0042",
+   "name": "Resource Development",
+   "shortname": "resource-development",
+   "order": "2",
+   "url": "https://attack.mitre.org/tactics/TA0042/"
+  },
+  {
+   "tactic_id": "TA0001",
+   "name": "Initial Access",
+   "shortname": "initial-access",
+   "order": "3",
+   "url": "https://attack.mitre.org/tactics/TA0001/"
+  },
+  {
+   "tactic_id": "TA0002",
+   "name": "Execution",
+   "shortname": "execution",
+   "order": "4",
+   "url": "https://attack.mitre.org/tactics/TA0002/"
+  },
+  {
+   "tactic_id": "TA0003",
+   "name": "Persistence",
+   "shortname": "persistence",
+   "order": "5",
+   "url": "https://attack.mitre.org/tactics/TA0003/"
+  },
+  {
+   "tactic_id": "TA0004",
+   "name": "Privilege Escalation",
+   "shortname": "privilege-escalation",
+   "order": "6",
+   "url": "https://attack.mitre.org/tactics/TA0004/"
+  },
+  {
+   "tactic_id": "TA0005",
+   "name": "Defense Evasion",
+   "shortname": "defense-evasion",
+   "order": "7",
+   "url": "https://attack.mitre.org/tactics/TA0005/"
+  },
+  {
+   "tactic_id": "TA0006",
+   "name": "Credential Access",
+   "shortname": "credential-access",
+   "order": "8",
+   "url": "https://attack.mitre.org/tactics/TA0006/"
+  },
+  {
+   "tactic_id": "TA0007",
+   "name": "Discovery",
+   "shortname": "discovery",
+   "order": "9",
+   "url": "https://attack.mitre.org/tactics/TA0007/"
+  },
+  {
+   "tactic_id": "TA0008",
+   "name": "Lateral Movement",
+   "shortname": "lateral-movement",
+   "order": "10",
+   "url": "https://attack.mitre.org/tactics/TA0008/"
+  },
+  {
+   "tactic_id": "TA0009",
+   "name": "Collection",
+   "shortname": "collection",
+   "order": "11",
+   "url": "https://attack.mitre.org/tactics/TA0009/"
+  },
+  {
+   "tactic_id": "TA0011",
+   "name": "Command and Control",
+   "shortname": "command-and-control",
+   "order": "12",
+   "url": "https://attack.mitre.org/tactics/TA0011/"
+  },
+  {
+   "tactic_id": "TA0010",
+   "name": "Exfiltration",
+   "shortname": "exfiltration",
+   "order": "13",
+   "url": "https://attack.mitre.org/tactics/TA0010/"
+  },
+  {
+   "tactic_id": "TA0040",
+   "name": "Impact",
+   "shortname": "impact",
+   "order": "14",
+   "url": "https://attack.mitre.org/tactics/TA0040/"
+  }
+ ],
+ "columns": [
+  "tactic_id",
+  "name",
+  "shortname",
+  "order",
+  "url"
+ ],
+ "offset": 0,
+ "limit": 100,
+ "total": 14,
+ "next": null
+}

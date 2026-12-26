@@ -1,0 +1,53 @@
+id: saas.tailscale-node-key-expiry-disabled
+name: Tailscale node key expiry disabled
+description: >
+  Key expiry was disabled for a node. The node then stays in the tailnet indefinitely without
+  its user signing in again, which is what an attacker's machine needs to remain.
+severity: medium
+status: active
+data_sources: ["tailscale:audit"]
+query: |
+  _type=tailscale:audit target.type=NODE target.property:"key expiry" (action=DISABLE or target.property:disabled) not error:*
+window: 5m
+every: 1m
+group_by: [target.name]
+dedup: 1d
+tags: [attack.persistence, attack.t1098, attack.defense-evasion, policy-weakened]
+alert:
+  title: "Key expiry disabled on {{ target.name }} by {{ actor.loginName }}"
+  fields:
+    - {label: Node, value: "{{ target.name }}"}
+    - {label: Changed by, value: "{{ actor.loginName }}"}
+    - {label: Origin, value: "{{ origin }}"}
+false_positives:
+  - "Servers and subnet routers that are meant to stay connected."
+investigation:
+  - "Everything the actor changed around the alert: _type=tailscale:audit
+    actor.loginName=\"<actor>\" | table _time, action, target.type, target.property, target.name,
+    origin"
+  - "Other changes to the same target: _type=tailscale:audit target.name=\"<name>\" | table _time,
+    action, target.property, actor.loginName, error"
+  - "Keys created in the same period: _type=tailscale:audit action=CREATE target.type=API_KEY |
+    table _time, actor.loginName, target.name, new.capabilities"
+references:
+  - https://tailscale.com/docs/features/logging/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: key expiry disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: DISABLE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tNODEDEVEL, name: laptop-7.example.ts.net, type: NODE,
+         property: KEY_EXPIRY}, type: CONFIG}
+    expect: {alerts: 1, groups: [laptop-7.example.ts.net]}
+  - name: key expiry extended by sign-in
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "tailscale:audit", action: UPDATE,
+         actor: {displayName: Bob Example, id: ubob11DEVEL, loginName: bob@example.com, type: USER},
+         origin: ADMIN_CONSOLE, target: {id: tNODEDEVEL, name: laptop-7.example.ts.net, type: NODE,
+         property: KEY_EXPIRY_TIME}, type: CONFIG, old: "2026-12-21T10:13:30Z",
+         new: "2027-06-18T10:13:30Z"}
+    expect: {alerts: 0}

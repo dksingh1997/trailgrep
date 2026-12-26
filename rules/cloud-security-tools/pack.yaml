@@ -1,0 +1,13 @@
+id: cloud-security-tools
+name: "Cloud security tools"
+description: >
+  Pass-through and escalation of findings from cloud security products: Lacework FortiCNAPP alerts
+  and console audit log, and Falco runtime alerts. Pass-through rules map vendor severity to an
+  alert; escalation rules raise it when findings cluster on one workload, name a completed
+  compromise, or when the tool itself is being switched off.
+version: 1
+source_types:
+  - "lacework:alerts"
+  - "lacework:audit"
+  - "falco:alerts"
+maintainer: Trailgrep

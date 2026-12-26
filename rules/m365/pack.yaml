@@ -1,0 +1,11 @@
+id: m365
+name: "Microsoft 365"
+description: >
+  Detections over the Microsoft 365 unified audit log. Covers inbox rules and mailbox forwarding,
+  transport rules, mailbox delegation and impersonation, mail protection and connector changes,
+  SharePoint and OneDrive sharing, bulk download and deletion, eDiscovery exports, audit,
+  retention, DLP and alert policy tampering, sign-in bursts, and Copilot administration.
+version: 1
+source_types:
+  - "m365:audit"
+maintainer: Trailgrep

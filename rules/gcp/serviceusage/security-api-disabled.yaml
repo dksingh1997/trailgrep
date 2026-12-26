@@ -1,0 +1,97 @@
+id: gcp.serviceusage.security-api-disabled
+name: Security or logging API disabled in a project
+description: >
+  The Service Usage API was used to disable Security Command Center, Cloud Logging, Cloud Asset
+  Inventory, Container Analysis, Web Security Scanner or Cloud IDS in a project. Disabling the
+  API switches the service off for that project, with its detections and its records.
+severity: high
+query: |
+  _type=gcp:audit protoPayload.serviceName=serviceusage.googleapis.com
+    protoPayload.methodName=*.ServiceUsage.DisableService ecs.event.outcome=success
+    protoPayload.resourceName=(*/securitycenter.googleapis.com */logging.googleapis.com
+    */cloudasset.googleapis.com */containeranalysis.googleapis.com */websecurityscanner.googleapis.com
+    */ids.googleapis.com */containerthreatdetection.googleapis.com)
+window: 5m
+every: 1m
+group_by: [protoPayload.resourceName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001, attack.t1562.008]
+data_sources: ["gcp:audit"]
+alert:
+  title: "{{ protoPayload.resourceName }} disabled by {{ protoPayload.authenticationInfo.principalEmail }}"
+  fields:
+    - {label: Service, value: "{{ protoPayload.resourceName }}"}
+    - {label: Actor, value: "{{ protoPayload.authenticationInfo.principalEmail }}"}
+    - {label: "Source IP", value: "{{ protoPayload.requestMetadata.callerIp }}"}
+    - {label: Project, value: "{{ resource.labels.project_id }}"}
+    - {label: "User agent", value: "{{ protoPayload.requestMetadata.callerSuppliedUserAgent }}"}
+false_positives:
+  - Closing down a project.
+investigation:
+  - |-
+    What else did this principal do in the hours around the alert?
+    _type=gcp:audit protoPayload.authenticationInfo.principalEmail="{{ protoPayload.authenticationInfo.principalEmail }}" | stats count() as calls by protoPayload.serviceName, protoPayload.methodName | sort -calls
+  - |-
+    What else happened to the same resource?
+    _type=gcp:audit protoPayload.resourceName="{{ protoPayload.resourceName }}" | table _time, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName, protoPayload.requestMetadata.callerIp
+  - |-
+    Which other principals called Google Cloud from the same address?
+    _type=gcp:audit protoPayload.requestMetadata.callerIp="{{ protoPayload.requestMetadata.callerIp }}" | stats count() as calls, dc(protoPayload.methodName) as methods by protoPayload.authenticationInfo.principalEmail | sort -calls
+references:
+  - https://docs.cloud.google.com/service-usage/docs/enable-disable
+  - https://docs.cloud.google.com/service-usage/docs/audit-logging
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires when Security Command Center is disabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "203.0.113.80",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: serviceusage.googleapis.com,
+         methodName: google.api.serviceusage.v1.ServiceUsage.DisableService,
+         authorizationInfo: [{resource: "projects/123456789012/services/securitycenter.googleapis.com",
+         permission: serviceusage.disableService, granted: true}],
+         resourceName: "projects/123456789012/services/securitycenter.googleapis.com"},
+         insertId: ca459ae065c2485d, resource: {type: audited_resource,
+         labels: {project_id: example-project, service: serviceusage.googleapis.com}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.api.serviceusage.v1.ServiceUsage.DisableService,
+         outcome: success, provider: serviceusage.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/services/securitycenter.googleapis.com",
+         type: audited_resource}}}
+    expect: {alerts: 1}
+  - name: quiet when an unrelated API is disabled
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "gcp:audit",
+         protoPayload: {"@type": "type.googleapis.com/google.cloud.audit.AuditLog", status: {},
+         authenticationInfo: {principalEmail: "alice@example.com",
+         principalSubject: "user:alice@example.com"}, requestMetadata: {callerIp: "198.51.100.24",
+         callerSuppliedUserAgent: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         serviceName: serviceusage.googleapis.com,
+         methodName: google.api.serviceusage.v1.ServiceUsage.DisableService,
+         authorizationInfo: [{resource: "projects/123456789012/services/translate.googleapis.com",
+         permission: serviceusage.disableService, granted: true}],
+         resourceName: "projects/123456789012/services/translate.googleapis.com"},
+         insertId: bf24b12e399b1d4e, resource: {type: audited_resource,
+         labels: {project_id: example-project, service: serviceusage.googleapis.com}},
+         timestamp: "2026-12-20T11:58:00.000Z", severity: NOTICE,
+         logName: "projects/example-project/logs/cloudaudit.googleapis.com%2Factivity",
+         receiveTimestamp: "2026-12-20T11:58:01.000Z",
+         ecs: {event: {action: google.api.serviceusage.v1.ServiceUsage.DisableService,
+         outcome: success, provider: serviceusage.googleapis.com}, user: {name: "alice@example.com",
+         id: "user:alice@example.com", email: "alice@example.com"}, source: {ip: "198.51.100.24"},
+         user_agent: {original: "google-cloud-sdk gcloud/502.0.0 command/gcloud.projects.add-iam-policy-binding"},
+         cloud: {provider: gcp, account: {id: example-project}},
+         resource: {name: "projects/123456789012/services/translate.googleapis.com",
+         type: audited_resource}}}
+    expect: {alerts: 0}

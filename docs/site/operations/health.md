@@ -1,0 +1,450 @@
+---
+title: Health and self-monitoring
+description: Read the six health checks and the four alerts Trailgrep raises about itself, know the threshold behind each one, and connect them to your own monitoring system.
+order: 10
+---
+
+# Health and self-monitoring
+
+Trailgrep checks itself: the search engine, how long live data takes to arrive, every
+source, every rule, every alert destination and the disk. Each check answers in words and says what
+to do. Four faults of the server itself also raise an alert, so the destinations you
+already configured hear about them. Use this page to understand what each check
+measures and to poll the checks from the monitoring system you already have.
+
+## The shortest example
+
+```bash
+curl http://127.0.0.1:8280/v1/health -H "Authorization: Bearer $API_KEY"
+```
+
+A real answer from the server code. The connection of the example was two hours behind
+its vendor for two measured windows in a row, so the ingest check warns. Three of the
+six components are left out here:
+
+```json
+{
+  "id": "overall",
+  "name": "System health",
+  "status": "degraded",
+  "level": "warn",
+  "summary": "Data from 1 source is arriving 2 hours 11 minutes late",
+  "reason": "Data from 1 source is arriving 2 hours 11 minutes late",
+  "fix": "Data from \"Okta system log\" is indexed about 2 hours 11 minutes after it becomes available. Up to 15 minutes is normal for this source. Open the connection to see why it is behind.",
+  "checked_at": "2026-12-20T12:01:15Z",
+  "since": "2026-12-20T12:01:15Z",
+  "components": [
+    {
+      "id": "engine",
+      "name": "Search engine",
+      "status": "ok",
+      "level": "ok",
+      "summary": "Reachable, 1 index",
+      "fix": null,
+      "since": "2026-12-20T12:01:15Z"
+    },
+    {
+      "id": "ingest",
+      "name": "Ingest",
+      "status": "degraded",
+      "level": "warn",
+      "summary": "Delay p95 2 hours 11 minutes, median 1 hour 56 minutes at the slowest source (Okta system log); 1 source measured over 187 live events",
+      "fix": "Data from \"Okta system log\" is indexed about 2 hours 11 minutes after it becomes available. Up to 15 minutes is normal for this source. Open the connection to see why it is behind.",
+      "since": "2026-12-20T12:01:15Z"
+    },
+    {
+      "id": "rules",
+      "name": "Detection rules",
+      "status": "ok",
+      "level": "ok",
+      "summary": "3 running",
+      "fix": null,
+      "since": "2026-12-20T12:01:15Z"
+    }
+  ]
+}
+```
+
+The overall level is the worst level of the components.
+
+## Levels
+
+| `level` | `status` | Meaning |
+|---|---|---|
+| `ok` | `ok` | Working |
+| `warn` | `degraded` | Working, with a problem that needs attention |
+| `fail` | `down` | Not working |
+| `unknown` | `unknown` | The check could not run, or the service behind it is not running |
+
+Alert on `level`. `status` is the word the web app shows. A check that cannot run
+answers `unknown` and never an error, so the health page always loads.
+
+## The six checks
+
+| Check | Call | Warns when | Fails when |
+|---|---|---|---|
+| Search engine | `GET /v1/health/engine` | Never | The engine does not answer |
+| Ingest | `GET /v1/health/ingest` | A source indexed its live data later than is normal for it in two measured windows in a row | Never |
+| Sources | `GET /v1/health/sources` | A source is `delayed`, `quiet` or `failing` | Every source that is not paused is `failing` |
+| Detection rules | `GET /v1/health/rules` | A rule has errors or is slow | Every rule has errors |
+| Alert destinations | `GET /v1/health/sinks` | A destination lost more than 5% of its deliveries in 24 hours, or its last delivery failed | Every destination that delivered anything is failing |
+| Storage | `GET /v1/health/storage` | Less than 10% or 5 GB is free | Less than 3% or 1 GB is free |
+
+### Search engine
+
+Asks the engine whether it is alive and lists its indexes. The answer also carries the
+ingest check, because "is the engine up" and "is data reaching it in time" are asked
+together:
+
+```json
+{
+  "id": "engine",
+  "status": "degraded",
+  "level": "warn",
+  "reachable": true,
+  "url": "http://127.0.0.1:7280",
+  "indexes": 1,
+  "system_indexes": 0,
+  "per_index": [{"name": "okta-system", "events": null, "size_bytes": null}],
+  "ingest_lag_seconds": 7900
+}
+```
+
+`events` and `size_bytes` are null when the engine does not report them, as in this run
+against the test engine.
+
+### Ingest
+
+The delay of a source is the time between the moment its data became available and
+the moment Trailgrep indexed it. Each connection measures it for the data it tails, in
+windows of 15 minutes, and this check reads those figures. It does not read events.
+
+```json
+{
+  "id": "ingest",
+  "level": "warn",
+  "lag_p50_seconds": 7000,
+  "lag_p95_seconds": 7900,
+  "measured_events": 187,
+  "measured_sources": 1,
+  "delayed_sources": 1,
+  "window": "15m",
+  "basis": "vendor_publish",
+  "source": {"connection_id": "con_01ma9n7nqrfzknfn6xtwe7kdgh", "name": "Okta system log"},
+  "window_seconds": 86400
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `lag_p95_seconds`, `lag_p50_seconds` | The 95th percentile and the median of the delay at the slowest source, in its newest measured window. `null` when nothing was measured |
+| `source` | That source |
+| `basis` | What "available" was measured from: `object_modified` (a file's last-modified time), `notification`, `vendor_publish` (the vendor's own publish time), `event_time` (the event time plus the vendor's usual delay) or `received` (push and streams) |
+| `measured_sources`, `measured_events` | How many sources had a measured window in the last 24 hours, and the events those windows cover |
+| `delayed_sources` | How many of them are late |
+| `sources` | One row for each measured source, the slowest first: `connection_id`, `name`, `source_type`, `method`, `paused`, `delayed`, `p50_seconds`, `p95_seconds`, `measured_events`, `window`, `window_start`, `basis`, `expected_seconds` (the delay that is normal for it) and `sustained` |
+
+A source is late when the 95th percentile of its delay was above what is normal for it
+in its two newest measured windows, both within the last three hours. Normal is 15
+minutes for most sources and longer for vendors that publish slowly. One slow window,
+for example after a pause, shows in the figure and does not warn. A paused connection
+is never late.
+
+The connection decides that and reports it as `delayed`. This check repeats the
+connection's answer and has no level of its own, so a delay of hours in a single window
+is shown in the figures and the status stays `ok`.
+
+The age of an event is not a delay. A backfill, a replay of old files, the first read of
+a new connection and the demo data all bring old events that arrived on time; none of
+them is measured, and none of them makes this check warn. With nothing measured the
+check is `ok` and says so:
+
+```text
+No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.
+```
+
+A source that sends nothing is the business of the sources check, not of this one. The
+check is `unknown` when the connections service is not running.
+
+### Sources
+
+One item for each connection, the troubled ones first. The statuses and their
+thresholds are described in [Source health](../ingestion/source-health.md).
+
+### Detection rules
+
+One item for each rule that runs. See [Rule health](../detections/rule-health.md).
+
+A rule that alerts on a combination it has not seen before keeps what it has seen, at
+most 50,000 combinations for each rule. Its item says how much that is under `seen`
+(`entries` of `cap`), and `notes` holds a sentence when the rule no longer knows all
+of it: it reached the cap and dropped the combinations not seen for the longest, or
+its history could not be listed whole. Such a rule still runs and keeps the status
+`ok`, but it can raise an alert for something it had seen before. The check counts
+these rules in its summary as "with an incomplete first-seen history" and, when no
+rule fails or runs slowly, repeats the first note as the thing to do. A real note:
+
+```text
+This rule has seen more than 50000 combinations. The 120 not seen for the longest were dropped, and one of them will look new when it returns. Narrow the rule's filter, or use fewer or coarser fields.
+```
+
+### Alert destinations
+
+Counts the deliveries of the last 24 hours for each destination: delivered, failed,
+retried and skipped, with the last error. A destination is `failing` when its last
+delivery failed and at least half of its deliveries failed. See
+[Alert destinations](../detections/sinks.md).
+
+### Storage
+
+Free space on the disk that holds the data directory, and the size of the metadata
+database:
+
+```json
+{
+  "id": "storage",
+  "level": "ok",
+  "data_dir": "/var/lib/trailgrep",
+  "free_bytes": 449766461440,
+  "total_bytes": 994662584320,
+  "free_fraction": 0.4522,
+  "store_bytes": 1277016,
+  "data_dir_bytes": 1470256,
+  "data_dir_counted": true
+}
+```
+
+The numbers are from a real run; the path is replaced. This check sees only the local
+disk of the API server. It does not measure the bucket that holds the index or the
+engine's own disk.
+
+## History
+
+`GET /v1/health/history` lists when each check changed level, newest first. Add
+`?part=ingest` (or `overall`, `engine`, `sources`, `rules`, `sinks`, `storage`) for one
+check.
+
+```json
+{
+  "items": [
+    {
+      "id": "ingest",
+      "name": "Ingest",
+      "at": "2026-12-20T12:01:15Z",
+      "level": "warn",
+      "status": "degraded",
+      "previous": "ok",
+      "summary": "Delay p95 2 hours 11 minutes, median 1 hour 56 minutes at the slowest source (Okta system log); 1 source measured over 187 live events"
+    }
+  ],
+  "total": 1,
+  "next": null
+}
+```
+
+History is kept in memory, at most 200 changes, and starts again when the server
+restarts. For a lasting record, poll the API and store the result in your monitoring
+system.
+
+## Processes
+
+`GET /v1/health` also says how many server processes share the data directory, under
+`processes`. With one process, which is the normal case:
+
+```json
+{
+  "processes": {
+    "count": 1,
+    "role": "primary",
+    "per_process": ["rate_limits", "idempotency_keys", "health_history", "metrics"],
+    "note": null
+  }
+}
+```
+
+The list of processes under `items` is left out here. `per_process` names what each
+process keeps in its own memory. With a second process, `note` says in words what
+that means: a caller is allowed each rate limit once per process, a repeated create
+is recognised only by the process that answered the first one, and the history above
+is the history of the process that answered. The level of the health answer does not
+change. See [Running more than one process](running-more-than-one.md).
+
+## The ingest budget and deletions
+
+`GET /v1/health` lists under `lifecycle.items` what is not a fault of a part and
+still wants a person: the monthly ingest budget is close or used up, a connection
+reached its daily cap, or a deletion of events does not finish. With a budget of 1 GB
+and 1.5 GB ingested, the answer held:
+
+```json
+{
+  "lifecycle": {
+    "items": [
+      {
+        "kind": "budget_exceeded",
+        "severity": "critical",
+        "title": "The monthly ingest budget is used up",
+        "detail": "1.5 GB of 1.0 GB ingested in 2026-12",
+        "count": 1,
+        "since": null,
+        "link": {"path": "/settings/usage", "query": {}},
+        "action": "Open usage"
+      }
+    ]
+  }
+}
+```
+
+| `kind` | Meaning | Who sees it on Home without `health:read` |
+|---|---|---|
+| `budget_warning` | Ingest crossed a warning threshold of the monthly budget | `usage:read` |
+| `budget_exceeded` | The monthly budget is used up. `detail` says how many connections were paused | `usage:read` |
+| `connection_cap` | A connection reached its daily cap | `usage:read` or `connections:read` |
+| `deletion_stuck` | Events of a deletion request are still in the index, or the search engine did not confirm the delete request 5 times in a row | `indexes:read` |
+
+The same items are on Home under "needs attention". They do not change the status of
+the health answer: with the budget used up and everything else in order, the status
+stays `ok`. The list is empty when nothing is close, and it is read again every 15
+seconds like the checks. The budget, the caps and deletions are described in
+[Data lifecycle](../admin/data-lifecycle.md).
+
+## Alerts about Trailgrep itself
+
+Four faults raise an alert without a rule of yours. Each is a system rule, like the
+`system.source.*` rules of [source health](../ingestion/source-health.md): the alert
+opens when the fault begins, goes to every alert destination, and closes by itself when
+the fault ends.
+
+| Rule | Severity | Raised when | Cleared when |
+|---|---|---|---|
+| `system.platform.engine-unreachable` | critical | The search engine failed two checks in a row | It answers again |
+| `system.platform.scheduler-stalled` | high | The scheduler thread stopped, has not looked for due jobs for 2 minutes, or one job has run for more than 20 times its interval and at least 30 minutes | The scheduler runs its jobs again |
+| `system.platform.disk-nearly-full` | high | The disk of the data directory has less than 3% or 1 GB free | At least 5% and 2 GB are free |
+| `system.platform.audit-writer-failing` | high | Three audit events in a row could not be saved, or the oldest saved event has waited 15 minutes to reach the `_audit` index | Audit events are written again |
+
+A watchdog thread checks every 30 seconds. It is not a scheduler job, so it still runs
+when the scheduler has stopped. One alert is raised for each episode, however long it
+lasts, and a restart of the server during an episode does not raise a second one.
+
+`GET /v1/health` reports the four conditions under `platform`. A real answer from the
+server code, with a disk that had 2 GB of 100 GB free; three conditions that were not
+active are left out, and the folder is replaced:
+
+```json
+{
+  "checked_at": "2026-12-20T12:01:15Z",
+  "active": 1,
+  "items": [
+    {
+      "rule_id": "system.platform.disk-nearly-full",
+      "component": "disk",
+      "name": "Data directory disk nearly full",
+      "severity": "high",
+      "active": true,
+      "since": "2026-12-20T12:01:15Z",
+      "summary": "The disk that holds /var/lib/trailgrep has 2.0 GB free (2%). When it is full the server can no longer save changes or audit events. Free space, shorten retention or move the data directory.",
+      "notified": true
+    }
+  ]
+}
+```
+
+`notified` is `true` when the alert was handed to the detection service, which sends it
+to the destinations. The alert in that run had the `summary` as its title, and closed
+one check after the disk had 40 GB free.
+
+The alerts appear with all others: `GET /v1/alerts?rule_id=system.platform.disk-nearly-full`
+lists them, and they are in [the detections index](../system-indexes/detections.md)
+with the tag `system.platform`.
+
+> **Note** In tests, an engine outage reached a Slack destination through a stand-in
+> transport once, and the alert closed on recovery. No real destination was called.
+> An alert about an unreachable engine can be delivered because destinations do not
+> need the engine. Writing it to the detections index does need the engine, so that
+> alert may be missing from the index; it is always in the list of alerts.
+
+## Connect your monitoring system
+
+| Probe | Call | Use it for |
+|---|---|---|
+| Liveness | `GET /healthz` | Load balancers and container probes. No sign-in. It touches neither the engine nor the database, so it answers while they are slow |
+| Health | `GET /v1/health` | Paging. Alert when `level` is `fail`, and open a ticket when it is `warn` for longer than you accept |
+| Status | `GET /v1/status` | A dashboard: the version, uptime, counts of sources, rules and sinks, the schema version, and every scheduler job with its runs and failures |
+
+`GET /healthz` returned:
+
+```json
+{"status": "ok", "time": "2026-12-20T12:01:15.000000Z"}
+```
+
+A caller without a credential gets these two keys and nothing else. A caller who
+holds the `settings:read` permission also gets `process`, the same part as in
+`GET /v1/status`: the role of the process that answered and the holder of the
+worker lease.
+
+Create an API key for the monitoring system with a role that holds only `health:read`.
+See [API keys](../admin/api-keys.md).
+
+The checks run once a minute. A reading younger than 15 seconds answers a request
+without running the checks again, so polling every few seconds costs little and gains
+nothing. Add `?refresh=true` to run the checks now.
+
+### What `GET /v1/status` adds
+
+| Part | Tells you |
+|---|---|
+| `store.schema_version` | The version of the metadata database, to compare before and after an upgrade |
+| `store.audit_backlog` | Audit events not yet written to the `_audit` index. A number that keeps growing means the engine refuses them |
+| `store.secret_key_set` | Whether a secret key is configured. Without one, inline secrets cannot be stored |
+| `services.missing` | Services that did not start. The server log says why |
+| `routes.skipped` | Route modules that did not load |
+| `scheduler.jobs` | Each background job: its interval, runs, failures, skipped runs and last error |
+| `process` | The role of the process that answered, and which process holds the worker lease and does the background work. See [Running more than one process](running-more-than-one.md) |
+
+A job with a rising `failures` count or a `last_error` is the first thing to read when
+ingestion or detection stops without an error in the web app.
+
+## Watch Trailgrep with Trailgrep
+
+The audit log and the usage counters are indexes, so queries, dashboards and rules work
+on them.
+
+- The built-in dashboards `ingest-usage` and `product-audit` show volume per source and
+  what people and keys did. See [Dashboards](../dashboards/index.md).
+- [The audit index](../system-indexes/audit.md) records every change and every refused
+  request.
+- [The detections index](../system-indexes/detections.md) records every rule match.
+
+A rule over the audit index that fires when someone creates an API key:
+
+```query
+_index=_audit action=api_key.create | stats count() by actor.id
+```
+
+> **Note** This query was parsed and not run against audit data for this page. Check
+> the action names of your deployment in [the audit log](../admin/audit.md) first.
+
+## Limits
+
+- **Only four faults notify.** The alerts above cover the engine, the scheduler, the
+  disk and the audit writer. A change of the six health checks (late data, a failing
+  source, a failing destination) sends nothing; an outside system must poll for those.
+- **A stopped server sends nothing.** When the process is down or the machine is off,
+  no alert leaves it. Poll `GET /healthz` from outside as well.
+- The alert about a recovery is not sent as a second message: the open alert closes.
+- The server log goes to standard error, with one line per request when `access_log`
+  is on. Counters and timings are on `GET /metrics` in the Prometheus text format; see
+  [Metrics](metrics.md). There is no OpenTelemetry export.
+- Slow rules are not detected today: the rule runs carry no duration, so the `slow`
+  status is never reached. See [Rule health](../detections/rule-health.md).
+- The storage check sees the API server's disk only.
+- The search engine check does not report a damaged index of the built-in engine: an
+  index that lost a segment or its commit record. The engine still answers and lists
+  the index, so the check stays `ok`, and the events of that index are missing from
+  its total. Searches of the index fail and say so; see
+  [The chunk engine](chunk-engine.md).
+- A used-up ingest budget and a deletion that does not finish are listed, not counted
+  into the status. The top bar stays green; Home shows them.
+- A first-seen rule at its cap of 50,000 combinations is noted on its item and stays
+  `ok`. Nothing notifies when a rule reaches the cap.
+- Health history is lost on restart.

@@ -1,0 +1,5397 @@
+{
+ "index": "demo-cloud",
+ "sample": 955,
+ "sample_limit": 1000,
+ "matched": 955,
+ "start": null,
+ "end": null,
+ "generated_at": "2026-12-24T12:00:22Z",
+ "partial": false,
+ "fields": [
+  {
+   "name": "_index",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "demo-cloud",
+     "count": 955
+    }
+   ],
+   "builtin": true,
+   "description": "the index the event was read from"
+  },
+  {
+   "name": "_type",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "aws:cloudtrail",
+     "count": 551
+    },
+    {
+     "value": "k8s:audit",
+     "count": 270
+    },
+    {
+     "value": "github:audit",
+     "count": 134
+    }
+   ],
+   "builtin": true,
+   "description": "the source type of the event, for example aws:cloudtrail"
+  },
+  {
+   "name": "ecs.event.action",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 51,
+   "top": [
+    {
+     "value": "GetObject",
+     "count": 115
+    },
+    {
+     "value": "update",
+     "count": 103
+    },
+    {
+     "value": "list",
+     "count": 65
+    },
+    {
+     "value": "patch",
+     "count": 53
+    },
+    {
+     "value": "PutObject",
+     "count": 51
+    },
+    {
+     "value": "Decrypt",
+     "count": 46
+    },
+    {
+     "value": "git.fetch",
+     "count": 43
+    },
+    {
+     "value": "git.clone",
+     "count": 37
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.event.outcome",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "success",
+     "count": 926
+    },
+    {
+     "value": "failure",
+     "count": 29
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.event.provider",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "kubernetes",
+     "count": 270
+    },
+    {
+     "value": "s3.amazonaws.com",
+     "count": 175
+    },
+    {
+     "value": "github",
+     "count": 134
+    },
+    {
+     "value": "kms.amazonaws.com",
+     "count": 67
+    },
+    {
+     "value": "ecr.amazonaws.com",
+     "count": 57
+    },
+    {
+     "value": "sts.amazonaws.com",
+     "count": 47
+    },
+    {
+     "value": "ssm.amazonaws.com",
+     "count": 38
+    },
+    {
+     "value": "signin.amazonaws.com",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user.name",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 260,
+   "top": [
+    {
+     "value": "system:serviceaccount:monitoring:prometheus",
+     "count": 63
+    },
+    {
+     "value": "svc-backup",
+     "count": 49
+    },
+    {
+     "value": "GitHubActions",
+     "count": 35
+    },
+    {
+     "value": "dkim-example",
+     "count": 35
+    },
+    {
+     "value": "maya.patel@example.com",
+     "count": 25
+    },
+    {
+     "value": "system:serviceaccount:kube-system:replicaset-controller",
+     "count": 20
+    },
+    {
+     "value": "system:serviceaccount:ingress:ingress-nginx",
+     "count": 18
+    },
+    {
+     "value": "i-0707c573bfe2d1381",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user_agent.original",
+   "type": "string",
+   "count": 955,
+   "coverage": 1.0,
+   "fill_rate": 1.0,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+     "count": 252
+    },
+    {
+     "value": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64",
+     "count": 112
+    },
+    {
+     "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+     "count": 103
+    },
+    {
+     "value": "git/2.47.1",
+     "count": 68
+    },
+    {
+     "value": "kubelet/v1.31.2 (linux/amd64) kubernetes/5864a46",
+     "count": 68
+    },
+    {
+     "value": "Prometheus/2.55.1",
+     "count": 63
+    },
+    {
+     "value": "aws-cli/2.22.7 md/awscrt#0.22.0 ua/2.0 os/macos#24.1.0 md/arch#arm64 lang/python#3.12.6",
+     "count": 61
+    },
+    {
+     "value": "kube-controller-manager/v1.31.2 (linux/amd64) kubernetes/5864a46",
+     "count": 54
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.source.ip",
+   "type": "string",
+   "count": 908,
+   "coverage": 0.9508,
+   "fill_rate": 0.9508,
+   "distinct": 46,
+   "top": [
+    {
+     "value": "198.51.100.200",
+     "count": 195
+    },
+    {
+     "value": "198.51.100.10",
+     "count": 101
+    },
+    {
+     "value": "198.51.100.201",
+     "count": 85
+    },
+    {
+     "value": "10.0.0.5",
+     "count": 71
+    },
+    {
+     "value": "10.0.2.61",
+     "count": 63
+    },
+    {
+     "value": "198.51.100.40",
+     "count": 56
+    },
+    {
+     "value": "203.0.113.66",
+     "count": 56
+    },
+    {
+     "value": "203.0.113.141",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user.id",
+   "type": "string",
+   "count": 835,
+   "coverage": 0.8743,
+   "fill_rate": 0.8743,
+   "distinct": 300,
+   "top": [
+    {
+     "value": "ad8b4b3b-a967-4d4c-8267-a5fac57ad4ad",
+     "count": 63
+    },
+    {
+     "value": "arn:aws:iam::123456789012:user/svc-backup",
+     "count": 49
+    },
+    {
+     "value": "1000006",
+     "count": 35
+    },
+    {
+     "value": "aws-iam-authenticator:123456789012:AROACOMULV9KHDO2XX9DX",
+     "count": 24
+    },
+    {
+     "value": "arn:aws:sts::111122223333:assumed-role/github-actions-deploy/GitHubActions",
+     "count": 21
+    },
+    {
+     "value": "d15f38bd-a8c8-4704-8158-58887b54329d",
+     "count": 20
+    },
+    {
+     "value": "f47bf34c-3641-4340-8267-c2b37e263779",
+     "count": 18
+    },
+    {
+     "value": "arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_66298f1318643bd1/maya.patel@example.com",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userAgent",
+   "type": "string",
+   "count": 821,
+   "coverage": 0.8597,
+   "fill_rate": 0.8597,
+   "distinct": 17,
+   "top": [
+    {
+     "value": "Boto3/1.35.71 md/Botocore#1.35.71 ua/2.0 os/linux#6.1.115 md/arch#x86_64 lang/python#3.12.7",
+     "count": 252
+    },
+    {
+     "value": "aws-sdk-go-v2/1.32.5 os/linux lang/go#1.23.3 md/GOOS#linux md/GOARCH#amd64",
+     "count": 112
+    },
+    {
+     "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+     "count": 84
+    },
+    {
+     "value": "kubelet/v1.31.2 (linux/amd64) kubernetes/5864a46",
+     "count": 68
+    },
+    {
+     "value": "Prometheus/2.55.1",
+     "count": 63
+    },
+    {
+     "value": "aws-cli/2.22.7 md/awscrt#0.22.0 ua/2.0 os/macos#24.1.0 md/arch#arm64 lang/python#3.12.6",
+     "count": 61
+    },
+    {
+     "value": "kube-controller-manager/v1.31.2 (linux/amd64) kubernetes/5864a46",
+     "count": 54
+    },
+    {
+     "value": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+     "count": 30
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.resource.type",
+   "type": "string",
+   "count": 678,
+   "coverage": 0.7099,
+   "fill_rate": 0.7099,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "AWS::S3::Object",
+     "count": 166
+    },
+    {
+     "value": "repository",
+     "count": 134
+    },
+    {
+     "value": "AWS::KMS::Key",
+     "count": 67
+    },
+    {
+     "value": "leases",
+     "count": 49
+    },
+    {
+     "value": "AWS::IAM::Role",
+     "count": 35
+    },
+    {
+     "value": "nodes/status",
+     "count": 28
+    },
+    {
+     "value": "endpoints",
+     "count": 23
+    },
+    {
+     "value": "pods",
+     "count": 21
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.resource.name",
+   "type": "string",
+   "count": 661,
+   "coverage": 0.6921,
+   "fill_rate": 0.6921,
+   "distinct": 282,
+   "top": [
+    {
+     "value": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 40
+    },
+    {
+     "value": "arn:aws:kms:us-east-1:111122223333:key/9ee1d082-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 19
+    },
+    {
+     "value": "ci",
+     "count": 16
+    },
+    {
+     "value": "payments",
+     "count": 14
+    },
+    {
+     "value": "data",
+     "count": 13
+    },
+    {
+     "value": "ingress/ingress-nginx-leader",
+     "count": 13
+    },
+    {
+     "value": "web",
+     "count": 13
+    },
+    {
+     "value": "ingress",
+     "count": 12
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user.access_key.id",
+   "type": "string",
+   "count": 574,
+   "coverage": 0.601,
+   "fill_rate": 0.601,
+   "distinct": 455,
+   "top": [
+    {
+     "value": "AKIAN1O3QLJY0EXAMPLE",
+     "count": 49
+    },
+    {
+     "value": "H164YbChhapEmLa5Sb+e9BC8OEFzEMjI5PFYjSN8g10=",
+     "count": 31
+    },
+    {
+     "value": "ASIAZ6XYNLN0NDBBXQ2A",
+     "count": 7
+    },
+    {
+     "value": "oW5R4R0ZMSTNUO8l8r1BQgHFaDrTOHfLhb4/durR7sk=",
+     "count": 6
+    },
+    {
+     "value": "ATk3xGH28whz39yOSjzKKaXciKvvBWQdhkyNsd7xEx4=",
+     "count": 5
+    },
+    {
+     "value": "cG8oBbTMhnQ7teGaf6rLwvTqusn0ybsyNbuwjJzKkms=",
+     "count": 4
+    },
+    {
+     "value": "nojcFI32MJokL7q0EA9ZwpzZJ5xDNRlx8p7g+4QND1o=",
+     "count": 4
+    },
+    {
+     "value": "JNqfxBTzEg1JhDlTPETX56tHN/637MWqMVC+XrrFNAk=",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "awsRegion",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "us-east-1",
+     "count": 506
+    },
+    {
+     "value": "eu-west-1",
+     "count": 45
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.cloud.account.id",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 338
+    },
+    {
+     "value": "111122223333",
+     "count": 213
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.cloud.provider",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "aws",
+     "count": 551
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.cloud.region",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "us-east-1",
+     "count": 506
+    },
+    {
+     "value": "eu-west-1",
+     "count": 45
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventCategory",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "Management",
+     "count": 385
+    },
+    {
+     "value": "Data",
+     "count": 166
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventID",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 551,
+   "top": [
+    {
+     "value": "007bebf8-5e55-42d3-bc4b-a0b586c0a087",
+     "count": 1
+    },
+    {
+     "value": "013d785a-b0f0-4dc4-af5d-e3d7dcaf8cba",
+     "count": 1
+    },
+    {
+     "value": "016ee546-d6c7-41f1-b064-0e1b3241be1f",
+     "count": 1
+    },
+    {
+     "value": "016f7ad5-7e29-4ccf-846e-520b4eed6964",
+     "count": 1
+    },
+    {
+     "value": "01c8dd9e-38ba-48a9-ac9e-7bc1aab4e4d6",
+     "count": 1
+    },
+    {
+     "value": "0334b477-c28c-4afc-980b-63d3cc112081",
+     "count": 1
+    },
+    {
+     "value": "03650f77-ce13-4b42-a81d-47baa4dc2eca",
+     "count": 1
+    },
+    {
+     "value": "04643c01-5087-4c55-8e58-98db238b2834",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventName",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 36,
+   "top": [
+    {
+     "value": "GetObject",
+     "count": 115
+    },
+    {
+     "value": "PutObject",
+     "count": 51
+    },
+    {
+     "value": "Decrypt",
+     "count": 46
+    },
+    {
+     "value": "AssumeRole",
+     "count": 35
+    },
+    {
+     "value": "ConsoleLogin",
+     "count": 31
+    },
+    {
+     "value": "BatchGetImage",
+     "count": 29
+    },
+    {
+     "value": "DescribeInstances",
+     "count": 21
+    },
+    {
+     "value": "GenerateDataKey",
+     "count": 21
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventSource",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 19,
+   "top": [
+    {
+     "value": "s3.amazonaws.com",
+     "count": 175
+    },
+    {
+     "value": "kms.amazonaws.com",
+     "count": 67
+    },
+    {
+     "value": "ecr.amazonaws.com",
+     "count": 57
+    },
+    {
+     "value": "sts.amazonaws.com",
+     "count": 47
+    },
+    {
+     "value": "ssm.amazonaws.com",
+     "count": 38
+    },
+    {
+     "value": "signin.amazonaws.com",
+     "count": 31
+    },
+    {
+     "value": "ec2.amazonaws.com",
+     "count": 30
+    },
+    {
+     "value": "ecs.amazonaws.com",
+     "count": 23
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventTime",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 551,
+   "top": [
+    {
+     "value": "2026-12-10T13:07:27Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T13:49:25Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T14:11:47Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T14:54:32Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:05:32Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:09:40Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:20:02Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:54:01Z",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventType",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "AwsApiCall",
+     "count": 520
+    },
+    {
+     "value": "AwsConsoleSignIn",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "eventVersion",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "1.09",
+     "count": 551
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "managementEvent",
+   "type": "boolean",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": true,
+     "count": 385
+    },
+    {
+     "value": false,
+     "count": 166
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "readOnly",
+   "type": "boolean",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": true,
+     "count": 427
+    },
+    {
+     "value": false,
+     "count": 124
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "recipientAccountId",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 338
+    },
+    {
+     "value": "111122223333",
+     "count": 213
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "sourceIPAddress",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 33,
+   "top": [
+    {
+     "value": "198.51.100.200",
+     "count": 195
+    },
+    {
+     "value": "198.51.100.201",
+     "count": 85
+    },
+    {
+     "value": "203.0.113.66",
+     "count": 56
+    },
+    {
+     "value": "198.51.100.10",
+     "count": 53
+    },
+    {
+     "value": "198.51.100.40",
+     "count": 33
+    },
+    {
+     "value": "198.51.100.70",
+     "count": 20
+    },
+    {
+     "value": "eks.amazonaws.com",
+     "count": 12
+    },
+    {
+     "value": "192.0.2.32",
+     "count": 11
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.type",
+   "type": "string",
+   "count": 551,
+   "coverage": 0.577,
+   "fill_rate": 0.577,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "AssumedRole",
+     "count": 467
+    },
+    {
+     "value": "IAMUser",
+     "count": 49
+    },
+    {
+     "value": "AWSService",
+     "count": 35
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestID",
+   "type": "string",
+   "count": 520,
+   "coverage": 0.5445,
+   "fill_rate": 0.5445,
+   "distinct": 520,
+   "top": [
+    {
+     "value": "002880f7-db15-451b-b3f7-a58b0ce27147",
+     "count": 1
+    },
+    {
+     "value": "0089a17b-56e6-41a4-a8c2-b02f9a6a258e",
+     "count": 1
+    },
+    {
+     "value": "00c25839-4eed-4b53-bd7d-8945de2066cb",
+     "count": 1
+    },
+    {
+     "value": "0170b226-ed5b-4b09-849a-a7a872cae3d4",
+     "count": 1
+    },
+    {
+     "value": "023544fa-ca34-4529-895f-452c1d2db2e8",
+     "count": 1
+    },
+    {
+     "value": "0384dc55-b95a-4697-89bd-b123a3326e78",
+     "count": 1
+    },
+    {
+     "value": "03a6f107-a6e2-4c09-b964-fdbe3e6a8c07",
+     "count": 1
+    },
+    {
+     "value": "03e1a1b2-86fe-4ab4-a99f-ac9322685326",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.accessKeyId",
+   "type": "string",
+   "count": 516,
+   "coverage": 0.5403,
+   "fill_rate": 0.5403,
+   "distinct": 447,
+   "top": [
+    {
+     "value": "AKIAN1O3QLJY0EXAMPLE",
+     "count": 49
+    },
+    {
+     "value": "ASIAZ6XYNLN0NDBBXQ2A",
+     "count": 7
+    },
+    {
+     "value": "ASIA0EBZE7E7YWX97S2L",
+     "count": 2
+    },
+    {
+     "value": "ASIA3KZB7AFQ48XSYU9L",
+     "count": 2
+    },
+    {
+     "value": "ASIA5TG3IMSOHR3VOTWK",
+     "count": 2
+    },
+    {
+     "value": "ASIA7CO2QO328CYFB2KX",
+     "count": 2
+    },
+    {
+     "value": "ASIA9W03N4C3GX2AHGRC",
+     "count": 2
+    },
+    {
+     "value": "ASIACKJC60R0PK2XXRBZ",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.accountId",
+   "type": "string",
+   "count": 516,
+   "coverage": 0.5403,
+   "fill_rate": 0.5403,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 314
+    },
+    {
+     "value": "111122223333",
+     "count": 202
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.arn",
+   "type": "string",
+   "count": 516,
+   "coverage": 0.5403,
+   "fill_rate": 0.5403,
+   "distinct": 270,
+   "top": [
+    {
+     "value": "arn:aws:iam::123456789012:user/svc-backup",
+     "count": 49
+    },
+    {
+     "value": "arn:aws:sts::111122223333:assumed-role/github-actions-deploy/GitHubActions",
+     "count": 21
+    },
+    {
+     "value": "arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_66298f1318643bd1/maya.patel@example.com",
+     "count": 14
+    },
+    {
+     "value": "arn:aws:sts::123456789012:assumed-role/github-actions-deploy/GitHubActions",
+     "count": 14
+    },
+    {
+     "value": "arn:aws:sts::123456789012:assumed-role/eks-node-group/i-0f5742a9f3ece0ddc",
+     "count": 9
+    },
+    {
+     "value": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/ethan.brooks@example.com",
+     "count": 8
+    },
+    {
+     "value": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/noah.fischer@example.com",
+     "count": 8
+    },
+    {
+     "value": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/chloe.dubois@example.com",
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.principalId",
+   "type": "string",
+   "count": 516,
+   "coverage": 0.5403,
+   "fill_rate": 0.5403,
+   "distinct": 270,
+   "top": [
+    {
+     "value": "AIDAH1MKEE61WUTS7BAT2",
+     "count": 49
+    },
+    {
+     "value": "AROAZFICK1C39C67LFR6F:GitHubActions",
+     "count": 21
+    },
+    {
+     "value": "AROACOMULV9KHDO2XX9DX:maya.patel@example.com",
+     "count": 14
+    },
+    {
+     "value": "AROATCFYHQHEEKDOZACH2:GitHubActions",
+     "count": 14
+    },
+    {
+     "value": "AROAO1ZMN7SITAX6SI94H:i-0f5742a9f3ece0ddc",
+     "count": 9
+    },
+    {
+     "value": "AROAF153YBPBSZ0YMY0H5:ethan.brooks@example.com",
+     "count": 8
+    },
+    {
+     "value": "AROAF153YBPBSZ0YMY0H5:noah.fischer@example.com",
+     "count": 8
+    },
+    {
+     "value": "AROAF153YBPBSZ0YMY0H5:chloe.dubois@example.com",
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "tlsDetails.cipherSuite",
+   "type": "string",
+   "count": 485,
+   "coverage": 0.5079,
+   "fill_rate": 0.5079,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "TLS_AES_128_GCM_SHA256",
+     "count": 485
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "tlsDetails.clientProvidedHostHeader",
+   "type": "string",
+   "count": 485,
+   "coverage": 0.5079,
+   "fill_rate": 0.5079,
+   "distinct": 27,
+   "top": [
+    {
+     "value": "s3.us-east-1.amazonaws.com",
+     "count": 161
+    },
+    {
+     "value": "kms.us-east-1.amazonaws.com",
+     "count": 59
+    },
+    {
+     "value": "ecr.us-east-1.amazonaws.com",
+     "count": 49
+    },
+    {
+     "value": "ssm.us-east-1.amazonaws.com",
+     "count": 36
+    },
+    {
+     "value": "ec2.us-east-1.amazonaws.com",
+     "count": 26
+    },
+    {
+     "value": "ecs.us-east-1.amazonaws.com",
+     "count": 23
+    },
+    {
+     "value": "logs.us-east-1.amazonaws.com",
+     "count": 16
+    },
+    {
+     "value": "s3.eu-west-1.amazonaws.com",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "tlsDetails.tlsVersion",
+   "type": "string",
+   "count": 485,
+   "coverage": 0.5079,
+   "fill_rate": 0.5079,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "TLSv1.3",
+     "count": 485
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.attributes.creationDate",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 271,
+   "top": [
+    {
+     "value": "2026-12-15T16:00:00Z",
+     "count": 12
+    },
+    {
+     "value": "2026-12-18T16:00:00Z",
+     "count": 11
+    },
+    {
+     "value": "2026-12-23T16:00:00Z",
+     "count": 11
+    },
+    {
+     "value": "2026-12-11T16:00:00Z",
+     "count": 10
+    },
+    {
+     "value": "2026-12-14T16:00:00Z",
+     "count": 10
+    },
+    {
+     "value": "2026-12-21T16:00:00Z",
+     "count": 10
+    },
+    {
+     "value": "2026-12-10T16:00:00Z",
+     "count": 9
+    },
+    {
+     "value": "2026-12-16T16:00:00Z",
+     "count": 9
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.attributes.mfaAuthenticated",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "false",
+     "count": 467
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.sessionIssuer.accountId",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 265
+    },
+    {
+     "value": "111122223333",
+     "count": 202
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.sessionIssuer.arn",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 22,
+   "top": [
+    {
+     "value": "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_DeveloperAccess_66298f1318643bd1",
+     "count": 70
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/app-web",
+     "count": 51
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/app-payments",
+     "count": 45
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/data-pipeline",
+     "count": 41
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/eks-node-group",
+     "count": 32
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/data-pipeline",
+     "count": 25
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_66298f1318643bd1",
+     "count": 24
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/app-web",
+     "count": 23
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.sessionIssuer.principalId",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 22,
+   "top": [
+    {
+     "value": "AROAF153YBPBSZ0YMY0H5",
+     "count": 70
+    },
+    {
+     "value": "AROAFTPIX506F6BZVNXHK",
+     "count": 51
+    },
+    {
+     "value": "AROAP1URW9ABO2MO8KG69",
+     "count": 45
+    },
+    {
+     "value": "AROAKUNU0M387OQ3U802X",
+     "count": 41
+    },
+    {
+     "value": "AROAO1ZMN7SITAX6SI94H",
+     "count": 32
+    },
+    {
+     "value": "AROA52TWT3KTYMPFU74BM",
+     "count": 25
+    },
+    {
+     "value": "AROACOMULV9KHDO2XX9DX",
+     "count": 24
+    },
+    {
+     "value": "AROA7RCCCJKF9YP6E29N9",
+     "count": 23
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.sessionIssuer.type",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Role",
+     "count": 467
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.sessionContext.sessionIssuer.userName",
+   "type": "string",
+   "count": 467,
+   "coverage": 0.489,
+   "fill_rate": 0.489,
+   "distinct": 11,
+   "top": [
+    {
+     "value": "AWSReservedSSO_DeveloperAccess_66298f1318643bd1",
+     "count": 84
+    },
+    {
+     "value": "app-web",
+     "count": 74
+    },
+    {
+     "value": "data-pipeline",
+     "count": 66
+    },
+    {
+     "value": "app-payments",
+     "count": 63
+    },
+    {
+     "value": "eks-node-group",
+     "count": 46
+    },
+    {
+     "value": "AWSReservedSSO_AdministratorAccess_66298f1318643bd1",
+     "count": 37
+    },
+    {
+     "value": "github-actions-deploy",
+     "count": 35
+    },
+    {
+     "value": "AWSReservedSSO_SecurityAudit_66298f1318643bd1",
+     "count": 20
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "annotations.authorization.k8s.io/decision",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "allow",
+     "count": 255
+    },
+    {
+     "value": "forbid",
+     "count": 15
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "annotations.authorization.k8s.io/reason",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "RBAC: allowed by ClusterRoleBinding",
+     "count": 187
+    },
+    {
+     "value": "",
+     "count": 83
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "apiVersion",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "audit.k8s.io/v1",
+     "count": 270
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "auditID",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 270,
+   "top": [
+    {
+     "value": "025ac17f-6b6a-4276-bb54-1606be244faf",
+     "count": 1
+    },
+    {
+     "value": "026c8795-5943-4073-964b-4aca1aacaabd",
+     "count": 1
+    },
+    {
+     "value": "0280f565-384b-4f36-a871-5bf17a25f57a",
+     "count": 1
+    },
+    {
+     "value": "0341905b-6e2a-4cf4-a70d-16b76c1216ce",
+     "count": 1
+    },
+    {
+     "value": "034cb308-7ddb-4032-af9c-493e92f4a472",
+     "count": 1
+    },
+    {
+     "value": "03f0ad92-c4a4-4056-a269-cd2d23fb3baa",
+     "count": 1
+    },
+    {
+     "value": "050207e2-e0c8-4dc7-bb51-c36ecb9a4657",
+     "count": 1
+    },
+    {
+     "value": "056b42d0-eb97-4f17-a661-27fdc30da5b2",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.related.ip",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "10.0.0.5",
+     "count": 71
+    },
+    {
+     "value": "10.0.2.61",
+     "count": 63
+    },
+    {
+     "value": "10.0.1.88",
+     "count": 18
+    },
+    {
+     "value": "198.51.100.10",
+     "count": 16
+    },
+    {
+     "value": "10.0.1.32",
+     "count": 14
+    },
+    {
+     "value": "10.0.3.25",
+     "count": 12
+    },
+    {
+     "value": "10.0.3.46",
+     "count": 12
+    },
+    {
+     "value": "10.0.2.18",
+     "count": 11
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "kind",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Event",
+     "count": 270
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "level",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "Metadata",
+     "count": 269
+    },
+    {
+     "value": "RequestResponse",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.apiVersion",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "v1",
+     "count": 259
+    },
+    {
+     "value": "v2",
+     "count": 11
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.resource",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 10,
+   "top": [
+    {
+     "value": "pods",
+     "count": 54
+    },
+    {
+     "value": "leases",
+     "count": 49
+    },
+    {
+     "value": "nodes",
+     "count": 44
+    },
+    {
+     "value": "deployments",
+     "count": 28
+    },
+    {
+     "value": "endpoints",
+     "count": 23
+    },
+    {
+     "value": "services",
+     "count": 21
+    },
+    {
+     "value": "replicasets",
+     "count": 20
+    },
+    {
+     "value": "secrets",
+     "count": 15
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestReceivedTimestamp",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 270,
+   "top": [
+    {
+     "value": "2026-12-10T13:48:20.249328Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T14:04:36.891162Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:25:30.553284Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:35:27.383401Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T16:29:03.393342Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T17:13:15.697193Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T18:00:14.352767Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T18:01:43.790545Z",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestURI",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 127,
+   "top": [
+    {
+     "value": "/apis/coordination.k8s.io/v1/namespaces/ingress/leases/ingress-nginx-leader",
+     "count": 13
+    },
+    {
+     "value": "/api/v1/nodes",
+     "count": 10
+    },
+    {
+     "value": "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/kube-scheduler",
+     "count": 9
+    },
+    {
+     "value": "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/kube-controller-manager",
+     "count": 8
+    },
+    {
+     "value": "/api/v1/nodes/ip-10-0-2-18.ec2.internal/status",
+     "count": 7
+    },
+    {
+     "value": "/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases/ip-10-0-1-11.ec2.internal",
+     "count": 7
+    },
+    {
+     "value": "/api/v1/namespaces/ci/pods?limit=500",
+     "count": 6
+    },
+    {
+     "value": "/api/v1/nodes/ip-10-0-1-32.ec2.internal/status",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseStatus.code",
+   "type": "number",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 4,
+   "top": [
+    {
+     "value": 200,
+     "count": 248
+    },
+    {
+     "value": 403,
+     "count": 15
+    },
+    {
+     "value": 101,
+     "count": 6
+    },
+    {
+     "value": 201,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "sourceIPs",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "10.0.0.5",
+     "count": 71
+    },
+    {
+     "value": "10.0.2.61",
+     "count": 63
+    },
+    {
+     "value": "10.0.1.88",
+     "count": 18
+    },
+    {
+     "value": "198.51.100.10",
+     "count": 16
+    },
+    {
+     "value": "10.0.1.32",
+     "count": 14
+    },
+    {
+     "value": "10.0.3.25",
+     "count": 12
+    },
+    {
+     "value": "10.0.3.46",
+     "count": 12
+    },
+    {
+     "value": "10.0.2.18",
+     "count": 11
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "stage",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "ResponseComplete",
+     "count": 270
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "stageTimestamp",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 270,
+   "top": [
+    {
+     "value": "2026-12-10T13:48:20.252843Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T14:04:36.923082Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:25:30.58385Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T15:35:27.396684Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T16:29:03.421Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T17:13:15.702049Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T18:00:14.369336Z",
+     "count": 1
+    },
+    {
+     "value": "2026-12-10T18:01:43.793173Z",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user.groups",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 9,
+   "top": [
+    {
+     "value": "system:authenticated",
+     "count": 270
+    },
+    {
+     "value": "system:serviceaccounts",
+     "count": 147
+    },
+    {
+     "value": "system:nodes",
+     "count": 68
+    },
+    {
+     "value": "system:serviceaccounts:monitoring",
+     "count": 63
+    },
+    {
+     "value": "system:serviceaccounts:kube-system",
+     "count": 54
+    },
+    {
+     "value": "platform-admins",
+     "count": 24
+    },
+    {
+     "value": "system:serviceaccounts:ingress",
+     "count": 18
+    },
+    {
+     "value": "developers",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user.username",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 30,
+   "top": [
+    {
+     "value": "system:serviceaccount:monitoring:prometheus",
+     "count": 63
+    },
+    {
+     "value": "system:serviceaccount:kube-system:replicaset-controller",
+     "count": 20
+    },
+    {
+     "value": "system:serviceaccount:ingress:ingress-nginx",
+     "count": 18
+    },
+    {
+     "value": "system:node:ip-10-0-1-32.ec2.internal",
+     "count": 14
+    },
+    {
+     "value": "system:serviceaccount:kube-system:deployment-controller",
+     "count": 14
+    },
+    {
+     "value": "system:node:ip-10-0-3-25.ec2.internal",
+     "count": 12
+    },
+    {
+     "value": "system:node:ip-10-0-3-46.ec2.internal",
+     "count": 12
+    },
+    {
+     "value": "system:serviceaccount:ci:deployer",
+     "count": 12
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "verb",
+   "type": "string",
+   "count": 270,
+   "coverage": 0.2827,
+   "fill_rate": 0.2827,
+   "distinct": 6,
+   "top": [
+    {
+     "value": "update",
+     "count": 103
+    },
+    {
+     "value": "list",
+     "count": 65
+    },
+    {
+     "value": "patch",
+     "count": 53
+    },
+    {
+     "value": "watch",
+     "count": 26
+    },
+    {
+     "value": "get",
+     "count": 16
+    },
+    {
+     "value": "create",
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "resources.ARN",
+   "type": "string",
+   "count": 233,
+   "coverage": 0.244,
+   "fill_rate": 0.244,
+   "distinct": 175,
+   "top": [
+    {
+     "value": "arn:aws:s3:::example-corp-db-backups",
+     "count": 48
+    },
+    {
+     "value": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 40
+    },
+    {
+     "value": "arn:aws:s3:::example-corp-data-lake",
+     "count": 30
+    },
+    {
+     "value": "arn:aws:s3:::example-corp-uploads",
+     "count": 26
+    },
+    {
+     "value": "arn:aws:s3:::example-corp-app-assets",
+     "count": 21
+    },
+    {
+     "value": "arn:aws:s3:::example-corp-build-artifacts",
+     "count": 21
+    },
+    {
+     "value": "arn:aws:s3:::example-corp-reports",
+     "count": 20
+    },
+    {
+     "value": "arn:aws:kms:us-east-1:111122223333:key/9ee1d082-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 19
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "resources.accountId",
+   "type": "string",
+   "count": 233,
+   "coverage": 0.244,
+   "fill_rate": 0.244,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 178
+    },
+    {
+     "value": "111122223333",
+     "count": 55
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "resources.type",
+   "type": "string",
+   "count": 233,
+   "coverage": 0.244,
+   "fill_rate": 0.244,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "AWS::S3::Bucket",
+     "count": 166
+    },
+    {
+     "value": "AWS::S3::Object",
+     "count": 166
+    },
+    {
+     "value": "AWS::KMS::Key",
+     "count": 67
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.namespace",
+   "type": "string",
+   "count": 225,
+   "coverage": 0.2356,
+   "fill_rate": 0.2356,
+   "distinct": 8,
+   "top": [
+    {
+     "value": "ingress",
+     "count": 39
+    },
+    {
+     "value": "payments",
+     "count": 35
+    },
+    {
+     "value": "web",
+     "count": 30
+    },
+    {
+     "value": "ci",
+     "count": 29
+    },
+    {
+     "value": "data",
+     "count": 28
+    },
+    {
+     "value": "monitoring",
+     "count": 28
+    },
+    {
+     "value": "kube-node-lease",
+     "count": 19
+    },
+    {
+     "value": "kube-system",
+     "count": 17
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user.email",
+   "type": "string",
+   "count": 190,
+   "coverage": 0.199,
+   "fill_rate": 0.199,
+   "distinct": 23,
+   "top": [
+    {
+     "value": "maya.patel@example.com",
+     "count": 25
+    },
+    {
+     "value": "grace.liu@example.com",
+     "count": 11
+    },
+    {
+     "value": "nina.petrova@example.com",
+     "count": 10
+    },
+    {
+     "value": "noah.fischer@example.com",
+     "count": 10
+    },
+    {
+     "value": "priya.raman@example.com",
+     "count": 10
+    },
+    {
+     "value": "aiko.tanaka@example.com",
+     "count": 9
+    },
+    {
+     "value": "ben.carter@example.com",
+     "count": 9
+    },
+    {
+     "value": "chloe.dubois@example.com",
+     "count": 9
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user.uid",
+   "type": "string",
+   "count": 185,
+   "coverage": 0.1937,
+   "fill_rate": 0.1937,
+   "distinct": 9,
+   "top": [
+    {
+     "value": "ad8b4b3b-a967-4d4c-8267-a5fac57ad4ad",
+     "count": 63
+    },
+    {
+     "value": "aws-iam-authenticator:123456789012:AROACOMULV9KHDO2XX9DX",
+     "count": 24
+    },
+    {
+     "value": "d15f38bd-a8c8-4704-8158-58887b54329d",
+     "count": 20
+    },
+    {
+     "value": "f47bf34c-3641-4340-8267-c2b37e263779",
+     "count": 18
+    },
+    {
+     "value": "aws-iam-authenticator:123456789012:AROACQD31ANR1B7C5KS0E",
+     "count": 14
+    },
+    {
+     "value": "b389c43d-083c-44d1-8209-94ce3ed7d157",
+     "count": 14
+    },
+    {
+     "value": "7c48048e-9e19-4977-8bcb-57fe55464755",
+     "count": 12
+    },
+    {
+     "value": "33198400-0745-4a8c-84ba-e2e5b79b368f",
+     "count": 11
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.name",
+   "type": "string",
+   "count": 179,
+   "coverage": 0.1874,
+   "fill_rate": 0.1874,
+   "distinct": 55,
+   "top": [
+    {
+     "value": "ingress-nginx-leader",
+     "count": 13
+    },
+    {
+     "value": "ingress-nginx",
+     "count": 10
+    },
+    {
+     "value": "ip-10-0-2-18.ec2.internal",
+     "count": 10
+    },
+    {
+     "value": "grafana",
+     "count": 9
+    },
+    {
+     "value": "ip-10-0-3-46.ec2.internal",
+     "count": 9
+    },
+    {
+     "value": "kube-scheduler",
+     "count": 9
+    },
+    {
+     "value": "ip-10-0-1-32.ec2.internal",
+     "count": 8
+    },
+    {
+     "value": "ip-10-0-3-25.ec2.internal",
+     "count": 8
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.Host",
+   "type": "string",
+   "count": 175,
+   "coverage": 0.1832,
+   "fill_rate": 0.1832,
+   "distinct": 12,
+   "top": [
+    {
+     "value": "example-corp-db-backups.s3.us-east-1.amazonaws.com",
+     "count": 48
+    },
+    {
+     "value": "example-corp-data-lake.s3.us-east-1.amazonaws.com",
+     "count": 26
+    },
+    {
+     "value": "example-corp-uploads.s3.us-east-1.amazonaws.com",
+     "count": 23
+    },
+    {
+     "value": "example-corp-app-assets.s3.us-east-1.amazonaws.com",
+     "count": 19
+    },
+    {
+     "value": "example-corp-build-artifacts.s3.us-east-1.amazonaws.com",
+     "count": 19
+    },
+    {
+     "value": "example-corp-reports.s3.us-east-1.amazonaws.com",
+     "count": 19
+    },
+    {
+     "value": "s3.amazonaws.com",
+     "count": 9
+    },
+    {
+     "value": "example-corp-data-lake.s3.eu-west-1.amazonaws.com",
+     "count": 4
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.AuthenticationMethod",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "AuthHeader",
+     "count": 166
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.CipherSuite",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "TLS_AES_128_GCM_SHA256",
+     "count": 166
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.SignatureVersion",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "SigV4",
+     "count": 166
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.bytesTransferredIn",
+   "type": "number",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 52,
+   "top": [
+    {
+     "value": 0,
+     "count": 115
+    },
+    {
+     "value": 1054810,
+     "count": 1
+    },
+    {
+     "value": 1121085,
+     "count": 1
+    },
+    {
+     "value": 1137209,
+     "count": 1
+    },
+    {
+     "value": 1138872,
+     "count": 1
+    },
+    {
+     "value": 1197719,
+     "count": 1
+    },
+    {
+     "value": 1201265,
+     "count": 1
+    },
+    {
+     "value": 1240208,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.bytesTransferredOut",
+   "type": "number",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 116,
+   "top": [
+    {
+     "value": 0,
+     "count": 51
+    },
+    {
+     "value": 1051013,
+     "count": 1
+    },
+    {
+     "value": 1055848,
+     "count": 1
+    },
+    {
+     "value": 1154337,
+     "count": 1
+    },
+    {
+     "value": 1156270,
+     "count": 1
+    },
+    {
+     "value": 118089,
+     "count": 1
+    },
+    {
+     "value": 1240821,
+     "count": 1
+    },
+    {
+     "value": 1415734,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.x-amz-id-2",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 166,
+   "top": [
+    {
+     "value": "0EHO5DBDlytDxY5AtmcE4ueV3onafnYCNZyEJdKNxajNCozDhyRiQm5Q=",
+     "count": 1
+    },
+    {
+     "value": "1OmCwghoLlEy3gvdx2AF1WGr96KiIM6MQIpf9X2quiGW4d6qftZ87u5d=",
+     "count": 1
+    },
+    {
+     "value": "1PUEoJWayVtsxRzYP7xjXeY7npWVD0RY9vCmgGz64sn7QOWnj5H9VwI4=",
+     "count": 1
+    },
+    {
+     "value": "1jhiFvMlaVtPuJJ6KlQ37dtenzVs6Yqc4wvuiuKqaKB3LDFIeft1E8Ae=",
+     "count": 1
+    },
+    {
+     "value": "24yweUqRoPr6pZMAvR3DAcqRNfq8dnnt2CYuBdkOo67kGSDvbhzU87up=",
+     "count": 1
+    },
+    {
+     "value": "2VARsb41gDsp7ZzHHrhzhU1eJ7eHzNyjvfB7x9Lz3S2iS596xHJI7Mfa=",
+     "count": 1
+    },
+    {
+     "value": "2W5Dszy5otSR1zxy9uUsGDOPbTaIkYLjR0EKutXQJQ4lj80S8GCCjnkl=",
+     "count": 1
+    },
+    {
+     "value": "2rGCzlfjl7wnheNll4DL2fB21Cn04oc55UF6t6k1IJXoxnhkL8l3Yh9D=",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.bucketName",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 6,
+   "top": [
+    {
+     "value": "example-corp-db-backups",
+     "count": 48
+    },
+    {
+     "value": "example-corp-data-lake",
+     "count": 30
+    },
+    {
+     "value": "example-corp-uploads",
+     "count": 26
+    },
+    {
+     "value": "example-corp-app-assets",
+     "count": 21
+    },
+    {
+     "value": "example-corp-build-artifacts",
+     "count": 21
+    },
+    {
+     "value": "example-corp-reports",
+     "count": 20
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.key",
+   "type": "string",
+   "count": 166,
+   "coverage": 0.1738,
+   "fill_rate": 0.1738,
+   "distinct": 166,
+   "top": [
+    {
+     "value": "events/2026/12/10/078183bcf888ec23.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/13/b2dc655ad560a2b4.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/14/2c909326a73cb6c8.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/14/f85efd279ac93561.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/15/07bd90e51f54a4da.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/15/9ad0324b189385bf.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/15/c8e9b5aafddd591b.json",
+     "count": 1
+    },
+    {
+     "value": "events/2026/12/15/d310f3bd31b1ea26.json",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "@timestamp",
+   "type": "number",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 134,
+   "top": [
+    {
+     "value": 1796911707594,
+     "count": 1
+    },
+    {
+     "value": 1796917633911,
+     "count": 1
+    },
+    {
+     "value": 1796920149670,
+     "count": 1
+    },
+    {
+     "value": 1796922142384,
+     "count": 1
+    },
+    {
+     "value": 1796928232654,
+     "count": 1
+    },
+    {
+     "value": 1796935340152,
+     "count": 1
+    },
+    {
+     "value": 1796937693580,
+     "count": 1
+    },
+    {
+     "value": 1796940928299,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "action",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 9,
+   "top": [
+    {
+     "value": "git.fetch",
+     "count": 43
+    },
+    {
+     "value": "git.clone",
+     "count": 37
+    },
+    {
+     "value": "git.push",
+     "count": 16
+    },
+    {
+     "value": "pull_request_review.submit",
+     "count": 13
+    },
+    {
+     "value": "workflows.created_workflow_run",
+     "count": 9
+    },
+    {
+     "value": "pull_request.merge",
+     "count": 5
+    },
+    {
+     "value": "pull_request.create",
+     "count": 4
+    },
+    {
+     "value": "repo.add_member",
+     "count": 4
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "actor",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 21,
+   "top": [
+    {
+     "value": "dkim-example",
+     "count": 35
+    },
+    {
+     "value": "aokafor-example",
+     "count": 8
+    },
+    {
+     "value": "ebrooks-example",
+     "count": 8
+    },
+    {
+     "value": "bcarter-example",
+     "count": 7
+    },
+    {
+     "value": "srossi-example",
+     "count": 7
+    },
+    {
+     "value": "npetrova-example",
+     "count": 6
+    },
+    {
+     "value": "ohaddad-example",
+     "count": 6
+    },
+    {
+     "value": "tnovak-example",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "actor_id",
+   "type": "number",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 21,
+   "top": [
+    {
+     "value": 1000006,
+     "count": 35
+    },
+    {
+     "value": 1000013,
+     "count": 8
+    },
+    {
+     "value": 1000025,
+     "count": 8
+    },
+    {
+     "value": 1000004,
+     "count": 7
+    },
+    {
+     "value": 1000007,
+     "count": 7
+    },
+    {
+     "value": 1000002,
+     "count": 6
+    },
+    {
+     "value": 1000012,
+     "count": 6
+    },
+    {
+     "value": 1000017,
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "actor_is_bot",
+   "type": "boolean",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 1,
+   "top": [
+    {
+     "value": false,
+     "count": 134
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "business",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "example-enterprise",
+     "count": 134
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "business_id",
+   "type": "number",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 1,
+   "top": [
+    {
+     "value": 4242,
+     "count": 134
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "created_at",
+   "type": "number",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 134,
+   "top": [
+    {
+     "value": 1796911707594,
+     "count": 1
+    },
+    {
+     "value": 1796917633911,
+     "count": 1
+    },
+    {
+     "value": 1796920149670,
+     "count": 1
+    },
+    {
+     "value": 1796922142384,
+     "count": 1
+    },
+    {
+     "value": 1796928232654,
+     "count": 1
+    },
+    {
+     "value": 1796935340152,
+     "count": 1
+    },
+    {
+     "value": 1796937693580,
+     "count": 1
+    },
+    {
+     "value": 1796940928299,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "org",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "example-corp",
+     "count": 134
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "org_id",
+   "type": "number",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 1,
+   "top": [
+    {
+     "value": 500001,
+     "count": 134
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "src_document_id",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 134,
+   "top": [
+    {
+     "value": "-rC1sqPqnCZmc_q9buekMf",
+     "count": 1
+    },
+    {
+     "value": "07VCcvyNHEqudNKKv2KUwh",
+     "count": 1
+    },
+    {
+     "value": "0flrgtC0EgM0a4Og4APivL",
+     "count": 1
+    },
+    {
+     "value": "1TS_-eL0TQjRuCve3LiBeS",
+     "count": 1
+    },
+    {
+     "value": "1vrJ6AN_2mjIMEg4yEsl1h",
+     "count": 1
+    },
+    {
+     "value": "25IxmFS8qidpXF21J-I2NJ",
+     "count": 1
+    },
+    {
+     "value": "2N1MrnoYEoNeQFzpkJHNNK",
+     "count": 1
+    },
+    {
+     "value": "3Df_ggzYuTL9wWkUN0Xzm4",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user_agent",
+   "type": "string",
+   "count": 134,
+   "coverage": 0.1403,
+   "fill_rate": 0.1403,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "git/2.47.1",
+     "count": 68
+    },
+    {
+     "value": "git/2.39.2",
+     "count": 28
+    },
+    {
+     "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+     "count": 19
+    },
+    {
+     "value": "GitHub Actions",
+     "count": 12
+    },
+    {
+     "value": "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "actor_ip",
+   "type": "string",
+   "count": 122,
+   "coverage": 0.1277,
+   "fill_rate": 0.1277,
+   "distinct": 24,
+   "top": [
+    {
+     "value": "198.51.100.10",
+     "count": 32
+    },
+    {
+     "value": "203.0.113.141",
+     "count": 28
+    },
+    {
+     "value": "198.51.100.40",
+     "count": 18
+    },
+    {
+     "value": "198.51.100.105",
+     "count": 4
+    },
+    {
+     "value": "198.51.100.106",
+     "count": 4
+    },
+    {
+     "value": "198.51.100.118",
+     "count": 4
+    },
+    {
+     "value": "198.51.100.101",
+     "count": 3
+    },
+    {
+     "value": "198.51.100.102",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "actor_location.country_code",
+   "type": "string",
+   "count": 122,
+   "coverage": 0.1277,
+   "fill_rate": 0.1277,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "US",
+     "count": 88
+    },
+    {
+     "value": "SG",
+     "count": 28
+    },
+    {
+     "value": "IE",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.source.geo.country_iso_code",
+   "type": "string",
+   "count": 122,
+   "coverage": 0.1277,
+   "fill_rate": 0.1277,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "US",
+     "count": 88
+    },
+    {
+     "value": "SG",
+     "count": 28
+    },
+    {
+     "value": "IE",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.apiGroup",
+   "type": "string",
+   "count": 113,
+   "coverage": 0.1183,
+   "fill_rate": 0.1183,
+   "distinct": 4,
+   "top": [
+    {
+     "value": "coordination.k8s.io",
+     "count": 49
+    },
+    {
+     "value": "apps",
+     "count": 48
+    },
+    {
+     "value": "autoscaling",
+     "count": 11
+    },
+    {
+     "value": "networking.k8s.io",
+     "count": 5
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "objectRef.subresource",
+   "type": "string",
+   "count": 106,
+   "coverage": 0.111,
+   "fill_rate": 0.111,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "status",
+     "count": 94
+    },
+    {
+     "value": "exec",
+     "count": 6
+    },
+    {
+     "value": "log",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "repository",
+   "type": "string",
+   "count": 96,
+   "coverage": 0.1005,
+   "fill_rate": 0.1005,
+   "distinct": 35,
+   "top": [
+    {
+     "value": "example-corp/customer-portal",
+     "count": 7
+    },
+    {
+     "value": "example-corp/ci-images",
+     "count": 5
+    },
+    {
+     "value": "example-corp/infra-terraform",
+     "count": 5
+    },
+    {
+     "value": "example-corp/ledger",
+     "count": 5
+    },
+    {
+     "value": "example-corp/web-app",
+     "count": 5
+    },
+    {
+     "value": "example-corp/design-system",
+     "count": 4
+    },
+    {
+     "value": "example-corp/load-tests",
+     "count": 4
+    },
+    {
+     "value": "example-corp/admin-console",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "repository_public",
+   "type": "boolean",
+   "count": 96,
+   "coverage": 0.1005,
+   "fill_rate": 0.1005,
+   "distinct": 1,
+   "top": [
+    {
+     "value": false,
+     "count": 96
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "transport_protocol",
+   "type": "number",
+   "count": 96,
+   "coverage": 0.1005,
+   "fill_rate": 0.1005,
+   "distinct": 2,
+   "top": [
+    {
+     "value": 1,
+     "count": 58
+    },
+    {
+     "value": 2,
+     "count": 38
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "transport_protocol_name",
+   "type": "string",
+   "count": 96,
+   "coverage": 0.1005,
+   "fill_rate": 0.1005,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "http",
+     "count": 58
+    },
+    {
+     "value": "ssh",
+     "count": 38
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.encryptionContext.service",
+   "type": "string",
+   "count": 67,
+   "coverage": 0.0702,
+   "fill_rate": 0.0702,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "app-web",
+     "count": 26
+    },
+    {
+     "value": "app-payments",
+     "count": 21
+    },
+    {
+     "value": "data-pipeline",
+     "count": 20
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "hashed_token",
+   "type": "string",
+   "count": 58,
+   "coverage": 0.0607,
+   "fill_rate": 0.0607,
+   "distinct": 8,
+   "top": [
+    {
+     "value": "H164YbChhapEmLa5Sb+e9BC8OEFzEMjI5PFYjSN8g10=",
+     "count": 31
+    },
+    {
+     "value": "oW5R4R0ZMSTNUO8l8r1BQgHFaDrTOHfLhb4/durR7sk=",
+     "count": 6
+    },
+    {
+     "value": "ATk3xGH28whz39yOSjzKKaXciKvvBWQdhkyNsd7xEx4=",
+     "count": 5
+    },
+    {
+     "value": "cG8oBbTMhnQ7teGaf6rLwvTqusn0ybsyNbuwjJzKkms=",
+     "count": 4
+    },
+    {
+     "value": "nojcFI32MJokL7q0EA9ZwpzZJ5xDNRlx8p7g+4QND1o=",
+     "count": 4
+    },
+    {
+     "value": "JNqfxBTzEg1JhDlTPETX56tHN/637MWqMVC+XrrFNAk=",
+     "count": 3
+    },
+    {
+     "value": "a6SJrXsmrQTdWKNIDlQTVl4XqtVTDAJEszORjqifiN4=",
+     "count": 3
+    },
+    {
+     "value": "L23TxuSJoPN2rntCFYz1oXrrIETaUERNRDWmSfwj1tE=",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "programmatic_access_type",
+   "type": "string",
+   "count": 58,
+   "coverage": 0.0607,
+   "fill_rate": 0.0607,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Personal access token (classic)",
+     "count": 58
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "token_id",
+   "type": "number",
+   "count": 58,
+   "coverage": 0.0607,
+   "fill_rate": 0.0607,
+   "distinct": 8,
+   "top": [
+    {
+     "value": 900006,
+     "count": 31
+    },
+    {
+     "value": 900019,
+     "count": 6
+    },
+    {
+     "value": 900025,
+     "count": 5
+    },
+    {
+     "value": 900007,
+     "count": 4
+    },
+    {
+     "value": 900010,
+     "count": 4
+    },
+    {
+     "value": 900004,
+     "count": 3
+    },
+    {
+     "value": 900013,
+     "count": 3
+    },
+    {
+     "value": 900001,
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "token_scopes",
+   "type": "string",
+   "count": 58,
+   "coverage": 0.0607,
+   "fill_rate": 0.0607,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "repo,read:org",
+     "count": 58
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.userName",
+   "type": "string",
+   "count": 49,
+   "coverage": 0.0513,
+   "fill_rate": 0.0513,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "svc-backup",
+     "count": 49
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.encryptionAlgorithm",
+   "type": "string",
+   "count": 46,
+   "coverage": 0.0482,
+   "fill_rate": 0.0482,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "SYMMETRIC_DEFAULT",
+     "count": 46
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.registryId",
+   "type": "string",
+   "count": 40,
+   "coverage": 0.0419,
+   "fill_rate": 0.0419,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "123456789012",
+     "count": 27
+    },
+    {
+     "value": "111122223333",
+     "count": 13
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.repositoryName",
+   "type": "string",
+   "count": 40,
+   "coverage": 0.0419,
+   "fill_rate": 0.0419,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "customer-portal",
+     "count": 10
+    },
+    {
+     "value": "data-pipeline",
+     "count": 10
+    },
+    {
+     "value": "ledger",
+     "count": 8
+    },
+    {
+     "value": "payments-api",
+     "count": 6
+    },
+    {
+     "value": "web-app",
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "repo",
+   "type": "string",
+   "count": 38,
+   "coverage": 0.0398,
+   "fill_rate": 0.0398,
+   "distinct": 24,
+   "top": [
+    {
+     "value": "example-corp/web-app",
+     "count": 5
+    },
+    {
+     "value": "example-corp/analytics-models",
+     "count": 3
+    },
+    {
+     "value": "example-corp/customer-portal",
+     "count": 3
+    },
+    {
+     "value": "example-corp/mobile-android",
+     "count": 3
+    },
+    {
+     "value": "example-corp/design-system",
+     "count": 2
+    },
+    {
+     "value": "example-corp/edge-config",
+     "count": 2
+    },
+    {
+     "value": "example-corp/infra-terraform",
+     "count": 2
+    },
+    {
+     "value": "example-corp/pricing-engine",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.withDecryption",
+   "type": "boolean",
+   "count": 38,
+   "coverage": 0.0398,
+   "fill_rate": 0.0398,
+   "distinct": 2,
+   "top": [
+    {
+     "value": true,
+     "count": 32
+    },
+    {
+     "value": false,
+     "count": 6
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user.extra.sessionName",
+   "type": "string",
+   "count": 38,
+   "coverage": 0.0398,
+   "fill_rate": 0.0398,
+   "distinct": 15,
+   "top": [
+    {
+     "value": "maya.patel@example.com",
+     "count": 7
+    },
+    {
+     "value": "aiko.tanaka@example.com",
+     "count": 5
+    },
+    {
+     "value": "priya.raman@example.com",
+     "count": 5
+    },
+    {
+     "value": "tomas.novak@example.com",
+     "count": 4
+    },
+    {
+     "value": "ben.carter@example.com",
+     "count": 3
+    },
+    {
+     "value": "grace.liu@example.com",
+     "count": 2
+    },
+    {
+     "value": "hannah.weber@example.com",
+     "count": 2
+    },
+    {
+     "value": "sofia.rossi@example.com",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.roleArn",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 8,
+   "top": [
+    {
+     "value": "arn:aws:iam::123456789012:role/data-pipeline",
+     "count": 8
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/app-web",
+     "count": 7
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/eks-node-group",
+     "count": 5
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/eks-node-group",
+     "count": 4
+    },
+    {
+     "value": "arn:aws:iam::123456789012:role/app-payments",
+     "count": 4
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/app-payments",
+     "count": 3
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/app-web",
+     "count": 3
+    },
+    {
+     "value": "arn:aws:iam::111122223333:role/data-pipeline",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.roleSessionName",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 6,
+   "top": [
+    {
+     "value": "i-0a514cb1ba14fbcef",
+     "count": 9
+    },
+    {
+     "value": "i-0707c573bfe2d1381",
+     "count": 8
+    },
+    {
+     "value": "i-0792d729fe5bc4bca",
+     "count": 6
+    },
+    {
+     "value": "i-050d900cf612cc912",
+     "count": 5
+    },
+    {
+     "value": "i-0f5742a9f3ece0ddc",
+     "count": 4
+    },
+    {
+     "value": "i-09347293cce0e2cda",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.credentials.accessKeyId",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 35,
+   "top": [
+    {
+     "value": "ASIA04GFCKYLKWTKD9EK",
+     "count": 1
+    },
+    {
+     "value": "ASIA172SXGKACCH3J0KP",
+     "count": 1
+    },
+    {
+     "value": "ASIA1XM0BKO6GABR9EW4",
+     "count": 1
+    },
+    {
+     "value": "ASIA3COP1WUCF3FGQ34J",
+     "count": 1
+    },
+    {
+     "value": "ASIA5RL1NVQSBJQ7Z1TY",
+     "count": 1
+    },
+    {
+     "value": "ASIA7DAK632MMV44C1US",
+     "count": 1
+    },
+    {
+     "value": "ASIA8VFDGRKKGNUPTT37",
+     "count": 1
+    },
+    {
+     "value": "ASIABVTI2QLTBOKH806C",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.credentials.expiration",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 35,
+   "top": [
+    {
+     "value": "Dec 10, 2026, 08:11:47 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 10, 2026, 09:09:40 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 10, 2026, 09:20:02 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 10, 2026, 10:23:00 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 11, 2026, 02:59:24 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 11, 2026, 04:22:42 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 12, 2026, 02:06:28 PM",
+     "count": 1
+    },
+    {
+     "value": "Dec 12, 2026, 09:52:10 PM",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.credentials.sessionToken",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 35,
+   "top": [
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE0ew5ARupNhVYXA0J24Wleua2VkA5oVmrufgXt4mo",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE1yNMH9Wh5Nq2TsEvcJzOsvfVMvYN4baQabTCrq1C",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE28VgTOxUHsDRuiJ8aaAU6n7CPxYvnH16vrpz6mP1",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE38acVng73kHk86cw5cJWg7ic0J9AmYy49AAcHj3B",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE4TOLDMfHpC1trjvAP3bUmjcfEZ64C0FN9X0wQlri",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE5EBBZT3BeM1Heu3ifO42B5l4S9184dXddq4WVapl",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE5yRgKyDdSr9PWooNfG6HmU6rI8YJydbDbSALVh2X",
+     "count": 1
+    },
+    {
+     "value": "IQoJb3JpZ2luX2VjEXAMPLE6foiO7zsBZGn8w0heXgv9UZtSYblNfoMJgZdudFK",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "sharedEventID",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 35,
+   "top": [
+    {
+     "value": "0b6c47c5-cf64-4ada-a0b9-a6153d7b0c4a",
+     "count": 1
+    },
+    {
+     "value": "1bae7461-91a0-4d93-9947-8a763ab4d335",
+     "count": 1
+    },
+    {
+     "value": "2501898e-dd1d-4219-86e2-b8728acaaaf4",
+     "count": 1
+    },
+    {
+     "value": "33b4efa7-135a-4b92-8af8-e2efdc87b268",
+     "count": 1
+    },
+    {
+     "value": "35b273ad-1d2a-4a89-9ef0-53222be17f9d",
+     "count": 1
+    },
+    {
+     "value": "35d7c917-f91a-44fd-aab9-f992e808b1ba",
+     "count": 1
+    },
+    {
+     "value": "368d7a81-b293-44fc-b432-773411214e13",
+     "count": 1
+    },
+    {
+     "value": "4327f7ed-0839-452f-888c-0b5b57f0bc1c",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "userIdentity.invokedBy",
+   "type": "string",
+   "count": 35,
+   "coverage": 0.0366,
+   "fill_rate": 0.0366,
+   "distinct": 4,
+   "top": [
+    {
+     "value": "eks.amazonaws.com",
+     "count": 12
+    },
+    {
+     "value": "ecs-tasks.amazonaws.com",
+     "count": 9
+    },
+    {
+     "value": "ec2.amazonaws.com",
+     "count": 7
+    },
+    {
+     "value": "lambda.amazonaws.com",
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "public_repo",
+   "type": "boolean",
+   "count": 34,
+   "coverage": 0.0356,
+   "fill_rate": 0.0356,
+   "distinct": 1,
+   "top": [
+    {
+     "value": false,
+     "count": 34
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "repo_id",
+   "type": "number",
+   "count": 34,
+   "coverage": 0.0356,
+   "fill_rate": 0.0356,
+   "distinct": 22,
+   "top": [
+    {
+     "value": 700001,
+     "count": 4
+    },
+    {
+     "value": 700006,
+     "count": 3
+    },
+    {
+     "value": 700010,
+     "count": 3
+    },
+    {
+     "value": 700019,
+     "count": 3
+    },
+    {
+     "value": 700007,
+     "count": 2
+    },
+    {
+     "value": 700011,
+     "count": 2
+    },
+    {
+     "value": 700034,
+     "count": 2
+    },
+    {
+     "value": 700004,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.LoginTo",
+   "type": "string",
+   "count": 31,
+   "coverage": 0.0325,
+   "fill_rate": 0.0325,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "https://console.aws.amazon.com/console/home?region=us-east-1",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.MFAUsed",
+   "type": "string",
+   "count": 31,
+   "coverage": 0.0325,
+   "fill_rate": 0.0325,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "No",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "additionalEventData.MobileVersion",
+   "type": "string",
+   "count": 31,
+   "coverage": 0.0325,
+   "fill_rate": 0.0325,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "No",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.ConsoleLogin",
+   "type": "string",
+   "count": 31,
+   "coverage": 0.0325,
+   "fill_rate": 0.0325,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Success",
+     "count": 31
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.error.code",
+   "type": "string",
+   "count": 29,
+   "coverage": 0.0304,
+   "fill_rate": 0.0304,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "Forbidden",
+     "count": 15
+    },
+    {
+     "value": "AccessDenied",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.imageIds.imageTag",
+   "type": "string",
+   "count": 29,
+   "coverage": 0.0304,
+   "fill_rate": 0.0304,
+   "distinct": 28,
+   "top": [
+    {
+     "value": "v1.2.3",
+     "count": 2
+    },
+    {
+     "value": "v1.0.8",
+     "count": 1
+    },
+    {
+     "value": "v1.1.3",
+     "count": 1
+    },
+    {
+     "value": "v1.11.3",
+     "count": 1
+    },
+    {
+     "value": "v1.12.3",
+     "count": 1
+    },
+    {
+     "value": "v1.15.1",
+     "count": 1
+    },
+    {
+     "value": "v1.22.7",
+     "count": 1
+    },
+    {
+     "value": "v1.23.1",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.name",
+   "type": "string",
+   "count": 25,
+   "coverage": 0.0262,
+   "fill_rate": 0.0262,
+   "distinct": 11,
+   "top": [
+    {
+     "value": "/apps/payments-api/database-url",
+     "count": 6
+    },
+    {
+     "value": "prod-use1",
+     "count": 4
+    },
+    {
+     "value": "/apps/data-pipeline/database-url",
+     "count": 3
+    },
+    {
+     "value": "/apps/payments-api/config",
+     "count": 3
+    },
+    {
+     "value": "/apps/customer-portal/database-url",
+     "count": 2
+    },
+    {
+     "value": "/apps/ledger/database-url",
+     "count": 2
+    },
+    {
+     "value": "/apps/data-pipeline/config",
+     "count": 1
+    },
+    {
+     "value": "/apps/ledger/config",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "pull_request_id",
+   "type": "number",
+   "count": 22,
+   "coverage": 0.023,
+   "fill_rate": 0.023,
+   "distinct": 22,
+   "top": [
+    {
+     "value": 1012449899,
+     "count": 1
+    },
+    {
+     "value": 1079311997,
+     "count": 1
+    },
+    {
+     "value": 110385228,
+     "count": 1
+    },
+    {
+     "value": 1281286099,
+     "count": 1
+    },
+    {
+     "value": 1287155422,
+     "count": 1
+    },
+    {
+     "value": 1340481007,
+     "count": 1
+    },
+    {
+     "value": 1614673586,
+     "count": 1
+    },
+    {
+     "value": 1653969736,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "pull_request_title",
+   "type": "string",
+   "count": 22,
+   "coverage": 0.023,
+   "fill_rate": 0.023,
+   "distinct": 8,
+   "top": [
+    {
+     "value": "Add retry to client",
+     "count": 4
+    },
+    {
+     "value": "Fix flaky test",
+     "count": 4
+    },
+    {
+     "value": "Add metrics for queue depth",
+     "count": 3
+    },
+    {
+     "value": "Remove dead code",
+     "count": 3
+    },
+    {
+     "value": "Update runbook",
+     "count": 3
+    },
+    {
+     "value": "Bump dependencies",
+     "count": 2
+    },
+    {
+     "value": "Refactor config loading",
+     "count": 2
+    },
+    {
+     "value": "Improve error messages",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "pull_request_url",
+   "type": "string",
+   "count": 22,
+   "coverage": 0.023,
+   "fill_rate": 0.023,
+   "distinct": 22,
+   "top": [
+    {
+     "value": "https://git.example.com/example-corp/analytics-models/pull/169",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/analytics-models/pull/298",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/customer-portal/pull/309",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/customer-portal/pull/395",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/customer-portal/pull/846",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/data-pipeline/pull/139",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/design-system/pull/246",
+     "count": 1
+    },
+    {
+     "value": "https://git.example.com/example-corp/edge-config/pull/356",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.keyId",
+   "type": "string",
+   "count": 21,
+   "coverage": 0.022,
+   "fill_rate": 0.022,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "arn:aws:kms:us-east-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 14
+    },
+    {
+     "value": "arn:aws:kms:eu-west-1:123456789012:key/8c647759-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 4
+    },
+    {
+     "value": "arn:aws:kms:us-east-1:111122223333:key/9ee1d082-1a2b-4c3d-8e4f-0123456789ab",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.keySpec",
+   "type": "string",
+   "count": 21,
+   "coverage": 0.022,
+   "fill_rate": 0.022,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "AES_256",
+     "count": 21
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.path",
+   "type": "string",
+   "count": 18,
+   "coverage": 0.0188,
+   "fill_rate": 0.0188,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "/apps/payments-api/",
+     "count": 6
+    },
+    {
+     "value": "/apps/ledger/",
+     "count": 4
+    },
+    {
+     "value": "/apps/customer-portal/",
+     "count": 3
+    },
+    {
+     "value": "/apps/web-app/",
+     "count": 3
+    },
+    {
+     "value": "/apps/data-pipeline/",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.recursive",
+   "type": "boolean",
+   "count": 18,
+   "coverage": 0.0188,
+   "fill_rate": 0.0188,
+   "distinct": 1,
+   "top": [
+    {
+     "value": true,
+     "count": 18
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.limit",
+   "type": "number",
+   "count": 16,
+   "coverage": 0.0168,
+   "fill_rate": 0.0168,
+   "distinct": 2,
+   "top": [
+    {
+     "value": 1000,
+     "count": 11
+    },
+    {
+     "value": 50,
+     "count": 5
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.cluster",
+   "type": "string",
+   "count": 15,
+   "coverage": 0.0157,
+   "fill_rate": 0.0157,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "apps",
+     "count": 15
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseStatus.reason",
+   "type": "string",
+   "count": 15,
+   "coverage": 0.0157,
+   "fill_rate": 0.0157,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Forbidden",
+     "count": 15
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseStatus.status",
+   "type": "string",
+   "count": 15,
+   "coverage": 0.0157,
+   "fill_rate": 0.0157,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Failure",
+     "count": 15
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.error.message",
+   "type": "string",
+   "count": 14,
+   "coverage": 0.0147,
+   "fill_rate": 0.0147,
+   "distinct": 10,
+   "top": [
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/grace.liu@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/hannah.weber@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/sofia.rossi@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/zoe.martin@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/chloe.dubois@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/daniel.kim@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/liam.murphy@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/lucas.silva@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "errorCode",
+   "type": "string",
+   "count": 14,
+   "coverage": 0.0147,
+   "fill_rate": 0.0147,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "AccessDenied",
+     "count": 14
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "errorMessage",
+   "type": "string",
+   "count": 14,
+   "coverage": 0.0147,
+   "fill_rate": 0.0147,
+   "distinct": 10,
+   "top": [
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/grace.liu@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/hannah.weber@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/sofia.rossi@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/zoe.martin@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 2
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/chloe.dubois@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/daniel.kim@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/liam.murphy@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    },
+    {
+     "value": "User: arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_66298f1318643bd1/lucas.silva@example.com is not authorized to perform: ssm:GetParameter because no identity-based policy allows it",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "event",
+   "type": "string",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "push",
+     "count": 12
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "head_branch",
+   "type": "string",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "main",
+     "count": 12
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "name",
+   "type": "string",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 4,
+   "top": [
+    {
+     "value": "Deploy",
+     "count": 4
+    },
+    {
+     "value": "Lint",
+     "count": 4
+    },
+    {
+     "value": "CI",
+     "count": 3
+    },
+    {
+     "value": "Release",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.service",
+   "type": "string",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "web-app",
+     "count": 5
+    },
+    {
+     "value": "data-pipeline",
+     "count": 2
+    },
+    {
+     "value": "ledger",
+     "count": 2
+    },
+    {
+     "value": "payments-api",
+     "count": 2
+    },
+    {
+     "value": "customer-portal",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "workflow_id",
+   "type": "number",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 6,
+   "top": [
+    {
+     "value": 30002,
+     "count": 5
+    },
+    {
+     "value": 30001,
+     "count": 2
+    },
+    {
+     "value": 30004,
+     "count": 2
+    },
+    {
+     "value": 30005,
+     "count": 1
+    },
+    {
+     "value": 30006,
+     "count": 1
+    },
+    {
+     "value": 30007,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "workflow_run_id",
+   "type": "number",
+   "count": 12,
+   "coverage": 0.0126,
+   "fill_rate": 0.0126,
+   "distinct": 12,
+   "top": [
+    {
+     "value": 2373775733,
+     "count": 1
+    },
+    {
+     "value": 303055102,
+     "count": 1
+    },
+    {
+     "value": 3055702650,
+     "count": 1
+    },
+    {
+     "value": 4140279518,
+     "count": 1
+    },
+    {
+     "value": 4174368828,
+     "count": 1
+    },
+    {
+     "value": 4349796787,
+     "count": 1
+    },
+    {
+     "value": 4455669464,
+     "count": 1
+    },
+    {
+     "value": 486067356,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.logGroupName",
+   "type": "string",
+   "count": 11,
+   "coverage": 0.0115,
+   "fill_rate": 0.0115,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "/example/apps/data-pipeline",
+     "count": 4
+    },
+    {
+     "value": "/example/apps/payments-api",
+     "count": 3
+    },
+    {
+     "value": "/example/apps/customer-portal",
+     "count": 2
+    },
+    {
+     "value": "/example/apps/ledger",
+     "count": 1
+    },
+    {
+     "value": "/example/apps/web-app",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.taskDefinition",
+   "type": "string",
+   "count": 11,
+   "coverage": 0.0115,
+   "fill_rate": 0.0115,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "web-app",
+     "count": 5
+    },
+    {
+     "value": "data-pipeline",
+     "count": 2
+    },
+    {
+     "value": "payments-api",
+     "count": 2
+    },
+    {
+     "value": "customer-portal",
+     "count": 1
+    },
+    {
+     "value": "ledger",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.family",
+   "type": "string",
+   "count": 8,
+   "coverage": 0.0084,
+   "fill_rate": 0.0084,
+   "distinct": 4,
+   "top": [
+    {
+     "value": "customer-portal",
+     "count": 4
+    },
+    {
+     "value": "payments-api",
+     "count": 2
+    },
+    {
+     "value": "data-pipeline",
+     "count": 1
+    },
+    {
+     "value": "ledger",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.imageTag",
+   "type": "string",
+   "count": 8,
+   "coverage": 0.0084,
+   "fill_rate": 0.0084,
+   "distinct": 8,
+   "top": [
+    {
+     "value": "sha-2f92280",
+     "count": 1
+    },
+    {
+     "value": "sha-32062c7",
+     "count": 1
+    },
+    {
+     "value": "sha-440ec5a",
+     "count": 1
+    },
+    {
+     "value": "sha-62e1c55",
+     "count": 1
+    },
+    {
+     "value": "sha-81bb392",
+     "count": 1
+    },
+    {
+     "value": "sha-8f62f9e",
+     "count": 1
+    },
+    {
+     "value": "sha-a8debc3",
+     "count": 1
+    },
+    {
+     "value": "sha-b44b6c8",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.maxRecords",
+   "type": "number",
+   "count": 7,
+   "coverage": 0.0073,
+   "fill_rate": 0.0073,
+   "distinct": 1,
+   "top": [
+    {
+     "value": 100,
+     "count": 7
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "ecs.user.target.name",
+   "type": "string",
+   "count": 6,
+   "coverage": 0.0063,
+   "fill_rate": 0.0063,
+   "distinct": 5,
+   "top": [
+    {
+     "value": "svc-backup",
+     "count": 2
+    },
+    {
+     "value": "ebrooks-example",
+     "count": 1
+    },
+    {
+     "value": "elarsen-example",
+     "count": 1
+    },
+    {
+     "value": "hweber-example",
+     "count": 1
+    },
+    {
+     "value": "praman-example",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.distributionId",
+   "type": "string",
+   "count": 5,
+   "coverage": 0.0052,
+   "fill_rate": 0.0052,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "EEAD86NECT2LP5",
+     "count": 5
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.invalidationBatch.paths.items",
+   "type": "string",
+   "count": 5,
+   "coverage": 0.0052,
+   "fill_rate": 0.0052,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "/*",
+     "count": 5
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.invalidationBatch.paths.quantity",
+   "type": "number",
+   "count": 5,
+   "coverage": 0.0052,
+   "fill_rate": 0.0052,
+   "distinct": 1,
+   "top": [
+    {
+     "value": 1,
+     "count": 5
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "permission",
+   "type": "string",
+   "count": 4,
+   "coverage": 0.0042,
+   "fill_rate": 0.0042,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "write",
+     "count": 4
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.functionName",
+   "type": "string",
+   "count": 4,
+   "coverage": 0.0042,
+   "fill_rate": 0.0042,
+   "distinct": 3,
+   "top": [
+    {
+     "value": "customer-portal-worker",
+     "count": 2
+    },
+    {
+     "value": "payments-api-worker",
+     "count": 1
+    },
+    {
+     "value": "web-app-worker",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.publish",
+   "type": "boolean",
+   "count": 4,
+   "coverage": 0.0042,
+   "fill_rate": 0.0042,
+   "distinct": 1,
+   "top": [
+    {
+     "value": false,
+     "count": 4
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "user",
+   "type": "string",
+   "count": 4,
+   "coverage": 0.0042,
+   "fill_rate": 0.0042,
+   "distinct": 4,
+   "top": [
+    {
+     "value": "ebrooks-example",
+     "count": 1
+    },
+    {
+     "value": "elarsen-example",
+     "count": 1
+    },
+    {
+     "value": "hweber-example",
+     "count": 1
+    },
+    {
+     "value": "praman-example",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "visibility",
+   "type": "string",
+   "count": 4,
+   "coverage": 0.0042,
+   "fill_rate": 0.0042,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "private",
+     "count": 4
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "conclusion",
+   "type": "string",
+   "count": 3,
+   "coverage": 0.0031,
+   "fill_rate": 0.0031,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "success",
+     "count": 3
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.services",
+   "type": "string",
+   "count": 3,
+   "coverage": 0.0031,
+   "fill_rate": 0.0031,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "web-app",
+     "count": 2
+    },
+    {
+     "value": "ledger",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.userName",
+   "type": "string",
+   "count": 2,
+   "coverage": 0.0021,
+   "fill_rate": 0.0021,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "svc-backup",
+     "count": 2
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.apiVersion",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "v1",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.kind",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Pod",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.metadata.labels.app",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "debug-shell",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.metadata.name",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "debug-shell",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.metadata.namespace",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "payments",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.command",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 2,
+   "top": [
+    {
+     "value": "86400",
+     "count": 1
+    },
+    {
+     "value": "sleep",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.image",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "registry.packages.example/tools/shell:1.4",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.name",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "shell",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.securityContext.privileged",
+   "type": "boolean",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": true,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.volumeMounts.mountPath",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "/host",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.containers.volumeMounts.name",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "host",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.hostNetwork",
+   "type": "boolean",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": true,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.hostPID",
+   "type": "boolean",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": true,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.nodeName",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "ip-10-0-1-11.ec2.internal",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.restartPolicy",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Never",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.volumes.hostPath.path",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "/",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.volumes.hostPath.type",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Directory",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestObject.spec.volumes.name",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "host",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "requestParameters.forceNewDeployment",
+   "type": "boolean",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": true,
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.accessKey.accessKeyId",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "AKIAN1O3QLJY0EXAMPLE",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.accessKey.createDate",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Dec 14, 2026 02:16:47 AM",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.accessKey.status",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "Active",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  },
+  {
+   "name": "responseElements.accessKey.userName",
+   "type": "string",
+   "count": 1,
+   "coverage": 0.001,
+   "fill_rate": 0.001,
+   "distinct": 1,
+   "top": [
+    {
+     "value": "svc-backup",
+     "count": 1
+    }
+   ],
+   "builtin": false,
+   "description": null
+  }
+ ],
+ "cached": false
+}

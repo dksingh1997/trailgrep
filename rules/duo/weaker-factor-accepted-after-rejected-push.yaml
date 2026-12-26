@@ -1,0 +1,65 @@
+id: duo.weaker-factor-accepted-after-rejected-push
+name: Phone call or SMS passcode accepted after a push was rejected
+description: >
+  A push for the user was rejected or reported, and within fifteen minutes a sign-in succeeded
+  with a phone call or SMS passcode instead. Falling back to a factor that can be intercepted or
+  socially engineered right after a refusal is a downgrade worth a look.
+severity: high
+status: active
+data_sources: ["duo:auth"]
+query: |
+  _type=duo:auth
+  | stats min(if(factor = "duo_push" and in(result, "denied", "fraud"), to_epoch(_time), null)) as rejected_at,
+          max(if(result = "success" and in(factor, "phone_call", "sms_passcode"), to_epoch(_time), null)) as fallback_at,
+          values(factor) as factors, values(access_device.ip) as source_ips by user.name
+  | where fallback_at > rejected_at
+window: 15m
+every: 1m
+group_by: [user.name]
+dedup: 2h
+tags: [attack.credential-access, attack.t1621, attack.t1111, attack.defense-evasion, account-takeover]
+alert:
+  title: "{{ user.name }} signed in with a weaker factor after rejecting a push"
+  fields:
+    - {label: User, value: "{{ user.name }}"}
+    - {label: Factors, value: "{{ factors }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "A user whose push did not arrive and who chose another method."
+investigation:
+  - "Authentications of the user: _type=duo:auth user.name=\"<user>\" | table _time, result, reason,
+    factor, application.name, access_device.ip, access_device.location.country"
+  - "Applications the user reached: _type=duo:auth user.name=\"<user>\" result=success | stats
+    count() by application.name, factor, access_device.ip"
+  - "Other users authenticating from the address: _type=duo:auth access_device.ip=\"<ip>\" | stats
+    count() by user.name, result, reason"
+references:
+  - https://duo.com/docs/adminapi
+  - https://duo.com/docs/policy
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "push reported, then SMS passcode accepted"
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: carol, key: DUEXAMPLECAROL}, email: carol@example.com, result: fraud,
+         reason: user_marked_fraud, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: carol, key: DUEXAMPLECAROL}, email: carol@example.com, result: success,
+         reason: valid_passcode, factor: sms_passcode, application: {name: Example VPN},
+         access_device: {ip: "203.0.113.80", location: {country: Netherlands}}}
+    expect: {alerts: 1, groups: [carol]}
+  - name: push approved after a retry
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: carol, key: DUEXAMPLECAROL}, email: carol@example.com, result: denied,
+         reason: no_response, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "duo:auth", event_type: authentication,
+         user: {name: carol, key: DUEXAMPLECAROL}, email: carol@example.com, result: success,
+         reason: user_approved, factor: duo_push, application: {name: Example VPN},
+         access_device: {ip: "198.51.100.24", location: {country: Ireland}}}
+    expect: {alerts: 0}

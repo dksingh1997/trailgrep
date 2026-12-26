@@ -1,0 +1,39 @@
+{
+ "errors": [],
+ "plan": {
+  "exact": true,
+  "mode": "stream",
+  "pushdown": false,
+  "reason": "stream shape: filter, mergeable stats",
+  "source_types": [
+   "okta:system"
+  ],
+  "streaming": true
+ },
+ "rule": {
+  "baseline": "30d",
+  "dedup": "1d",
+  "every": "5m",
+  "fields": [
+   "client.geographicalContext.country"
+  ],
+  "id": "custom.sign-in-from-new-country",
+  "learning": "7d",
+  "name": "Sign-in from a country that is new for the user",
+  "query": "_type=okta:system eventType=user.session.start outcome.result=SUCCESS",
+  "scope": [
+   "actor.alternateId"
+  ],
+  "severity": "low",
+  "status": "staging",
+  "type": "new_value",
+  "window": "15m"
+ },
+ "valid": true,
+ "warnings": [
+  {
+   "field": "tests",
+   "message": "The rule has no inline tests. Add one that fires and one that stays quiet."
+  }
+ ]
+}

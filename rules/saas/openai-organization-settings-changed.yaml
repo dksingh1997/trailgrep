@@ -1,0 +1,71 @@
+id: saas.openai-organization-settings-changed
+name: OpenAI organisation settings changed
+description: >
+  Organisation-level settings were updated. They include who can see stored threads and usage,
+  and whether API calls are logged, so a change can expose prompts and outputs to more people or
+  switch a record off.
+severity: medium
+status: active
+data_sources: ["openai:audit"]
+query: |
+  _type=openai:audit type="organization.updated"
+window: 5m
+every: 1m
+group_by: [ecs.user.name]
+dedup: 6h
+tags: [attack.defense-evasion, attack.t1562.008, attack.persistence, attack.t1098, ai-admin-change]
+alert:
+  title: "OpenAI organisation settings changed by {{ ecs.user.name }}"
+  fields:
+    - {label: Changed by, value: "{{ ecs.user.name }}"}
+    - {label: Source IP, value: "{{ ecs.source.ip }}"}
+    - {label: Country, value: "{{ ecs.source.geo.country_iso_code }}"}
+    - {label: Thread visibility, value: "{{ organization.updated.changes_requested.threads_ui_visibility }}"}
+    - {label: API call logging, value: "{{ organization.updated.changes_requested.api_call_logging }}"}
+false_positives:
+  - "Planned administration."
+investigation:
+  - "Everything the actor did around the alert: _type=openai:audit ecs.user.name=\"<actor>\" | stats
+    count() by type, ecs.source.ip, project.name"
+  - "Sign-ins of the actor: _type=openai:audit type=(\"login.succeeded\" \"login.failed\")
+    ecs.user.name=\"<actor>\" | table _time, type, ecs.source.ip, ecs.source.geo.country_iso_code"
+  - "Keys and service accounts created in the same period: _type=openai:audit
+    type=(\"api_key.created\" \"service_account.created\" \"user.added\" \"invite.sent\") | table
+    _time, type, ecs.user.name, project.name"
+references:
+  - https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs
+  - https://developers.openai.com/api/docs/guides/admin-apis
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: API call logging and thread visibility changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "openai:audit",
+         id: audit_log-organizationupdated__20261220, type: organization.updated,
+         actor: {type: session, session: {user: {id: user-admin, email: admin@example.com},
+         ip_address: "203.0.113.80",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: NL}}}, organization.updated: {id: org-abc,
+         changes_requested: {threads_ui_visibility: ANY_ROLE, api_call_logging: disabled}},
+         ecs: {event: {action: organization.updated, outcome: success, provider: openai},
+         user: {name: admin@example.com, id: user-admin, email: admin@example.com},
+         source: {ip: "203.0.113.80", geo: {country_iso_code: NL}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: org-abc, type: organization}}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: project renamed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "openai:audit",
+         id: audit_log-projectupdated__20261220, type: project.updated, actor: {type: session,
+         session: {user: {id: user-admin, email: admin@example.com}, ip_address: "198.51.100.88",
+         user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+         ip_address_details: {country: US}}}, project: {id: proj_abc, name: billing-assistant},
+         project.updated: {id: proj_abc, changes_requested: {title: billing-assistant-2}},
+         ecs: {event: {action: project.updated, outcome: success, provider: openai},
+         user: {name: admin@example.com, id: user-admin, email: admin@example.com},
+         source: {ip: "198.51.100.88", geo: {country_iso_code: US}},
+         user_agent: {original: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+         resource: {name: proj_abc, type: project}}}
+    expect: {alerts: 0}

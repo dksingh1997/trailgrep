@@ -1,0 +1,53 @@
+id: google-workspace.alert-account-suspended-suspicious-activity
+name: "Alert Center: account suspended for suspicious activity"
+description: >
+  Google suspended, or warned that it will suspend, an account because of suspicious activity
+  such as sending spam or signs of hijacking. The account has probably been used by someone
+  else.
+severity: medium
+status: active
+data_sources: ["google:alerts"]
+query: |
+  _type=google:alerts type=("User suspended (suspicious activity)" "Account suspension warning" "User suspended (spam)")
+window: 5m
+every: 1m
+group_by: [type]
+dedup: 1h
+tags: [attack.initial-access, attack.t1078.004, account-takeover]
+alert:
+  title: "Alert Center: {{ type }}"
+  fields:
+    - {label: Alert, value: "{{ type }}"}
+    - {label: Source, value: "{{ source }}"}
+    - {label: Severity, value: "{{ metadata.severity }}"}
+    - {label: User, value: "{{ data.email }}"}
+false_positives:
+  - "Bulk mail sent by a legitimate but careless user."
+investigation:
+  - "The alert with its details: _type=google:alerts type=\"<type>\" | table _time, type, source,
+    data.email, metadata.severity"
+  - "Other Alert Center alerts for the user: _type=google:alerts data.email=\"<user>\" | table
+    _time, type, source, metadata.severity"
+  - "What the named account did around the alert: _type=google:workspace actor.email=\"<user>\" |
+    stats count() by id.applicationName, events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/alertcenter/reference/alert-types
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: alert raised
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:alerts",
+         type: User suspended (suspicious activity), source: Google identity,
+         customerId: "01exmpl2", data: {email: bob@example.com}, metadata: {status: NOT_STARTED,
+         severity: MEDIUM}}
+    expect: {alerts: 1, groups: [User suspended (suspicious activity)]}
+  - name: a different alert type
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:alerts", type: User reported phishing,
+         source: Gmail phishing, customerId: "01exmpl2",
+         data: {maliciousEntity: {fromHeader: billing@example.net}}, metadata: {status: NOT_STARTED,
+         severity: HIGH}}
+    expect: {alerts: 0}

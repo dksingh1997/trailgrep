@@ -1,0 +1,78 @@
+id: email.google.gmail-phishing-or-malware-alert
+name: "Google alert center: phishing or malware in Gmail"
+description: >
+  The Google Workspace alert center raised a Gmail alert: users reported phishing, delivered mail
+  was reclassified as phishing or malware, or a suspicious message was reported. Reclassification
+  means the message sat in inboxes before Google changed its mind.
+severity: medium
+status: active
+data_sources: ["google:alerts"]
+query: |
+  _type=google:alerts source:"gmail phishing" type:(phishing malware "suspicious message" reclassification)
+window: 5m
+every: 1m
+group_by: [data.maliciousEntity.fromHeader]
+dedup: 1h
+tags: [attack.initial-access, attack.t1566]
+alert:
+  title: "Gmail alert: {{ type }} from {{ data.maliciousEntity.fromHeader }}"
+  fields:
+    - {label: "Alert type", value: "{{ type }}"}
+    - {label: "Sender", value: "{{ data.maliciousEntity.fromHeader }}"}
+    - {label: "Recipient", value: "{{ data.messages.recipient }}"}
+    - {label: "Subject", value: "{{ data.messages.subjectText }}"}
+    - {label: "Severity", value: "{{ metadata.severity }}"}
+false_positives:
+  - "Users reporting legitimate bulk mail."
+investigation:
+  - "Other alerts naming the sender: _type=google:alerts data.maliciousEntity.fromHeader=\"{{
+    data.maliciousEntity.fromHeader }}\" | table _time, type, data.messages.recipient,
+    data.messages.subjectText"
+  - "Sign-ins by the recipient afterwards: ecs.user.email={{ data.messages.recipient }}
+    ecs.event.action=*login* | table _time, _type, ecs.source.ip, ecs.event.outcome"
+  - "Other Google alerts for the recipient: _type=google:alerts data.email={{
+    data.messages.recipient }} | table _time, type, source"
+references:
+  - "https://developers.google.com/admin-sdk/alertcenter/reference/alert-types"
+  - "https://attack.mitre.org/techniques/T1566/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on user reported phishing"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "google:alerts", "customerId": "01exmpl2",
+         "alertId": "a1b2c3d4-0002-4e5f-8a9b-000000000002", "createTime": "2026-12-20T10:07:00Z",
+         "startTime": "2026-12-20T10:35:00Z", "endTime": "2026-12-20T10:40:00Z",
+         "type": "User reported phishing", "source": "Gmail phishing",
+         "data": {"@type": "type.googleapis.com/google.apps.alertcenter.type.MailPhishing",
+         "domainId": {"customerPrimaryDomain": "example.com"},
+         "maliciousEntity": {"fromHeader": "billing@example.net", "displayName": "Accounts Payable",
+         "entity": {"emailAddress": "billing@example.net", "displayName": "Accounts Payable"}},
+         "messages": [{"messageId": "<20261220103500.000001@example.net>",
+         "md5HashMessageBody": "0cc175b9c0f1b6a831c399e269772661",
+         "messageBodySnippet": "Your invoice is overdue. Sign in to review.",
+         "md5HashSubject": "92eb5ffee6ae2fec3ad71c777531578f",
+         "subjectText": "Overdue invoice 4471", "attachmentsSha256Hash": [],
+         "recipient": "bob@example.com", "date": "2026-12-20T10:35:00Z"}], "isInternal": false,
+         "systemActionType": "NO_OPERATION"}, "deleted": false,
+         "metadata": {"customerId": "01exmpl2", "alertId": "a1b2c3d4-0002-4e5f-8a9b-000000000002",
+         "status": "IN_PROGRESS", "assignee": "admin@example.com",
+         "updateTime": "2026-12-20T10:55:12.300Z", "severity": "HIGH", "etag": "exampleEtag0002="},
+         "updateTime": "2026-12-20T10:55:12.300Z", "etag": "exampleEtag0002="}
+    expect: {alerts: 1, groups: ["billing@example.net"]}
+  - name: "quiet for an identity alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "google:alerts", "customerId": "01exmpl2",
+         "alertId": "a1b2c3d4-0001-4e5f-8a9b-000000000001", "createTime": "2026-12-20T10:07:00Z",
+         "startTime": "2026-12-20T09:12:02Z", "endTime": "2026-12-20T09:12:02Z",
+         "type": "Suspicious login", "source": "Google identity",
+         "data": {"@type": "type.googleapis.com/google.apps.alertcenter.type.AccountWarning",
+         "email": "alice@example.com", "loginDetails": {"loginTime": "2026-12-20T09:12:02Z",
+         "ipAddress": "203.0.113.80"}}, "securityInvestigationToolLink": "", "deleted": false,
+         "metadata": {"customerId": "01exmpl2", "alertId": "a1b2c3d4-0001-4e5f-8a9b-000000000001",
+         "status": "NOT_STARTED", "updateTime": "2026-12-20T09:14:33.511Z", "severity": "MEDIUM",
+         "etag": "exampleEtag0001="}, "updateTime": "2026-12-20T09:14:33.511Z",
+         "etag": "exampleEtag0001="}
+    expect: {alerts: 0}

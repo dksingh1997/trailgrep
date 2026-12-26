@@ -1,0 +1,677 @@
+{
+ "benchmark": "b0_correctness",
+ "dataset": {
+  "by_type": {
+   "aws:cloudtrail": {
+    "bytes": 14033564132,
+    "events": 9234035,
+    "files": 41760,
+    "gzip_bytes": 1406789192
+   },
+   "github:audit": {
+    "bytes": 2001631282,
+    "events": 2723163,
+    "files": 4320,
+    "gzip_bytes": 251774314
+   },
+   "okta:system": {
+    "bytes": 4009222900,
+    "events": 1879088,
+    "files": 8640,
+    "gzip_bytes": 341475137
+   }
+  },
+  "generator": {
+   "cloudtrail_share": 0.7,
+   "days": 30.0,
+   "employees": 400,
+   "end": "2026-12-21T00:00:00Z",
+   "gb": 20.0,
+   "github_share": 0.1,
+   "gzip_level": 6,
+   "min_file_kb": 256,
+   "okta_share": 0.2,
+   "scenario_instances": 1,
+   "seed": 1
+  },
+  "scenario_instances": 10,
+  "time_range": {
+   "end": "2026-12-21T00:00:00Z",
+   "start": "2026-11-21T00:00:00Z"
+  },
+  "totals": {
+   "bytes": 20044418314,
+   "events": 13836286,
+   "files": 54720,
+   "gzip_bytes": 2000038643
+  }
+ },
+ "finished": "2026-12-24T15:02:47Z",
+ "label": "lean",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "brute_only": false,
+  "index_prefix": "blean",
+  "limit": 100,
+  "workers": 8
+ },
+ "results": {
+  "queries": [
+   {
+    "class": "lookup",
+    "engine": 351,
+    "error": null,
+    "expected": 351,
+    "id": "lookup-ip-cloudtrail",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "_type=aws:cloudtrail sourceIPAddress=198.51.100.19",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "engine": 104968,
+    "error": null,
+    "expected": 104968,
+    "id": "lookup-access-key",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "userIdentity.accessKeyId=AKIAVXF6TGL37TMGTOVF",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "engine": 19801,
+    "error": null,
+    "expected": 19801,
+    "id": "lookup-okta-user",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "_type=okta:system actor.alternateId=kara.kimura@example.com",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "engine": 41344,
+    "error": null,
+    "expected": 41344,
+    "id": "lookup-github-actor",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "_type=github:audit actor=kkimura-ex",
+    "shape": "events"
+   },
+   {
+    "class": "lookup",
+    "engine": 37,
+    "error": null,
+    "expected": 37,
+    "id": "lookup-ip-okta",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 37,
+     "wrong": 0
+    },
+    "query": "client.ipAddress=198.51.100.13",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "engine": 3,
+    "error": null,
+    "expected": 3,
+    "id": "rare-new-access-key",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 3,
+     "wrong": 0
+    },
+    "query": "AKIASGGLKLPUV6PX43NJ",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "engine": 1,
+    "error": null,
+    "expected": 1,
+    "id": "rare-event-id",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 1,
+     "wrong": 0
+    },
+    "query": "4e5e6530-1cc4-00a2-01fd-1994dd155d58",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "engine": 2491,
+    "error": null,
+    "expected": 2491,
+    "id": "rare-okta-user-id",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "00uqIi8KNnGhT8jmQ16N",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "engine": 1,
+    "error": null,
+    "expected": 1,
+    "id": "rare-github-document-id",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 1,
+     "wrong": 0
+    },
+    "query": "Pu1HYL5-xGnftYWZDEs2ww",
+    "shape": "events"
+   },
+   {
+    "class": "rare_token",
+    "engine": 5,
+    "error": null,
+    "expected": 5,
+    "id": "rare-new-user-name",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 5,
+     "wrong": 0
+    },
+    "query": "svc-backup-sync-f6",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "engine": 5044,
+    "error": null,
+    "expected": 5044,
+    "id": "substring-event-name",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "_type=aws:cloudtrail eventName=*AccessKey*",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "engine": 385782,
+    "error": null,
+    "expected": 385782,
+    "id": "substring-user-agent",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": false,
+     "partial": false,
+     "pushdown": false
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "userAgent:*terraform*",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "engine": 446388,
+    "error": null,
+    "expected": 446388,
+    "id": "substring-role-in-arn",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": false,
+     "partial": false,
+     "pushdown": false
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "userIdentity.arn=*ecs-task-checkout*",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "engine": 737,
+    "error": null,
+    "expected": 737,
+    "id": "substring-error-message",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": false,
+     "partial": false,
+     "pushdown": false
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "errorMessage=*svc-snowflake-loader*",
+    "shape": "events"
+   },
+   {
+    "class": "substring",
+    "engine": 394696,
+    "error": null,
+    "expected": 394696,
+    "id": "substring-okta-uri",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 100,
+     "wrong": 0
+    },
+    "query": "_type=okta:system debugContext.debugData.requestUri=*/sso/saml*",
+    "shape": "events"
+   },
+   {
+    "class": "count_by_field",
+    "engine": 9234035,
+    "error": null,
+    "expected": 9234035,
+    "id": "count-by-event-name",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=aws:cloudtrail | stats count() by eventName | sort -count | head 20",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "engine": 296876,
+    "error": null,
+    "expected": 296876,
+    "id": "count-errors-by-code",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=aws:cloudtrail errorCode:* | stats count() as errors, dc(userIdentity.arn) as principals by errorCode | sort -errors",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "engine": 18083,
+    "error": null,
+    "expected": 18083,
+    "id": "count-okta-failures-by-user",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=okta:system outcome.result=FAILURE | stats count() as failures by actor.alternateId | sort -failures | head 20",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "engine": 557225,
+    "error": null,
+    "expected": 557225,
+    "id": "count-clones-by-actor",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=github:audit action=git.clone | stats dc(repo) as repos, count() as clones by actor | sort -repos | head 10",
+    "shape": "table"
+   },
+   {
+    "class": "count_by_field",
+    "engine": 4043220,
+    "error": null,
+    "expected": 4043220,
+    "id": "count-top-services-in-account",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=aws:cloudtrail recipientAccountId=444455556666 | top 15 eventSource",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "engine": 13836286,
+    "error": null,
+    "expected": 13836286,
+    "id": "histogram-all-by-type",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "* | timechart span=1h count() by _type",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "engine": 70642,
+    "error": null,
+    "expected": 70642,
+    "id": "histogram-access-denied",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=aws:cloudtrail errorCode=AccessDenied | timechart span=1h count()",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "engine": 102219,
+    "error": null,
+    "expected": 102219,
+    "id": "histogram-okta-sign-ins",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=okta:system eventType=user.session.start | timechart span=1d count() as sign_ins, dc(actor.alternateId) as users",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "engine": 1871105,
+    "error": null,
+    "expected": 1871105,
+    "id": "histogram-git-by-action",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "_type=github:audit action=git.* | timechart span=1h count() by action",
+    "shape": "table"
+   },
+   {
+    "class": "time_histogram",
+    "engine": 371,
+    "error": null,
+    "expected": 371,
+    "id": "histogram-stolen-key-by-ip",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "userIdentity.accessKeyId=AKIAXLYRJQ6NDIJIZ4J3 | timechart span=1m count() by sourceIPAddress",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "engine": 91,
+    "error": null,
+    "expected": 91,
+    "id": "timeline-user-across-sources",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 91,
+     "wrong": 0
+    },
+    "query": "ecs.user.email=hugo.castell@example.com",
+    "shape": "events"
+   },
+   {
+    "class": "entity_timeline",
+    "engine": 49,
+    "error": null,
+    "expected": 49,
+    "id": "timeline-attacker-ip-anywhere",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": {
+     "checked": true,
+     "ok": true,
+     "returned": 49,
+     "wrong": 0
+    },
+    "query": "198.51.100.13",
+    "shape": "events"
+   },
+   {
+    "class": "entity_timeline",
+    "engine": 564,
+    "error": null,
+    "expected": 564,
+    "id": "timeline-employee-last-day",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "kara.kimura@example.com | sort _time | table _time, _type, ecs.event.action, ecs.source.ip, ecs.event.outcome",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "engine": 127,
+    "error": null,
+    "expected": 127,
+    "id": "timeline-github-user",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "ecs.user.email=tara.dubois@example.com or actor=tdubois-ex | sort _time | table _time, _type, ecs.event.action, ecs.source.ip, ecs.resource.name",
+    "shape": "table"
+   },
+   {
+    "class": "entity_timeline",
+    "engine": 592,
+    "error": null,
+    "expected": 592,
+    "id": "timeline-attacker-network",
+    "match": true,
+    "meta": {
+     "approximate": false,
+     "exact": true,
+     "partial": false,
+     "pushdown": true
+    },
+    "page": null,
+    "query": "ecs.source.ip=198.51.100.0/24 | stats count() as events, earliest() as first_seen, latest() as last_seen by _type, ecs.source.ip, ecs.user.name | sort first_seen",
+    "shape": "table"
+   }
+  ],
+  "summary": {
+   "bad_pages": [],
+   "brute_force_seconds": 257.74,
+   "compared": 30,
+   "errors": [],
+   "events_scanned": 13836286,
+   "files_scanned": 54720,
+   "matching": 30,
+   "mismatching": [],
+   "queries": 30,
+   "without_matches": []
+  }
+ },
+ "started": "2026-12-24T14:56:55Z"
+}

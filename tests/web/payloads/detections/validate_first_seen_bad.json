@@ -1,0 +1,20 @@
+{
+ "errors": [
+  {
+   "field": "scope",
+   "message": "actor.alternateId is in `fields` too; a field is either part of the key (`scope`) or of what must be new (`fields`)"
+  },
+  {
+   "field": "baseline",
+   "message": "may be at most 90d"
+  },
+  {
+   "field": "query",
+   "message": "a new_value rule's query is a filter only; the rule groups the events by `scope` and `fields` itself"
+  }
+ ],
+ "plan": null,
+ "rule": null,
+ "valid": false,
+ "warnings": []
+}

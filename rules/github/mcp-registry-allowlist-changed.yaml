@@ -1,0 +1,52 @@
+id: github.mcp-registry-allowlist-changed
+name: Allow list of MCP servers for coding agents changed
+description: >
+  The registry or allow list of Model Context Protocol servers was changed. MCP servers give
+  coding agents tools and data sources; an added server can read what the agent sees and act
+  with the developer's access.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=mcp_registry.*
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.persistence, attack.t1671, ai-admin-change]
+alert:
+  title: "{{ actor }} changed the MCP server allow list ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Platform teams curating approved servers."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-organization/manage-policies
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: server added
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: mcp_registry.allowlist_add_server, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: Copilot policy changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: copilot.cfb_org_settings_changed, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org}
+    expect: {alerts: 0}

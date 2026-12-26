@@ -1,0 +1,61 @@
+id: endpoint.sentinelone.agent-uninstalled-or-disabled
+name: "SentinelOne agent uninstalled, disabled or decommissioned"
+description: >
+  A console activity records that an agent was uninstalled, disabled or decommissioned. Removing the
+  agent is the last step before deploying tooling the agent would stop, and it can be done from the
+  console by anyone holding an administrator session.
+severity: high
+status: active
+data_sources: ["sentinelone:activities"]
+query: |
+  _type=sentinelone:activities primaryDescription:(uninstall uninstalled uninstalling decommissioned "disabled the agent" "agent was disabled" "disable agent")
+window: 5m
+every: 1m
+group_by: [data.computerName]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.001]
+alert:
+  title: "SentinelOne agent removed or disabled: {{ primaryDescription }}"
+  fields:
+    - {label: "Activity", value: "{{ primaryDescription }}"}
+    - {label: "Console user", value: "{{ data.username }}"}
+    - {label: "Host", value: "{{ data.computerName }}"}
+    - {label: "Activity type", value: "{{ activityType }}"}
+false_positives:
+  - "Device retirement and agent upgrades that reinstall."
+investigation:
+  - "Other console actions by the same user: _type=sentinelone:activities data.username=\"{{
+    data.username }}\" | table _time, activityType, primaryDescription"
+  - "Threats on the host before removal: _type=sentinelone:threats
+    agentRealtimeInfo.agentComputerName=\"{{ data.computerName }}\" | table _time,
+    threatInfo.threatName, threatInfo.mitigationStatus"
+  - "Where the console user signed in from: _type=sentinelone:activities activityType=(27 133)
+    data.username=\"{{ data.username }}\" | table _time, activityType, data.ipAddress"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1562/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an uninstall command"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000180", "activityType": 52,
+         "primaryDescription": "The management user Erin Admin issued an uninstall command to the agent FILESRV01.",
+         "createdAt": "2026-12-20T10:07:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "agentId": "1730000000000000001",
+         "userId": "1800000000000000009", "data": {"username": "Erin Admin",
+         "computerName": "FILESRV01"}}
+    expect: {alerts: 1}
+  - name: "quiet for a network disconnect"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:activities",
+         "id": "1890000000000000180", "activityType": 61,
+         "primaryDescription": "The management user Erin Admin issued a disconnect from network command to the agent LAPTOP-EXAMPLE01.",
+         "createdAt": "2026-12-20T10:07:00Z", "accountName": "Example Corp",
+         "siteName": "Dublin office", "agentId": "1730000000000000001",
+         "userId": "1800000000000000009", "data": {"username": "Erin Admin",
+         "computerName": "LAPTOP-EXAMPLE01"}}
+    expect: {alerts: 0}

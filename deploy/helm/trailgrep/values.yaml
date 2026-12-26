@@ -1,0 +1,121 @@
+# Values for the Trailgrep chart.
+#
+# Four values have no usable default and must be set: image.repository, objectStoreUrl,
+# quickwit.indexRootUri and existingSecret. The chart refuses to render without them.
+#
+# Status on 24 December 2026: validated structurally, not installed on a cluster.
+
+# -- Image of the Trailgrep server. Build it from deploy/docker/Dockerfile and push it to a
+# registry your cluster can pull from.
+image:
+  # -- Repository, for example 111122223333.dkr.ecr.us-east-1.amazonaws.com/trailgrep. Required.
+  repository: ""
+  # -- Tag. Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# -- Names of image pull secrets, for private registries: [{name: my-registry-secret}]
+imagePullSecrets: []
+
+# -- Name of an existing Secret with two keys: TRAILGREP_SECRET_KEY (encrypts sink secrets)
+# and TRAILGREP_ADMIN_API_KEY (bootstraps the first API key). Required. The chart never
+# creates this Secret, so the values never pass through Helm. Create it with:
+#   kubectl create secret generic trailgrep-secrets \
+#     --from-literal=TRAILGREP_SECRET_KEY="$(openssl rand -hex 32)" \
+#     --from-literal=TRAILGREP_ADMIN_API_KEY="tgk_$(openssl rand -hex 16)"
+existingSecret: ""
+
+# -- Where Trailgrep keeps objects it writes itself (collect buffers), as
+# s3://bucket/prefix. Required. With the Terraform module, use its objstore_url output.
+objectStoreUrl: ""
+
+# -- AWS region of the buckets and the queue, for example us-east-1.
+awsRegion: ""
+
+# -- Extra environment variables for the Trailgrep container, as a list of {name, value}.
+extraEnv: []
+
+quickwit:
+  image:
+    repository: quickwit/quickwit
+    # -- Trailgrep is tested with Quickwit 0.9.3.
+    tag: "0.9.3"
+    pullPolicy: IfNotPresent
+  # -- Where Quickwit keeps index splits, as s3://bucket/prefix. Required. With the
+  # Terraform module, use its index_root_uri output.
+  indexRootUri: ""
+  # -- Metastore URI. Empty means the same value as indexRootUri: a file-backed metastore
+  # in the bucket, which supports exactly one Quickwit node.
+  metastoreUri: ""
+  # -- Read the metastore URI from a Secret instead, for a postgres:// URI that contains
+  # a password. Set both name and key.
+  metastoreUriSecret:
+    name: ""
+    key: ""
+  # -- Custom S3 endpoint for S3-compatible storage. Leave empty on AWS.
+  s3Endpoint: ""
+  # -- Size limit of the scratch volume that holds Quickwit's write-ahead log and split
+  # cache. It is an emptyDir: its contents are lost when the pod is replaced.
+  dataSizeLimit: 50Gi
+  # -- CPU and memory for the Quickwit container. See docs/site/getting-started/sizing.md.
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+  # -- Security context of the Quickwit container. The upstream image runs as root.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+serviceAccount:
+  # -- Create a ServiceAccount for the pod.
+  create: true
+  # -- Name of the ServiceAccount. Empty means the release's full name.
+  name: ""
+  # -- ARN of the IAM role the pod runs as (IAM roles for service accounts on EKS). With
+  # the Terraform module, use its service_role_arn output. Empty adds no annotation.
+  roleArn: ""
+  # -- Other annotations for the ServiceAccount.
+  annotations: {}
+
+service:
+  type: ClusterIP
+  # -- Port of the Service. The container always listens on 8280.
+  port: 8280
+  annotations: {}
+
+# -- Persistent volume for /var/lib/trailgrep, which holds the metadata database (trailgrep.db).
+persistence:
+  enabled: true
+  # -- Use an existing PersistentVolumeClaim instead of creating one.
+  existingClaim: ""
+  size: 20Gi
+  # -- Storage class. Empty means the cluster default.
+  storageClass: ""
+  accessMode: ReadWriteOnce
+
+# -- CPU and memory for the Trailgrep container.
+resources:
+  requests:
+    cpu: "2"
+    memory: 4Gi
+
+# -- Security context of the pod. fsGroup makes the data volume writable for the
+# non-root user of the Trailgrep image.
+podSecurityContext:
+  fsGroup: 10001
+
+# -- Security context of the Trailgrep container. The image runs as user 10001.
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,78 @@
+{
+ "_handwritten": true,
+ "actions": [],
+ "body": "1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.",
+ "body_format": "plain",
+ "body_plain": "1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.",
+ "fields": [
+  {
+   "label": "Source IP",
+   "value": "198.51.100.7"
+  }
+ ],
+ "link": "https://trailgrep.example.com/alerts/d_01JFM3Z8Q4X7T2V9B6KDNRHW5C",
+ "ok": true,
+ "request": {
+  "body": {
+   "_time": "2026-12-20T10:05:00.000Z",
+   "_type": "trailgrep:detection",
+   "count": 1,
+   "detection_id": "d_01JFM3Z8Q4X7T2V9B6KDNRHW5C",
+   "fields": [
+    {
+     "label": "Source IP",
+     "value": "198.51.100.7"
+    }
+   ],
+   "group": {
+    "userIdentity.arn": "arn:aws:iam::111122223333:user/alice"
+   },
+   "latency_ms": 840,
+   "mode": "stream",
+   "trailgrep": {
+    "alert_url": "https://trailgrep.example.com/alerts/d_01JFM3Z8Q4X7T2V9B6KDNRHW5C",
+    "event": "alert.triggered",
+    "text": "1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.",
+    "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+    "version": 1
+   },
+   "rule_id": "aws.iam.access-key-created-for-another-user",
+   "rule_name": "IAM access key created for another user",
+   "samples": [
+    {
+     "_time": "2026-12-20T10:01:00.000Z",
+     "_type": "aws:cloudtrail",
+     "eventName": "CreateAccessKey",
+     "requestParameters": {
+      "userName": "deploy-bot"
+     },
+     "sourceIPAddress": "198.51.100.7",
+     "userIdentity": {
+      "arn": "arn:aws:iam::111122223333:user/alice",
+      "userName": "alice"
+     }
+    }
+   ],
+   "severity": "high",
+   "status": "active",
+   "tags": [
+    "attack.persistence",
+    "attack.t1098.001"
+   ],
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+   "window_end": "2026-12-20T10:05:00.000Z",
+   "window_start": "2026-12-20T10:00:00.000Z"
+  },
+  "headers": {
+   "Content-Type": "application/json",
+   "User-Agent": "trailgrep-sinks/1",
+   "X-Trailgrep-Event": "alert.triggered"
+  },
+  "method": "POST",
+  "url": "https://hooks.example.com/trailgrep"
+ },
+ "runbook": null,
+ "severity": "high",
+ "sink_type": "webhook",
+ "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+}

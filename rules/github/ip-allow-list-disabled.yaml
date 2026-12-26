@@ -1,0 +1,52 @@
+id: github.ip-allow-list-disabled
+name: IP allow list disabled
+description: >
+  The IP allow list was turned off for users or for installed apps. Tokens and sessions stolen
+  from the organisation work from any network once the list no longer applies.
+severity: high
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(ip_allow_list.disable ip_allow_list.disable_for_installed_apps)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1562.007, security-setting]
+alert:
+  title: "{{ actor }} disabled the IP allow list ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+    - {label: Country, value: "{{ actor_location.country_code }}"}
+false_positives:
+  - "Emergency access during a VPN outage."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Other setting changes in the organisation: _type=github:audit org=\"<org>\" action=(org.*
+    business.*) | stats count() by action, actor"
+  - "Other accounts using the same address: _type=github:audit actor_ip=\"<ip>\" | stats count() by
+    actor, action"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/enterprise-cloud@latest/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: allow list disabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: ip_allow_list.disable,
+         actor: alice-example, actor_ip: "203.0.113.80", actor_location: {country_code: NL},
+         org: example-org}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: allow list enabled
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit", action: ip_allow_list.enable,
+         actor: alice-example, actor_ip: "198.51.100.24", actor_location: {country_code: IE},
+         org: example-org}
+    expect: {alerts: 0}

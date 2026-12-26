@@ -1,0 +1,103 @@
+{
+  "format": "trailgrep.dashboard/v1",
+  "dashboard": {
+    "name": "Ingest and usage",
+    "description": "How much data arrives, from which sources, and how much is searched.",
+    "tags": [
+      "usage"
+    ],
+    "range": {
+      "start": "-30d",
+      "end": "now"
+    },
+    "refresh_seconds": null,
+    "variables": [],
+    "panels": [
+      {
+        "title": "Ingested per day by source",
+        "chart": "bar",
+        "query": "_index=_usage metric=bytes_ingested | timechart span=1d sum(amount) as bytes by source_type",
+        "w": 8,
+        "h": 5,
+        "x": 0,
+        "y": 0,
+        "options": {
+          "unit": "bytes",
+          "stacked": true
+        }
+      },
+      {
+        "title": "Ingested",
+        "chart": "stat",
+        "query": "_index=_usage metric=bytes_ingested | stats sum(amount) as bytes",
+        "w": 4,
+        "h": 2,
+        "x": 8,
+        "y": 0,
+        "options": {
+          "unit": "bytes"
+        }
+      },
+      {
+        "title": "Events ingested",
+        "chart": "stat",
+        "query": "_index=_usage metric=events_ingested | stats sum(amount) as events",
+        "w": 4,
+        "h": 3,
+        "x": 8,
+        "y": 2
+      },
+      {
+        "title": "Ingested by index",
+        "chart": "bar",
+        "query": "_index=_usage metric=bytes_ingested | stats sum(amount) as bytes by index | sort -bytes",
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 5,
+        "options": {
+          "unit": "bytes"
+        }
+      },
+      {
+        "title": "Ingested by connection",
+        "chart": "table",
+        "query": "_index=_usage metric=bytes_ingested | stats sum(amount) as bytes by connection_id, source_type | sort -bytes | head 50",
+        "w": 6,
+        "h": 5,
+        "x": 6,
+        "y": 5
+      },
+      {
+        "title": "Queries per day by where they came from",
+        "chart": "bar",
+        "query": "_index=_usage metric=queries_run | timechart span=1d sum(amount) as queries by source",
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 10,
+        "options": {
+          "stacked": true
+        }
+      },
+      {
+        "title": "Events scanned per day",
+        "chart": "line",
+        "query": "_index=_usage metric=events_scanned | timechart span=1d sum(amount) as events",
+        "w": 6,
+        "h": 5,
+        "x": 6,
+        "y": 10
+      },
+      {
+        "title": "Who runs the most queries",
+        "chart": "bar",
+        "query": "_index=_usage metric=queries_run actor.name:* | stats sum(amount) as queries by actor.name | sort -queries | head 10",
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 15
+      }
+    ]
+  }
+}

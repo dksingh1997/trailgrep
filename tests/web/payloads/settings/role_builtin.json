@@ -1,0 +1,36 @@
+{
+ "builtin": true,
+ "data_scope": {
+  "indexes": [
+   "*"
+  ],
+  "masked_fields": [],
+  "restriction_filter": null
+ },
+ "description": "Searches, works alerts and cases, opens entity pages and builds dashboards. Cannot change rules or connections.",
+ "id": "analyst",
+ "indexes": [
+  "*"
+ ],
+ "masked_fields": [],
+ "name": "analyst",
+ "permissions": [
+  "agents:use",
+  "alerts:read",
+  "alerts:write",
+  "cases:read",
+  "cases:write",
+  "connections:read",
+  "dashboards:read",
+  "dashboards:write",
+  "entities:read",
+  "health:read",
+  "indexes:read",
+  "lookups:read",
+  "query:run",
+  "rules:read",
+  "sinks:read"
+ ],
+ "restriction_filter": null,
+ "user_count": 0
+}

@@ -1,0 +1,62 @@
+{
+ "error": "feed blocklist: https://feeds.example.com/blocklist.txt answered HTTP 404",
+ "feed": {
+  "allow_http": false,
+  "allow_private": false,
+  "expire_after_seconds": 2592000,
+  "format": "plain",
+  "has_bearer_token": true,
+  "has_password": false,
+  "headers": {
+   "Accept": "text/plain",
+   "X-Org": "***"
+  },
+  "id": "blocklist",
+  "indicators": {
+   "by_kind": {
+    "cidr": 1,
+    "domain": 1,
+    "ip": 1
+   },
+   "total": 3
+  },
+  "last_change": {
+   "added": 3,
+   "at": "2026-12-20T12:00:00.000Z",
+   "listed": 3,
+   "removed": 0,
+   "updated": 0
+  },
+  "last_error": {
+   "at": "2026-12-20T12:00:00Z",
+   "message": "feed blocklist: https://feeds.example.com/blocklist.txt answered HTTP 404"
+  },
+  "last_refresh": {
+   "at": "2026-12-20T12:00:00.000Z",
+   "changed": null,
+   "wrote_table_at": "2026-12-20T12:00:00.000Z"
+  },
+  "licence": null,
+  "managed_by": "api",
+  "max_age_seconds": null,
+  "name": "blocklist",
+  "options": {},
+  "preset": false,
+  "schedule": {
+   "every": "1h",
+   "interval_seconds": 3600,
+   "next_refresh_at": "2026-12-20T13:00:00Z"
+  },
+  "source": "blocklist",
+  "status": "failed",
+  "table": "blocklist",
+  "terms_url": null,
+  "title": "Partner blocklist, hourly",
+  "type": "plain",
+  "url": "https://feeds.example.com/blocklist.txt",
+  "url_has_credentials": true,
+  "username": null
+ },
+ "ok": false,
+ "result": null
+}

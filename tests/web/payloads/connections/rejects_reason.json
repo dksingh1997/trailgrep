@@ -1,0 +1,26 @@
+{
+ "items": [
+  {
+   "at": "2026-12-20T12:00:00Z",
+   "count": 1,
+   "id": "2",
+   "line": null,
+   "message": "The record is valid JSON but not an object, so it has no fields.",
+   "object": null,
+   "offset": null,
+   "reason": "not_an_object",
+   "receiver": "http",
+   "record": 3,
+   "refused_by": "receiver:http",
+   "replay": {
+    "per_record": false,
+    "text": "Single records cannot be replayed. Trailgrep keeps nothing of a refused push record but the text shown here. Correct the sender and send the record again."
+   },
+   "text": "[1,2]",
+   "text_status": "stored",
+   "truncated": false
+  }
+ ],
+ "next": null,
+ "total": 1
+}

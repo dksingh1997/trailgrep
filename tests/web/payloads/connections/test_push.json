@@ -1,0 +1,16 @@
+{
+ "checks": [
+  {
+   "detail": "Nothing to check on your side yet. Trailgrep creates the endpoint and its token when you save, then waits for the first event.",
+   "fix": null,
+   "id": "receiver",
+   "label": "Create the endpoint",
+   "name": "Create the endpoint",
+   "ok": true,
+   "status": "skipped"
+  }
+ ],
+ "method": "push",
+ "ok": true,
+ "source_type": "custom:json"
+}

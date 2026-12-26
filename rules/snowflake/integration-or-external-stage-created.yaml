@@ -1,0 +1,58 @@
+id: snowflake.integration-or-external-stage-created
+name: Snowflake integration or external stage created
+description: >
+  A storage, API or external access integration was created or altered, or a stage was created
+  with an external URL. Each opens a path from the account to an outside service that data can
+  be sent through.
+severity: medium
+status: active
+data_sources: ["snowflake:query"]
+query: |
+  _type=snowflake:query EXECUTION_STATUS=SUCCESS not QUERY_TYPE=(SHOW DESCRIBE SELECT)
+    (QUERY_TEXT:("storage integration", "api integration", "external access integration")
+     or (QUERY_TEXT:"stage" QUERY_TEXT:(create) QUERY_TEXT:url))
+window: 5m
+every: 1m
+group_by: [USER_NAME]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567.002, attack.persistence, data-exposure]
+alert:
+  title: "Snowflake external connection created by {{ USER_NAME }}"
+  fields:
+    - {label: Created by, value: "{{ USER_NAME }}"}
+    - {label: Using role, value: "{{ ROLE_NAME }}"}
+    - {label: Statement, value: "{{ QUERY_TEXT }}"}
+false_positives:
+  - "New pipelines built by the data platform team."
+investigation:
+  - "What the user ran: _type=snowflake:query USER_NAME=\"<user>\" | table _time, QUERY_TYPE,
+    ROLE_NAME, DATABASE_NAME, ROWS_PRODUCED, EXECUTION_STATUS, QUERY_TEXT"
+  - "Logins of the user: _type=snowflake:login USER_NAME=\"<user>\" | table _time, CLIENT_IP,
+    REPORTED_CLIENT_TYPE, FIRST_AUTHENTICATION_FACTOR, SECOND_AUTHENTICATION_FACTOR, IS_SUCCESS,
+    ERROR_MESSAGE"
+  - "Unloads and file downloads by the user: _type=snowflake:query USER_NAME=\"<user>\"
+    QUERY_TYPE=(UNLOAD GET_FILES) | table _time, QUERY_TYPE, ROWS_PRODUCED, QUERY_TEXT"
+references:
+  - https://docs.snowflake.com/en/user-guide/data-unload-overview
+  - https://docs.snowflake.com/en/sql-reference/account-usage/query_history
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: external stage created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-00007d1978cf",
+         QUERY_TEXT: "create stage SALES.RAW.OUT_STAGE url = 's3://example-export-111122223333/out/' credentials = (aws_key_id = '...' aws_secret_key = '...')",
+         DATABASE_NAME: null, SCHEMA_NAME: null, QUERY_TYPE: CREATE, USER_NAME: JSMITH,
+         ROLE_NAME: SYSADMIN, EXECUTION_STATUS: SUCCESS, ROWS_PRODUCED: "0"}
+    expect: {alerts: 1, groups: [JSMITH]}
+  - name: internal stage created
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "snowflake:query",
+         QUERY_ID: "01b9a3f2-0403-8d7e-0000-0000cc5e7c50",
+         QUERY_TEXT: create stage SALES.RAW.SCRATCH_STAGE, DATABASE_NAME: null, SCHEMA_NAME: null,
+         QUERY_TYPE: CREATE, USER_NAME: JSMITH, ROLE_NAME: SYSADMIN, EXECUTION_STATUS: SUCCESS,
+         ROWS_PRODUCED: "0"}
+    expect: {alerts: 0}

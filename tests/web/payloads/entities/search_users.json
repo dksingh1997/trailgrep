@@ -1,0 +1,59 @@
+{
+ "items": [
+  {
+   "alerts_7d": 1,
+   "events": 24,
+   "events_7d": 24,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-21T08:30:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail",
+    "okta:system"
+   ],
+   "tags": [],
+   "value": "alice",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 18,
+   "events_7d": 18,
+   "first_seen_at": "2026-12-20T02:10:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-20T19:10:00.000Z",
+   "notes": 0,
+   "sources": [
+    "aws:cloudtrail"
+   ],
+   "tags": [],
+   "value": "alice@example.com",
+   "watched": false
+  },
+  {
+   "alerts_7d": 0,
+   "events": 1,
+   "events_7d": 1,
+   "first_seen_at": "2026-12-21T09:00:00.000Z",
+   "kind": "user",
+   "last_seen_at": "2026-12-21T09:00:00.000Z",
+   "notes": 0,
+   "sources": [
+    "github:audit"
+   ],
+   "tags": [],
+   "value": "bob",
+   "watched": false
+  }
+ ],
+ "next": null,
+ "notes": [],
+ "partial": false,
+ "sampled_events": 25,
+ "total": 3,
+ "window": {
+  "end": "2026-12-21T12:00:01Z",
+  "start": "2026-12-14T12:00:01Z"
+ }
+}

@@ -1,0 +1,30 @@
+# Adds the server's own TLS to docker-compose.yml: Trailgrep then answers HTTPS on port 8280
+# and no reverse proxy is needed.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+#
+# Before the first start:
+#
+#   1. Put the certificate with its intermediates and the private key in the folder
+#      ./tls next to this file (or the folder TLS_DIR names) as `fullchain.pem` and
+#      `privkey.pem`. The key must have no passphrase.
+#   2. The server runs as user id 10001 in the container. Make the key readable by that
+#      user and by nobody else: owner 10001, mode 0400.
+#   3. Set TRAILGREP_PUBLIC_URL in .env to the address people use, for example
+#      https://trailgrep.example.com:8280, and BIND_ADDRESS=0.0.0.0 to serve other machines.
+#
+# The server refuses to start, and says why, when a file is missing or unreadable or the
+# key does not belong to the certificate. The container health check follows the setting
+# and asks over HTTPS.
+#
+# To end TLS at a reverse proxy instead, do not use this file: see README.md.
+# Status on 24 December 2026: checked structurally (tests/deploy), not run.
+
+services:
+  trailgrep:
+    environment:
+      TRAILGREP_TLS_CERT: /etc/trailgrep/tls/fullchain.pem
+      TRAILGREP_TLS_KEY: /etc/trailgrep/tls/privkey.pem
+      TRAILGREP_PUBLIC_URL: ${TRAILGREP_PUBLIC_URL:?set TRAILGREP_PUBLIC_URL in .env to the https address people use}
+    volumes:
+      - ${TLS_DIR:-./tls}:/etc/trailgrep/tls:ro

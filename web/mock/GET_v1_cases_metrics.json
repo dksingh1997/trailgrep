@@ -1,0 +1,47 @@
+{
+ "window": {
+  "start": "2026-11-24T12:01:59Z",
+  "end": "2026-12-24T12:01:59Z"
+ },
+ "cases": 2,
+ "merged": 0,
+ "opened": 2,
+ "resolved": 1,
+ "open_now": {
+  "total": 1,
+  "by_status": {
+   "open": 0,
+   "in_progress": 1
+  },
+  "by_severity": {
+   "critical": 1,
+   "high": 0,
+   "medium": 0,
+   "low": 0,
+   "info": 0
+  }
+ },
+ "time_to_resolve": {
+  "cases": 1,
+  "median_seconds": 136800,
+  "p90_seconds": 136800
+ },
+ "by_owner": [
+  {
+   "owner": "demo-analyst",
+   "opened": 2,
+   "resolved": 1,
+   "open_now": 1,
+   "median_seconds_to_resolve": 136800
+  }
+ ],
+ "by_resolution": [
+  {
+   "resolution": "Account takeover through push fatigue. Sessions ended, the stolen key deleted, the trail restarted, number matching switched on for Okta Verify. The backup download is with legal.",
+   "cases": 1
+  }
+ ],
+ "other_resolutions": 0,
+ "partial": false,
+ "note": null
+}

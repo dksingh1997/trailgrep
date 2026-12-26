@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trailgrep on several machines</title>
+<style>
+  :root {
+    --bg: #ffffff; --ink: #1b1f24; --soft: #5b6470; --line: #c9d1da; --panel: #f5f7f9;
+    --write: #b4540a; --write-bg: #fdf1e6; --read: #1f6f8b; --read-bg: #e8f4f8;
+    --store: #3d6b35; --store-bg: #edf6ea; --plan: #5a4a9c; --plan-bg: #f0edfa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171a; --ink: #e6e9ec; --soft: #9aa4af; --line: #3a424b; --panel: #1c2126;
+      --write: #f0a15c; --write-bg: #2e2217; --read: #6cc0dc; --read-bg: #15272e;
+      --store: #8fcb84; --store-bg: #1a2a18; --plan: #b3a5ee; --plan-bg: #221e33;
+    }
+  }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 34px 0 10px; }
+  p.lead { margin: 0 0 6px; color: var(--soft); }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .scroll { overflow: hidden; margin: 8px 0 0; }
+  .diagram { position: relative; width: 1160px; transform-origin: 0 0; }
+  .diagram svg { position: absolute; left: 0; top: 0; }
+  .box { position: absolute; box-sizing: border-box; border: 1.5px solid var(--line);
+         border-radius: 8px; background: var(--panel); padding: 8px 10px; font-size: 12.5px; }
+  .box b { display: block; font-size: 13px; margin-bottom: 2px; }
+  .box code, li code, td code { font: 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  .box .vm { border: 1px solid currentColor; border-radius: 6px; padding: 5px 8px; margin-top: 6px;
+             background: var(--bg); color: var(--ink); }
+  .box .vm span { color: var(--soft); display: block; }
+  .write { border-color: var(--write); background: var(--write-bg); }
+  .write > b { color: var(--write); }
+  .read { border-color: var(--read); background: var(--read-bg); }
+  .read > b { color: var(--read); }
+  .store { border-color: var(--store); background: var(--store-bg); }
+  .store > b { color: var(--store); }
+  .plan { border-color: var(--plan); background: var(--plan-bg); }
+  .plan > b { color: var(--plan); }
+  .obj { border-top: 1px dashed var(--line); margin-top: 7px; padding-top: 6px; }
+  .obj span { color: var(--soft); display: block; }
+  .tag { position: absolute; font-size: 11.5px; color: var(--soft); background: var(--bg);
+         padding: 0 4px; white-space: nowrap; }
+  .tag i { font-style: normal; font-weight: 700; color: var(--ink); margin-right: 4px; }
+  ol.steps { margin: 12px 0 0; padding-left: 22px; columns: 2; column-gap: 40px; }
+  ol.steps li { margin: 0 0 5px; break-inside: avoid; }
+  table { border-collapse: collapse; margin-top: 8px; width: 100%; font-size: 13px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--soft); font-weight: 600; }
+  .note { color: var(--soft); font-size: 12.5px; margin-top: 8px; }
+  td span.was { display: block; color: var(--soft); font-size: 11.5px; }
+  .seg { display: flex; gap: 3px; margin: 10px 0 4px; font-size: 12px; }
+  .seg div { border: 1.5px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--panel);
+             min-width: 0; }
+  .seg div b { display: block; font-size: 12.5px; }
+  .seg div span { color: var(--soft); display: block; }
+  .seg .c { flex: 1 1 0; border-color: var(--store); background: var(--store-bg); }
+  .seg .gap { flex: 0 0 34px; border: 0; background: none; text-align: center; padding-top: 14px; color: var(--soft); }
+  .seg .w { flex: 2.2 1 0; border-color: var(--read); background: var(--read-bg); }
+  .seg .f { flex: 1.5 1 0; border-color: var(--plan); background: var(--plan-bg); }
+  .tw { overflow-x: auto; }
+  .cols > div { min-width: 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+  @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+  h3 { font-size: 13.5px; margin: 18px 0 0; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.n { white-space: nowrap; }
+  tr.pick td { background: var(--store-bg); }
+  .ask { border: 1.5px solid var(--write); background: var(--write-bg); border-radius: 8px; padding: 2px 14px 12px;
+         margin-top: 10px; }
+  .choice dl { display: grid; grid-template-columns: 70px 1fr; gap: 4px 12px; margin: 4px 0 0; }
+  .choice dt { color: var(--soft); }
+  .choice dd { margin: 0; }
+  .arrow { stroke: var(--soft); stroke-width: 1.6; fill: none; }
+  .head { fill: var(--soft); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Trailgrep on several machines</h1>
+<p class="lead">Two set-ups: the built-in chunk engine with its index in a bucket, and Quickwit. The built-in engine is
+the default and is named first; Quickwit is second, and is used only when it is
+named (<code>TRAILGREP_ENGINE</code>).
+Every setting and its default is in <code>docs/architecture/cluster-settings.json</code>.
+Sections 4 to 6 are about sizes: what a search fetches, what was measured, and what the owner decided on
+26 December 2026.</p>
+
+<h2>1. Chunk engine (the default), index in S3</h2>
+<p class="lead">Writers and readers are separate processes. They share only the index bucket; the server and
+the readers also share one key.</p>
+
+<div class="scroll">
+<div class="diagram" data-h="560" style="height: 560px">
+  <svg width="1160" height="560" aria-hidden="true">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path class="head" d="M0 0 L10 5 L0 10 z"/>
+      </marker>
+    </defs>
+    <!-- 1 raw logs -> writers -->
+    <path class="arrow" d="M196 215 H262" marker-end="url(#a)"/>
+    <!-- 2 writers -> index bucket: segments -->
+    <path class="arrow" d="M492 150 H548" marker-end="url(#a)"/>
+    <!-- writers <-> index bucket: leases and progress -->
+    <path class="arrow" d="M492 310 H548" marker-start="url(#a)" marker-end="url(#a)"/>
+    <!-- 5 readers <-> bucket: chunks -->
+    <path class="arrow" d="M896 150 H846" marker-end="url(#a)"/>
+    <!-- 3 server <-> bucket: plan -->
+    <path class="arrow" d="M896 400 H846" marker-end="url(#a)"/>
+    <!-- 4/6 server <-> readers -->
+    <path class="arrow" d="M980 336 V268" marker-end="url(#a)"/>
+    <path class="arrow" d="M1060 268 V336" marker-end="url(#a)"/>
+    <!-- 7 user <-> server -->
+    <path class="arrow" d="M1020 506 V472" marker-start="url(#a)" marker-end="url(#a)"/>
+  </svg>
+
+  <div class="box store" style="left: 0; top: 140px; width: 196px; height: 150px">
+    <b>Raw logs bucket</b>
+    <code>s3://logs/…</code>
+    <div class="obj">Files as the vendor wrote them (CloudTrail, Okta, …).<span>Read once. Not needed for search.</span></div>
+  </div>
+
+  <div class="box write" style="left: 262px; top: 30px; width: 230px; height: 400px">
+    <b>Writer fleet</b>
+    any number of VMs, same command
+    <div class="vm"><code>trailgrep node ingest</code><span>--workers W processes</span></div>
+    <div class="vm"><code>trailgrep node ingest</code><span>--workers W processes</span></div>
+    <div class="vm">+ VM: start the same command<span>it joins the job by itself</span></div>
+    <div class="obj">Each process: takes a part of the files (a lease), parses, builds a segment, PUTs it.
+      <span>Holds nothing. No lock between writers.</span></div>
+  </div>
+
+  <div class="box store" style="left: 548px; top: 30px; width: 298px; height: 476px">
+    <b>Index bucket — all searchable data</b>
+    <code>s3://bucket/index/</code> (TRAILGREP_ENGINE_URL)
+    <div class="obj"><code>&lt;index&gt;/&lt;segment&gt;.tgs</code>
+      <span>one per write request, never changed: the events in compressed chunks (8,000 events each),
+      a word index that says which chunks hold a word, a footer</span></div>
+    <div class="obj"><code>&lt;index&gt;/index.json · commit.N · rewrite.lease.N</code>
+      <span>settings; which segments are in it; who merges</span></div>
+    <div class="obj"><code>&lt;index&gt;/footers.N-crc.tgf</code>
+      <span>a copy of the footers of the segments, for a search to read with one request</span></div>
+    <div class="obj"><code>_ingest/&lt;job&gt;/job.json</code><br>
+      <code>_ingest/&lt;job&gt;/parts/p0007.lease.N</code><br>
+      <code>_ingest/&lt;job&gt;/parts/p0007.gN.state.json</code>
+      <span>the job of the writers: who holds which part, how far each file is</span></div>
+    <div class="obj">Index size: measured 9.5% of the raw logs (CloudTrail).</div>
+  </div>
+
+  <div class="box read" style="left: 896px; top: 30px; width: 264px; height: 238px">
+    <b>Reader fleet</b>
+    any number of VMs
+    <div class="vm"><code>trailgrep node search</code><span>--workers R processes · local cache</span></div>
+    <div class="vm">+ VM: start it, add its address<span>or one DNS name for all: found in 10 s</span></div>
+    <div class="obj">Reads the chunks it is given, filters, counts.<span>Holds nothing but the cache.</span></div>
+  </div>
+
+  <div class="box plan" style="left: 896px; top: 336px; width: 264px; height: 136px">
+    <b>Server (one)</b>
+    <code>trailgrep serve</code>
+    <div class="obj">API, web app, detections, search planner.
+      <span>Local disk: users, rules, alerts (SQLite).</span></div>
+  </div>
+
+  <div class="box" style="left: 940px; top: 506px; width: 176px; height: 40px; text-align: center">
+    Analyst · API · rule
+  </div>
+
+  <div class="tag" style="left: 204px; top: 196px"><i>1</i>read</div>
+  <div class="tag" style="left: 496px; top: 131px"><i>2</i>PUT</div>
+  <div class="tag" style="left: 494px; top: 291px">leases</div>
+  <div class="tag" style="left: 852px; top: 131px"><i>5</i>GET</div>
+  <div class="tag" style="left: 852px; top: 381px"><i>3</i>plan</div>
+  <div class="tag" style="left: 906px; top: 293px"><i>4</i>chunk lists</div>
+  <div class="tag" style="left: 1066px; top: 293px"><i>6</i>answers</div>
+  <div class="tag" style="left: 1030px; top: 480px"><i>7</i></div>
+</div>
+</div>
+
+<ol class="steps">
+  <li><b>Write.</b> A writer process takes a part of the files, reads and parses them.</li>
+  <li>Every 16,000 events become one segment object, PUT into the index bucket. Progress is written after each PUT.
+      At most once a minute a writer writes the footers object again.</li>
+  <li><b>Search.</b> The server lists the segments, reads the footers object (one GET for the footers of all
+      segments) and the slices of the word index it needs (ranged GETs, cached), and ends with the list of chunks
+      that can hold a match.</li>
+  <li>A small search: the server reads those chunks itself. A large one: the list is split among the readers,
+      in proportion to their processes (signed HTTP).</li>
+  <li>Each reader GETs its chunks from the bucket or its cache, decodes, filters, aggregates.</li>
+  <li>Readers send back rows or partial counts; the server puts them together.</li>
+  <li>The answer goes to the analyst, the API caller or the detection rule.</li>
+</ol>
+
+<h2>2. Quickwit</h2>
+<p class="lead">Quickwit builds and searches the index. Trailgrep parses, sends events, and turns queries into
+Quickwit searches. Scaling the index is done in Quickwit. It has to be named: <code>TRAILGREP_ENGINE=quickwit</code>.
+The address of a service with no engine named is refused. The shipped deploy files for the server set it.</p>
+
+<div class="scroll">
+<div class="diagram" data-h="400" style="height: 400px">
+  <svg width="1160" height="400" aria-hidden="true">
+    <!-- sources -> trailgrep -->
+    <path class="arrow" d="M196 120 H262" marker-end="url(#a)"/>
+    <!-- trailgrep -> quickwit ingest -->
+    <path class="arrow" d="M512 96 H578" marker-end="url(#a)"/>
+    <!-- trailgrep <-> quickwit search -->
+    <path class="arrow" d="M512 250 H578" marker-start="url(#a)" marker-end="url(#a)"/>
+    <!-- quickwit indexers -> bucket -->
+    <path class="arrow" d="M838 96 H896" marker-end="url(#a)"/>
+    <!-- quickwit searchers <- bucket -->
+    <path class="arrow" d="M896 250 H838" marker-end="url(#a)"/>
+    <!-- user <-> trailgrep -->
+    <path class="arrow" d="M386 352 V318" marker-start="url(#a)" marker-end="url(#a)"/>
+  </svg>
+
+  <div class="box store" style="left: 0; top: 50px; width: 196px; height: 140px">
+    <b>Sources</b>
+    Raw logs bucket, vendor APIs, pushed events
+    <div class="obj"><span>Read once. Not needed for search.</span></div>
+  </div>
+
+  <div class="box plan" style="left: 262px; top: 20px; width: 250px; height: 298px">
+    <b>Trailgrep</b>
+    <div class="vm"><code>trailgrep serve</code> (one)<span>collects, parses, normalizes · API, web app, detections ·
+      turns a query into a Quickwit search</span></div>
+    <div class="vm">optional: <code>trailgrep node ingest --state …</code><span>more VMs that parse files and send events</span></div>
+    <div class="obj">Local disk: users, rules, alerts (SQLite).<span>No index here.</span></div>
+  </div>
+
+  <div class="box read" style="left: 578px; top: 20px; width: 260px; height: 298px">
+    <b>Quickwit</b>
+    <code>http://quickwit:7280</code> (TRAILGREP_ENGINE_URL)
+    <div class="vm">Indexers<span>build splits from the events</span></div>
+    <div class="vm">Searchers<span>read splits, answer searches</span></div>
+    <div class="vm">Metastore · control plane<span>which splits exist</span></div>
+    <div class="obj"><span>One node does all of it in the shipped deploy files; more nodes are set up in Quickwit.</span></div>
+  </div>
+
+  <div class="box store" style="left: 896px; top: 20px; width: 264px; height: 298px">
+    <b>Index bucket — all searchable data</b>
+    <code>s3://bucket/indexes/</code> (Quickwit's index root)
+    <div class="obj"><code>&lt;index&gt;/&lt;split&gt;.split</code>
+      <span>inverted index, column store and the stored events, in one file per split</span></div>
+    <div class="obj">Metastore<span>a file in the bucket, or PostgreSQL</span></div>
+    <div class="obj">Index size: measured 24% to 58% of the raw logs, by index profile.</div>
+  </div>
+
+  <div class="box" style="left: 298px; top: 352px; width: 176px; height: 40px; text-align: center">
+    Analyst · API · rule
+  </div>
+
+  <div class="tag" style="left: 204px; top: 101px"><i>1</i>read</div>
+  <div class="tag" style="left: 516px; top: 77px"><i>2</i>events</div>
+  <div class="tag" style="left: 844px; top: 77px"><i>3</i>splits</div>
+  <div class="tag" style="left: 516px; top: 231px"><i>4</i>search</div>
+  <div class="tag" style="left: 846px; top: 231px"><i>5</i>GET</div>
+</div>
+</div>
+
+<ol class="steps">
+  <li>Trailgrep reads files, pulls vendor APIs and takes pushed events.</li>
+  <li>It parses and normalizes them and sends them to Quickwit's ingest API.</li>
+  <li>Quickwit's indexers build splits and put them in the bucket.</li>
+  <li><b>Search.</b> Trailgrep turns the query into a Quickwit search request.</li>
+  <li>Quickwit's searchers read the parts of the splits they need from the bucket and answer; Trailgrep runs
+      the later stages of the query on what comes back and returns the result.</li>
+</ol>
+
+<h2>3. Who fails, and what happens (chunk engine)</h2>
+<table>
+  <tr><th>Failure</th><th>What happens</th><th>What you can set</th></tr>
+  <tr><td>A reader dies in the middle of a search</td><td>Its chunks go to the other readers in the same search. The search does not fail.</td>
+      <td><code>TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT</code> (120 s): how long a silent reader is waited for</td></tr>
+  <tr><td>Every reader is gone</td><td>The server's own processes read the chunks. Slower, does not fail.</td>
+      <td><code>TRAILGREP_CHUNK_SCAN_WORKERS</code> on the server</td></tr>
+  <tr><td>A writer is stopped</td><td>It writes its progress and lets go. Another writer goes on at once, in the middle of the file.</td><td></td></tr>
+  <tr><td>A writer is killed, or its VM is lost</td><td>Its files are free after the lease. Another writer goes on after the last PUT that was written down.
+      Events of at most one request per lost process are ingested twice.</td>
+      <td><code>--lease-seconds</code> (60): how fast it is taken over · <code>--batch-events</code> (16000): the most that repeats</td></tr>
+  <tr><td>A writer is killed while it merges</td><td>The others go on writing and do not merge until its merge lease ends
+      (95 s). Then one of them merges what gathered. Nothing is lost.</td><td>fixed (90 s lease, renewed every 30 s)</td></tr>
+  <tr><td>The bucket cannot be reached by a writer</td><td>Tried again every 5 s; after 5 failures in a row the process ends and its part is free.</td><td>fixed</td></tr>
+  <tr><td>A damaged file</td><td>Tried 3 times, marked failed, left. <code>trailgrep node status</code> counts it.</td><td>fixed</td></tr>
+  <tr><td>The server dies</td><td>Searches and detections stop until it is back. Writers go on.</td><td>a standby server on the same data directory</td></tr>
+</table>
+<p class="note">Processes on each node: readers <code>--workers</code> (0 to 64), writers <code>--workers</code> (1 to 64),
+server <code>TRAILGREP_CHUNK_SCAN_WORKERS</code>. They are processes, not threads. A reader serves one request at a time.
+Without <code>--workers</code> a node starts one process for each processor of its machine, at most 64, unless
+<code>TRAILGREP_CHUNK_SCAN_WORKERS</code> (reader) or <code>TRAILGREP_INGEST_WORKERS</code> (writer) is set in its
+environment. The server's own default is the processors less one, at most 8.</p>
+
+<h2>4. What one search fetches from the bucket</h2>
+<p class="lead">One segment is one object. A reader keeps what it fetched on its disk, so the requests below are made once
+for each node and segment: a search over data that was read before asks the bucket for the list of segments only.</p>
+<div class="seg">
+  <div class="c"><b>chunk</b><span>8,000 events<br>0.75 MB</span></div>
+  <div class="c"><b>chunk</b><span>8,000 events</span></div>
+  <div class="c"><b>chunk</b><span>8,000 events</span></div>
+  <div class="gap">…</div>
+  <div class="c"><b>chunk</b><span>up to 256 in a segment</span></div>
+  <div class="w"><b>word index</b><span>word → the chunks that hold it<br>6 MB for 500,000 events, cut into slices of about 50 KB</span></div>
+  <div class="f"><b>footer</b><span>where each chunk and each slice is<br>in the last 256 KiB</span></div>
+</div>
+<table>
+  <tr><th>Step, on an empty cache</th><th>Requests</th><th>Bytes</th><th>What makes it smaller</th></tr>
+  <tr><td>List the segments, read the settings of the index</td><td>3</td><td>a few KB</td><td></td></tr>
+  <tr><td>The commit record: which segments are part of the index</td><td>1</td><td>about 17 bytes for each segment</td>
+      <td>asked for side by side with the settings, so it is no round trip more</td></tr>
+  <tr><td>The footers object: the footer of every segment and the list of the slices of its word index</td><td>1</td>
+      <td>7 KB for each segment of 64 chunks, 18 KB for each of 256</td>
+      <td>built: it was 1 request and 256 KiB for each segment</td></tr>
+  <tr><td>End of a segment the footers object does not list: one written since, or a small one</td>
+      <td>1 for each such segment</td><td>at most 256 KiB each</td><td>fewer, larger segments</td></tr>
+  <tr><td>Word index of every segment in the time range (a search with a word, a value or an id)</td>
+      <td>1 for each segment, and 1 for each further word where the first was found</td>
+      <td>the slice a word is in: about 50 KB</td><td>built: it was the whole word index, 16 bytes for each event</td></tr>
+  <tr><td>The chunks that can hold a match</td><td>1 for each run of neighbouring chunks, at most 16 MiB</td>
+      <td>the chunks: 97 bytes for each event</td><td>fewer chunks to read: a narrower time range, a rarer word</td></tr>
+</table>
+<p class="note">One process keeps 16 requests open at once (threads, <code>TRAILGREP_CHUNK_FETCH_THREADS</code>). A search
+for one event: 6 requests + 1 for each segment. The numbers that follow were measured before there were commit records,
+when it was 5 + 1 for each segment. Measured with 1.9 million events in 5 segments: 10 requests, 0.9 MB, of
+which the chunk with the event is 0.7 MB and the footers object 33 KB. Before the footers object it was 14 requests and
+2.2 MB, of which the ends of the segments were 1.3 MB; with the word index in one piece, 14 requests and 33.3 MB. A search
+for several words that all have to be there asks for the longest word first, and for the others only in the segments that
+hold it. A search that names no word reads no word index. The footers object is a copy: a reader that finds none, a
+damaged one or an old one reads the ends of the segments it does not know. It is in a bucket index only, and it is written
+by a writer at most once a minute and by the server after a deletion and on its retention run.</p>
+
+<h2>5. Sizes: what was measured</h2>
+<p class="lead">One laptop with 14 processors (10 fast, 4 slow), index in a local S3 stand-in. "Bucket with latency" is a
+stand-in that adds 15 ms to every request and sends 100 MB a second. "Empty cache" is a node that has read nothing yet.
+The shaded row is the default, or the number of processors. Record: <code>bench/results/chunk-engine-sizing.json</code>.</p>
+
+<div class="cols">
+<div>
+<h3>Processes on one reader (24 GB of logs, 19.4 million events)</h3>
+<div class="tw"><table>
+  <tr><th>Processes</th><th class="n">Top values, all events</th><th class="n">A field value, counted</th><th class="n">A phrase</th><th class="n">All events, empty cache, bucket with latency</th></tr>
+  <tr><td>1</td><td class="n">18.7 s</td><td class="n">3.70 s</td><td class="n">64.7 s</td><td class="n">24.8 s</td></tr>
+  <tr><td>2</td><td class="n">10.1 s</td><td class="n">1.89 s</td><td class="n">32.3 s</td><td class="n">16.5 s</td></tr>
+  <tr><td>4</td><td class="n">6.38 s</td><td class="n">1.02 s</td><td class="n">18.8 s</td><td class="n">12.8 s</td></tr>
+  <tr><td>6</td><td class="n">5.21 s</td><td class="n">706 ms</td><td class="n">14.3 s</td><td class="n">13.9 s</td></tr>
+  <tr><td>8</td><td class="n">4.57 s</td><td class="n">549 ms</td><td class="n">11.6 s</td><td class="n">11.2 s</td></tr>
+  <tr><td>10</td><td class="n">4.29 s</td><td class="n">485 ms</td><td class="n">10.7 s</td><td class="n">10.6 s</td></tr>
+  <tr><td>12</td><td class="n">4.15 s</td><td class="n">465 ms</td><td class="n">9.74 s</td><td class="n">10.3 s</td></tr>
+  <tr class="pick"><td>14</td><td class="n">4.13 s</td><td class="n">424 ms</td><td class="n">9.17 s</td><td class="n">10.5 s</td></tr>
+  <tr><td>20</td><td class="n">4.10 s</td><td class="n">429 ms</td><td class="n">8.92 s</td><td class="n">10.5 s</td></tr>
+  <tr><td>29</td><td class="n">4.18 s</td><td class="n">440 ms</td><td class="n">8.95 s</td><td class="n">10.5 s</td></tr>
+</table></div>
+<p class="note">Faster up to the number of processors, then flat. 29 is 2 × processors + 1: no faster than 14.
+A process waits for the bucket in 16 threads of its own, so waiting needs no extra processes.</p>
+</div>
+<div>
+<h3>Processes on one writer (7.2 GB of logs in 60 files)</h3>
+<div class="tw"><table>
+  <tr><th>Processes</th><th class="n">7.2 GB in</th><th class="n">MB a second</th><th class="n">CPU seconds per GB</th></tr>
+  <tr><td>10</td><td class="n">144 s</td><td class="n">49.6</td><td class="n">175</td></tr>
+  <tr class="pick"><td>14</td><td class="n">144 s</td><td class="n">49.7</td><td class="n">205</td></tr>
+  <tr><td>29</td><td class="n">143 s</td><td class="n">50.0</td><td class="n">201</td></tr>
+</table></div>
+<p class="note">As fast with 10 processes as with 29: the machine has 10 fast processors. More processes used more CPU
+for the same work.</p>
+<h3>What that means for a VM</h3>
+<table>
+  <tr><th>VM</th><th>Readers</th><th>Writers</th></tr>
+  <tr><td>8 processors</td><td>8 processes, the default</td><td>8 processes, the default</td></tr>
+  <tr><td>16 processors</td><td>16 processes, the default</td><td>16 processes, the default</td></tr>
+  <tr><td>Reader and writer on one VM</td><td colspan="2">share the processors between the two with <code>--workers</code></td></tr>
+  <tr><td>A job of a few small files</td><td></td><td><code>--workers 1</code>: 6 small files took 0.5 s with it and 2.3 s
+      with 14 processes</td></tr>
+</table>
+<p class="note">Since 26 December 2026 a node starts one process for each processor, so <code>--workers</code> is set
+only to give a node fewer.</p>
+</div>
+</div>
+
+<h3>Events in a chunk (1.9 million events, about 512,000 in a segment)</h3>
+<div class="tw"><table>
+  <tr><th>Events in a chunk</th><th class="n">Index, of raw</th><th class="n">Word index</th><th class="n">One event, filled cache</th><th class="n">Chunks read for a word in 0.2% of the events</th><th class="n">Requests for it, empty cache</th><th class="n">The same, filled cache</th><th class="n">Top values, all events, filled cache</th></tr>
+  <tr><td>1,000</td><td class="n">10.03%</td><td class="n">41 MB</td><td class="n">14 ms</td><td class="n">1035 of 1940</td><td class="n">241</td><td class="n">306 ms</td><td class="n">496 ms</td></tr>
+  <tr><td>2,000</td><td class="n">9.58%</td><td class="n">37 MB</td><td class="n">15 ms</td><td class="n">645 of 970</td><td class="n">114</td><td class="n">283 ms</td><td class="n">407 ms</td></tr>
+  <tr><td>4,000</td><td class="n">9.32%</td><td class="n">34 MB</td><td class="n">18 ms</td><td class="n">363 of 485</td><td class="n">71</td><td class="n">255 ms</td><td class="n">387 ms</td></tr>
+  <tr class="pick"><td>8,000</td><td class="n">9.17%</td><td class="n">31 MB</td><td class="n">24 ms</td><td class="n">208 of 252</td><td class="n">41</td><td class="n">247 ms</td><td class="n">335 ms</td></tr>
+  <tr><td>16,000</td><td class="n">9.02%</td><td class="n">28 MB</td><td class="n">37 ms</td><td class="n">108 of 122</td><td class="n">33</td><td class="n">256 ms</td><td class="n">319 ms</td></tr>
+  <tr><td>32,000</td><td class="n">8.95%</td><td class="n">27 MB</td><td class="n">51 ms</td><td class="n">72 of 75</td><td class="n">28</td><td class="n">292 ms</td><td class="n">312 ms</td></tr>
+</table></div>
+<p class="note">Measured with the word index in one piece. The row of 8,000 was measured again with slices: 41 requests,
+244 ms, 331 ms. Smaller chunks: a larger index and more requests, and only the search for one event gets faster.
+Larger chunks: every search that wants a few events decodes more. A word in 0.2% of the events is still in most chunks,
+because its events are spread over time.</p>
+
+<h3>Chunks in a segment (1.9 million events, 8,000 in a chunk)</h3>
+<div class="tw"><table>
+  <tr><th>Most chunks in a segment</th><th class="n">Segments</th><th class="n">An identifier in one event: requests, empty cache</th><th class="n">fetched</th><th class="n">time</th><th class="n">with bucket latency</th><th class="n">filled cache</th><th class="n">Written for each byte of index</th></tr>
+  <tr><td>2 (no merging)</td><td class="n">136</td><td class="n">142<span class="was">was 217</span></td><td class="n">24 MB<span class="was">was 48 MB</span></td><td class="n">620 ms<span class="was">was 666 ms</span></td><td class="n">868 ms<span class="was">was 1.09 s</span></td><td class="n">34 ms<span class="was">was 32 ms</span></td><td class="n">1.0×</td></tr>
+  <tr><td>8</td><td class="n">34</td><td class="n">40<span class="was">was 73</span></td><td class="n">3.3 MB<span class="was">was 12 MB</span></td><td class="n">99 ms<span class="was">was 111 ms</span></td><td class="n">274 ms<span class="was">was 377 ms</span></td><td class="n">28 ms<span class="was">was 26 ms</span></td><td class="n">2.0×</td></tr>
+  <tr><td>32</td><td class="n">13</td><td class="n">22<span class="was">was 34</span></td><td class="n">1.5 MB<span class="was">was 4.8 MB</span></td><td class="n">51 ms<span class="was">was 65 ms</span></td><td class="n">186 ms<span class="was">was 233 ms</span></td><td class="n">26 ms<span class="was">was 26 ms</span></td><td class="n">2.5×</td></tr>
+  <tr><td>64</td><td class="n">5</td><td class="n">14<span class="was">was 18</span></td><td class="n">1.1 MB<span class="was">was 2.4 MB</span></td><td class="n">48 ms<span class="was">was 48 ms</span></td><td class="n">180 ms<span class="was">was 225 ms</span></td><td class="n">27 ms<span class="was">was 24 ms</span></td><td class="n">2.9×</td></tr>
+  <tr class="pick"><td>256</td><td class="n">2</td><td class="n">11<span class="was">was 12</span></td><td class="n">0.9 MB<span class="was">was 1.4 MB</span></td><td class="n">45 ms<span class="was">was 47 ms</span></td><td class="n">195 ms<span class="was">was 217 ms</span></td><td class="n">29 ms<span class="was">was 26 ms</span></td><td class="n">2.5×</td></tr>
+</table></div>
+<p class="note">"was": the same search on the same index before the footers object, in one run. The numbers with the object
+are of two runs with the same requests, and each time is the lower of the two. With the word index in one piece the search
+sent 216, 72, 30, 14 and 8 requests and fetched 61, 43, 36, 33 and 32 MB. The identifier is five words, and the segment that
+holds the event is asked for the other four. Each segment costs one request on an empty cache (a slice of its word index),
+after one request for the footers object. With 2 chunks in a segment 96 of the 136 word indexes are too small to be cut
+and are read whole, which is most of the 24 MB. On a filled cache the number of segments makes no difference, and slices
+make none: 25 searches in turn on the 136 segments had medians of 29 to 30 ms without slices and 29 to 31 ms with. Merging
+writes every byte of the index 2 to 3 times.</p>
+
+<h3>Chunks in a segment at 24 GB (19.4 million events, 8,000 in a chunk)</h3>
+<div class="tw"><table>
+  <tr><th>Most chunks in a segment</th><th class="n">Segments</th><th class="n">One event by its id: requests, empty cache</th><th class="n">fetched</th><th class="n">time</th><th class="n">with bucket latency</th><th class="n">filled cache</th><th class="n">A word in 0.2%: fetched, empty cache</th><th class="n">with bucket latency</th></tr>
+  <tr><td>64</td><td class="n">52</td><td class="n">57<span class="was">was 108</span></td><td class="n">3.9 MB<span class="was">was 17 MB</span></td><td class="n">122 ms<span class="was">was 144 ms</span></td><td class="n">292 ms<span class="was">was 415 ms</span></td><td class="n">34 ms<span class="was">was 30 ms</span></td><td class="n">1.52 GB<span class="was">was 1.53 GB</span></td><td class="n">4.39 s<span class="was">was 4.55 s</span></td></tr>
+  <tr class="pick"><td>256</td><td class="n">11</td><td class="n">16<span class="was">was 26</span></td><td class="n">1.3 MB<span class="was">was 4.0 MB</span></td><td class="n">68 ms<span class="was">was 137 ms</span></td><td class="n">205 ms<span class="was">was 219 ms</span></td><td class="n">35 ms<span class="was">was 33 ms</span></td><td class="n">1.52 GB<span class="was">was 1.52 GB</span></td><td class="n">4.48 s<span class="was">was 4.31 s</span></td></tr>
+</table></div>
+<p class="note">"was": the same search on the same index before the footers object, in one run. The numbers with the object
+are of two runs with the same requests, and each time is the lower of the two. With the word index in one piece one event
+fetched 330 MB and 304 MB and took 1.02 s and 798 ms with bucket latency. Of the 17 MB, 13.6 MB were the ends of the 52
+segments; the footers object that stands for them is 0.35 MB, and 0.20 MB for the 11 segments. With 11 segments the times
+before and with the object are as close as two runs of one search: 219 ms, then 205 and 212 ms. The word in 0.2% of the
+events is in 2,028 of the 2,434 chunks, and its times did not change by more than one run differs from the next. Merging
+the 24 GB index again into segments of 256 chunks took 80 s and wrote its 2.2 GB once more; cutting the word indexes into
+slices wrote each copy one more time, in 82 s and 73 s. Writing the footers object took 0.04 s for the 52 segments and
+changed no segment. An identifier of five words sent 89 and 40 requests and took 330 ms and 240 ms with bucket latency,
+where it sent 140 and 50 and took 475 ms and 269 ms: its longest word is in all ten copies of the data set, in 8 of the 52
+segments and 6 of the 11, and each of those was asked for the other four words.</p>
+<p class="note">No request went to a cloud provider. The stand-in answers from a local disk with the same delay for every
+request, so these are not the timings of a real bucket. All of it is one laptop and one data set.</p>
+
+<h2>6. Decisions of 26 December 2026</h2>
+<p class="lead">These were the choices that waited for the owner. All six were decided on 26 December 2026. Five are
+built. The sixth, a run in containers, was made the same day on one laptop.</p>
+<div class="ask">
+  <div class="choice"><h3>1. Processes on a node: one for each processor. Built.</h3><dl>
+    <dt>Decided</dt><dd>Make the default of <code>--workers</code> the number of processors, for readers and writers.</dd>
+    <dt>Built</dt><dd><code>trailgrep node search</code> and <code>trailgrep node ingest</code> start one process for
+      each processor, at most 64, unless <code>TRAILGREP_CHUNK_SCAN_WORKERS</code> (reader) or
+      <code>TRAILGREP_INGEST_WORKERS</code> (writer) is set. It was the processors less one and at most 8 for readers,
+      and 1 for writers. The default of the server's own processes did not change.</dd>
+    <dt>Numbers</dt><dd>Section 5: fastest at the number of processors, flat after it. A job of 6 small files took 2.3 s
+      with 14 processes and 0.5 s with <code>--workers 1</code>. Before a fix of the same day it took 6.3 s with
+      14.</dd></dl></div>
+  <div class="choice"><h3>2. Events in a chunk: 8,000. Kept.</h3><dl>
+    <dt>Decided</dt><dd>Keep 8,000.</dd>
+    <dt>State</dt><dd>Nothing changed. <code>TRAILGREP_CHUNK_ROWS</code> sets another number.</dd></dl></div>
+  <div class="choice"><h3>3. Chunks in a segment: 256. Built.</h3><dl>
+    <dt>Decided</dt><dd>Raise the default from 64 to 256.</dd>
+    <dt>Built</dt><dd><code>TRAILGREP_CHUNK_SEGMENT_CHUNKS</code> is 256 when it is not set: segments of up to about
+      2 million events. <code>TRAILGREP_CHUNK_MERGE_AT</code> is new: how many small segments of about one size start a
+      merge, 8 when it is not set.</dd>
+    <dt>Numbers</dt><dd>At 24 GB, with the footers object, one event on an empty cache: 16 requests against 57, 1.3 MB
+      against 3.9 MB, 205 ms against 292 ms with bucket latency. No difference on a filled cache. Segments of more than
+      256 chunks were not measured.</dd>
+    <dt>Costs</dt><dd>While segments are merged, each byte of the index is written 2 to 3 times. Segments that an index
+      already has are merged as events come in, or at once by the command of decision 5.</dd></dl></div>
+  <div class="choice"><h3>4. One object with the footers of all segments. Built and measured.</h3><dl>
+    <dt>Decided</dt><dd>Build it.</dd>
+    <dt>Built</dt><dd><code>&lt;index&gt;/footers.&lt;count&gt;-&lt;crc32&gt;.tgf</code>, in a bucket index: a copy of
+      the footer of each segment larger than 256 KiB and of the list of the slices of its word index, for the oldest
+      1,024 segments (<code>TRAILGREP_CHUNK_FOOTERS_SEGMENTS</code>; 0 turns it off). A writer writes it at most once a
+      minute (<code>TRAILGREP_CHUNK_FOOTERS_SECONDS</code>), the server after a deletion and on its retention run. It
+      is a copy and never what counts: a reader that finds none, a damaged one or an old one reads the ends of the
+      segments it does not know.</dd>
+    <dt>Numbers</dt><dd>One event at 24 GB on an empty cache, in 52 segments: 57 requests instead of 108, 3.9 MB instead
+      of 17.1 MB, 292 ms instead of 415 ms with bucket latency. In 11 segments: 16 instead of 26, 1.3 MB instead of
+      4.0 MB, 205 ms instead of 219 ms. The estimate was 57 requests and about 4 MB. The object is 0.35 MB for the 52
+      segments, and writing it took 0.04 s.</dd>
+    <dt>Limits</dt><dd>One laptop, a local stand-in for the bucket, one data set. With 11 segments or fewer the gain in
+      time is within what one run differs from the next. A search that reads many chunks gains little: 362 requests
+      instead of 413 for a word in 0.2% of the events.</dd></dl></div>
+  <div class="choice"><h3>5. A command that writes old segments again. Built.</h3><dl>
+    <dt>Decided</dt><dd>Build it.</dd>
+    <dt>Built</dt><dd><code>trailgrep engine compact</code>, with <code>--index</code> for single indexes: it merges
+      the segments of an index up to <code>TRAILGREP_CHUNK_SEGMENT_CHUNKS</code> chunks each, writes a segment again
+      whose word index is in one piece, and writes the footers object. It is for the built-in engine, and it talks to
+      the index itself, not to a server. Searches and ingest go on while it runs.</dd>
+    <dt>Numbers</dt><dd>The command was run on an index of 6,000 events in a folder: 6 segments became 1. The merge of
+      the 24 GB index from 64 to 256 chunks in a segment, 80 s, was run from the measuring harness the day before, not
+      with the command.</dd></dl></div>
+  <div class="choice"><h3>6. Nodes in containers on a public Python base image. Run on one laptop.</h3><dl>
+    <dt>Decided</dt><dd>Run it.</dd>
+    <dt>Run</dt><dd>The image was built on <code>python:3.12-slim-bookworm</code>, with the native chunk reader built
+      in a stage of its own. <code>deploy/docker/docker-compose.cluster.yml</code> ran a server, 2 search nodes and 2
+      ingest nodes, and the measuring harness ran 1, 2 and 4 ingest nodes and 1 and 4 search nodes, each with 2 CPUs,
+      4 GB and 2 worker processes, against the stand-in bucket on the same laptop.</dd>
+    <dt>Numbers</dt><dd>2.39 GB of CloudTrail (1,939,207 events): 162 s on 1 node and 78 s on 4 in the first run. In
+      the second run the nodes waited for the bucket: 316 s, 183 s and 120 s on 1, 2 and 4 nodes, and with 4 nodes one
+      node lost the lease of two files, so 32,000 events were ingested twice (delivery is at least once). A rare word
+      on filled caches: 281 ms on 4 nodes and 1,045 ms on 1 with the native reader, 488 ms and 1,668 ms with the
+      Python reader.</dd>
+    <dt>Found</dt><dd>The first build and run found five faults, which are fixed (the changelog lists them). Seven
+      of 40 searches on empty caches took 8 to 62 s where the others took about 1 s. With the nodes as processes on
+      the same laptop none of 20 did, so the waiting is between the containers and the laptop; where exactly was not
+      found.</dd>
+    <dt>Left</dt><dd>That cause. Separate VMs and a real cloud bucket, which are not decided.</dd></dl></div>
+</div>
+
+</div>
+<script>
+  // The diagrams are drawn 1160 px wide and scaled down to the width of the page.
+  (function () {
+    function fit() {
+      document.querySelectorAll(".diagram").forEach(function (diagram) {
+        var holder = diagram.parentElement;
+        var scale = Math.min(1, holder.clientWidth / 1160);
+        diagram.style.transform = "scale(" + scale + ")";
+        holder.style.height = (Number(diagram.dataset.h) * scale) + "px";
+      });
+    }
+    window.addEventListener("resize", fit);
+    fit();
+  })();
+</script>
+</body>
+</html>

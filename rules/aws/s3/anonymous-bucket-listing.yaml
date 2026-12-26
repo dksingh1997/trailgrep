@@ -1,0 +1,99 @@
+id: aws.s3.anonymous-bucket-listing
+name: S3 bucket listed by an unauthenticated client
+description: >
+  A request without credentials listed the contents of a bucket and succeeded. Public object
+  reads can be intended; a public listing almost never is, because it hands a stranger the name
+  of every object.
+severity: medium
+query: |
+  _type=aws:s3access operation=REST.GET.BUCKET http_status=200 not requester:*
+  | stats count() as listings, sum(bytes_sent) as bytes_sent, values(user_agent) as user_agents
+      by bucket, remote_ip
+window: 1h
+every: 15m
+group_by: [bucket, remote_ip]
+dedup: 24h
+tags: [attack.discovery, attack.collection, attack.t1619, attack.t1530]
+data_sources: ["aws:s3access"]
+alert:
+  title: "Bucket {{ bucket }} was listed anonymously from {{ remote_ip }}"
+  fields:
+    - {label: Bucket, value: "{{ bucket }}"}
+    - {label: "Client address", value: "{{ remote_ip }}"}
+    - {label: Listings, value: "{{ listings }}"}
+    - {label: "User agents", value: "{{ user_agents }}"}
+false_positives:
+  - Open-data buckets that are meant to be browsable.
+investigation:
+  - |-
+    What did the same address download afterwards?
+    _type=aws:s3access remote_ip="{{ remote_ip }}" operation=REST.GET.OBJECT | stats count() as downloads, sum(bytes_sent) as bytes_sent by bucket, http_status
+  - |-
+    Who else reads this bucket without credentials?
+    _type=aws:s3access bucket="{{ bucket }}" not requester:* | stats count() as requests, sum(bytes_sent) as bytes_sent by remote_ip, operation | sort -requests
+  - |-
+    When did the bucket become public?
+    _type=aws:cloudtrail eventSource=s3.amazonaws.com requestParameters.bucketName="{{ bucket }}" eventName:(PutBucketPolicy PutBucketAcl DeleteBucketPublicAccessBlock PutBucketPublicAccessBlock) | table _time, userIdentity.arn, eventName
+references:
+  - https://docs.aws.amazon.com/AmazonS3/latest/userguide/LogFormat.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires on an anonymous listing
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:58:00 +0000", remote_ip: "203.0.113.80",
+         request_id: "47441EC80A1E7A3A", operation: REST.GET.BUCKET,
+         request_uri: "GET /example-data-lake HTTP/1.1", http_status: 200, bytes_sent: 48213,
+         total_time: 41, user_agent: "aws-cli/2.15.30 Python/3.11.8",
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:58:00Z", ecs: {event: {action: REST.GET.BUCKET, outcome: success,
+         provider: s3.amazonaws.com}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com, path: "/example-data-lake"},
+         http: {request: {method: GET}, response: {status_code: 200}}, cloud: {provider: aws,
+         region: us-east-1}, resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 1, groups: ["example-data-lake|203.0.113.80"]}
+  - name: quiet for an authenticated listing
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:58:00 +0000", remote_ip: "203.0.113.80",
+         requester: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         request_id: "47441EC80A1E7A3A", operation: REST.GET.BUCKET,
+         request_uri: "GET /example-data-lake HTTP/1.1", http_status: 200, bytes_sent: 48213,
+         total_time: 41, user_agent: "aws-cli/2.15.30 Python/3.11.8", signature_version: SigV4,
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256, authentication_type: AuthHeader,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:58:00Z", ecs: {event: {action: REST.GET.BUCKET, outcome: success,
+         provider: s3.amazonaws.com}, user: {name: "bob@example.com",
+         id: "arn:aws:sts::111122223333:assumed-role/Developer/bob@example.com",
+         email: "bob@example.com"}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com, path: "/example-data-lake"},
+         http: {request: {method: GET}, response: {status_code: 200}}, cloud: {provider: aws,
+         region: us-east-1}, resource: {name: example-data-lake, type: "AWS::S3::Bucket"}}}
+    expect: {alerts: 0}
+  - name: quiet when the anonymous listing is refused
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: "2026-12-20T11:58:00.000Z", _type: "aws:s3access",
+         bucket_owner: "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be",
+         bucket: example-data-lake, time: "20/Dec/2026:11:58:00 +0000", remote_ip: "203.0.113.80",
+         request_id: "47441EC80A1E7A3A", operation: REST.GET.BUCKET,
+         request_uri: "GET /example-data-lake HTTP/1.1", http_status: 403, error_code: AccessDenied,
+         total_time: 41, user_agent: "aws-cli/2.15.30 Python/3.11.8",
+         cipher_suite: ECDHE-RSA-AES128-GCM-SHA256,
+         host_header: example-data-lake.s3.us-east-1.amazonaws.com, tls_version: TLSv1.3,
+         timestamp: "2026-12-20T11:58:00Z", ecs: {event: {action: REST.GET.BUCKET, outcome: failure,
+         provider: s3.amazonaws.com}, source: {ip: "203.0.113.80"},
+         user_agent: {original: "aws-cli/2.15.30 Python/3.11.8"},
+         url: {domain: example-data-lake.s3.us-east-1.amazonaws.com, path: "/example-data-lake"},
+         http: {request: {method: GET}, response: {status_code: 403}}, cloud: {provider: aws,
+         region: us-east-1}, resource: {name: example-data-lake, type: "AWS::S3::Bucket"},
+         error: {code: AccessDenied}}}
+    expect: {alerts: 0}

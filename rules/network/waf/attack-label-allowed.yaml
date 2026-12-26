@@ -1,0 +1,68 @@
+id: network.waf.attack-signature-allowed
+name: Request with an attack label was allowed by the WAF
+description: >
+  AWS WAF attached an injection, cross-site scripting, file inclusion or known-bad-input label to a
+  request and still allowed it, which happens when the rule group runs in count mode. The attack
+  reached the application; only the application stood in its way.
+severity: medium
+status: active
+data_sources: ["aws:waf"]
+query: |
+  _type=aws:waf action=ALLOW labels.name:(sqli xss "cross site scripting" lfi rfi ssrf "command injection" log4j "known bad inputs" "generic lfi" "generic rfi")
+window: 5m
+every: 1m
+group_by: [httpRequest.clientIp]
+dedup: 1h
+tags: [attack.initial-access, attack.t1190]
+alert:
+  title: "Attack-labelled request from {{ httpRequest.clientIp }} allowed to {{ httpRequest.uri }}"
+  fields:
+    - {label: "Client", value: "{{ httpRequest.clientIp }}"}
+    - {label: "Country", value: "{{ httpRequest.country }}"}
+    - {label: "URI", value: "{{ httpRequest.uri }}"}
+    - {label: "Rule", value: "{{ terminatingRuleId }}"}
+    - {label: "Action", value: "{{ action }}"}
+    - {label: "Labels", value: "{{ labels.name }}"}
+false_positives:
+  - "Rule groups left in count mode while false positives are tuned."
+investigation:
+  - "What the origin answered: _type=aws:alb client_ip={{ httpRequest.clientIp }} | stats count() as
+    requests by request_url, elb_status_code | sort -requests"
+  - "Everything the client sent: _type=aws:waf httpRequest.clientIp={{ httpRequest.clientIp }} |
+    stats count() as requests by action, terminatingRuleId, httpRequest.uri | sort -requests"
+  - "Which labelled requests are being allowed: _type=aws:waf action=ALLOW labels.name:* | stats
+    count() as requests by labels.name, httpRequest.uri | sort -requests"
+references:
+  - "https://docs.aws.amazon.com/waf/latest/developerguide/logging-fields.html"
+  - "https://attack.mitre.org/techniques/T1190/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on an allowed request with an SQL injection label"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:waf", "timestamp": 1797761220000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "Default_Action", "terminatingRuleType": "REGULAR", "action": "ALLOW",
+         "httpSourceName": "ALB", "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "203.0.113.80", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent",
+         "value": "sqlmap/1.8.4#stable (https://sqlmap.org)"}], "uri": "/search",
+         "args": "q=1%27%20OR%201=1", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000180"},
+         "labels": [{"name": "awswaf:managed:aws:sql-database:SQLi_QueryArguments"}]}
+    expect: {alerts: 1, groups: ["203.0.113.80"]}
+  - name: "quiet for an allowed request without labels"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "aws:waf", "timestamp": 1797761220000,
+         "formatVersion": 1,
+         "webaclId": "arn:aws:wafv2:eu-west-1:111122223333:regional/webacl/example-web-acl/a1b2c3d4-5678-90ab-cdef-EXAMPLE11111",
+         "terminatingRuleId": "Default_Action", "terminatingRuleType": "REGULAR", "action": "ALLOW",
+         "httpSourceName": "ALB", "httpSourceId": "111122223333-app/example-alb/0a1b2c3d4e5f6071",
+         "httpRequest": {"clientIp": "198.51.100.24", "country": "NL", "headers": [{"name": "host",
+         "value": "app.example.com"}, {"name": "user-agent", "value": "Mozilla/5.0"}],
+         "uri": "/search", "args": "q=shoes", "httpVersion": "HTTP/1.1", "httpMethod": "GET",
+         "requestId": "1-6765a31c-1b2c3d4e5f60718290000180"}}
+    expect: {alerts: 0}

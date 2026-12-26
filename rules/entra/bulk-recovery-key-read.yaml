@@ -1,0 +1,82 @@
+id: entra.bulk-recovery-key-read
+name: Recovery keys or local administrator passwords read for many devices
+description: >
+  One account read BitLocker recovery keys or recovered local administrator passwords for five
+  or more devices in an hour. Either gives full control of the machine's data, and nobody needs
+  that many in one sitting.
+severity: high
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName=("Read BitLocker key" "Recover device local administrator password") result=success
+  | stats dc(targetResources.displayName) as devices, values(activityDisplayName) as activities, values(initiatedBy.user.ipAddress) as source_ips
+      by initiatedBy.user.userPrincipalName
+  | where devices >= 5
+window: 1h
+every: 5m
+group_by: [initiatedBy.user.userPrincipalName]
+dedup: 6h
+tags: [attack.credential-access, attack.t1552, attack.t1555, credential-harvest]
+alert:
+  title: "{{ initiatedBy.user.userPrincipalName }} read recovery secrets for {{ devices }} devices"
+  fields:
+    - {label: Actor, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Devices, value: "{{ devices }}"}
+    - {label: Activities, value: "{{ activities }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Service desk staff during a fleet-wide recovery event."
+investigation:
+  - "Other directory changes by the same actor: _type=entra:audit
+    initiatedBy.user.userPrincipalName=\"<actor>\" | table _time, activityDisplayName,
+    targetResources.displayName, targetResources.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "The devices involved: _type=entra:audit activityDisplayName=(\"Read BitLocker key\" \"Recover
+    device local administrator password\") | stats count() by targetResources.displayName,
+    initiatedBy.user.userPrincipalName"
+references:
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-devices
+  - https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: five local administrator passwords
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "entra:audit",
+         activityDisplayName: Recover device local administrator password, category: Device,
+         result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: LAPTOP-000}]}
+      - {_time: "2026-12-20T10:06:00Z", _type: "entra:audit",
+         activityDisplayName: Recover device local administrator password, category: Device,
+         result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: LAPTOP-001}]}
+      - {_time: "2026-12-20T10:07:00Z", _type: "entra:audit",
+         activityDisplayName: Recover device local administrator password, category: Device,
+         result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: LAPTOP-002}]}
+      - {_time: "2026-12-20T10:08:00Z", _type: "entra:audit",
+         activityDisplayName: Recover device local administrator password, category: Device,
+         result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: LAPTOP-003}]}
+      - {_time: "2026-12-20T10:09:00Z", _type: "entra:audit",
+         activityDisplayName: Recover device local administrator password, category: Device,
+         result: success, loggedByService: Device Registration Service,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "203.0.113.80"}},
+         targetResources: [{type: Device, displayName: LAPTOP-004}]}
+    expect: {alerts: 1, groups: [helpdesk@example.com]}
+  - name: one recovery key
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "entra:audit",
+         activityDisplayName: Read BitLocker key, category: KeyManagement, result: success,
+         loggedByService: Core Directory,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: Device, displayName: LAPTOP-007}]}
+    expect: {alerts: 0}

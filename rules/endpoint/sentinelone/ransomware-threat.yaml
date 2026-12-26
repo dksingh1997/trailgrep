@@ -1,0 +1,80 @@
+id: endpoint.sentinelone.ransomware-threat
+name: SentinelOne ransomware classification
+description: >
+  The agent classified a threat as ransomware. Even a mitigated ransomware detection means an
+  operator reached the point of deploying an encryptor, so other hosts and the access path need to
+  be checked at once.
+severity: critical
+status: active
+data_sources: ["sentinelone:threats"]
+query: |
+  _type=sentinelone:threats (threatInfo.classification:ransomware or threatInfo.threatName:ransom* or indicators.category:ransomware)
+window: 5m
+every: 1m
+group_by: [agentRealtimeInfo.agentComputerName]
+dedup: 1h
+tags: [attack.impact, attack.t1486]
+alert:
+  title: "Ransomware detected on {{ agentRealtimeInfo.agentComputerName }}"
+  fields:
+    - {label: "Host", value: "{{ agentRealtimeInfo.agentComputerName }}"}
+    - {label: "Threat", value: "{{ threatInfo.threatName }}"}
+    - {label: "Classification", value: "{{ threatInfo.classification }}"}
+    - {label: "Mitigation status", value: "{{ threatInfo.mitigationStatus }}"}
+    - {label: "File path", value: "{{ threatInfo.filePath }}"}
+    - {label: "Host address", value: "{{ agentDetectionInfo.agentIpV4 }}"}
+false_positives:
+  - "Security team testing with ransomware simulators."
+investigation:
+  - "All threats on the host this week: _type=sentinelone:threats
+    agentRealtimeInfo.agentComputerName=\"{{ agentRealtimeInfo.agentComputerName }}\" | table _time,
+    threatInfo.threatName, threatInfo.classification, threatInfo.mitigationStatus,
+    threatInfo.filePath"
+  - "Other hosts with the same file: _type=sentinelone:threats threatInfo.sha1={{ threatInfo.sha1 }}
+    | stats count() as threats, values(threatInfo.mitigationStatus) as statuses by
+    agentRealtimeInfo.agentComputerName"
+  - "Console actions taken on the agent: _type=sentinelone:activities data.computerName=\"{{
+    agentRealtimeInfo.agentComputerName }}\" | table _time, activityType, primaryDescription,
+    data.username"
+references:
+  - "https://www.sentinelone.com/platform/singularity-endpoint/"
+  - "https://attack.mitre.org/techniques/T1486/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a ransomware classification"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000180", "threatName": "locker.exe",
+         "classification": "Ransomware", "confidenceLevel": "malicious",
+         "analystVerdict": "undefined", "incidentStatus": "unresolved",
+         "mitigationStatus": "mitigated", "detectionType": "dynamic", "engines": ["Behavioral AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\locker.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 1}
+  - name: "quiet for a potentially unwanted application"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sentinelone:threats",
+         "id": "1900000000000000180", "agentDetectionInfo": {"accountName": "Example Corp",
+         "agentIpV4": "10.0.4.17", "agentLastLoggedInUserName": "alice",
+         "siteName": "Dublin office", "externalIp": "198.51.100.24"},
+         "agentRealtimeInfo": {"agentComputerName": "LAPTOP-EXAMPLE01",
+         "agentId": "1730000000000000001", "agentIsActive": true, "agentMachineType": "laptop",
+         "agentNetworkStatus": "connected", "agentOsType": "windows"},
+         "threatInfo": {"threatId": "1900000000000000180", "threatName": "toolbar.exe",
+         "classification": "PUA", "confidenceLevel": "suspicious", "analystVerdict": "undefined",
+         "incidentStatus": "unresolved", "mitigationStatus": "mitigated", "detectionType": "static",
+         "engines": ["On-Write Static AI"],
+         "filePath": "\\Device\\HarddiskVolume3\\Users\\alice\\Downloads\\toolbar.exe",
+         "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "processUser": "EXAMPLE\\alice",
+         "originatorProcess": "chrome.exe", "createdAt": "2026-12-20T10:07:00Z"}, "indicators": []}
+    expect: {alerts: 0}

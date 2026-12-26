@@ -1,0 +1,62 @@
+id: entra.security-info-registered-by-admin
+name: Administrator registered a sign-in method for another user
+description: >
+  An administrator added a phone number, authenticator or other sign-in method to someone else's
+  account. If the method belongs to the administrator, or to whoever is using the
+  administrator's session, they can now pass MFA as that user.
+severity: medium
+status: active
+data_sources: ["entra:audit"]
+query: |
+  _type=entra:audit activityDisplayName="Admin registered security info" result=success not resultReason:"temporary access pass"
+window: 5m
+every: 1m
+group_by: [targetResources.userPrincipalName]
+dedup: 6h
+tags: [attack.persistence, attack.credential-access, attack.t1556.006, attack.t1098.005, account-takeover]
+alert:
+  title: "{{ initiatedBy.user.userPrincipalName }} registered a sign-in method for {{ targetResources.userPrincipalName }}"
+  fields:
+    - {label: User, value: "{{ targetResources.userPrincipalName }}"}
+    - {label: Registered by, value: "{{ initiatedBy.user.userPrincipalName }}"}
+    - {label: Actor IP, value: "{{ initiatedBy.user.ipAddress }}"}
+    - {label: Detail, value: "{{ resultReason }}"}
+false_positives:
+  - "Service desk helping a user who lost a phone."
+investigation:
+  - "Other changes to the same user: _type=entra:audit targetResources.userPrincipalName=\"<user>\"
+    | table _time, activityDisplayName, initiatedBy.user.userPrincipalName, result"
+  - "How the actor signed in before the change: _type=entra:signin userPrincipalName=\"<actor>\" |
+    table _time, ipAddress, location.countryOrRegion, appDisplayName, conditionalAccessStatus,
+    riskLevelDuringSignIn"
+  - "Sign-ins of the user around the alert: _type=entra:signin userPrincipalName=\"<user>\" | table
+    _time, ipAddress, location.countryOrRegion, appDisplayName, clientAppUsed, status.errorCode,
+    riskLevelDuringSignIn"
+references:
+  - https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage
+  - https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: phone registered by admin
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: Admin registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: Admin registered phone method for user,
+         initiatedBy: {user: {userPrincipalName: helpdesk@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example}]}
+    expect: {alerts: 1, groups: [carol@example.com]}
+  - name: user registered own method
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "entra:audit",
+         activityDisplayName: User registered security info, category: UserManagement,
+         result: success, loggedByService: Authentication Methods,
+         resultReason: User registered Authenticator App with Notification and Code,
+         initiatedBy: {user: {userPrincipalName: carol@example.com, ipAddress: "198.51.100.61"}},
+         targetResources: [{type: User, userPrincipalName: carol@example.com,
+         displayName: Carol Example}]}
+    expect: {alerts: 0}

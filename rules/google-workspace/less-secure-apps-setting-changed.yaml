@@ -1,0 +1,53 @@
+id: google-workspace.less-secure-apps-setting-changed
+name: Less secure app access setting changed
+description: >
+  The setting that controls sign-in by apps that send only a username and password was changed.
+  Such sign-ins skip 2-step verification, which makes them the preferred path for password
+  spraying against mail protocols.
+severity: medium
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=admin events.name=WEAK_PROGRAMMATIC_LOGIN_SETTINGS_CHANGED
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1h
+tags: [attack.defense-evasion, attack.t1556.006, attack.t1562.001, idp-tampering]
+alert:
+  title: "{{ actor.email }} changed less secure app access"
+  fields:
+    - {label: Actor, value: "{{ actor.email }}"}
+    - {label: Details, value: "{{ events.parameters.value }}"}
+    - {label: Source IP, value: "{{ ipAddress }}"}
+false_positives:
+  - "Legacy devices such as scanners that need basic authentication."
+investigation:
+  - "Other admin console changes by the actor: _type=google:workspace id.applicationName=admin
+    actor.email=\"<actor>\" | table _time, events.name, events.parameters.value, ipAddress"
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "Other accounts seen from the address: _type=google:workspace ipAddress=\"<ip>\" | stats count()
+    by actor.email, events.name"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-security-settings
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: setting changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: WEAK_PROGRAMMATIC_LOGIN_SETTINGS_CHANGED,
+         parameters: [{name: ORG_UNIT_NAME, value: "/"}, {name: NEW_VALUE, value: ALLOWED}]}],
+         ipAddress: "198.51.100.77"}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: session length changed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: admin,
+         customerId: C01exmpl2}, actor: {email: admin@example.com},
+         events: [{type: SECURITY_SETTINGS, name: CHANGE_SESSION_LENGTH,
+         parameters: [{name: ORG_UNIT_NAME, value: "/"}]}], ipAddress: "198.51.100.77"}
+    expect: {alerts: 0}

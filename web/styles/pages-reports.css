@@ -1,0 +1,389 @@
+/* Reports (pages/reports) and Compliance (pages/compliance). Both sit in the
+   Dashboards area and share its navigation strip. Colours come from tokens.css. */
+
+/* --- Reports: list --------------------------------------------------------- */
+
+.reports-name,
+.reports-last {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* --- Reports: one report ---------------------------------------------------- */
+
+.reports-detail > .notice {
+  margin-bottom: var(--s-3);
+}
+
+.reports-sections {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--s-4);
+}
+
+.reports-section {
+  min-width: 0;
+}
+
+.reports-section p {
+  margin: var(--s-2) 0 0;
+}
+
+.reports-section-title {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  margin: 0 0 var(--s-2);
+}
+
+.reports-files {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+/* A run whose output is not offered says why in full: the sentence wraps. */
+.reports-withheld,
+.reports-run-error {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--lh);
+  padding: var(--s-1) 0;
+}
+
+.reports-withheld {
+  color: var(--text-2);
+}
+
+.reports-run-error {
+  color: var(--danger-text);
+}
+
+/* --- Reports: the form ------------------------------------------------------ */
+
+.reports-form .alerts-kit-section-body {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.reports-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.reports-form-day:empty {
+  display: none;
+}
+
+.reports-form-deliver {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.reports-form-deliver:empty {
+  display: none;
+}
+
+.reports-form-sections {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--s-3);
+}
+
+.reports-form-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-3);
+  display: grid;
+  gap: var(--s-3);
+  background: var(--surface-2);
+}
+
+.reports-form-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.reports-form-section-head h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 650;
+}
+
+.reports-preview {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.reports-preview:empty {
+  display: none;
+}
+
+/* --- Compliance ------------------------------------------------------------- */
+
+.compliance-statement {
+  margin-bottom: var(--s-4);
+}
+
+.compliance-packs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--s-3);
+}
+
+.compliance-pack {
+  padding: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.compliance-pack p {
+  margin: 0;
+}
+
+.compliance-pack-name {
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  margin: 0;
+}
+
+.compliance-pack-text {
+  color: var(--text-2);
+  max-width: 80ch;
+}
+
+.compliance-pack-actions {
+  margin-top: auto;
+  padding-top: var(--s-2);
+}
+
+.compliance-build {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin: var(--s-3) 0;
+}
+
+.compliance-build .field {
+  min-width: 220px;
+}
+
+.compliance-evidence {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--border);
+}
+
+.compliance-evidence[hidden] {
+  display: none;
+}
+
+.compliance-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.compliance-controls,
+.compliance-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-4);
+}
+
+.compliance-control {
+  min-width: 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--border);
+}
+
+.compliance-control:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.compliance-control p {
+  margin: var(--s-1) 0 var(--s-3);
+  max-width: 90ch;
+}
+
+.compliance-control-title {
+  font-size: var(--fs-md);
+  font-weight: 650;
+  margin: 0;
+}
+
+.compliance-control-summary {
+  font-weight: 600;
+}
+
+.compliance-items {
+  gap: var(--s-3);
+}
+
+.compliance-item {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s-3);
+  background: var(--surface-2);
+}
+
+.compliance-item p {
+  margin: var(--s-2) 0 0;
+}
+
+.compliance-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.compliance-item-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  margin: 0;
+}
+
+.compliance-item-why {
+  color: var(--text-2);
+}
+
+.compliance-item-note {
+  color: var(--text);
+}
+
+.compliance-rows {
+  margin-top: var(--s-3);
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.compliance-rows:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.compliance-rows p {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+}
+
+.compliance-item-query {
+  margin-top: var(--s-3);
+}
+
+.compliance-item-query summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-weight: 600;
+  margin-bottom: var(--s-2);
+}
+
+/* --- Reports: what a run says beyond its files ------------------------------- */
+
+/* The result and the period of a run may carry a second line (where it was sent,
+   that the period was one-off), so these cells wrap. */
+.reports-run-result,
+.reports-run-period {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  padding: var(--s-1) 0;
+}
+
+.reports-run-note {
+  display: block;
+  flex-basis: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--lh);
+  color: var(--text-2);
+}
+
+.reports-print-help {
+  margin: var(--s-3) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh);
+}
+
+.reports-print-help strong {
+  color: var(--text);
+}
+
+/* --- Compliance: packs that cannot be used, and what the evidence covers ------ */
+
+.compliance-invalid {
+  margin-bottom: var(--s-3);
+}
+
+.compliance-pack-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* The reason comes from the server and may hold a long file path. */
+.compliance-pack-invalid .compliance-pack-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.compliance-pack-coverage {
+  color: var(--text);
+  line-height: var(--lh);
+}
+
+.compliance-pack-coverage[hidden] {
+  display: none;
+}
+
+.compliance-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.compliance-item-sources,
+.compliance-downloads-note {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh);
+}
+
+.compliance-downloads-note {
+  flex-basis: 100%;
+}

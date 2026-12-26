@@ -1,0 +1,54 @@
+id: endpoint.ossec.high-level-alert
+name: OSSEC alert of level 12 or higher
+description: >
+  OSSEC raised an alert at level 12 or above, the range its ruleset uses for high-importance events
+  such as successful attacks and rootkit findings.
+severity: high
+status: active
+data_sources: ["ossec:alerts"]
+query: |
+  _type=ossec:alerts rule.level>=12
+window: 5m
+every: 1m
+group_by: [hostname]
+dedup: 1h
+tags: [attack.execution, attack.t1203]
+alert:
+  title: "OSSEC level {{ rule.level }} alert on {{ hostname }}: {{ rule.comment }}"
+  fields:
+    - {label: "Host", value: "{{ hostname }}"}
+    - {label: "Rule", value: "{{ rule.sidid }}"}
+    - {label: "Comment", value: "{{ rule.comment }}"}
+    - {label: "Level", value: "{{ rule.level }}"}
+false_positives:
+  - "Local rules whose level was set too high."
+investigation:
+  - "Alerts for the host today: _type=ossec:alerts hostname=\"{{ hostname }}\" | stats count() as
+    alerts by rule.sidid, rule.comment, rule.level"
+  - "The same rule on other hosts: _type=ossec:alerts rule.sidid={{ rule.sidid }} | stats count() as
+    alerts by hostname"
+  - "Authentication alerts for the host: _type=ossec:alerts hostname=\"{{ hostname }}\"
+    rule.group:(authentication sshd sudo) | table _time, rule.comment, srcip, dstuser"
+references:
+  - "https://www.ossec.net/docs/"
+  - "https://attack.mitre.org/techniques/T1203/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on a level 13 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "ossec:alerts", "rule": {"level": 13,
+         "comment": "Multiple authentication failures followed by a success.", "sidid": 40112,
+         "group": "syslog,attacks,authentication_success,"}, "id": "1797761220.1024",
+         "TimeStamp": 1797761220000, "location": "/var/log/secure", "hostname": "bastion-01",
+         "srcip": "203.0.113.80", "dstuser": "admin"}
+    expect: {alerts: 1, groups: ["bastion-01"]}
+  - name: "quiet for a level 5 alert"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "ossec:alerts", "rule": {"level": 5,
+         "comment": "SSHD authentication failed.", "sidid": 5716, "group": "syslog,sshd,"},
+         "id": "1797761220.1024", "TimeStamp": 1797761220000, "location": "/var/log/secure",
+         "hostname": "bastion-01"}
+    expect: {alerts: 0}

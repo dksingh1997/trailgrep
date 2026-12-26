@@ -1,0 +1,62 @@
+{
+ "id": "engine",
+ "name": "Search engine",
+ "status": "ok",
+ "level": "ok",
+ "summary": "Reachable, 4 indexes; No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+ "detail": "Reachable, 4 indexes; No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+ "fix": null,
+ "path": "/settings/health",
+ "reachable": true,
+ "url": "/var/lib/trailgrep/data/chunks",
+ "provider": "chunk",
+ "indexes": 4,
+ "system_indexes": 3,
+ "events": null,
+ "size_bytes": null,
+ "per_index": [
+  {
+   "name": "demo-cloud",
+   "events": null,
+   "size_bytes": null
+  },
+  {
+   "name": "demo-endpoint",
+   "events": null,
+   "size_bytes": null
+  },
+  {
+   "name": "demo-identity",
+   "events": null,
+   "size_bytes": null
+  },
+  {
+   "name": "demo-network",
+   "events": null,
+   "size_bytes": null
+  }
+ ],
+ "checked_at": "2026-12-24T12:02:49Z",
+ "since": "2026-12-24T12:01:22Z",
+ "ingest": {
+  "status": "ok",
+  "level": "ok",
+  "summary": "No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+  "detail": "No live data was measured in the last 24 hours. Backfills, replays and demo data are not measured: old events that arrive on time are not late.",
+  "fix": null,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "measured_events": 0,
+  "measured_sources": 0,
+  "delayed_sources": 0,
+  "window": null,
+  "basis": null,
+  "source": null,
+  "sources": [],
+  "window_seconds": 86400,
+  "checked_at": "2026-12-24T12:02:49Z",
+  "since": "2026-12-24T12:01:22Z"
+ },
+ "ingest_lag_seconds": null,
+ "history": []
+}

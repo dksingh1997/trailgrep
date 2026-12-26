@@ -1,0 +1,159 @@
+id: okta.correlation.multiple-takeover-signals
+type: correlation
+name: Two or more account takeover signals for one Okta user
+description: >
+  Two different takeover detections fired for the same account within a day. Each signal alone
+  has innocent explanations; a push denial together with a new device in a new country, for
+  example, does not.
+severity: critical
+status: active
+entity: actor.alternateId
+within: 1d
+any_of:
+  count: 2
+  rules:
+    - okta.mfa-push-denied-repeatedly
+    - okta.mfa-push-denied-then-approved
+    - okta.mfa-push-flood
+    - okta.signin-new-device-and-new-country
+    - okta.impossible-travel
+    - okta.session-context-changed
+    - okta.breached-credential-used
+    - okta.fastpass-declined-phishing
+    - okta.user-reported-suspicious-activity
+    - okta.brute-force-then-success
+    - okta.mfa-bypass-attempt
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, attack.credential-access, attack.t1621, account-takeover]
+alert:
+  title: "Several takeover signals for {{ actor.alternateId }}"
+  fields:
+    - {label: User, value: "{{ actor.alternateId }}"}
+false_positives:
+  - "A user travelling with a new phone who fumbles several prompts."
+investigation:
+  - "Sign-in results for the user: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.session.start | stats count() by outcome.result, outcome.reason,
+    client.ipAddress, client.geographicalContext.country"
+  - "Applications the user opened afterwards: _type=okta:system actor.alternateId=\"<user>\"
+    eventType=user.authentication.sso | stats count() by target.displayName, client.ipAddress"
+  - "Other changes to the same user: _type=okta:system target.alternateId=\"<target>\" | table
+    _time, eventType, actor.alternateId, client.ipAddress, outcome.result"
+references:
+  - https://developer.okta.com/docs/reference/api/event-types/
+  - https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "push flood, then a sign-in from a new device in a new country"
+    now: "2026-12-20T11:00:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:40:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u2bcdeFGHIjklmn6e8", type: User, alternateId: bob@example.com,
+         displayName: Bob Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=POSITIVE, New Device=POSITIVE, New IP=POSITIVE, New Country=POSITIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: the two signals belong to different users
+    now: "2026-12-20T11:00:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:40:00Z", _type: "okta:system", eventType: user.session.start,
+         actor: {id: "00u3cdefGHIJklmno7f9", type: User, alternateId: carol@example.com,
+         displayName: Carol Example}, client: {ipAddress: "203.0.113.80",
+         geographicalContext: {country: Netherlands}}, outcome: {result: SUCCESS},
+         debugContext: {debugData: {behaviors: "{New Geo-Location=POSITIVE, New Device=POSITIVE, New IP=POSITIVE, New Country=POSITIVE, Velocity=NEGATIVE}"}}}
+    expect: {alerts: 0}
+  - name: one signal on its own
+    now: "2026-12-20T11:00:00Z"
+    events:
+      - {_time: "2026-12-20T10:20:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:21:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:22:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:23:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:24:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+      - {_time: "2026-12-20T10:25:00Z", _type: "okta:system",
+         eventType: system.push.send_factor_verify_push, actor: {id: "00u2bcdeFGHIjklmn6e8",
+         type: User, alternateId: bob@example.com, displayName: Bob Example},
+         client: {ipAddress: "203.0.113.80", geographicalContext: {country: Netherlands}},
+         outcome: {result: SUCCESS}}
+    expect: {alerts: 0}

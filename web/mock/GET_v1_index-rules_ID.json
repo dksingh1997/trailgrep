@@ -1,0 +1,12 @@
+{
+ "id": "ir_0001",
+ "created_at": "2026-12-24T12:00:01.000000Z",
+ "updated_at": "2026-12-24T12:00:01.000000Z",
+ "version": 1,
+ "name": "Demo: AWS CloudTrail",
+ "source_type": "aws:cloudtrail",
+ "index": "demo-cloud",
+ "enabled": true,
+ "prefix": "cloudtrail/",
+ "storage_account_id": "sa_0001"
+}

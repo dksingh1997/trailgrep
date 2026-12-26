@@ -1,0 +1,52 @@
+{
+ "checked_at": "2026-12-24T10:00:00Z",
+ "detail": "Reachable, 3 indexes",
+ "events": null,
+ "fix": null,
+ "history": [],
+ "id": "engine",
+ "indexes": 3,
+ "ingest": {
+  "checked_at": "2026-12-24T10:00:00Z",
+  "detail": "The newest events carry no ingest time, so lag is not known.",
+  "fix": null,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "last_event_at": "2026-12-24T09:59:30Z",
+  "last_ingest_at": null,
+  "level": "unknown",
+  "sampled_events": 18,
+  "since": "2026-12-24T10:00:00Z",
+  "status": "unknown",
+  "summary": "The newest events carry no ingest time, so lag is not known.",
+  "window_seconds": 86400
+ },
+ "ingest_lag_seconds": null,
+ "level": "ok",
+ "name": "Search engine",
+ "path": "/settings/health",
+ "per_index": [
+  {
+   "events": null,
+   "name": "aws-cloudtrail",
+   "size_bytes": null
+  },
+  {
+   "events": null,
+   "name": "aws-vpcflow",
+   "size_bytes": null
+  },
+  {
+   "events": null,
+   "name": "okta-system",
+   "size_bytes": null
+  }
+ ],
+ "reachable": true,
+ "since": "2026-12-24T10:00:00Z",
+ "size_bytes": null,
+ "status": "ok",
+ "summary": "Reachable, 3 indexes",
+ "system_indexes": 0,
+ "url": "http://127.0.0.1:7280"
+}

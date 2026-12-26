@@ -1,0 +1,622 @@
+---
+title: Data scope
+description: Limit a role to some indexes, some events and some fields, and know exactly where that limit holds, from searches to alerts, cases, Home, entity pages, AI tools, playbook runs, reports and compliance evidence.
+order: 5.5
+---
+
+# Data scope
+
+A data scope is the part of a role that says which data its holders may read. It has
+three parts: the indexes, a restriction filter that hides events, and masked fields that
+hide values. Use it when someone needs Trailgrep but must not see everything: a contractor,
+a regional team, an auditor, an AI agent.
+
+This page is the one description of where a data scope is applied. Every other page
+links here instead of repeating it. How to write a role, the glob syntax and how several
+roles combine are in [Roles and permissions](roles-and-permissions.md).
+
+## The shortest example
+
+A role for outside responders. They may read one index, only the events of the
+production account, and never a client address or an access key id:
+
+```json
+{
+  "name": "contractor",
+  "description": "Outside responders: production CloudTrail, no client addresses",
+  "permissions": ["query:run", "indexes:read", "alerts:read", "cases:read", "entities:read"],
+  "indexes": ["cloud"],
+  "restriction_filter": "recipientAccountId=111122223333",
+  "masked_fields": ["sourceIPAddress", "**.accessKeyId"]
+}
+```
+
+Send it to `POST /v1/roles` and give the role to a user. The same search then gives two
+answers. An administrator runs:
+
+```query
+eventName=ConsoleLogin | stats count() as logins by recipientAccountId
+```
+
+```text
+recipientAccountId  logins
+111122223333        2
+444455556666        1
+```
+
+Casey, who holds only `contractor`, runs the same text and gets:
+
+```text
+recipientAccountId  logins
+111122223333        2
+```
+
+> **Note** The examples on this page were run on 24 December 2026 through the server
+> code with the in-memory test engine: three sign-in events in an index named `cloud`,
+> one Okta event in an index named `identity`, and three alerts of the shipped rule
+> `aws.iam.access-key-created-for-another-user`. No HTTP socket was opened.
+
+## The three parts
+
+| Part | Field of the role | What it does |
+|---|---|---|
+| Indexes | `indexes` | Index name patterns the role may read. Empty means the role reads no events |
+| Restriction filter | `restriction_filter` | A filter in the query language. An event that does not pass it does not exist for the holder |
+| Masked fields | `masked_fields` | Field globs. A masked field is taken out of everything the holder is shown, together with the normalized `ecs.*` values computed from it, and the holder may not name it in a query |
+
+A user with several roles gets the three parts combined per index: indexes add up, an
+unfiltered role wins over a filtered one, and a field is masked only when every role
+that covers the index masks it. The rules and a worked table are in
+[Roles and permissions](roles-and-permissions.md).
+
+The built-in indexes `_audit`, `_usage` and `_detections` are never matched by an index
+pattern. A permission grants each one: `audit:read`, `usage:read` and `alerts:read`.
+
+## How it applies to searches
+
+Every search runs as the caller, whichever door it comes through. That covers the
+search page, `POST /v1/query`, background query jobs, exports, the histogram, the field
+sidebar, autocomplete, "show surrounding events", dashboard panels, a rule backtest and
+every MCP tool that reads events.
+
+### Indexes
+
+- A query without `_index` searches the ordinary indexes the caller may read, and no
+  others.
+- A query that names an index outside the scope is refused with status 403. Nothing is
+  searched.
+- A built-in index is read only when the query names it and the caller holds its
+  permission.
+
+Casey asks for the Okta index:
+
+```query
+_index=identity eventType=user.session.start
+```
+
+```json
+{
+  "error": {
+    "code": "forbidden",
+    "message": "The index identity is outside your data scope.",
+    "index": "identity"
+  }
+}
+```
+
+### Restriction filter
+
+The filter is and-ed into the query and into every subquery, at every depth. Counts,
+group-bys and charts are computed over the events that pass it, as in the shortest
+example. Nothing in a query can widen it.
+
+An event that lacks the field a filter names does not pass. A role restricted to
+`recipientAccountId=111122223333` sees no event without a `recipientAccountId`.
+
+### Masked fields
+
+- Masked fields are removed from every event and every result table before the answer
+  is sent.
+- A query that names a masked field anywhere is refused: in a filter, in `stats`, in
+  `fields`, in `sort`. A filter or a count on a hidden field would give its values away.
+- A mask is a field glob and is read exactly as a field glob in a query is. `**.x`
+  covers `x` at any depth, the top level included (`x`, `a.x`, `a.b.x`). `*.x` covers
+  exactly one level (`a.x`). `a.**` covers everything under `a`.
+- A field glob in a query is refused when it could reach a masked field. A glob that
+  starts with `**` can reach below any masked field, so a caller with masks cannot use
+  one. A glob that starts with `*` is refused when the role masks a field that can sit
+  at the top level, which every `**.name` mask can.
+- A bare word searches every field, masked ones included. For a caller with masks,
+  Trailgrep checks each hit again after the masked fields are gone and keeps only the
+  events that still match. The count it reports is the count of what was kept.
+
+Casey filters on the masked field:
+
+```query
+sourceIPAddress=198.51.100.7
+```
+
+```json
+{
+  "error": {
+    "code": "masked_field",
+    "message": "Your role hides the field sourceIPAddress, so a query cannot use it. Remove it from the query.",
+    "field": "sourceIPAddress"
+  }
+}
+```
+
+Casey searches for the address as a bare word. An administrator gets two events for
+the same text. Casey gets none, and `meta` says why:
+
+```query
+198.51.100.7
+```
+
+```json
+{
+  "events": [],
+  "meta": {
+    "matched": 0,
+    "scanned": 0,
+    "notes": ["free-text terms were matched against the fields your role can see"]
+  }
+}
+```
+
+### Normalized fields follow the mask
+
+Every source also writes a normalized copy of some of its fields under `ecs`. For
+CloudTrail, `ecs.source.ip` is computed from `sourceIPAddress` and
+`ecs.user.target.name` from `requestParameters.userName`. A mask on the vendor's field
+hides the normalized value as well. You do not list the `ecs.*` fields yourself.
+
+Trailgrep decides this for each event, when it is about to show it:
+
+1. It removes the masked fields from the event.
+2. It runs the normalizer of the event's source type again on what is left.
+3. It keeps only the `ecs` values that come out the same as the stored ones.
+
+A value the normalizer can no longer produce was made from something the caller may
+not see, so it is removed. When the normalizer would now take the value from another
+field, the result differs from the stored one, and it is removed too. Nothing is put
+in its place.
+
+| Role masks | Removed from a CloudTrail event |
+|---|---|
+| `sourceIPAddress` | `sourceIPAddress` and `ecs.source.ip` |
+| `requestParameters.**` | Everything under `requestParameters`, and `ecs.user.target.name`, `ecs.resource.name`, `ecs.resource.type` |
+| `userIdentity.userName`, `userIdentity.arn` | Both fields, and `ecs.user.name`, `ecs.user.id` |
+| `userAgent` | `userAgent` and `ecs.user_agent.original` |
+| `ecs.user.**` | Only the normalized `ecs.user` object. `userIdentity.userName` stays |
+
+The last row shows the direction: a mask on a vendor's field reaches the normalized
+value, and a mask on an `ecs.*` field hides only that field.
+
+**Queries that name a normalized field.** The engine stores `ecs.source.ip` as an
+ordinary field and cannot tell which events got it from a masked one. So when the
+caller's role masks anything and the query names an `ecs.*` field, Trailgrep does not let
+the engine answer. It reads the events, masks them as above, and applies the filter and
+the pipeline stages to what is left. The same happens for a bare word and for a field
+glob that could match an `ecs.*` field.
+
+An administrator looks for an address in the normalized field:
+
+```query
+ecs.source.ip=198.51.100.7 | stats count() as events by _type
+```
+
+```text
+_type           events
+aws:cloudtrail  1
+okta:system     1
+```
+
+Casey filters on the same field. The filter finds nothing, because no event Casey is
+shown carries that value:
+
+```query
+ecs.source.ip=198.51.100.7
+```
+
+```json
+{
+  "events": [],
+  "meta": {
+    "matched": 0,
+    "scanned": 0,
+    "notes": ["free-text terms were matched against the fields your role can see"]
+  }
+}
+```
+
+Casey groups by it. The two sign-ins Casey may see are read, and the table has no rows
+because neither carries a value for the field:
+
+```query
+eventName=ConsoleLogin | stats count() as logins by ecs.source.ip
+```
+
+```json
+{
+  "columns": ["ecs.source.ip", "logins"],
+  "rows": [],
+  "meta": {"matched": 2, "scanned": 2, "pushdown": false}
+}
+```
+
+A normalized field that was not computed from a masked field works as usual:
+
+```query
+ecs.event.action=ConsoleLogin | stats count() as logins by ecs.user.name
+```
+
+```text
+ecs.user.name  logins
+alice          1
+bob            1
+```
+
+> **Note** The note in `meta` reads "free-text terms were matched against the fields
+> your role can see" for all three kinds of query: a bare word, an `ecs.*` field and a
+> field glob.
+
+### Three cases that run in memory
+
+Three situations cannot be answered by one request to the engine. Trailgrep then reads the
+matching events, masks them, and runs the pipeline stages itself:
+
+- the query reads indexes that the caller's roles restrict or mask in different ways;
+- the caller has masked fields and the query holds a bare word;
+- the caller has masked fields and the query names an `ecs.*` field, or a field glob
+  that could match one.
+
+Such a query is bound by the scan limit: 200,000 events unless the request sets
+`max_scan`, and never more than the server's `query_max_scan_limit` (5,000,000 by
+default). When the scan stops at the limit, `meta.partial` is `true` and the table is
+computed over the events that were read. A query that names only the vendor's own
+fields is not affected: it is answered as for any other caller, and only the answer is
+masked.
+
+A query with subqueries or `let` bindings cannot be run that way. In these situations
+it is refused with status 400 and the code `scope_conflict`, and the message says what
+to change. Casey sends:
+
+```query
+let seen = {{ eventName=ConsoleLogin | stats count() as n by ecs.user.name | fields ecs.user.name }}; ecs.user.name in $seen
+```
+
+```json
+{
+  "error": {
+    "code": "scope_conflict",
+    "message": "Your role hides some fields, so a free-text term or a normalised field (ecs.*) cannot be combined with subqueries or let bindings. Name the field to search, for example message:error, and use the vendor's own field in place of an ecs.* one, for example eventName=ConsoleLogin."
+  }
+}
+```
+
+The same question with the vendor's field is answered by the engine:
+
+```query
+let seen = {{ eventName=ConsoleLogin | stats count() as n by userIdentity.userName | fields userIdentity.userName }}; userIdentity.userName in $seen | stats count() as events by userIdentity.userName
+```
+
+```text
+userIdentity.userName  events
+alice                  1
+bob                    1
+```
+
+## How it applies to alerts and what hangs off them
+
+Alerts are kept in the metadata database, not in an index, so the search rules above do
+not reach them. One module decides what a caller may see of an alert, and every reader
+of stored alerts and cases goes through it. Each part of the scope has one rule:
+
+| Part | Rule for an alert |
+|---|---|
+| Indexes | The alert is shown only when the caller may read **every** index its events came from |
+| Restriction filter | The alert is shown only when **every** sample event it keeps passes the caller's filter for the index it came from |
+| Masked fields | Masked fields are removed from the sample events, with the normalized values computed from them. Text that the rule made from events (the title, the summary fields, the group values, the runbook link) is shown only when none of the fields it was made from is masked |
+| Masked fields, text made from an `ecs.*` field | A group value or a summary field made from one normalized field is shown only when a sample event the caller sees carries that exact value in that field. A title or a runbook link made from normalized fields is withheld |
+
+A mask hides values. It does not hide that an alert exists. An alert that lost
+something says so: `redacted` lists what was withheld (`sample_events`, `title`,
+`fields`, `group`, `runbook_url`) and `redacted_note` explains it in a sentence. A
+withheld title is replaced by the name of the rule.
+
+The second masked-fields row exists because an alert keeps a few sample events, not
+every event it was made from. A value in the title that came from `ecs.source.ip` may be
+a copy of a masked address, and the alert cannot be asked which event it came from. So
+Trailgrep shows such a value only when it can point at a sample the caller is allowed to
+see that still carries it. This applies only to callers whose role masks something.
+
+A caller whose roles read every index with no filter and no masks sees alerts exactly
+as stored.
+
+| Where | What a caller with a limited scope gets |
+|---|---|
+| Alert list, `GET /v1/alerts` | Only the alerts they may see. `total` counts only those |
+| One alert, `GET /v1/alerts/{id}` | The alert without what is masked, or status 404 with "No such alert." The answer for a hidden alert is the same as for an id that does not exist |
+| Changing alerts | `PATCH` on a hidden alert answers 404 and changes nothing. A bulk change lists hidden alerts under `failed` with "No such alert." |
+| Searching `_detections` | Refused. A detection carries text and sample events from any index, so a caller with a limited scope reads alerts through the alert list |
+| [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
+| Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does |
+| [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
+| [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
+| [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
+| [Playbook runs](../respond/index.md) | A run keeps the title and group values of its alert. A limited caller sees a run only when they may see that alert in full, or, for a run without an alert, when they asked for it. They cannot start a run for an alert they do not see in full |
+| [Report output](../reports/index.md) | See the next section |
+| [Compliance evidence](../compliance/index.md) | Evidence queries run as the account that asks. Items taken from the product need the permission that reads them directly. Counts of alerts and cases include only what the account may see, and the table's note says so |
+
+### Reports
+
+A scheduled report runs as its **owner**, with the owner's current roles and data
+scope. "Run now" and preview run as the caller. Only the owner can change a report;
+someone else with `dashboards:write` takes ownership first
+(`POST /v1/reports/{id}/take-ownership`), and the report then runs as them. When the
+owner is gone, disabled or no longer allowed to schedule reports, the run fails and
+says so.
+
+The output of a run holds what one account's scope let through. Each kept run records a
+name for that scope: a hash of its index patterns, filters and masks, without role
+names. A caller reads the output when their own scope is not limited, or when it is the
+same scope. Every run in the API carries `readable`. When it is `false`, `download` is
+`null`, `not_readable_reason` says whose access the run was made with, and the download
+route answers 403 with the code `run_not_readable`.
+
+## It fails closed
+
+When Trailgrep cannot tell whether a caller may see something, the answer is no.
+
+| Situation | Result |
+|---|---|
+| The alert does not say which index its events came from | Not shown to a caller with a limited scope |
+| The caller has a restriction filter and the alert kept no sample event | Not shown |
+| A restriction filter no longer parses | Searches are refused with the code `restriction_invalid`; alerts from that index are not shown |
+| The filter cannot judge a sample event | The alert is not shown |
+| Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
+| A caller whose scope cannot be read | Reads no index |
+| A report run that does not say what scope it was made with | Readable only by callers who are not limited |
+| A permission name the code does not know | Refused for everyone, administrators included |
+
+Rights are read again on every request. Removing a role takes effect on the holder's
+next request, inside an open session too. Every refusal is written to the
+[audit log](audit.md) as `access.denied` with the reason.
+
+## Worked example: a contractor
+
+Casey holds the `contractor` role from the top of this page. `GET /v1/me` shows the
+scope Casey has, under `data_scope` (shortened):
+
+```json
+{
+  "indexes": ["cloud", "_detections"],
+  "restriction_filters": ["recipientAccountId=111122223333"],
+  "masked_fields": ["**.accessKeyId", "sourceIPAddress"],
+  "uniform": true
+}
+```
+
+`_detections` is listed because the role holds `alerts:read`.
+
+**A search.** Casey looks up one user's sign-ins:
+
+```query
+eventName=ConsoleLogin userIdentity.userName=alice
+```
+
+The stored event holds `sourceIPAddress`, `userIdentity.accessKeyId` and
+`ecs.source.ip`. Casey gets it without all three:
+
+```json
+{
+  "_time": "2026-12-24T09:01:00Z",
+  "_type": "aws:cloudtrail",
+  "eventName": "ConsoleLogin",
+  "eventSource": "signin.amazonaws.com",
+  "awsRegion": "us-east-1",
+  "recipientAccountId": "111122223333",
+  "userIdentity": {
+    "type": "IAMUser",
+    "userName": "alice",
+    "arn": "arn:aws:iam::111122223333:user/alice",
+    "accountId": "111122223333"
+  },
+  "ecs": {
+    "event": {"action": "ConsoleLogin", "outcome": "success", "provider": "signin.amazonaws.com"},
+    "user": {"name": "alice", "id": "arn:aws:iam::111122223333:user/alice"},
+    "cloud": {"provider": "aws", "account": {"id": "111122223333"}, "region": "us-east-1"}
+  },
+  "_index": "cloud"
+}
+```
+
+**The alert list.** The workspace holds three alerts of the rule
+`aws.iam.access-key-created-for-another-user`. Alice's event is in `cloud` in account
+`111122223333`. Bob's is in `cloud` in account `444455556666`. Carol's is in `identity`.
+An administrator sees three. Casey's `GET /v1/alerts` answers `"total": 1`:
+
+| Alert | Casey sees it? | Why |
+|---|---|---|
+| Alice's | Yes, with `redacted` | The index and the filter allow it. Two of the rule's summary fields are made from masked fields |
+| Bob's | No | Its sample event does not pass the restriction filter |
+| Carol's | No | Its event came from an index outside the scope |
+
+The rule writes seven summary fields. An administrator sees all seven. Alice's alert,
+as Casey gets it (the sample event is shortened):
+
+```json
+{
+  "rule_id": "aws.iam.access-key-created-for-another-user",
+  "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+  "severity": "high",
+  "status": "open",
+  "group": {"userIdentity.arn": "arn:aws:iam::111122223333:user/alice"},
+  "fields": [
+    {"label": "Target user", "value": "deploy-bot"},
+    {"label": "Actor", "value": "arn:aws:iam::111122223333:user/alice"},
+    {"label": "Region", "value": "us-east-1"},
+    {"label": "Account", "value": "111122223333"},
+    {"label": "User agent", "value": "aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64"}
+  ],
+  "redacted": ["sample_events", "fields"],
+  "redacted_note": "Some details of this alert are hidden because your role hides fields the rule uses.",
+  "sample_events": [
+    {
+      "_time": "2026-12-20T10:10:50Z",
+      "_type": "aws:cloudtrail",
+      "eventName": "CreateAccessKey",
+      "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/alice", "userName": "alice"},
+      "requestParameters": {"userName": "deploy-bot"},
+      "responseElements": {"accessKey": {"userName": "deploy-bot", "status": "Active"}},
+      "recipientAccountId": "111122223333",
+      "ecs": {
+        "user": {"name": "alice", "target": {"name": "deploy-bot"}},
+        "cloud": {"provider": "aws", "account": {"id": "111122223333"}, "region": "us-east-1"}
+      },
+      "_index": "cloud"
+    }
+  ]
+}
+```
+
+Two summary fields are gone: "New key id", made from
+`responseElements.accessKey.accessKeyId`, and "Source IP", made from `sourceIPAddress`.
+The sample event lost `sourceIPAddress`, both `accessKeyId` fields and `ecs.source.ip`.
+The title is intact because it is made from `responseElements.accessKey.userName` and
+`userIdentity.arn`, and neither is masked.
+
+**The hidden alerts.** Opening Bob's or Carol's alert by its id answers:
+
+```json
+{"error": {"code": "not_found", "message": "No such alert."}}
+```
+
+With `alerts:write`, a bulk acknowledge of all three ids changes one alert and reports
+the other two:
+
+```json
+{
+  "updated": 1,
+  "failed": [
+    {"id": "alr_01makc0ez5vq9k0kx17qyyb6h1", "error": "No such alert."},
+    {"id": "alr_01makc0ez49rq4chztydqtwv8k", "error": "No such alert."}
+  ]
+}
+```
+
+**The detections index.** Casey cannot search it:
+
+```json
+{
+  "error": {
+    "code": "forbidden",
+    "message": "Your role limits the data you may read, so the built-in index _detections cannot be searched. The alert list shows the alerts you may see.",
+    "index": "_detections"
+  }
+}
+```
+
+**A case.** A case that links Alice's alert is not shown to Casey, because Casey does
+not see that alert in full: its sample event lost fields and two summary fields are
+withheld. Every CloudTrail event carries `sourceIPAddress`, so with
+this role Casey sees no case that links a CloudTrail alert. To let a contractor work
+cases, give them a role without masks on that index, or keep the masked values out of
+the index with [redaction](../transform/redaction.md).
+
+## What masking does not cover
+
+Four limits of masked fields. Plan a role around them.
+
+**1. A mask is a path glob, not a value.** It hides the paths it matches and the
+normalized values computed from them. It does not find the same kind of value under
+another path. CloudTrail holds an access key id in more than one place:
+
+| Mask | `userIdentity.accessKeyId` | `responseElements.accessKey.accessKeyId` |
+|---|---|---|
+| `userIdentity.accessKeyId` | Hidden | **Shown** |
+| `**.accessKeyId` | Hidden | Hidden |
+
+Write `**.name` globs for values that can sit at several depths, as the `contractor`
+role does. Free text is not covered either: a raw message that happens to contain an
+email address is shown unless you mask the field that holds the message.
+
+**2. Custom sources lose the whole `ecs` object.** The check needs the normalizer of
+the event's source type. An event whose `_type` is not one of the built-in source
+types, or has no normalizer, cannot be checked. A caller with any mask on that index
+gets such events without `ecs`, and a filter on an `ecs.*` field matches none of them.
+The vendor's own fields are shown as usual.
+
+**3. Fields added by enrichment are not recomputed.** A [transform step](../transform/steps.md)
+that adds fields from a lookup table, GeoIP or threat intelligence writes them under
+their own names. Masking `sourceIPAddress` does not hide a country or a network owner
+that an enrichment step derived from it. Mask those fields by name.
+
+**4. A normalizer that changes can only hide more.** Stored events keep the `ecs`
+values their normalizer wrote at ingest. After an upgrade that changes how a source is
+normalized, the new normalizer may not reproduce an old value, and a caller with masks
+then sees fewer `ecs` values on older events. It never shows more.
+
+To remove a value for everyone, administrators included, use
+[redaction](../transform/redaction.md) at ingest. It changes the stored event.
+
+### A test that was run
+
+The rules for alerts were checked on a running server with the public Stratus Red Team
+attack logs and a contractor role: index pattern `attack-*`, a restriction filter and
+masked fields. With three different restriction filters, the alerts shown to the
+contractor were exactly the alerts whose sample events pass the filter: 21 of 21, 13 of
+13 and 4 of 4. No alert was shown or hidden wrongly, and no masked value appeared in
+any alert detail. This is one test on one data set. It is not a guarantee, and the
+code has not had an outside security review.
+
+## What a data scope does not limit
+
+- **Detection rules.** A rule runs as the system, over every index, whoever wrote it.
+  The alert it makes is then shown or hidden by the rules above. Who may write rules is
+  decided by `rules:write`, and who may make one active by `rules:promote`.
+- **Rule text.** Anyone with `rules:read` can read every rule and its query.
+- **Sinks.** An alert sent to Slack, a pager or a webhook leaves Trailgrep as the rule made
+  it. Whoever reads that channel sees it.
+- **Writes.** `rules:write`, `lookups:write` and the other write permissions are not
+  tied to an index.
+- **Lookup tables.** A table is readable by everyone who holds `lookups:read`.
+- **Notes and tasks.** Text that people write on alerts, cases and entities is not
+  checked against masks. Do not paste a masked value into a note.
+
+## Rules that sit next to the data scope
+
+These are not part of a role's data scope, and they decide who may do what with data
+all the same.
+
+| Rule | Why |
+|---|---|
+| Opening alerts from a check of past data needs an unlimited scope. `POST /v1/rules/backtest` reads events as the caller, so a limited caller checks only what they may read. With `open_alerts` the call also needs `alerts:write`, and it is refused with 403 and `"reason": "data_scope"` for a caller whose scope is limited | An alert is a shared record. One made from a part of the data would tell everyone else less than a rule would |
+| An exception on an **active** rule needs `rules:promote`, as a maintenance window and an override do. On a rule in `staging` or paused, `rules:write` is enough. Removing an exception needs `rules:write` only | An exception takes alerts away from everyone |
+| A playbook run that needs approval cannot be approved by the person who asked for it, and an API key counts as its owner and as whoever made it. Such an approval is refused with `"reason": "requester_key"` | Two different people are required. See [API keys](api-keys.md) |
+| An API key made for another person is recorded as `api_key.create_for_other` and shown on the key as `created_by_other`. The setting `keys_for_other_people` forbids it | What the key reads is logged under its owner's name |
+| Sign-in itself: a second step, the password policy and the sessions of a user | See [Two-step sign-in](mfa.md) |
+
+The refusal for `open_alerts` reads: "Your role reads a part of the data. Alerts are
+shared, so they are opened only from all of it". These rules were read from the route
+code and its tests; the calls were not made for this page.
+
+## Limits
+
+- A mask follows field paths and the normalized values computed from them. It does not
+  cover custom sources' `ecs` values one by one, enrichment fields or free text. See
+  "What masking does not cover" above.
+- For a caller with masks, a query that names an `ecs.*` field or holds a bare word is
+  answered in memory within the scan limit, and cannot use subqueries or `let`.
+- A mask on a field that every event of a source carries makes every alert of that
+  source `redacted` for the holder, and so hides every case that links one.
+- A case is all or nothing: one linked alert that the caller does not see in full hides
+  the whole case.
+- For a caller with a limited scope, lists of alerts, cases and playbook runs are
+  filtered record by record. Trailgrep reads up to 5,000 cases or runs to fill a page.
+- An alert made before Trailgrep recorded which index its events came from is hidden from
+  every caller with a limited scope.
+- There is no explicit deny. To take access away, remove or replace the role that
+  grants it. Adding a role never narrows a scope.
+- The access-control code has not had an outside security review.

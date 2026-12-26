@@ -1,0 +1,53 @@
+id: github.self-hosted-runner-registered
+name: Self-hosted Actions runner registered
+description: >
+  A self-hosted runner was registered. Jobs that select the runner hand it their secrets and
+  source, so a runner on an attacker's machine collects credentials from every workflow that
+  lands on it.
+severity: medium
+status: active
+data_sources: ["github:audit"]
+query: |
+  _type=github:audit action=(org.register_self_hosted_runner repo.register_self_hosted_runner org.configure_self_hosted_jit_runner)
+window: 5m
+every: 1m
+group_by: [actor]
+dedup: 1h
+tags: [attack.persistence, attack.credential-access, attack.t1552, attack.execution, attack.t1648, actions-abuse]
+alert:
+  title: "{{ actor }} registered a self-hosted runner ({{ action }})"
+  fields:
+    - {label: Actor, value: "{{ actor }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: Organisation, value: "{{ org }}"}
+    - {label: Repository, value: "{{ repo }}"}
+    - {label: Source IP, value: "{{ actor_ip }}"}
+false_positives:
+  - "Autoscaling runner fleets; exclude the service account that registers them."
+investigation:
+  - "Everything the actor did around the alert: _type=github:audit actor=\"<actor>\" | stats count()
+    by action, repo, actor_ip"
+  - "Recent changes to the repository: _type=github:audit repo=\"<repo>\" | table _time, action,
+    actor, actor_ip"
+  - "How the actor authenticated and from where: _type=github:audit actor=\"<actor>\" | stats
+    count() by programmatic_access_type, actor_location.country_code, user_agent"
+references:
+  - https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/audit-log-events-for-your-enterprise
+  - https://docs.github.com/en/actions/concepts/runners/self-hosted-runners
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: runner registered
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repo.register_self_hosted_runner, actor: alice-example, actor_ip: "203.0.113.80",
+         actor_location: {country_code: NL}, org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 1, groups: [alice-example]}
+  - name: runner removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "github:audit",
+         action: repo.remove_self_hosted_runner, actor: alice-example, actor_ip: "198.51.100.24",
+         actor_location: {country_code: IE}, org: example-org, repo: example-org/payments-api}
+    expect: {alerts: 0}

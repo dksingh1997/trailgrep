@@ -1,0 +1,238 @@
+{
+ "base_url": "https://trailgrep.example.com",
+ "items": [
+  {
+   "auth": [
+    "Authorization: Bearer <token>",
+    "X-Trailgrep-Token: <token>"
+   ],
+   "content_types": [
+    "application/json",
+    "application/x-ndjson"
+   ],
+   "id": "http",
+   "method": "POST",
+   "snippets": [
+    {
+     "id": "curl",
+     "language": "sh",
+     "text": "curl -sS -X POST 'https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca' \\\n  -H 'Authorization: Bearer <token>' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '{\"message\":\"hello from curl\",\"user\":\"alice\"}'",
+     "title": "curl"
+    },
+    {
+     "id": "fluent_bit",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name             http\n    Match            *\n    Host             trailgrep.example.com\n    Port             443\n    URI              /v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca\n    Format           json_lines\n    Json_date_key    timestamp\n    Json_date_format iso8601\n    Header           Authorization Bearer <token>\n    Compress         gzip\n    tls              On",
+     "title": "Fluent Bit (http output)"
+    },
+    {
+     "id": "vector",
+     "language": "toml",
+     "text": "[sinks.trailgrep]\ntype = \"http\"\ninputs = [\"<your source or transform>\"]\nuri = \"https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca\"\nmethod = \"post\"\ncompression = \"gzip\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nauth.strategy = \"bearer\"\nauth.token = \"<token>\"",
+     "title": "Vector (http sink)"
+    }
+   ],
+   "source_type": "the connection's own",
+   "summary": "One JSON object, an array of objects, or one object per line.",
+   "title": "HTTP push (JSON)",
+   "url": "https://trailgrep.example.com/v1/collect/http/cr_01mam13p2j5mf0r19s9p4s6hca",
+   "url_template": "https://trailgrep.example.com/v1/collect/http/<receiver_id>"
+  },
+  {
+   "auth": [
+    "Authorization: Splunk <token>"
+   ],
+   "content_types": [
+    "application/json",
+    "text/plain"
+   ],
+   "health_url": "https://trailgrep.example.com/services/collector/health",
+   "id": "splunk_hec",
+   "method": "POST",
+   "raw_url": "https://trailgrep.example.com/services/collector/raw",
+   "snippets": [
+    {
+     "id": "curl",
+     "language": "sh",
+     "note": "An HEC client needs two things: the URL above and the token.",
+     "text": "curl -sS 'https://trailgrep.example.com/services/collector/event' \\\n  -H 'Authorization: Splunk <token>' \\\n  -d '{\"event\": {\"message\": \"hello from an HEC sender\"}}'",
+     "title": "curl, and any HEC client"
+    },
+    {
+     "id": "fluent_bit",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name            splunk\n    Match           *\n    Host            trailgrep.example.com\n    Port            443\n    Splunk_Token    <token>\n    Splunk_Send_Raw Off\n    Tls             On",
+     "title": "Fluent Bit (splunk output)"
+    },
+    {
+     "id": "vector",
+     "language": "toml",
+     "text": "[sinks.trailgrep_hec]\ntype = \"splunk_hec_logs\"\ninputs = [\"<your source or transform>\"]\nendpoint = \"https://trailgrep.example.com\"\ndefault_token = \"<token>\"\nencoding.codec = \"json\"",
+     "title": "Vector (splunk_hec_logs sink)"
+    }
+   ],
+   "source_type": "the connection's own",
+   "summary": "For anything that already sends to a Splunk HTTP Event Collector. The token alone finds the receiver, so the URL has no receiver id.",
+   "title": "Splunk HEC-compatible",
+   "url": "https://trailgrep.example.com/services/collector/event",
+   "url_template": "https://trailgrep.example.com/services/collector/event"
+  },
+  {
+   "auth": [
+    "Authorization: Bearer <token>",
+    "X-Trailgrep-Token: <token>"
+   ],
+   "content_types": [
+    "application/x-protobuf",
+    "application/json"
+   ],
+   "id": "otlp",
+   "method": "POST",
+   "snippets": [
+    {
+     "id": "otel_collector",
+     "language": "yaml",
+     "note": "Collectors from 2026 on call this exporter otlp_http and keep otlphttp as an older name; both take the same settings.",
+     "text": "receivers:\n  otlp:\n    protocols:\n      grpc:\n      http:\n\nexporters:\n  otlphttp/trailgrep:\n    logs_endpoint: \"https://trailgrep.example.com/v1/collect/otlp/cr_01mam13p2j5mf0r19s9p4s6hca/v1/logs\"\n    encoding: proto\n    compression: gzip\n    headers:\n      Authorization: \"Bearer <token>\"\n\nservice:\n  pipelines:\n    logs:\n      receivers: [otlp]\n      exporters: [otlphttp/trailgrep]",
+     "title": "OpenTelemetry Collector (otlphttp exporter)"
+    },
+    {
+     "id": "fluent_bit",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name                 opentelemetry\n    Match                *\n    Host                 trailgrep.example.com\n    Port                 443\n    Logs_uri             /v1/collect/otlp/cr_01mam13p2j5mf0r19s9p4s6hca/v1/logs\n    Header               Authorization Bearer <token>\n    Compress             gzip\n    Log_response_payload True\n    Tls                  On",
+     "title": "Fluent Bit (opentelemetry output)"
+    },
+    {
+     "id": "vector",
+     "language": "toml",
+     "note": "For events that reached Vector through its opentelemetry source: the sink passes OTLP on and does not build it from other events. For anything else use Vector's http or elasticsearch sink.",
+     "text": "[sinks.trailgrep_otlp]\ntype = \"opentelemetry\"\ninputs = [\"<your opentelemetry source>.logs\"]\n\n[sinks.trailgrep_otlp.protocol]\ntype = \"http\"\nuri = \"https://trailgrep.example.com/v1/collect/otlp/cr_01mam13p2j5mf0r19s9p4s6hca/v1/logs\"\nmethod = \"post\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nbatch.max_events = 1\nauth.strategy = \"bearer\"\nauth.token = \"<token>\"\n\n[sinks.trailgrep_otlp.protocol.request.headers]\ncontent-type = \"application/json\"",
+     "title": "Vector (opentelemetry sink)"
+    },
+    {
+     "id": "curl",
+     "language": "sh",
+     "text": "curl -sS -X POST 'https://trailgrep.example.com/v1/collect/otlp/cr_01mam13p2j5mf0r19s9p4s6hca/v1/logs' \\\n  -H 'Authorization: Bearer <token>' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"resourceLogs\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"checkout\"}}]},\"scopeLogs\":[{\"logRecords\":[{\"timeUnixNano\":\"1798106400000000000\",\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"hello from curl\"}}]}]}]}'",
+     "title": "curl"
+    }
+   ],
+   "source_type": "custom:json",
+   "summary": "One event per log record. Protobuf or JSON, each may be gzip.",
+   "title": "OpenTelemetry (OTLP/HTTP logs)",
+   "url": "https://trailgrep.example.com/v1/collect/otlp/cr_01mam13p2j5mf0r19s9p4s6hca/v1/logs",
+   "url_template": "https://trailgrep.example.com/v1/collect/otlp/<receiver_id>/v1/logs"
+  },
+  {
+   "auth": [
+    "Authorization: ApiKey base64(<any id>:<token>)",
+    "Authorization: Basic base64(<any user>:<token>)",
+    "Authorization: Bearer <token>"
+   ],
+   "bulk_url": "https://trailgrep.example.com/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca/_bulk",
+   "content_types": [
+    "application/x-ndjson",
+    "application/json"
+   ],
+   "id": "elastic",
+   "method": "POST",
+   "snippets": [
+    {
+     "id": "filebeat",
+     "language": "yaml",
+     "note": "The two setup lines stop the Beat from loading an index template and a lifecycle policy, which mean nothing here.",
+     "text": "output.elasticsearch:\n  hosts: [\"https://trailgrep.example.com:443\"]\n  path: \"/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca\"\n  api_key: \"trailgrep:<token>\"\n\nsetup.template.enabled: false\nsetup.ilm.enabled: false",
+     "title": "Filebeat and the other Beats (elasticsearch output)"
+    },
+    {
+     "id": "logstash",
+     "language": "logstash",
+     "text": "output {\n  elasticsearch {\n    hosts => [\"https://trailgrep.example.com/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca\"]\n    user => \"trailgrep\"\n    password => \"<token>\"\n    data_stream => \"false\"\n    manage_template => false\n    ilm_enabled => false\n  }\n}",
+     "title": "Logstash (elasticsearch output)"
+    },
+    {
+     "id": "fluent_bit",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name               es\n    Match              *\n    Host               trailgrep.example.com\n    Port               443\n    Path               /v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca\n    HTTP_User          trailgrep\n    HTTP_Passwd        <token>\n    Index              logs\n    Suppress_Type_Name On\n    Compress           gzip\n    Tls                On",
+     "title": "Fluent Bit (es output)"
+    },
+    {
+     "id": "vector",
+     "language": "toml",
+     "text": "[sinks.trailgrep_es]\ntype = \"elasticsearch\"\ninputs = [\"<your source or transform>\"]\nendpoints = [\"https://trailgrep.example.com/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca\"]\nmode = \"bulk\"\ncompression = \"gzip\"\nbulk.index = \"logs\"\nauth.strategy = \"basic\"\nauth.user = \"trailgrep\"\nauth.password = \"<token>\"",
+     "title": "Vector (elasticsearch sink)"
+    },
+    {
+     "id": "curl",
+     "language": "sh",
+     "text": "printf '%s\\n' '{\"index\":{\"_index\":\"logs\"}}' \\\n    '{\"message\":\"hello from curl\",\"user\":\"alice\"}' \\\n  | curl -sS -X POST 'https://trailgrep.example.com/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca/_bulk' \\\n      -H 'Authorization: Bearer <token>' \\\n      -H 'Content-Type: application/x-ndjson' \\\n      --data-binary @-",
+     "title": "curl"
+    }
+   ],
+   "source_type": "custom:json",
+   "summary": "For tools whose only output is Elasticsearch. Takes index and create actions; the index name is kept on the event as elastic.index and does not choose where the event goes.",
+   "title": "Elasticsearch bulk-compatible",
+   "url": "https://trailgrep.example.com/v1/collect/elastic/cr_01mam13p2j5mf0r19s9p4s6hca",
+   "url_template": "https://trailgrep.example.com/v1/collect/elastic/<receiver_id>"
+  },
+  {
+   "address": "trailgrep.example.com:5514",
+   "address_template": "<host>:<port>",
+   "auth": [
+    "none on the wire: limit who may send with the listener's `allow` list, and use protocol tls where the network is not yours"
+   ],
+   "id": "syslog",
+   "listener_id": "lsn_01ma9n5cg03wbkq7c7cw5w6ve1",
+   "manage": "/v1/intake/listeners",
+   "protocol": "udp",
+   "snippets": [
+    {
+     "id": "rsyslog",
+     "language": "rsyslog",
+     "text": "# /etc/rsyslog.d/60-trailgrep.conf\naction(type=\"omfwd\" target=\"trailgrep.example.com\" port=\"5514\" protocol=\"udp\"\n       template=\"RSYSLOG_SyslogProtocol23Format\")",
+     "title": "rsyslog (omfwd)"
+    },
+    {
+     "id": "syslog_ng",
+     "language": "syslog-ng",
+     "note": "s_src is the name of the local source in Debian's default configuration; other systems call it s_sys or s_local.",
+     "text": "destination d_trailgrep {\n  syslog(\"trailgrep.example.com\" transport(\"udp\") port(5514));\n};\nlog { source(s_src); destination(d_trailgrep); };",
+     "title": "syslog-ng (syslog destination)"
+    },
+    {
+     "id": "fluent_bit",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name               syslog\n    Match              *\n    Host               trailgrep.example.com\n    Port               5514\n    Mode               udp\n    Syslog_Format      rfc5424\n    Syslog_Message_Key log",
+     "title": "Fluent Bit (syslog output)"
+    },
+    {
+     "id": "vector",
+     "language": "toml",
+     "note": "The text codec sends each event's message as one line.",
+     "text": "[sinks.trailgrep_syslog]\ntype = \"socket\"\ninputs = [\"<your source or transform>\"]\nmode = \"udp\"\naddress = \"trailgrep.example.com:5514\"\nencoding.codec = \"text\"",
+     "title": "Vector (socket sink)"
+    },
+    {
+     "id": "test",
+     "language": "sh",
+     "text": "echo '<134>1 2026-12-24T10:00:00Z web-1 app 4242 - - hello over syslog' \\\n  | nc -u -w1 trailgrep.example.com 5514",
+     "title": "A test line from a shell"
+    }
+   ],
+   "source_type": "syslog:rfc5424 or syslog:rfc3164",
+   "summary": "A listener takes RFC 3164 and RFC 5424 lines and hands them to the receiver it is bound to; that connection's source type parses them. Create one with POST /v1/intake/listeners.",
+   "title": "Syslog (UDP, TCP, TLS)"
+  }
+ ],
+ "limits": {
+  "max_body_bytes": 33554432,
+  "max_event_bytes": 1048576,
+  "max_events": 50000
+ },
+ "next": null,
+ "placeholders": {
+  "host": "<host>",
+  "receiver_id": "<receiver_id>",
+  "token": "<token>"
+ },
+ "receiver_id": "cr_01mam13p2j5mf0r19s9p4s6hca"
+}

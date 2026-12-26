@@ -1,0 +1,150 @@
+id: aws.iam.sensitive-action-first-use-by-user
+name: IAM user made a sensitive call it had not made in 30 days
+description: >
+  An IAM user made a call that changes identities, permissions, logging or sharing, and had not
+  made that call in the last thirty days, after at least a week of other calls of that kind. The
+  first time a principal uses such an action is when an intruder starts to keep access or to hide;
+  what the principal does every week is left alone.
+severity: medium
+type: new_value
+query: |
+  _type=aws:cloudtrail userIdentity.type=IAMUser eventName=(CreateUser CreateAccessKey
+    CreateLoginProfile UpdateLoginProfile AttachUserPolicy AttachRolePolicy AttachGroupPolicy
+    PutUserPolicy PutRolePolicy PutGroupPolicy CreatePolicyVersion SetDefaultPolicyVersion
+    UpdateAssumeRolePolicy AddUserToGroup DeactivateMFADevice CreateSAMLProvider
+    CreateOpenIDConnectProvider StopLogging DeleteTrail UpdateTrail PutEventSelectors DeleteFlowLogs
+    ScheduleKeyDeletion DisableKey PutBucketPolicy PutBucketAcl ModifySnapshotAttribute
+    ModifyImageAttribute) not errorCode:* not userIdentity.invokedBy:*
+fields: [eventName]
+scope: [userIdentity.arn]
+baseline: 30d
+learning: 7d
+window: 15m
+every: 5m
+group_by: [userIdentity.arn, eventName]
+dedup: 1d
+tags: [attack.persistence, attack.privilege-escalation, attack.defense-evasion, attack.t1098, attack.t1562.008]
+data_sources: ["aws:cloudtrail"]
+alert:
+  title: "{{ userIdentity.arn }} used {{ new_value }} for the first time"
+  fields:
+    - {label: "Principal", value: "{{ userIdentity.arn }}"}
+    - {label: "New action", value: "{{ new_value }}"}
+    - {label: "Sensitive actions used before", value: "{{ known_before }}"}
+    - {label: "Calls", value: "{{ events }}"}
+false_positives:
+  - >-
+    An administrator doing a task that comes up a few times a year, such as rotating a key policy or
+    adding an identity provider.
+  - >-
+    Infrastructure-as-code runs that add a kind of resource the pipeline did not manage before.
+investigation:
+  - |-
+    What exactly was changed, and from where?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" eventName="{{ eventName }}" | table _time, sourceIPAddress, userAgent, requestParameters
+  - |-
+    Which sensitive actions does this principal use, and since when?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" eventName=(CreateUser CreateAccessKey CreateLoginProfile UpdateLoginProfile AttachUserPolicy AttachRolePolicy AttachGroupPolicy PutUserPolicy PutRolePolicy PutGroupPolicy CreatePolicyVersion SetDefaultPolicyVersion UpdateAssumeRolePolicy AddUserToGroup DeactivateMFADevice CreateSAMLProvider CreateOpenIDConnectProvider StopLogging DeleteTrail UpdateTrail PutEventSelectors DeleteFlowLogs ScheduleKeyDeletion DisableKey PutBucketPolicy PutBucketAcl ModifySnapshotAttribute ModifyImageAttribute) | stats count() as calls, earliest() as first_seen, latest() as last_seen by eventName | sort first_seen
+  - |-
+    Was it denied other actions around the same time?
+    _type=aws:cloudtrail userIdentity.arn="{{ userIdentity.arn }}" errorCode:* | stats count() as failures by eventSource, eventName, errorCode | sort -failures
+references:
+  - https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: fires for a sensitive action the principal never used
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: iam.amazonaws.com, eventName: AttachRolePolicy, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: AttachRolePolicy, outcome:
+         success, provider: iam.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-16T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-16T11:50:00Z', eventSource: iam.amazonaws.com, eventName: AttachRolePolicy, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: AttachRolePolicy, outcome:
+         success, provider: iam.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: iam.amazonaws.com, eventName: CreateAccessKey, awsRegion:
+         us-east-1, sourceIPAddress: 203.0.113.80, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: CreateAccessKey, outcome:
+         success, provider: iam.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 203.0.113.80}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 1, groups: ['arn:aws:iam::111122223333:user/alice|CreateAccessKey']}
+  - name: quiet for an action the principal uses regularly
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: iam.amazonaws.com, eventName: AttachRolePolicy, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: AttachRolePolicy, outcome:
+         success, provider: iam.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: iam.amazonaws.com, eventName: AttachRolePolicy, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: IAMUser, principalId: AIDA3P5TXUAURHEXAMPLE, arn:
+         'arn:aws:iam::111122223333:user/alice', accountId: '111122223333', userName: alice, accessKeyId:
+         AKIA3P5TXUAUREXAMPLE}, eventType: AwsApiCall, managementEvent: true, recipientAccountId:
+         '111122223333', eventCategory: Management, ecs: {event: {action: AttachRolePolicy, outcome:
+         success, provider: iam.amazonaws.com}, user: {name: alice, id:
+         'arn:aws:iam::111122223333:user/alice'}, source: {ip: 198.51.100.24}, user_agent: {original:
+         aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64}, cloud: {provider: aws, account: {id:
+         '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 0}
+  - name: quiet for the other kind of principal
+    now: "2026-12-20T12:00:00Z"
+    events:
+      - {_time: '2026-12-08T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-08T11:50:00Z', eventSource: iam.amazonaws.com, eventName: AttachRolePolicy, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: '111122223333', eventCategory: Management, ecs: {event: {action:
+         AttachRolePolicy, outcome: success, provider: iam.amazonaws.com}, user: {name:
+         carol@example.com, id: 'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'},
+         source: {ip: 198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64}, cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+      - {_time: '2026-12-20T11:50:00Z', _type: 'aws:cloudtrail', eventVersion: '1.09', eventTime:
+         '2026-12-20T11:50:00Z', eventSource: iam.amazonaws.com, eventName: CreateAccessKey, awsRegion:
+         us-east-1, sourceIPAddress: 198.51.100.24, userAgent: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0
+         exe/x86_64, userIdentity: {type: AssumedRole, principalId:
+         'AROAM4WK6J7VGYEXAMPLE:carol@example.com', arn:
+         'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com', accountId: '111122223333',
+         accessKeyId: ASIAQKZ2FO3R2EXAMPLE, sessionContext: {sessionIssuer: {type: Role, principalId:
+         AROAM4WK6J7VGYEXAMPLE, arn: 'arn:aws:iam::111122223333:role/Developer', accountId:
+         '111122223333', userName: Developer}}}, eventType: AwsApiCall, managementEvent: true,
+         recipientAccountId: '111122223333', eventCategory: Management, ecs: {event: {action:
+         CreateAccessKey, outcome: success, provider: iam.amazonaws.com}, user: {name: carol@example.com,
+         id: 'arn:aws:sts::111122223333:assumed-role/Developer/carol@example.com'}, source: {ip:
+         198.51.100.24}, user_agent: {original: aws-cli/2.15.30 Python/3.11.8 Linux/5.15.0 exe/x86_64},
+         cloud: {provider: aws, account: {id: '111122223333'}, region: us-east-1}}}
+    expect: {alerts: 0}

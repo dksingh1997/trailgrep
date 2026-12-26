@@ -1,0 +1,47 @@
+{
+ "ok": true,
+ "error": null,
+ "indicators": [
+  {
+   "indicator": "198.51.100.7",
+   "type": "ip",
+   "first_seen": "2026-12-24T12:04:16.000Z",
+   "last_seen": "2026-12-24T12:04:16.000Z",
+   "confidence": null,
+   "tags": []
+  },
+  {
+   "indicator": "198.51.100.23",
+   "type": "ip",
+   "first_seen": "2026-12-24T12:04:16.000Z",
+   "last_seen": "2026-12-24T12:04:16.000Z",
+   "confidence": null,
+   "tags": []
+  },
+  {
+   "indicator": "203.0.113.9",
+   "type": "ip",
+   "first_seen": "2026-12-24T12:04:16.000Z",
+   "last_seen": "2026-12-24T12:04:16.000Z",
+   "confidence": null,
+   "tags": []
+  },
+  {
+   "indicator": "bad.example.com",
+   "type": "domain",
+   "first_seen": "2026-12-24T12:04:16.000Z",
+   "last_seen": "2026-12-24T12:04:16.000Z",
+   "confidence": null,
+   "tags": []
+  }
+ ],
+ "shown": 4,
+ "counts": {
+  "total": 4,
+  "listed": 4,
+  "by_kind": {
+   "domain": 1,
+   "ip": 3
+  }
+ }
+}

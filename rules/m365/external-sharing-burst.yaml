@@ -1,0 +1,369 @@
+id: m365.external-sharing-burst
+name: Many items shared with external users by one account
+description: >
+  One account shared twenty or more items with guests or external users in an hour. Sharing to
+  an outside account the attacker controls is a way to take data out that looks like normal
+  collaboration.
+severity: medium
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=(SharePoint OneDrive) Operation=(SharingInvitationCreated AddedToSecureLink SharingSet)
+    TargetUserOrGroupType=Guest
+  | stats dc(ObjectId) as items, values(TargetUserOrGroupName) as shared_with, values(ClientIP) as source_ips by UserId
+  | where items >= 20
+window: 1h
+every: 5m
+group_by: [UserId]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1567.002, attack.collection, attack.t1530, data-exposure]
+alert:
+  title: "{{ UserId }} shared {{ items }} items with external users in an hour"
+  fields:
+    - {label: User, value: "{{ UserId }}"}
+    - {label: Items, value: "{{ items }}"}
+    - {label: Shared with, value: "{{ shared_with }}"}
+    - {label: Source IPs, value: "{{ source_ips }}"}
+false_positives:
+  - "Hand-over of project files to a partner."
+investigation:
+  - "File activity by the user: _type=m365:audit Workload=(SharePoint OneDrive) UserId=\"<user>\" |
+    stats count() by Operation, SiteUrl, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+  - "Other accounts active from the address: _type=m365:audit ClientIP=\"<ip>\" | stats count() by
+    UserId, Operation"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-log-sharing
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: twenty items shared with one guest
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-00.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-00.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:06:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-01.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-01.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:07:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-02.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-02.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:08:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-03.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-03.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:09:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-04.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-04.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:10:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-05.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-05.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:11:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-06.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-06.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:12:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-07.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-07.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:13:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-08.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-08.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:14:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-09.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-09.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:15:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-10.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-10.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:16:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-11.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-11.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:17:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-12.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-12.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:18:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-13.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-13.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:19:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-14.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-14.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-15.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-15.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-16.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-16.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-17.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-17.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-18.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-18.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "203.0.113.80",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-19.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-19.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Guest,
+         TargetUserOrGroupName: mallory@example.net}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: items shared with a colleague
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:05:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-00.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-00.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:06:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-01.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-01.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:07:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-02.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-02.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:08:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-03.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-03.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:09:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-04.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-04.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:10:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-05.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-05.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:11:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-06.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-06.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:12:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-07.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-07.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:13:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-08.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-08.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:14:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-09.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-09.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:15:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-10.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-10.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:16:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-11.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-11.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:17:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-12.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-12.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:18:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-13.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-13.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:19:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-14.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-14.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:20:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-15.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-15.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:21:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-16.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-16.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:22:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-17.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-17.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:23:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-18.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-18.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+      - {_time: "2026-12-20T10:24:00Z", _type: "m365:audit", Operation: AddedToSecureLink,
+         Workload: SharePoint, UserId: bob@example.com,
+         OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190", ClientIP: "198.51.100.24",
+         RecordType: 6,
+         ObjectId: "https://sharepoint.example.com/sites/finance/Shared Documents/design-19.vsdx",
+         SiteUrl: "https://sharepoint.example.com/sites/finance/", SourceFileName: design-19.vsdx,
+         ItemType: File, EventSource: SharePoint, TargetUserOrGroupType: Member,
+         TargetUserOrGroupName: carol@example.com}
+    expect: {alerts: 0}

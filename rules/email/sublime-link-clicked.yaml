@@ -1,0 +1,74 @@
+id: email.sublime.link-clicked-in-flagged-message
+name: Recipient clicked a link in a flagged message
+description: >
+  A recipient clicked a link in a message group that Sublime rates malicious or suspicious. A click
+  turns a delivered phish into a possible credential theft or download; the person's sessions and
+  device need a look within minutes, not days.
+severity: high
+status: active
+data_sources: ["sublime:messages"]
+query: |
+  _type=sublime:messages attack_score_verdict=(malicious suspicious) link_clicks.total>=1
+  | eval account = link_clicks.values.mailbox.email_address, clicked_url = link_clicks.values.url
+window: 5m
+every: 1m
+group_by: [account]
+dedup: 1h
+tags: [attack.initial-access, attack.t1566.002, attack.execution, attack.t1204.001]
+alert:
+  title: "{{ account }} clicked a link in a flagged message from {{ senders.values }}"
+  fields:
+    - {label: "Clicked by", value: "{{ account }}"}
+    - {label: "URL", value: "{{ clicked_url }}"}
+    - {label: "Sender", value: "{{ senders.values }}"}
+    - {label: "Subject", value: "{{ subjects.values }}"}
+    - {label: "Detection rules", value: "{{ detection_rule_names }}"}
+false_positives:
+  - "Security analysts opening links in a sandboxed browser."
+investigation:
+  - "Sign-ins by the person after the click: ecs.user.email={{ account }} ecs.event.action=*login* |
+    table _time, _type, ecs.source.ip, ecs.source.geo.country_iso_code, ecs.event.outcome"
+  - "DNS lookups and web requests for the clicked host: ecs.dns.question.name=* | stats count() as
+    lookups by ecs.dns.question.name, ecs.source.ip | sort -lookups"
+  - "Recipients who clicked a link: _type=sublime:messages sender_domains.values=\"{{
+    sender_domains.values }}\" link_clicks.total>=1 | table _time,
+    link_clicks.values.mailbox.email_address, link_clicks.values.url"
+references:
+  - "https://docs.sublime.security/docs/export-audit-logs-and-message-events"
+  - "https://attack.mitre.org/techniques/T1566/002/"
+  - "https://attack.mitre.org/techniques/T1204/001/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires when a recipient clicked"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 1, "truncated": false, "values": [{"type": "click",
+         "timestamp": "2026-12-20T10:07:00Z", "url": "https://login.example.net/session",
+         "client_ip": "198.51.100.24", "mailbox": {"email_address": "bob@example.com"}}]}}
+    expect: {alerts: 1, groups: ["bob@example.com"]}
+  - name: "quiet when nobody clicked"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "sublime:messages",
+         "id": "0c8e2ef2a2eb02fbbdafb74c8dc5e27ab1096527cc1d07483cf4519a540000b4",
+         "attack_score_verdict": "malicious",
+         "detection_rule_names": ["Credential phishing: fake invoice"],
+         "first_seen": "2026-12-20T10:07:00Z", "last_seen": "2026-12-20T10:07:00Z",
+         "message_count": 1, "recipient_count": 1, "recipients": {"total": 1,
+         "values": ["bob@example.com"]}, "senders": {"total": 1, "values": ["billing@example.net"]},
+         "sender_domains": {"total": 1, "values": ["example.net"]}, "subjects": {"total": 1,
+         "values": ["Overdue invoice 4471"]}, "source_ips": {"total": 1, "truncated": false,
+         "values": ["203.0.113.80"]}, "attachment_names": {"total": 0, "values": []},
+         "link_clicks": {"total": 0, "truncated": false, "values": []}}
+    expect: {alerts: 0}

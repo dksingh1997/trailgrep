@@ -1,0 +1,128 @@
+# Trailgrep on several containers: one server, search nodes (readers) and ingest nodes
+# (writers) of the chunk engine, all on one index.
+#
+#   cp cluster.env.example .env      # then set the three keys
+#   docker compose -f docker-compose.cluster.yml up -d --build
+#   docker compose -f docker-compose.cluster.yml up -d --scale search=4          # more readers
+#   docker compose -f docker-compose.cluster.yml --profile ingest up -d --scale ingest=4   # writers
+#
+# The index is in the volume `index-data`, which every container mounts, unless
+# CHUNK_INDEX_URL names a bucket (s3://bucket/prefix, gs://, az://). On several machines
+# it has to be a bucket; docs/site/operations/several-machines.md says how each machine
+# is started there.
+#
+# Needs Docker Compose v2.20 or later.
+# Status on 26 December 2026: run on one laptop (Docker 28.4, Compose v2.39): one
+# server, two search nodes and two ingest nodes on the shared volume, 400,000 events of
+# a public CloudTrail set ingested from LOGS_DIR, searches answered through the server.
+# Not run: with a bucket as CHUNK_INDEX_URL, on more than one machine, or with --scale
+# while it was running.
+
+name: trailgrep-cluster
+
+x-node: &node
+  image: trailgrep:local
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+  restart: unless-stopped
+
+x-index: &index
+  TRAILGREP_ENGINE: chunk
+  TRAILGREP_ENGINE_URL: ${CHUNK_INDEX_URL:-/srv/trailgrep-index}
+  # Passed through from .env only when set there: how the bucket is reached.
+  TRAILGREP_S3_ENDPOINT:
+  TRAILGREP_S3_REGION:
+  TRAILGREP_S3_ADDRESSING_STYLE:
+  AWS_REGION:
+  AWS_ACCESS_KEY_ID:
+  AWS_SECRET_ACCESS_KEY:
+
+services:
+  # The server: the API, the web app, detections, and the planner of every search.
+  # It stays single. It hands the chunks of a large search to the search nodes.
+  trailgrep:
+    <<: *node
+    command: ["serve"]
+    environment:
+      <<: *index
+      TRAILGREP_DATA_DIR: /var/lib/trailgrep
+      TRAILGREP_LISTEN: 0.0.0.0:8280
+      TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see cluster.env.example}
+      TRAILGREP_ADMIN_API_KEY: ${TRAILGREP_ADMIN_API_KEY:?set TRAILGREP_ADMIN_API_KEY in .env, see cluster.env.example}
+      TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
+      # The name `search` resolves to every container of the service below, and the
+      # server uses all of them. It looks again every 10 seconds, so `--scale search=N`
+      # needs no restart.
+      TRAILGREP_CHUNK_SEARCH_NODES: http://search:8291
+      # Worker processes of the server itself: they read when no search node answers.
+      TRAILGREP_CHUNK_SCAN_WORKERS: ${SERVER_WORKERS:-2}
+      TRAILGREP_PUBLIC_URL:
+    volumes:
+      - trailgrep-data:/var/lib/trailgrep
+      - index-data:/srv/trailgrep-index
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8280:8280"
+    depends_on:
+      search:
+        condition: service_started
+
+  # Readers. Each holds nothing but a cache; add and remove them freely.
+  search:
+    <<: *node
+    command: ["node", "search", "--listen", "0.0.0.0:8291"]
+    environment:
+      <<: *index
+      TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
+      # Processes of one node that read chunks. Give a node about as many as it has
+      # processors.
+      TRAILGREP_CHUNK_SCAN_WORKERS: ${SEARCH_WORKERS:-4}
+      # What a node read from a bucket is kept in the container's own volume.
+      TRAILGREP_CHUNK_CACHE_DIR: /var/lib/trailgrep/cache
+      TRAILGREP_CHUNK_CACHE_BYTES: ${SEARCH_CACHE_BYTES:-8GiB}
+      # Read by the health check of the image, which asks GET /healthz there.
+      TRAILGREP_LISTEN: 0.0.0.0:8291
+    volumes:
+      - index-data:/srv/trailgrep-index
+    expose:
+      - "8291"
+    deploy:
+      replicas: ${SEARCH_NODES:-2}
+
+  # Writers. Every container works on the same job, and no file is read by two of
+  # them. Started only with `--profile ingest`.
+  ingest:
+    <<: *node
+    profiles: ["ingest"]
+    command:
+      - node
+      - ingest
+      - ${INGEST_PATH:-/srv/logs}
+      - --source
+      - ${INGEST_SOURCE_TYPE:-aws:cloudtrail}
+      - --index
+      - ${INGEST_INDEX:-cloudtrail}
+      - --workers
+      - ${INGEST_WORKERS:-2}
+      - --lease-seconds
+      - ${INGEST_LEASE_SECONDS:-60}
+      - --watch
+    environment:
+      <<: *index
+      # 1: take every file under the path. 0: only files whose names look like the
+      # source type (an AWSLogs/.../CloudTrail/... key for aws:cloudtrail); the others
+      # are named in the log of the node and left alone.
+      TRAILGREP_INGEST_ALL_FILES: ${INGEST_ALL_FILES:-0}
+    volumes:
+      - index-data:/srv/trailgrep-index
+      - ${LOGS_DIR:-./logs}:/srv/logs:ro
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: ${INGEST_NODES:-2}
+
+volumes:
+  # Users, rules, alerts and connections of the server.
+  trailgrep-data:
+  # The index, when CHUNK_INDEX_URL does not name a bucket.
+  index-data:

@@ -1,0 +1,58 @@
+{
+ "items": [
+  {
+   "id": "bt_0001",
+   "state": "done",
+   "rules_total": 4,
+   "rules_done": 4,
+   "rules_fired": 3,
+   "would_raise": 17,
+   "started_at": "2026-12-24T12:03:24.000Z",
+   "finished_at": "2026-12-24T12:03:24.000Z",
+   "started_by": "admin@example.com",
+   "request": {
+    "end": "2026-12-24T12:03:24.000Z",
+    "index": null,
+    "notify": false,
+    "open_alerts": false,
+    "rules": 4,
+    "start": "2026-12-17T12:03:24.000Z"
+   },
+   "error": null,
+   "summary": {
+    "by_severity": {
+     "high": 1,
+     "info": 15,
+     "medium": 1
+    },
+    "cancelled": false,
+    "end": "2026-12-24T12:03:24.000Z",
+    "engine_queries": 13,
+    "events_read": 88,
+    "first_at": "2026-12-17T14:20:44.000Z",
+    "index": null,
+    "last_at": "2026-12-24T08:30:00.000Z",
+    "notify": false,
+    "open_alerts": false,
+    "partial": false,
+    "rules_failed": 0,
+    "rules_fired": 3,
+    "rules_over_limit": 0,
+    "rules_partial": 0,
+    "rules_run": 4,
+    "rules_screened": 0,
+    "rules_selected": 4,
+    "rules_waiting": 0,
+    "rules_without_events": 1,
+    "start": "2026-12-17T12:03:24.000Z",
+    "took_ms": 0,
+    "unknown_rule_ids": [],
+    "would_raise": 17
+   }
+  }
+ ],
+ "total": 1,
+ "next": null,
+ "kept": 50,
+ "kept_days": 7
+}

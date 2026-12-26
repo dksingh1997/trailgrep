@@ -1,0 +1,12 @@
+{
+ "errors": [
+  {
+   "field": null,
+   "message": "The rule is not valid YAML: while parsing a flow sequence in \"<unicode string>\", line 1, column 5: id: [unclosed ^ expected ',' or ']', but got '<stream end>' in \"<unicode string>\", line 1, column 14: id: [unclosed ^"
+  }
+ ],
+ "plan": null,
+ "rule": null,
+ "valid": false,
+ "warnings": []
+}

@@ -1,0 +1,11 @@
+{
+ "body": {
+  "error": {
+   "code": "port_in_use",
+   "field": "port",
+   "listener_id": "lsn_01ma9n5cg03wbkq7c7cw5w6ve1",
+   "message": "UDP port 5514 is already used by the listener 'Firewall syslog' (lsn_01ma9n5cg03wbkq7c7cw5w6ve1). Choose another port, or disable that listener first."
+  }
+ },
+ "status": 409
+}

@@ -1,0 +1,18 @@
+{
+ "passed": 2,
+ "failed": 0,
+ "tests": [
+  {
+   "name": "fires on a matching event",
+   "passed": true,
+   "expected": "alert",
+   "actual": "alert"
+  },
+  {
+   "name": "ignores an unrelated event",
+   "passed": true,
+   "expected": "no_alert",
+   "actual": "no_alert"
+  }
+ ]
+}

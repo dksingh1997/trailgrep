@@ -1,0 +1,50 @@
+id: google-workspace.account-disabled-by-google
+name: Google disabled an account as hijacked or leaked
+description: >
+  Google disabled an account because it judged it hijacked or found its password in a leak. The
+  account was already misused or is about to be; what it did before the disablement needs
+  review.
+severity: high
+status: active
+data_sources: ["google:workspace"]
+query: |
+  _type=google:workspace id.applicationName=login events.name=(account_disabled_hijacked account_disabled_password_leak)
+window: 5m
+every: 1m
+group_by: [actor.email]
+dedup: 1d
+tags: [attack.initial-access, attack.t1078.004, attack.credential-access, attack.t1110.004, account-takeover]
+alert:
+  title: "Google disabled {{ actor.email }} ({{ events.name }})"
+  fields:
+    - {label: User, value: "{{ actor.email }}"}
+    - {label: Event, value: "{{ events.name }}"}
+false_positives:
+  - "None; Google does not disable accounts lightly."
+investigation:
+  - "Sign-in history of the account: _type=google:workspace id.applicationName=login
+    actor.email=\"<user>\" | table _time, events.name, ipAddress, events.parameters.value"
+  - "OAuth grants by the account: _type=google:workspace id.applicationName=token
+    actor.email=\"<user>\" events.name=authorize | table _time, events.parameters.value,
+    events.parameters.multiValue"
+  - "Drive activity by the account: _type=google:workspace id.applicationName=drive
+    actor.email=\"<user>\" | stats count() by events.name, ipAddress"
+references:
+  - https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: hijacked
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: account_warning,
+         name: account_disabled_hijacked}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 1, groups: [bob@example.com]}
+  - name: spam suspension is a different problem
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "google:workspace", id: {applicationName: login,
+         customerId: C01exmpl2}, actor: {email: bob@example.com}, events: [{type: account_warning,
+         name: account_disabled_spamming}], ipAddress: "198.51.100.24"}
+    expect: {alerts: 0}

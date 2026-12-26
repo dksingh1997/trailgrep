@@ -1,0 +1,104 @@
+id: k8s.pod.dangerous-capabilities
+name: Workload adds a capability that allows container escape
+description: >
+  A container requests SYS_ADMIN, SYS_PTRACE, SYS_MODULE, SYS_RAWIO, DAC_READ_SEARCH, NET_ADMIN, BPF
+  or ALL. Each of these has a documented route out of the container or into other processes on the
+  node, so they should appear only on reviewed system agents. Needs an audit policy that records
+  request bodies (level Request or RequestResponse) for workload resources.
+severity: high
+status: active
+data_sources: ["k8s:audit", "aws:eksaudit"]
+query: |
+  _type=(k8s:audit aws:eksaudit) verb=(create update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs cronjobs replicationcontrollers) responseStatus.code<400
+  requestObject.**.capabilities.add=(SYS_ADMIN CAP_SYS_ADMIN SYS_PTRACE CAP_SYS_PTRACE SYS_MODULE CAP_SYS_MODULE SYS_RAWIO DAC_READ_SEARCH NET_ADMIN CAP_NET_ADMIN BPF ALL)
+  not user.username=(system:serviceaccount:kube-system:* system:node:* system:kube-*)
+window: 5m
+every: 1m
+group_by: [user.username, objectRef.namespace]
+dedup: 1h
+tags: [attack.privilege-escalation, attack.t1611, attack.execution, attack.t1610]
+alert:
+  title: "{{ user.username }} created a {{ objectRef.resource }} with capability {{
+    requestObject.spec.containers.securityContext.capabilities.add }} in {{ objectRef.namespace }}"
+  fields:
+    - {label: "User", value: "{{ user.username }}"}
+    - {label: "Namespace", value: "{{ objectRef.namespace }}"}
+    - {label: "Resource", value: "{{ objectRef.resource }}"}
+    - {label: "Name", value: "{{ requestObject.metadata.name }}"}
+    - {label: "Image", value: "{{ requestObject.spec.containers.image }}"}
+    - {label: "Source IP", value: "{{ sourceIPs }}"}
+    - {label: "Capabilities", value: "{{ requestObject.spec.containers.securityContext.capabilities.add }}"}
+false_positives:
+  - "Service mesh init containers and VPN sidecars that need NET_ADMIN."
+  - "Debuggers and profilers that need SYS_PTRACE in development clusters."
+investigation:
+  - "Other workloads submitted with the same setting: _type=(k8s:audit aws:eksaudit) verb=(create
+    update patch) objectRef.resource=(pods deployments daemonsets statefulsets replicasets jobs
+    cronjobs replicationcontrollers) requestObject.**.capabilities.add=(SYS_ADMIN SYS_PTRACE
+    SYS_MODULE NET_ADMIN BPF ALL) | stats count() as objects by user.username, objectRef.namespace,
+    objectRef.resource"
+  - "Workloads this identity created or changed: _type=(k8s:audit aws:eksaudit) user.username=\"{{
+    user.username }}\" verb=(create update patch) objectRef.resource=(pods deployments daemonsets
+    statefulsets replicasets jobs cronjobs replicationcontrollers) | table _time, verb,
+    objectRef.resource, objectRef.namespace, objectRef.name, responseStatus.code"
+  - "Other identities that used the same client address: _type=(k8s:audit aws:eksaudit) sourceIPs={{
+    sourceIPs }} | stats count() as requests, dc(objectRef.resource) as resources by user.username,
+    userAgent | sort -requests"
+references:
+  - "https://kubernetes.io/docs/concepts/security/pod-security-standards/"
+  - "https://attack.mitre.org/techniques/T1611/"
+  - "https://attack.mitre.org/techniques/T1610/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on SYS_ADMIN"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"capabilities": {"add": ["SYS_ADMIN"]}}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "fires when ALL is added"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"capabilities": {"add": ["NET_BIND_SERVICE", "ALL"]}}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 1}
+  - name: "quiet for a harmless capability"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "k8s:audit", "kind": "Event",
+         "apiVersion": "audit.k8s.io/v1", "level": "Request", "stage": "ResponseComplete",
+         "requestURI": "/api/v1/namespaces/default/pods", "verb": "create",
+         "user": {"username": "alice@example.com", "groups": ["developers",
+         "system:authenticated"]}, "sourceIPs": ["198.51.100.24"],
+         "userAgent": "kubectl/v1.31.2 (darwin/arm64) kubernetes/5864a46",
+         "objectRef": {"resource": "pods", "namespace": "default", "apiVersion": "v1"},
+         "responseStatus": {"metadata": {}, "code": 201}, "requestObject": {"kind": "Pod",
+         "apiVersion": "v1", "metadata": {"name": "debug-shell", "namespace": "default"},
+         "spec": {"containers": [{"name": "debug", "image": "registry.example.com/tools/debug:1.4",
+         "securityContext": {"capabilities": {"add": ["NET_BIND_SERVICE"]}}}]}},
+         "requestReceivedTimestamp": "2026-12-20T10:07:00Z",
+         "annotations": {"authorization.k8s.io/decision": "allow"}}
+    expect: {alerts: 0}

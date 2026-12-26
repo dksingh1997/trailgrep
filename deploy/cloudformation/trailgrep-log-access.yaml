@@ -1,0 +1,238 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Trailgrep log access. Creates a read-only IAM role for one S3 log bucket that only the
+  Trailgrep service role can assume, and only with the external id. Optionally creates an
+  SQS queue and a dead-letter queue that receive the bucket's object-created
+  notifications. Deploy it in the account and region of the log bucket. Validated
+  structurally on 24 December 2026; not yet deployed to an AWS account.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Who may read
+        Parameters:
+          - TrailgrepRoleArn
+          - ExternalId
+      - Label:
+          default: What may be read
+        Parameters:
+          - LogBucketName
+          - LogBucketPrefix
+          - KmsKeyArns
+      - Label:
+          default: Notifications
+        Parameters:
+          - CreateQueue
+      - Label:
+          default: Naming
+        Parameters:
+          - RoleName
+
+Parameters:
+  TrailgrepRoleArn:
+    Type: String
+    Description: >-
+      ARN of the Trailgrep service role in the account where Trailgrep runs (output
+      ServiceRoleArn of trailgrep-stack.yaml). Only this role may assume the role created here.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$"
+    ConstraintDescription: must be an IAM role ARN such as arn:aws:iam::111122223333:role/trailgrep-service.
+
+  ExternalId:
+    Type: String
+    Description: >-
+      External id that Trailgrep must present when it assumes the role. Generate one with
+      "openssl rand -hex 16" and enter the same value when you add the storage account in Trailgrep.
+    MinLength: 16
+    MaxLength: 128
+    AllowedPattern: "^[A-Za-z0-9+=,.@:/_-]+$"
+    ConstraintDescription: "must be 16 to 128 characters from letters, digits and + = , . @ : / _ -"
+    NoEcho: true
+
+  LogBucketName:
+    Type: String
+    Description: Name of the S3 bucket in this account that holds the logs.
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    ConstraintDescription: must be a bucket name, not an ARN or an s3:// URL.
+
+  LogBucketPrefix:
+    Type: String
+    Description: >-
+      Limit access to keys that start with this prefix, for example AWSLogs/. Leave empty
+      for the whole bucket.
+    Default: ""
+    AllowedPattern: "^$|^[^/*?][^*?]*$"
+    ConstraintDescription: must not start with / and must not contain * or ?
+
+  KmsKeyArns:
+    Type: String
+    Description: >-
+      Comma-separated ARNs of the KMS keys that encrypt the log objects. The role gets
+      kms:Decrypt on them, through S3 only. Leave empty for SSE-S3 buckets.
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+(,arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+)*$"
+    ConstraintDescription: must be empty or a comma-separated list of KMS key ARNs (not aliases), without spaces.
+
+  CreateQueue:
+    Type: String
+    Description: >-
+      Create a queue and a dead-letter queue for the bucket's object-created notifications,
+      and let the role read the queue.
+    Default: "true"
+    AllowedValues: ["true", "false"]
+
+  RoleName:
+    Type: String
+    Description: Name of the role, also used as the prefix of the queue names.
+    Default: trailgrep-log-access
+    AllowedPattern: "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
+    ConstraintDescription: must be 3 to 40 lowercase letters, digits and hyphens, starting with a letter.
+
+Conditions:
+  HasPrefix: !Not [!Equals [!Ref LogBucketPrefix, ""]]
+  HasKmsKeys: !Not [!Equals [!Ref KmsKeyArns, ""]]
+  ShouldCreateQueue: !Equals [!Ref CreateQueue, "true"]
+
+Resources:
+  LogAccessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: !Sub "Read-only access for Trailgrep to the log bucket ${LogBucketName}."
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # The account is the principal and the condition narrows it to one role. Unlike
+          # a role ARN used as the principal, this keeps working if the role is recreated.
+          - Sid: TrailgrepServiceRoleWithExternalId
+            Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              AWS: !Sub
+                - "arn:${AWS::Partition}:iam::${TrailgrepAccountId}:root"
+                - TrailgrepAccountId: !Select [4, !Split [":", !Ref TrailgrepRoleArn]]
+            Condition:
+              ArnEquals:
+                aws:PrincipalArn: !Ref TrailgrepRoleArn
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: trailgrep-log-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListLogBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${LogBucketName}"
+                Condition: !If
+                  - HasPrefix
+                  - StringLike:
+                      s3:prefix:
+                        - !Sub "${LogBucketPrefix}*"
+                  - !Ref AWS::NoValue
+              - Sid: ReadLogObjects
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${LogBucketName}/${LogBucketPrefix}*"
+              - !If
+                - HasKmsKeys
+                - Sid: DecryptLogObjects
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Split [",", !Ref KmsKeyArns]
+                  Condition:
+                    StringLike:
+                      kms:ViaService: "s3.*.amazonaws.com"
+                - !Ref AWS::NoValue
+              - !If
+                - ShouldCreateQueue
+                - Sid: ConsumeLogEventsQueue
+                  Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:ChangeMessageVisibility
+                    - sqs:GetQueueAttributes
+                  Resource: !GetAtt EventsQueue.Arn
+                - !Ref AWS::NoValue
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Condition: ShouldCreateQueue
+    Properties:
+      QueueName: !Sub "${RoleName}-events-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  EventsQueue:
+    Type: AWS::SQS::Queue
+    Condition: ShouldCreateQueue
+    Properties:
+      QueueName: !Sub "${RoleName}-events"
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 345600
+      ReceiveMessageWaitTimeSeconds: 20
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  EventsQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: ShouldCreateQueue
+    Properties:
+      Queues:
+        - !Ref EventsQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # S3 may send to the queue, but only on behalf of this bucket in this account.
+          - Sid: AllowLogBucketNotifications
+            Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !GetAtt EventsQueue.Arn
+            Principal:
+              Service: s3.amazonaws.com
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:s3:::${LogBucketName}"
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Action: "sqs:*"
+            Resource: !GetAtt EventsQueue.Arn
+            Principal: "*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+Outputs:
+  RoleArn:
+    Description: >-
+      ARN of the read-only role. Add it to LogSourceRoleArns of trailgrep-stack.yaml, and
+      enter it with the external id when you add the storage account in Trailgrep.
+    Value: !GetAtt LogAccessRole.Arn
+
+  LogBucketName:
+    Description: The log bucket this role can read.
+    Value: !Ref LogBucketName
+
+  QueueUrl:
+    Condition: ShouldCreateQueue
+    Description: URL of the queue that receives the bucket's object-created notifications.
+    Value: !Ref EventsQueue
+
+  QueueArn:
+    Condition: ShouldCreateQueue
+    Description: >-
+      ARN of the queue. Use it as the destination when you add the event notification to
+      the bucket; CloudFormation cannot change the notifications of an existing bucket.
+    Value: !GetAtt EventsQueue.Arn
+
+  DeadLetterQueueUrl:
+    Condition: ShouldCreateQueue
+    Description: URL of the dead-letter queue. Messages here are notifications that failed five times.
+    Value: !Ref DeadLetterQueue

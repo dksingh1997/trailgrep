@@ -1,0 +1,94 @@
+{
+ "acknowledged_at": "2026-12-20T11:16:40.000Z",
+ "acknowledged_by": "analyst-user",
+ "assignee": "analyst-user",
+ "case_id": null,
+ "closed_at": null,
+ "closed_by": null,
+ "count": 1,
+ "created_at": "2026-12-20T10:12:00.000Z",
+ "deliveries": [],
+ "detection_id": "d_sakha7o5w74w32c4yitp6bzsqd",
+ "earlier": [
+  {
+   "created_at": "2026-12-20T11:13:00.000Z",
+   "id": "alr_01mak37eh7fs259f0yez5pxypa",
+   "resolution": null,
+   "status": "open",
+   "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice"
+  }
+ ],
+ "entities": [
+  {
+   "field": "userIdentity.arn",
+   "kind": "user",
+   "value": "arn:aws:iam::111122223333:user/alice"
+  }
+ ],
+ "fields": [
+  {
+   "label": "Source IP",
+   "value": "198.51.100.4"
+  }
+ ],
+ "first_event_at": "2026-12-20T10:10:50.000Z",
+ "group": {
+  "userIdentity.arn": "arn:aws:iam::111122223333:user/alice"
+ },
+ "group_field": "userIdentity.arn",
+ "group_value": "arn:aws:iam::111122223333:user/alice",
+ "id": "alr_01mak37eh5m7wtgw1dg31rtcjt",
+ "last_event_at": "2026-12-20T10:10:50.000Z",
+ "notes": [
+  {
+   "at": "2026-12-20T11:18:20.000Z",
+   "author": "analyst-user",
+   "id": "n1",
+   "text": "Looking at it.",
+   "time": "2026-12-20T11:18:20.000Z"
+  }
+ ],
+ "notes_count": 1,
+ "resolution": null,
+ "rule_id": "aws.iam.access-key-created-for-another-user",
+ "rule_name": "IAM access key created for another user",
+ "runbook_url": "https://example.com/runbooks/iam-keys",
+ "sample_events": [
+  {
+   "_id": "k0",
+   "_time": "2026-12-20T10:10:50.000Z",
+   "_type": "aws:cloudtrail",
+   "eventName": "CreateAccessKey",
+   "requestParameters": {
+    "userName": "deploy-bot"
+   },
+   "sourceIPAddress": "198.51.100.4",
+   "userIdentity": {
+    "arn": "arn:aws:iam::111122223333:user/alice",
+    "userName": "alice"
+   }
+  }
+ ],
+ "severity": "high",
+ "source_type": "aws:cloudtrail",
+ "status": "acknowledged",
+ "tags": [
+  "attack.persistence",
+  "attack.t1098.001"
+ ],
+ "title": "Access key created for deploy-bot by arn:aws:iam::111122223333:user/alice",
+ "updated_at": "2026-12-20T11:18:20.000Z",
+ "verdict": null,
+ "why": {
+  "count": 1,
+  "mode": "stream",
+  "query": "_type=aws:cloudtrail eventName=CreateAccessKey not errorCode:*\n| where `userIdentity.userName` != `requestParameters.userName`\n",
+  "rule_id": "aws.iam.access-key-created-for-another-user",
+  "rule_name": "IAM access key created for another user",
+  "text": "1 matching event in 5m for userIdentity.arn = arn:aws:iam::111122223333:user/alice.",
+  "threshold": null,
+  "window": "5m"
+ },
+ "window_end": "2026-12-20T10:12:00.000Z",
+ "window_start": "2026-12-20T10:07:00.000Z"
+}

@@ -1,0 +1,60 @@
+{
+ "columns": [
+  "eventName",
+  "events"
+ ],
+ "rows": [
+  [
+   "PutObject",
+   7
+  ],
+  [
+   "BatchGetImage",
+   5
+  ],
+  [
+   "GetObject",
+   4
+  ],
+  [
+   "GetAuthorizationToken",
+   3
+  ],
+  [
+   "ConsoleLogin",
+   2
+  ],
+  [
+   "DescribeAlarms",
+   2
+  ],
+  [
+   "DescribeInstances",
+   2
+  ],
+  [
+   "GenerateDataKey",
+   2
+  ]
+ ],
+ "events": null,
+ "meta": {
+  "exact": true,
+  "pushdown": true,
+  "approximate": false,
+  "partial": false,
+  "more": false,
+  "matched": 41,
+  "scanned": 0,
+  "engine_queries": 3,
+  "engine_ms": 0,
+  "total_ms": 0,
+  "notes": [],
+  "indexes": [
+   "demo-cloud",
+   "demo-endpoint",
+   "demo-identity",
+   "demo-network"
+  ]
+ }
+}

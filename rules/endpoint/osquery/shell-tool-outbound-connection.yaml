@@ -1,0 +1,64 @@
+id: endpoint.osquery.shell-or-netcat-outbound-connection
+name: "Shell, interpreter or netcat connected to a public address"
+description: >
+  osquery socket events show a shell, netcat, socat or a script interpreter opening a connection to
+  an address outside the private ranges. A shell with a network socket is the definition of a
+  reverse shell.
+severity: high
+status: active
+data_sources: ["osquery:results"]
+query: |
+  _type=osquery:results columns.action=connect columns.remote_address:* columns.path=(*/sh */bash */dash */zsh */nc */ncat */netcat */socat */perl */python* */ruby */php*)
+  | where not is_private_ip(columns.remote_address)
+window: 5m
+every: 1m
+group_by: [hostIdentifier]
+dedup: 1h
+tags: [attack.execution, attack.t1059.004, attack.command-and-control, attack.t1071]
+alert:
+  title: "{{ columns.path }} connected to {{ columns.remote_address }} from {{ hostIdentifier }}"
+  fields:
+    - {label: "Host", value: "{{ hostIdentifier }}"}
+    - {label: "Program", value: "{{ columns.path }}"}
+    - {label: "Remote address", value: "{{ columns.remote_address }}"}
+    - {label: "Remote port", value: "{{ columns.remote_port }}"}
+    - {label: "User ID", value: "{{ columns.uid }}"}
+false_positives:
+  - "Python or Ruby applications that call external APIs; exclude the service account."
+investigation:
+  - "Processes osquery saw on the host: _type=osquery:results hostIdentifier=\"{{ hostIdentifier
+    }}\" columns.pid:* | table _time, name, columns.path, columns.cmdline, columns.uid"
+  - "Other hosts that connected to the address: ecs.destination.ip={{ columns.remote_address }} |
+    stats count() as events by _type, ecs.source.ip"
+  - "Logons to the host: ecs.event.action=ssh.login ecs.resource.name=\"{{ hostIdentifier }}\" |
+    table _time, ecs.user.name, ecs.source.ip, ecs.event.outcome"
+references:
+  - "https://osquery.readthedocs.io/en/stable/deployment/logging/"
+  - "https://attack.mitre.org/techniques/T1059/004/"
+  - "https://attack.mitre.org/techniques/T1071/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on bash connecting out"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"action": "connect", "pid": "20417", "path": "/usr/bin/bash", "uid": "33",
+         "remote_address": "203.0.113.80", "remote_port": "4444", "local_address": "10.0.1.25"},
+         "name": "pack_incident-response_socket_events", "hostIdentifier": "web-01.example.com",
+         "unixTime": 1797761220, "counter": 412, "numerics": false}
+    expect: {alerts: 1}
+  - name: "quiet for curl and for an internal destination"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T10:07:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"action": "connect", "pid": "20418", "path": "/usr/bin/curl", "uid": "1000",
+         "remote_address": "203.0.113.80", "remote_port": "443"},
+         "name": "pack_incident-response_socket_events", "hostIdentifier": "web-01.example.com",
+         "unixTime": 1797761220, "counter": 412, "numerics": false}
+      - {"_time": "2026-12-20T10:08:00Z", "_type": "osquery:results", "action": "added",
+         "columns": {"action": "connect", "pid": "20419", "path": "/usr/bin/python3", "uid": "1000",
+         "remote_address": "10.0.9.20", "remote_port": "5432"},
+         "name": "pack_incident-response_socket_events", "hostIdentifier": "web-01.example.com",
+         "unixTime": 1797761280, "counter": 412, "numerics": false}
+    expect: {alerts: 0}

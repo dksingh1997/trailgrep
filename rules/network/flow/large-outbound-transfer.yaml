@@ -1,0 +1,104 @@
+id: network.flow.large-outbound-transfer
+name: Large outbound transfer from an internal host to one public address
+description: >
+  An internal host sent two gigabytes or more to a single public address within an hour. Backups and
+  replication do this on a schedule to known destinations; an unfamiliar destination is how bulk
+  data leaves. The alert is grouped by the internal address so that it can be joined with endpoint
+  detections on the same machine.
+severity: medium
+status: active
+data_sources: ["aws:vpcflow"]
+query: |
+  _type=aws:vpcflow log-status=OK action=ACCEPT
+  | where is_private_ip(srcaddr) and not is_private_ip(dstaddr)
+  | stats sum(bytes) as bytes_out, count() as flows, values(dstport) as ports by ecs.source.ip, dstaddr
+  | where bytes_out >= 2000000000
+window: 1h
+every: 10m
+group_by: [ecs.source.ip, dstaddr]
+dedup: 6h
+tags: [attack.exfiltration, attack.t1048, attack.t1041, attack.t1567]
+alert:
+  title: "{{ ecs.source.ip }} sent {{ bytes_out }} bytes to {{ dstaddr }}"
+  fields:
+    - {label: "Internal host", value: "{{ ecs.source.ip }}"}
+    - {label: "Destination", value: "{{ dstaddr }}"}
+    - {label: "Bytes", value: "{{ bytes_out }}"}
+    - {label: "Ports", value: "{{ ports }}"}
+    - {label: "Flows", value: "{{ flows }}"}
+false_positives:
+  - "Backups, replication and container image pushes to a provider that is not in your allow list
+    yet."
+investigation:
+  - "Earlier transfers to the destination: _type=aws:vpcflow log-status=OK dstaddr={{ dstaddr }} |
+    timechart span=1h sum(bytes) as bytes"
+  - "Names the host resolved before the transfer: ecs.event.action=dns.query ecs.source.ip={{
+    ecs.source.ip }} | stats count() as lookups by ecs.dns.question.name | sort -lookups"
+  - "Endpoint and identity activity for the host: ecs.source.ip={{ ecs.source.ip }} not
+    _type=aws:vpcflow | stats count() as events by _type, ecs.event.action"
+references:
+  - "https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html"
+  - "https://attack.mitre.org/techniques/T1048/"
+  - "https://attack.mitre.org/techniques/T1041/"
+  - "https://attack.mitre.org/techniques/T1567/"
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: "fires on three gigabytes to one address"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:30:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 700000, "bytes": 1000000000, "start": 1797759000,
+         "end": 1797759060, "action": "ACCEPT", "log-status": "OK",
+         "ecs": {"event": {"action": "ACCEPT", "outcome": "success",
+         "provider": "vpc-flow-logs.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 44321},
+         "destination": {"ip": "203.0.113.80", "port": 443}, "network": {"transport": "tcp"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}},
+         "resource": {"name": "eni-0a1b2c3d4e5f60718", "type": "AWS::EC2::NetworkInterface"}}}
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 700000, "bytes": 1000000000, "start": 1797759600,
+         "end": 1797759660, "action": "ACCEPT", "log-status": "OK",
+         "ecs": {"event": {"action": "ACCEPT", "outcome": "success",
+         "provider": "vpc-flow-logs.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 44321},
+         "destination": {"ip": "203.0.113.80", "port": 443}, "network": {"transport": "tcp"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}},
+         "resource": {"name": "eni-0a1b2c3d4e5f60718", "type": "AWS::EC2::NetworkInterface"}}}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 700000, "bytes": 1000000000, "start": 1797760200,
+         "end": 1797760260, "action": "ACCEPT", "log-status": "OK",
+         "ecs": {"event": {"action": "ACCEPT", "outcome": "success",
+         "provider": "vpc-flow-logs.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 44321},
+         "destination": {"ip": "203.0.113.80", "port": 443}, "network": {"transport": "tcp"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}},
+         "resource": {"name": "eni-0a1b2c3d4e5f60718", "type": "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 1, groups: ["10.0.1.25|203.0.113.80"]}
+  - name: "quiet for a small upload and for internal replication"
+    now: "2026-12-20T10:10:00Z"
+    events:
+      - {"_time": "2026-12-20T09:40:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "203.0.113.80", "srcport": 44321, "dstport": 443,
+         "protocol": 6, "packets": 4000, "bytes": 5000000, "start": 1797759600, "end": 1797759660,
+         "action": "ACCEPT", "log-status": "OK", "ecs": {"event": {"action": "ACCEPT",
+         "outcome": "success", "provider": "vpc-flow-logs.amazonaws.com"},
+         "source": {"ip": "10.0.1.25", "port": 44321}, "destination": {"ip": "203.0.113.80",
+         "port": 443}, "network": {"transport": "tcp"}, "cloud": {"provider": "aws",
+         "account": {"id": "111122223333"}}, "resource": {"name": "eni-0a1b2c3d4e5f60718",
+         "type": "AWS::EC2::NetworkInterface"}}}
+      - {"_time": "2026-12-20T09:50:00Z", "_type": "aws:vpcflow", "version": 2,
+         "account-id": "111122223333", "interface-id": "eni-0a1b2c3d4e5f60718",
+         "srcaddr": "10.0.1.25", "dstaddr": "10.0.2.14", "srcport": 44321, "dstport": 5432,
+         "protocol": 6, "packets": 2000000, "bytes": 3000000000, "start": 1797760200,
+         "end": 1797760260, "action": "ACCEPT", "log-status": "OK",
+         "ecs": {"event": {"action": "ACCEPT", "outcome": "success",
+         "provider": "vpc-flow-logs.amazonaws.com"}, "source": {"ip": "10.0.1.25", "port": 44321},
+         "destination": {"ip": "10.0.2.14", "port": 5432}, "network": {"transport": "tcp"},
+         "cloud": {"provider": "aws", "account": {"id": "111122223333"}},
+         "resource": {"name": "eni-0a1b2c3d4e5f60718", "type": "AWS::EC2::NetworkInterface"}}}
+    expect: {alerts: 0}

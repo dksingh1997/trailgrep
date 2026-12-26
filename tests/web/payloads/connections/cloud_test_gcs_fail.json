@@ -1,0 +1,47 @@
+{
+ "checks": [
+  {
+   "cause": null,
+   "detail": "Trailgrep signs requests to Google Cloud Storage with the HMAC key. Google checks the key when the bucket is listed.",
+   "fix": null,
+   "id": "assume_role",
+   "label": "Check the HMAC key",
+   "name": "Check the HMAC key",
+   "ok": true,
+   "status": "pass"
+  },
+  {
+   "cause": "bad_credentials",
+   "detail": "Google rejected the HMAC key: SignatureDoesNotMatch (HTTP 403): The request signature we calculated does not match the signature you provided. Check your Google secret key and signing method.",
+   "fix": "Check `access_key_id` (it starts with GOOG) and `secret_access_key` for a missing character, and that the key is still active: gcloud storage hmac list. A deleted key cannot be restored; create a new one with gcloud storage hmac create SERVICE_ACCOUNT_EMAIL and send both values.",
+   "id": "list_prefix",
+   "label": "List the prefix",
+   "name": "List the prefix",
+   "ok": false,
+   "status": "fail"
+  },
+  {
+   "cause": null,
+   "detail": "Not checked, because the step before it failed.",
+   "fix": "Fix the step above, then check again.",
+   "id": "read_object",
+   "label": "Read one object",
+   "name": "Read one object",
+   "ok": false,
+   "status": "skipped"
+  },
+  {
+   "cause": null,
+   "detail": "Trailgrep does not read Pub/Sub notifications for a Cloud Storage bucket. It lists the prefix once a minute.",
+   "fix": null,
+   "id": "read_queue",
+   "label": "Read the notification queue",
+   "name": "Read the notification queue",
+   "ok": true,
+   "status": "skipped"
+  }
+ ],
+ "method": "s3",
+ "ok": false,
+ "source_type": "gcp:audit"
+}

@@ -1,0 +1,346 @@
+---
+title: Backup and restore
+description: Back up the files that hold Trailgrep's state with one command, restore them, and rebuild a lost index from your raw logs.
+order: 50
+---
+
+# Backup and restore
+
+Trailgrep's own state is small: a few database files and one key. The events are in the
+index, and the index can be rebuilt from the raw logs in your buckets. `trailgrep backup`
+copies the databases into one file while the server runs, and `trailgrep restore` puts
+them back. This page says what the file holds, what it does not hold, and what each
+kind of restore brings back. The section "What was rehearsed" says exactly what was
+run.
+
+The commands for each install path (Docker volumes, EFS, Kubernetes) are in
+[Upgrade and back up](../getting-started/upgrade-and-backup.md). This page is about
+what the files contain and what happens after a restore.
+
+## The shortest example
+
+Write a backup of the data directory `/srv/data`, on the machine that holds it:
+
+```bash
+mkdir -p /srv/backups
+trailgrep --data-dir /srv/data backup /srv/backups/trailgrep-backup.tar.gz
+```
+
+```text
+Backup written to /srv/backups/trailgrep-backup.tar.gz (8.6 KB).
+  trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+Store schema version 5, Trailgrep 0.1.0.
+Not in the backup: 1 other file in the data directory (24 B), such as lookup table files. Copy them separately.
+Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
+```
+
+Check the file at any time, without writing anything:
+
+```bash
+trailgrep restore /srv/backups/trailgrep-backup.tar.gz --check
+```
+
+```text
+The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T07:14:21Z by Trailgrep 0.1.0, store schema version 5.
+  trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+```
+
+Both outputs are real. They come from the command run on the data directory of a small
+test server that had one user and one API key; the folder names are replaced.
+
+## The backup command
+
+`trailgrep backup <file>` works on the data directory itself, so run it on the machine
+that holds it, as the user the server runs as. It refuses to work through
+`--api-url`.
+
+- It finds every SQLite database in the data directory, in sub-folders too, by the
+  first bytes of the file and not by its name. A database a later version adds is
+  therefore included without a change to the command.
+- It copies each one with SQLite's online backup. The server may keep running, and
+  each copy is the database as it was at one moment.
+- It runs SQLite's integrity check on each copy. A copy that fails stops the backup
+  and nothing is written.
+- It writes the copies and a manifest into one `tar` file, compressed unless the name
+  ends in `.tar`. The file appears under its name only when it is complete, with
+  permissions that let only its owner read it.
+- It refuses to replace a file that exists. Pass `--force` to replace it.
+
+The manifest (`manifest.json` in the file) records the Trailgrep version, the SQLite
+version, the version of the store schema, and for each database its size, its SHA-256
+checksum and its own schema version. `trailgrep backup <file> --json` prints it.
+
+It also records `engine_index_prefix`: what the deployment puts before its index names
+in the engine (`TRAILGREP_ENGINE_INDEX_PREFIX`, by default `trailgrep-`). The events are not
+in the backup; they stay in the engine under that prefix, so the prefix says where a
+restored server must look for them. For a deployment that sets its own, the command
+prints one more line:
+
+```text
+Index prefix acme-prod-: the events of this deployment are in the engine under acme-prod-<name>. Restore with TRAILGREP_ENGINE_INDEX_PREFIX=acme-prod-.
+```
+
+What the file never holds:
+
+| Not in the backup | Why | What to do |
+|---|---|---|
+| `TRAILGREP_SECRET_KEY` | A backup with its key would reveal every stored credential | Keep the key in a secret store, apart from the backups |
+| Other files in the data directory, such as lookup table files and collected objects | They are not databases. The command counts them and says so | Copy the folder, or keep the object store in a bucket |
+| The events in the index | They are in the engine's storage | See "The index was lost" below |
+| A `replaced-` folder left by an earlier restore | It is the state a restore replaced | Delete it when the restore is confirmed |
+
+To run a backup every night on a Linux host, the repository has a systemd timer in
+`deploy/systemd`. It was checked by tests and never run under systemd.
+
+### Without the command
+
+The command does what these lines do by hand, for one database:
+
+```bash
+sqlite3 /srv/data/trailgrep.db ".backup '/srv/backups/trailgrep.db'"
+sqlite3 /srv/backups/trailgrep.db "PRAGMA integrity_check;"
+```
+
+```text
+ok
+```
+
+These were run with `sqlite3` 3.43 against the data directory of a running test
+server.
+
+## The restore command
+
+`trailgrep restore <file>` checks the whole file before it writes anything, then puts
+the databases into the data directory.
+
+```bash
+trailgrep --data-dir /srv/new-data restore /srv/backups/trailgrep-backup.tar.gz
+```
+
+```text
+Restored 1 database into /srv/new-data from a backup written 2026-12-24T07:14:21Z.
+  trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+Start the server with the same TRAILGREP_SECRET_KEY as the server the backup came from.
+```
+
+It refuses, and changes nothing, when:
+
+- the data directory is not empty and `--force` was not given;
+- the file is not a Trailgrep backup, or a database in it does not match the checksum or
+  the size in the manifest, or fails SQLite's integrity check;
+- the backup was written by a newer Trailgrep: its store schema is newer than this build
+  knows. The version is read from the database in the file, not only from the
+  manifest;
+- the backup was made under another index prefix than `TRAILGREP_ENGINE_INDEX_PREFIX`
+  says where you run the command, and `--force` was not given.
+
+A data directory that is in use answers:
+
+```text
+trailgrep: The data directory /srv/data is not empty (it holds lookup-assets.csv, trailgrep.db, trailgrep.db-shm and more). Restoring would replace a server's state. Restore into an empty folder, or stop the server and pass --force; what is replaced is then kept in a replaced-<time> folder inside the data directory.
+```
+
+With `--force`, the databases that are replaced are moved, with their `-wal` and
+`-shm` files, into a `replaced-` folder inside the data directory. Other files are
+left where they are:
+
+```text
+Restored 1 database into /srv/data from a backup written 2026-12-24T07:14:21Z.
+  trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
+What was there before is in /srv/data/replaced-20261224T071421Z. Delete it when the restore is confirmed.
+Start the server with the same TRAILGREP_SECRET_KEY as the server the backup came from.
+```
+
+> **Warning** Stop the server before a restore with `--force`. The command does not
+> check that no server has the databases open.
+
+A backup of a deployment with the prefix `acme-prod-`, restored where the environment
+says `qs3-`, answers:
+
+```text
+trailgrep: /srv/backups/trailgrep-backup.tar.gz was made by a deployment whose indexes are named acme-prod-<name> in the engine, and this environment says qs3- (TRAILGREP_ENGINE_INDEX_PREFIX). A server restored this way would know its indexes and find none of their events, which stay in the engine under acme-prod-. Nothing was restored. Set TRAILGREP_ENGINE_INDEX_PREFIX=acme-prod- and restore again, or pass --force to restore under the other prefix anyway.
+```
+
+With `--force` the databases are restored and the command ends with a warning that the
+prefixes differ. `trailgrep restore <file> --check` prints the same warning without
+writing anything. A backup made before the prefix was recorded is restored without
+this check.
+
+A backup from an older Trailgrep is accepted. The server brings its schema up to date
+when it starts; see [Upgrading](upgrading.md).
+
+## What holds state
+
+| What | Where | Holds | If lost |
+|---|---|---|---|
+| `trailgrep.db` | The data directory | Users, roles, hashes of API keys, rules, alerts, cases, sinks, dashboards, saved queries, lookup tables, settings, the audit backlog, usage counters | Everything you configured and every alert and case |
+| `connections.db` | The data directory | Which files were ingested, collector cursors, backfill progress, per-connection counters | Trailgrep no longer knows what it ingested. See "Restore" |
+| `detect.db` | The data directory | When each rule last ran, rule versions, overrides, maintenance windows, what first-seen rules remember, the records of checks of past data, and the per-minute counts of streaming rules with up to five sample events each | Streaming rules start with empty counts and no rule evaluates the windows it missed. The history of rule versions is gone. Overrides and maintenance windows must be entered again |
+| `reports.db` | The data directory | The log of report runs | The history of report runs |
+| The secret key | Your secret store, given as `TRAILGREP_SECRET_KEY` | The key that encrypts inline secrets | Inline secrets in `trailgrep.db` cannot be read and must be entered again |
+| The index | The engine's storage: a bucket or a local folder | The events | Search is empty until you ingest again from the raw logs |
+| Collected objects | The object store of the deployment, by default `objects/` in the data directory | Events fetched by API pull collectors | Events from vendor APIs that the vendor may no longer serve |
+| Raw logs | Your buckets | The source of everything | Not Trailgrep's to lose. Trailgrep only reads them |
+
+The databases use write-ahead logging: next to each `.db` file there is a `-wal` and a
+`-shm` file while the server runs.
+
+> **Warning** Do not copy a `.db` file with `cp` while the server runs. Without its
+> `-wal` file the copy can miss recent changes or be damaged. Use `trailgrep backup`, or
+> stop the server and copy the whole data directory.
+
+Three things deserve attention:
+
+- **Back up `trailgrep.db` and `connections.db` together**, from the same moment. One
+  without the other restores a state that never existed. `trailgrep backup` copies them in
+  one run, one after the other, so they are seconds apart at most.
+- **Keep the secret key apart from the backup.** The backup holds hashes of API keys
+  and encrypted secrets. Whoever has both the backup and the key can read the secrets.
+  See [Secrets](../admin/secrets.md).
+- **Collected objects are the only raw copy of API-pulled events.** Logs that Trailgrep
+  reads from your buckets can be read again. Events that a collector pulled from a
+  vendor API exist only in the object store. Put that store in a bucket with
+  versioning, or back the folder up.
+
+## How often
+
+`trailgrep.db` changes with every alert and every edit. A daily backup loses at most a
+day of alerts, case notes and rule changes. The events themselves are not at risk:
+they are in the index and in your raw logs.
+
+Rules, dashboards and other configuration can also be kept as files in git, which
+gives history as well as a backup:
+
+| What | How |
+|---|---|
+| Rules | Keep them in a repository and deploy with a sync. See [Detection as code](../detections/detection-as-code.md) |
+| Dashboards | `GET /v1/dashboards/{id}/export`, and `POST /v1/dashboards/import` to load |
+| Cases | `GET /v1/cases/{id}/export` for a record of one case. See [Cases](../triage/cases.md) |
+
+Alerts, users and API keys have no export for re-import. For those, the database
+backup is the only copy.
+
+## Restore
+
+### The databases were lost, the index survived
+
+1. Stop the server.
+2. Run `trailgrep restore <file>` for the data directory. On a new machine the folder is
+   empty. Where an old state is still there, add `--force`; the old databases and
+   their `-wal` and `-shm` files are moved aside.
+3. Start the server with the **same** secret key as when the backup was made.
+4. Check `GET /v1/status`: `store.schema_version` is the version you expect and
+   `services.missing` is empty.
+5. Check `GET /v1/health`.
+
+What to expect afterwards:
+
+- Alerts, cases and edits made after the backup are gone.
+- Files that were ingested after the backup are ingested **again**, because the
+  restored `connections.db` does not know them. The index then holds those events
+  twice. To avoid it, back up often, or accept duplicates for that span.
+  See [Replay and exactly-once behavior](../ingestion/replay.md).
+- API pull collectors resume from the cursor in the backup and fetch that span again.
+- The stored counts of streaming rules are used only when the backup was written at most
+  30 minutes before the server starts. From an older backup they are discarded, and each
+  streaming rule starts empty and is evaluated by a query against the index until its
+  counts cover its window again. See
+  [The detection engine](../overview/detection-engine.md).
+
+### The index was lost, the databases survived
+
+The restored or surviving `connections.db` says that every file was already ingested.
+A backfill on the existing index rule therefore ingests nothing. In the rehearsal it
+reported 0 objects and the index stayed empty.
+
+To rebuild:
+
+1. Note the settings of each index rule: `GET /v1/index-rules/{id}`.
+2. Delete the index rule.
+3. Create it again with the same settings. A new rule starts with no record of
+   ingested files.
+4. Start a backfill for the new rule: `POST /v1/backfills`.
+
+In the rehearsal, the new rule's backfill ingested the file again and a count over the
+index returned all five events. The alerts in `trailgrep.db` were unchanged.
+
+> **Warning** Do step 2 before step 3. Two index rules that read the same files into
+> the same index each ingest every new file, and the index then holds every event
+> twice.
+
+A rebuild is metered as ingest, like any backfill. Only as much history comes back as
+your raw logs still hold. It raises no alerts for the history it loads: rules run on
+events as they arrive. Plan the range and the load with
+[Backfill](../ingestion/backfill.md).
+
+### Everything was lost
+
+Install again, restore the databases, start the server with the same secret key, then
+rebuild each index as above.
+
+### Only the secret key was lost
+
+The server starts and everything works except what needs an inline secret: sinks and
+connections whose credentials are stored in `trailgrep.db`. Enter those secrets again.
+Secrets given as references to an outside secret store are unaffected. See
+[Secrets](../admin/secrets.md).
+
+## What was rehearsed
+
+On 24 December 2026, the two commands were exercised by the project's tests on scratch
+folders: a backup of a database that was open and being written, a restore into an
+empty folder and into a folder in use, a server started on the restored folder that
+still knew its users and roles, and each refusal named above (a newer schema, a wrong
+checksum, a file that is not a backup, a folder that is not empty, another index
+prefix). Neither command was run against a production data directory.
+
+Before the commands existed, a restore was rehearsed by hand, in the server code with
+the in-memory test engine:
+
+1. A server with three rules, three alerts and one index rule that had ingested one
+   file of five events.
+2. Online backups of the three databases with `sqlite3`, each passing
+   `PRAGMA integrity_check`.
+3. A second server started on the copies, with the same secret key and an **empty**
+   engine. It showed the user, the three rules and the three alerts, and
+   `schema_version` 5.
+4. A backfill on the existing index rule: 0 objects.
+5. A new index rule with the same settings and a backfill: 1 object, 5 events,
+   searchable.
+
+Not rehearsed: a restore on Docker, AWS or Kubernetes; a restore with a real Quickwit
+node; a restore of a database written by another version; restoring the index bucket
+itself; and the case where files were ingested after the backup was made. What this
+page says about that case follows from how ingested files are recorded.
+
+## Limits
+
+- The server does not run backups by itself. Schedule `trailgrep backup` with your own
+  scheduler, or with the systemd timer in `deploy/systemd`.
+- The backup holds the SQLite databases only. Lookup table files, collected objects and
+  the index are not in it, and neither is the secret key.
+- Each database is consistent in itself. Two databases are copied one after the other,
+  not at the same instant.
+- A backup is not encrypted. It holds password hashes, hashes of API keys and encrypted
+  secrets. `detect.db` in it holds sample events of streaming rules, up to five for each
+  rule, group value and minute, and the group values of checks of past data. Store it
+  where only operators can read it.
+- `trailgrep restore --force` does not check that the server is stopped.
+- The index prefix is compared with the environment of the command, not of the server.
+  Run the restore with the environment the server will start with.
+- `--force` lifts both refusals at once: a data directory that is not empty and
+  another index prefix. There is no flag for only one of them.
+- There is no point-in-time recovery for the databases beyond the copies you make.
+- The index is not backed up by Trailgrep. With the index in a bucket, turn on versioning
+  or replication on that bucket if rebuilding from raw logs would take too long. A copy
+  of an index of the built-in engine has to hold every object under the index, the
+  `commit.` object and the `added.` objects included: an index without its commit
+  record, or without a segment that record or a receipt names, is not searched until
+  you put the object back or run `trailgrep engine repair`. Without the record the
+  command stops unless you pass `--without-record`. A segment that was copied without
+  its `added.` object, before a commit record named it, is not part of the copy's
+  index: `trailgrep engine repair` counts it and `--unacknowledged adopt` takes it in.
+  In a bucket a deleted index leaves an `index.json` of 25 bytes behind, which is no
+  index; copy it or leave it out. See [The chunk engine](chunk-engine.md).
+- There is no tool that removes the duplicate events a restore can cause.
+- Health history and the result cache are in memory and are not part of any backup.

@@ -1,0 +1,13 @@
+{
+ "name": "vip_users",
+ "description": "Accounts that page on any alert.",
+ "columns": [
+  "email",
+  "reason"
+ ],
+ "rows": 0,
+ "size_bytes": 0,
+ "updated_at": "2026-12-22T12:00:00Z",
+ "updated_by": "priya@example.com",
+ "used_by_rules": []
+}

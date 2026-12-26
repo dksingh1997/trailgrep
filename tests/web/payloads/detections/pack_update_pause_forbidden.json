@@ -1,0 +1,9 @@
+{
+ "error": {
+  "code": "forbidden",
+  "message": "Pausing a pack that has an active rule needs the permission rules:promote.",
+  "needs": [
+   "rules:promote"
+  ]
+ }
+}

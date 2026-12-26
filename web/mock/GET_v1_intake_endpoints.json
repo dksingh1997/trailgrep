@@ -1,0 +1,238 @@
+{
+ "items": [
+  {
+   "id": "http",
+   "title": "HTTP push (JSON)",
+   "summary": "One JSON object, an array of objects, or one object per line.",
+   "method": "POST",
+   "url": "http://127.0.0.1:8280/v1/collect/http/<receiver_id>",
+   "url_template": "http://127.0.0.1:8280/v1/collect/http/<receiver_id>",
+   "content_types": [
+    "application/json",
+    "application/x-ndjson"
+   ],
+   "auth": [
+    "Authorization: Bearer <token>",
+    "X-Trailgrep-Token: <token>"
+   ],
+   "source_type": "the connection's own",
+   "snippets": [
+    {
+     "id": "curl",
+     "title": "curl",
+     "language": "sh",
+     "text": "curl -sS -X POST 'http://127.0.0.1:8280/v1/collect/http/<receiver_id>' \\\n  -H 'Authorization: Bearer <token>' \\\n  -H 'Content-Type: application/x-ndjson' \\\n  --data-binary '{\"message\":\"hello from curl\",\"user\":\"alice\"}'"
+    },
+    {
+     "id": "fluent_bit",
+     "title": "Fluent Bit (http output)",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name             http\n    Match            *\n    Host             127.0.0.1\n    Port             8280\n    URI              /v1/collect/http/<receiver_id>\n    Format           json_lines\n    Json_date_key    timestamp\n    Json_date_format iso8601\n    Header           Authorization Bearer <token>\n    Compress         gzip\n    tls              Off"
+    },
+    {
+     "id": "vector",
+     "title": "Vector (http sink)",
+     "language": "toml",
+     "text": "[sinks.trailgrep]\ntype = \"http\"\ninputs = [\"<your source or transform>\"]\nuri = \"http://127.0.0.1:8280/v1/collect/http/<receiver_id>\"\nmethod = \"post\"\ncompression = \"gzip\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nauth.strategy = \"bearer\"\nauth.token = \"<token>\""
+    }
+   ]
+  },
+  {
+   "id": "splunk_hec",
+   "title": "Splunk HEC-compatible",
+   "summary": "For anything that already sends to a Splunk HTTP Event Collector. The token alone finds the receiver, so the URL has no receiver id.",
+   "method": "POST",
+   "url": "http://127.0.0.1:8280/services/collector/event",
+   "url_template": "http://127.0.0.1:8280/services/collector/event",
+   "raw_url": "http://127.0.0.1:8280/services/collector/raw",
+   "health_url": "http://127.0.0.1:8280/services/collector/health",
+   "content_types": [
+    "application/json",
+    "text/plain"
+   ],
+   "auth": [
+    "Authorization: Splunk <token>"
+   ],
+   "source_type": "the connection's own",
+   "snippets": [
+    {
+     "id": "curl",
+     "title": "curl, and any HEC client",
+     "language": "sh",
+     "text": "curl -sS 'http://127.0.0.1:8280/services/collector/event' \\\n  -H 'Authorization: Splunk <token>' \\\n  -d '{\"event\": {\"message\": \"hello from an HEC sender\"}}'",
+     "note": "An HEC client needs two things: the URL above and the token."
+    },
+    {
+     "id": "fluent_bit",
+     "title": "Fluent Bit (splunk output)",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name            splunk\n    Match           *\n    Host            127.0.0.1\n    Port            8280\n    Splunk_Token    <token>\n    Splunk_Send_Raw Off\n    Tls             Off"
+    },
+    {
+     "id": "vector",
+     "title": "Vector (splunk_hec_logs sink)",
+     "language": "toml",
+     "text": "[sinks.trailgrep_hec]\ntype = \"splunk_hec_logs\"\ninputs = [\"<your source or transform>\"]\nendpoint = \"http://127.0.0.1:8280\"\ndefault_token = \"<token>\"\nencoding.codec = \"json\""
+    }
+   ]
+  },
+  {
+   "id": "otlp",
+   "title": "OpenTelemetry (OTLP/HTTP logs)",
+   "summary": "One event per log record. Protobuf or JSON, each may be gzip.",
+   "method": "POST",
+   "url": "http://127.0.0.1:8280/v1/collect/otlp/<receiver_id>/v1/logs",
+   "url_template": "http://127.0.0.1:8280/v1/collect/otlp/<receiver_id>/v1/logs",
+   "content_types": [
+    "application/x-protobuf",
+    "application/json"
+   ],
+   "auth": [
+    "Authorization: Bearer <token>",
+    "X-Trailgrep-Token: <token>"
+   ],
+   "source_type": "custom:json",
+   "snippets": [
+    {
+     "id": "otel_collector",
+     "title": "OpenTelemetry Collector (otlphttp exporter)",
+     "language": "yaml",
+     "text": "receivers:\n  otlp:\n    protocols:\n      grpc:\n      http:\n\nexporters:\n  otlphttp/trailgrep:\n    logs_endpoint: \"http://127.0.0.1:8280/v1/collect/otlp/<receiver_id>/v1/logs\"\n    encoding: proto\n    compression: gzip\n    headers:\n      Authorization: \"Bearer <token>\"\n\nservice:\n  pipelines:\n    logs:\n      receivers: [otlp]\n      exporters: [otlphttp/trailgrep]",
+     "note": "Collectors from 2026 on call this exporter otlp_http and keep otlphttp as an older name; both take the same settings."
+    },
+    {
+     "id": "fluent_bit",
+     "title": "Fluent Bit (opentelemetry output)",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name                 opentelemetry\n    Match                *\n    Host                 127.0.0.1\n    Port                 8280\n    Logs_uri             /v1/collect/otlp/<receiver_id>/v1/logs\n    Header               Authorization Bearer <token>\n    Compress             gzip\n    Log_response_payload True\n    Tls                  Off"
+    },
+    {
+     "id": "vector",
+     "title": "Vector (opentelemetry sink)",
+     "language": "toml",
+     "text": "[sinks.trailgrep_otlp]\ntype = \"opentelemetry\"\ninputs = [\"<your opentelemetry source>.logs\"]\n\n[sinks.trailgrep_otlp.protocol]\ntype = \"http\"\nuri = \"http://127.0.0.1:8280/v1/collect/otlp/<receiver_id>/v1/logs\"\nmethod = \"post\"\nencoding.codec = \"json\"\nframing.method = \"newline_delimited\"\nbatch.max_events = 1\nauth.strategy = \"bearer\"\nauth.token = \"<token>\"\n\n[sinks.trailgrep_otlp.protocol.request.headers]\ncontent-type = \"application/json\"",
+     "note": "For events that reached Vector through its opentelemetry source: the sink passes OTLP on and does not build it from other events. For anything else use Vector's http or elasticsearch sink."
+    },
+    {
+     "id": "curl",
+     "title": "curl",
+     "language": "sh",
+     "text": "curl -sS -X POST 'http://127.0.0.1:8280/v1/collect/otlp/<receiver_id>/v1/logs' \\\n  -H 'Authorization: Bearer <token>' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"resourceLogs\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"checkout\"}}]},\"scopeLogs\":[{\"logRecords\":[{\"timeUnixNano\":\"1798106400000000000\",\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"hello from curl\"}}]}]}]}'"
+    }
+   ]
+  },
+  {
+   "id": "elastic",
+   "title": "Elasticsearch bulk-compatible",
+   "summary": "For tools whose only output is Elasticsearch. Takes index and create actions; the index name is kept on the event as elastic.index and does not choose where the event goes.",
+   "method": "POST",
+   "url": "http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>",
+   "url_template": "http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>",
+   "bulk_url": "http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>/_bulk",
+   "content_types": [
+    "application/x-ndjson",
+    "application/json"
+   ],
+   "auth": [
+    "Authorization: ApiKey base64(<any id>:<token>)",
+    "Authorization: Basic base64(<any user>:<token>)",
+    "Authorization: Bearer <token>"
+   ],
+   "source_type": "custom:json",
+   "snippets": [
+    {
+     "id": "filebeat",
+     "title": "Filebeat and the other Beats (elasticsearch output)",
+     "language": "yaml",
+     "text": "output.elasticsearch:\n  hosts: [\"http://127.0.0.1:8280\"]\n  path: \"/v1/collect/elastic/<receiver_id>\"\n  api_key: \"trailgrep:<token>\"\n\nsetup.template.enabled: false\nsetup.ilm.enabled: false",
+     "note": "The two setup lines stop the Beat from loading an index template and a lifecycle policy, which mean nothing here."
+    },
+    {
+     "id": "logstash",
+     "title": "Logstash (elasticsearch output)",
+     "language": "logstash",
+     "text": "output {\n  elasticsearch {\n    hosts => [\"http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>\"]\n    user => \"trailgrep\"\n    password => \"<token>\"\n    data_stream => \"false\"\n    manage_template => false\n    ilm_enabled => false\n  }\n}"
+    },
+    {
+     "id": "fluent_bit",
+     "title": "Fluent Bit (es output)",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name               es\n    Match              *\n    Host               127.0.0.1\n    Port               8280\n    Path               /v1/collect/elastic/<receiver_id>\n    HTTP_User          trailgrep\n    HTTP_Passwd        <token>\n    Index              logs\n    Suppress_Type_Name On\n    Compress           gzip\n    Tls                Off"
+    },
+    {
+     "id": "vector",
+     "title": "Vector (elasticsearch sink)",
+     "language": "toml",
+     "text": "[sinks.trailgrep_es]\ntype = \"elasticsearch\"\ninputs = [\"<your source or transform>\"]\nendpoints = [\"http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>\"]\nmode = \"bulk\"\ncompression = \"gzip\"\nbulk.index = \"logs\"\nauth.strategy = \"basic\"\nauth.user = \"trailgrep\"\nauth.password = \"<token>\""
+    },
+    {
+     "id": "curl",
+     "title": "curl",
+     "language": "sh",
+     "text": "printf '%s\\n' '{\"index\":{\"_index\":\"logs\"}}' \\\n    '{\"message\":\"hello from curl\",\"user\":\"alice\"}' \\\n  | curl -sS -X POST 'http://127.0.0.1:8280/v1/collect/elastic/<receiver_id>/_bulk' \\\n      -H 'Authorization: Bearer <token>' \\\n      -H 'Content-Type: application/x-ndjson' \\\n      --data-binary @-"
+    }
+   ]
+  },
+  {
+   "id": "syslog",
+   "title": "Syslog (UDP, TCP, TLS)",
+   "summary": "A listener takes RFC 3164 and RFC 5424 lines and hands them to the receiver it is bound to; that connection's source type parses them. Create one with POST /v1/intake/listeners.",
+   "protocol": "tcp",
+   "address": "127.0.0.1:5514",
+   "address_template": "<host>:<port>",
+   "listener_id": null,
+   "manage": "/v1/intake/listeners",
+   "auth": [
+    "none on the wire: limit who may send with the listener's `allow` list, and use protocol tls where the network is not yours"
+   ],
+   "source_type": "syslog:rfc5424 or syslog:rfc3164",
+   "snippets": [
+    {
+     "id": "rsyslog",
+     "title": "rsyslog (omfwd)",
+     "language": "rsyslog",
+     "text": "# /etc/rsyslog.d/60-trailgrep.conf\naction(type=\"omfwd\" target=\"127.0.0.1\" port=\"5514\" protocol=\"tcp\"\n       TCP_Framing=\"octet-counted\"\n       template=\"RSYSLOG_SyslogProtocol23Format\"\n       queue.type=\"LinkedList\" queue.size=\"10000\"\n       action.resumeRetryCount=\"-1\")"
+    },
+    {
+     "id": "syslog_ng",
+     "title": "syslog-ng (syslog destination)",
+     "language": "syslog-ng",
+     "text": "destination d_trailgrep {\n  syslog(\"127.0.0.1\" transport(\"tcp\") port(5514));\n};\nlog { source(s_src); destination(d_trailgrep); };",
+     "note": "s_src is the name of the local source in Debian's default configuration; other systems call it s_sys or s_local."
+    },
+    {
+     "id": "fluent_bit",
+     "title": "Fluent Bit (syslog output)",
+     "language": "ini",
+     "text": "[OUTPUT]\n    Name               syslog\n    Match              *\n    Host               127.0.0.1\n    Port               5514\n    Mode               tcp\n    Syslog_Format      rfc5424\n    Syslog_Message_Key log"
+    },
+    {
+     "id": "vector",
+     "title": "Vector (socket sink)",
+     "language": "toml",
+     "text": "[sinks.trailgrep_syslog]\ntype = \"socket\"\ninputs = [\"<your source or transform>\"]\nmode = \"tcp\"\naddress = \"127.0.0.1:5514\"\nencoding.codec = \"text\"\nframing.method = \"newline_delimited\"",
+     "note": "The text codec sends each event's message as one line."
+    },
+    {
+     "id": "test",
+     "title": "A test line from a shell",
+     "language": "sh",
+     "text": "echo '<134>1 2026-12-24T10:00:00Z web-1 app 4242 - - hello over syslog' \\\n  | nc -w1 127.0.0.1 5514"
+    }
+   ]
+  }
+ ],
+ "next": null,
+ "base_url": "http://127.0.0.1:8280",
+ "receiver_id": null,
+ "placeholders": {
+  "host": "<host>",
+  "receiver_id": "<receiver_id>",
+  "token": "<token>"
+ },
+ "limits": {
+  "max_body_bytes": 33554432,
+  "max_events": 50000,
+  "max_event_bytes": 1048576
+ }
+}

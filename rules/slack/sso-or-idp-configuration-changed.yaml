@@ -1,0 +1,57 @@
+id: slack.sso-or-idp-configuration-changed
+name: Slack single sign-on requirement or identity provider changed
+description: >
+  The SSO requirement was changed, or an identity provider configuration was added, replaced or
+  deleted. Making SSO optional reopens password sign-in; a new identity provider lets its owner
+  sign in as anyone.
+severity: high
+status: active
+data_sources: ["slack:audit"]
+query: |
+  _type=slack:audit action=("pref.sso_setting_changed" idp_configuration_added idp_configuration_deleted idp_prod_configuration_updated)
+window: 5m
+every: 1m
+group_by: [actor.user.email]
+dedup: 6h
+tags: [attack.defense-evasion, attack.persistence, attack.credential-access, attack.t1556.007, attack.t1484.002, idp-tampering]
+alert:
+  title: "Slack SSO configuration changed by {{ actor.user.email }} ({{ action }})"
+  fields:
+    - {label: Changed by, value: "{{ actor.user.email }}"}
+    - {label: Action, value: "{{ action }}"}
+    - {label: IP, value: "{{ context.ip_address }}"}
+    - {label: Previous, value: "{{ details.previous_value }}"}
+    - {label: New, value: "{{ details.new_value }}"}
+false_positives:
+  - "Planned identity provider migration or certificate rollover."
+investigation:
+  - "Everything the account did around the alert: _type=slack:audit actor.user.email=\"<user>\" |
+    stats count() by action, context.ip_address"
+  - "Sign-ins of the account: _type=slack:audit action=(user_login user_login_failed user_logout)
+    actor.user.email=\"<user>\" | table _time, action, context.ip_address, context.ua"
+  - "Other settings changed in the same period: _type=slack:audit action:pref | stats count() by
+    action, actor.user.email, context.ip_address"
+references:
+  - https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: SSO made optional
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit", action: pref.sso_setting_changed,
+         actor: {type: user, user: {id: W0EXAMPLE05, name: Erin Admin, email: admin@example.com}},
+         entity: {type: workspace, workspace: {id: T0EXAMPLE01, name: Example Engineering,
+         domain: example-eng}}, context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "203.0.113.80"}, details: {previous_value: required, new_value: optional}}
+    expect: {alerts: 1, groups: [admin@example.com]}
+  - name: test configuration updated
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "slack:audit",
+         action: idp_test_configuration_updated, actor: {type: user, user: {id: W0EXAMPLE05,
+         name: Erin Admin, email: admin@example.com}}, entity: {type: workspace,
+         workspace: {id: T0EXAMPLE01, name: Example Engineering, domain: example-eng}},
+         context: {location: {type: workspace, name: Example Engineering},
+         ip_address: "198.51.100.24"}, details: {previous_value: null, new_value: null}}
+    expect: {alerts: 0}

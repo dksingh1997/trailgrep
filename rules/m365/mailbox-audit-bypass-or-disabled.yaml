@@ -1,0 +1,60 @@
+id: m365.mailbox-audit-bypass-or-disabled
+name: Mailbox auditing bypassed or disabled
+description: >
+  An account was exempted from mailbox audit logging, or auditing was switched off for a
+  mailbox. Access by a bypassed account to any mailbox leaves no record, which is the point of
+  setting it before reading other people's mail.
+severity: high
+status: active
+data_sources: ["m365:audit"]
+query: |
+  _type=m365:audit Workload=Exchange
+    ((Operation="Set-MailboxAuditBypassAssociation" Parameters.Name=AuditBypassEnabled Parameters.Value=True)
+     or (Operation="Set-Mailbox" Parameters.Name=AuditEnabled Parameters.Value=False))
+window: 5m
+every: 1m
+group_by: [ObjectId]
+dedup: 1d
+tags: [attack.defense-evasion, attack.t1562.008, audit-tampering]
+alert:
+  title: "Mailbox auditing bypassed or disabled for {{ ObjectId }} by {{ UserId }}"
+  fields:
+    - {label: Mailbox or account, value: "{{ ObjectId }}"}
+    - {label: Changed by, value: "{{ UserId }}"}
+    - {label: Client IP, value: "{{ ClientIP }}"}
+    - {label: Operation, value: "{{ Operation }}"}
+false_positives:
+  - "Service accounts whose volume of access floods the mailbox audit log."
+investigation:
+  - "Other changes to the same object: _type=m365:audit ObjectId=\"<object>\" | table _time,
+    Operation, UserId, ClientIP"
+  - "Exchange changes by the user: _type=m365:audit Workload=Exchange UserId=\"<user>\" | table
+    _time, Operation, ObjectId, Parameters.Name, Parameters.Value, ClientIP"
+  - "Sign-ins of the user: _type=m365:audit Operation=(UserLoggedIn UserLoginFailed)
+    UserId=\"<user>\" | stats count() by Operation, ClientIP, ErrorCode"
+references:
+  - https://learn.microsoft.com/en-us/purview/audit-mailboxes
+  - https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Trailgrep
+license: Apache-2.0
+tests:
+  - name: audit bypass for an account
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit",
+         Operation: Set-MailboxAuditBypassAssociation, Workload: Exchange,
+         UserId: admin@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: "True", ClientIP: "203.0.113.80", RecordType: 1,
+         Parameters: [{Name: Identity, Value: svc-backup}, {Name: AuditBypassEnabled,
+         Value: "True"}], ObjectId: svc-backup}
+    expect: {alerts: 1, groups: [svc-backup]}
+  - name: audit bypass removed
+    now: "2026-12-20T10:30:00Z"
+    events:
+      - {_time: "2026-12-20T10:27:00Z", _type: "m365:audit",
+         Operation: Set-MailboxAuditBypassAssociation, Workload: Exchange,
+         UserId: admin@example.com, OrganizationId: "41463f53-8812-40f4-890f-865bf6e35190",
+         ResultStatus: "True", ClientIP: "198.51.100.24", RecordType: 1,
+         Parameters: [{Name: Identity, Value: svc-backup}, {Name: AuditBypassEnabled,
+         Value: "False"}], ObjectId: svc-backup}
+    expect: {alerts: 0}

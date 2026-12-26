@@ -1,0 +1,158 @@
+{
+ "benchmark": "b2_index_size",
+ "dataset": {
+  "by_type": {
+   "aws:cloudtrail": {
+    "bytes": 14033564132,
+    "events": 9234035,
+    "files": 41760,
+    "gzip_bytes": 1406789192
+   },
+   "github:audit": {
+    "bytes": 2001631282,
+    "events": 2723163,
+    "files": 4320,
+    "gzip_bytes": 251774314
+   },
+   "okta:system": {
+    "bytes": 4009222900,
+    "events": 1879088,
+    "files": 8640,
+    "gzip_bytes": 341475137
+   }
+  },
+  "generator": {
+   "cloudtrail_share": 0.7,
+   "days": 30.0,
+   "employees": 400,
+   "end": "2026-12-21T00:00:00Z",
+   "gb": 20.0,
+   "github_share": 0.1,
+   "gzip_level": 6,
+   "min_file_kb": 256,
+   "okta_share": 0.2,
+   "scenario_instances": 1,
+   "seed": 1
+  },
+  "scenario_instances": 10,
+  "time_range": {
+   "end": "2026-12-21T00:00:00Z",
+   "start": "2026-11-21T00:00:00Z"
+  },
+  "totals": {
+   "bytes": 20044418314,
+   "events": 13836286,
+   "files": 54720,
+   "gzip_bytes": 2000038643
+  }
+ },
+ "finished": "2026-12-24T12:54:46Z",
+ "label": "lean",
+ "machine": {
+  "arch": "arm64",
+  "cores": 14,
+  "cpu": "Apple M4 Pro",
+  "memory_gb": 48.0,
+  "os": "Darwin 24.6.0",
+  "python": "3.9.6"
+ },
+ "params": {
+  "index_prefix": "blean"
+ },
+ "results": {
+  "describe": {
+   "blean-cloudtrail": {
+    "index_id": "bench-blean-cloudtrail",
+    "index_uri": "file:///<engine data folder>/indexes/bench-blean-cloudtrail",
+    "max_timestamp": 1797811199,
+    "min_timestamp": 1795219201,
+    "num_published_docs": 9234035,
+    "num_published_splits": 24,
+    "size_published_docs_uncompressed": 30754722028,
+    "size_published_splits": 5313817674,
+    "timestamp_field_name": "_time"
+   },
+   "blean-github": {
+    "index_id": "bench-blean-github",
+    "index_uri": "file:///<engine data folder>/indexes/bench-blean-github",
+    "max_timestamp": 1797811199,
+    "min_timestamp": 1795219200,
+    "num_published_docs": 2723163,
+    "num_published_splits": 19,
+    "size_published_docs_uncompressed": 4719556081,
+    "size_published_splits": 845719723,
+    "timestamp_field_name": "_time"
+   },
+   "blean-okta": {
+    "index_id": "bench-blean-okta",
+    "index_uri": "file:///<engine data folder>/indexes/bench-blean-okta",
+    "max_timestamp": 1797811199,
+    "min_timestamp": 1795219202,
+    "num_published_docs": 1879088,
+    "num_published_splits": 8,
+    "size_published_docs_uncompressed": 6986817659,
+    "size_published_splits": 1038803762,
+    "timestamp_field_name": "_time"
+   }
+  },
+  "sources": [
+   {
+    "bytes_per_event": 575.46,
+    "events_match": true,
+    "gzip_bytes": 1406789192,
+    "index": "blean-cloudtrail",
+    "index_bytes": 5313817674,
+    "index_events": 9234035,
+    "index_to_gzip": 3.7773,
+    "index_to_raw": 0.3787,
+    "raw_bytes": 14033564132,
+    "raw_events": 9234035,
+    "source_type": "aws:cloudtrail",
+    "splits": 24
+   },
+   {
+    "bytes_per_event": 310.5652,
+    "events_match": true,
+    "gzip_bytes": 251774314,
+    "index": "blean-github",
+    "index_bytes": 845719723,
+    "index_events": 2723163,
+    "index_to_gzip": 3.359,
+    "index_to_raw": 0.4225,
+    "raw_bytes": 2001631282,
+    "raw_events": 2723163,
+    "source_type": "github:audit",
+    "splits": 19
+   },
+   {
+    "bytes_per_event": 552.8234,
+    "events_match": true,
+    "gzip_bytes": 341475137,
+    "index": "blean-okta",
+    "index_bytes": 1038803762,
+    "index_events": 1879088,
+    "index_to_gzip": 3.0421,
+    "index_to_raw": 0.2591,
+    "raw_bytes": 4009222900,
+    "raw_events": 1879088,
+    "source_type": "okta:system",
+    "splits": 8
+   }
+  ],
+  "total": {
+   "bytes_per_event": 520.251,
+   "events_match": true,
+   "gzip_bytes": 2000038643,
+   "index": "blean-*",
+   "index_bytes": 7198341159,
+   "index_events": 13836286,
+   "index_to_gzip": 3.5991,
+   "index_to_raw": 0.3591,
+   "raw_bytes": 20044418314,
+   "raw_events": 13836286,
+   "source_type": "all",
+   "splits": 51
+  }
+ },
+ "started": "2026-12-24T12:54:45Z"
+}

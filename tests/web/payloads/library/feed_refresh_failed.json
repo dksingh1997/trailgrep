@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "refresh_failed",
+  "message": "The table could not be fetched from https://feeds.example.com/indicators.csv: the server answered 500."
+ }
+}

@@ -1,0 +1,177 @@
+{
+ "backfill": null,
+ "collect_rule_id": null,
+ "compression": null,
+ "created_at": "2026-12-24T12:41:15.485283Z",
+ "created_by": "system",
+ "credential": {
+  "expires_at": null,
+  "kind": "hmac_key",
+  "last_rotated_at": null
+ },
+ "credential_expires_at": null,
+ "events_24h": 0,
+ "expected_cadence": null,
+ "expected_cadence_seconds": null,
+ "format": null,
+ "gb_24h": 0.0,
+ "health": {
+  "api_errors_24h": 0,
+  "bad_records_24h": 0,
+  "bytes_24h": 0,
+  "delay": null,
+  "events_1h": 0,
+  "events_24h": 0,
+  "lag_p50_seconds": null,
+  "lag_p95_seconds": null,
+  "last_arrival_at": null,
+  "last_event_at": null,
+  "reason": "Starting. Within a minute Trailgrep reads the newest file under the bucket, when one was written in the last 24 hours. Older files are read by a backfill.",
+  "status": "waiting",
+  "throttled_24h": 0,
+  "warnings": []
+ },
+ "id": "con_01mam13syxwh4a0dzzm02swzta",
+ "index": "gcp-audit",
+ "index_rule_id": "ir_01mam13sywvxsjz4aa6farp5zm",
+ "keep_rejects": true,
+ "key_regex": null,
+ "kind": "s3",
+ "last_event_at": null,
+ "managed_by": "api",
+ "method": "s3",
+ "name": "Cloud audit logs",
+ "prefix": "cloudaudit.googleapis.com/",
+ "reason": "Starting. Within a minute Trailgrep reads the newest file under the bucket, when one was written in the last 24 hours. Older files are read by a backfill.",
+ "rejects": {
+  "count_24h": 0,
+  "last_at": null,
+  "top_reasons": []
+ },
+ "retention_days": null,
+ "rules": {
+  "active": null,
+  "available": 41,
+  "pack_id": "gcp",
+  "packs": [
+   {
+    "api": "/v1/rule-packs/gcp",
+    "description": "Detections over Google Cloud audit logs (Admin Activity, Data Access and System Event). One subfolder per service. Covers service account keys and impersonation, role grants and public IAM policies, workload identity federation, organization policy changes, tampering with log sinks, exclusions and audit configuration, public buckets and bulk downloads, firewall and metadata changes on Compute Engine, GKE role bindings and privileged pods, Cloud SQL exposure and exports, key destruction, and resource hijacking on Compute Engine and Vertex AI.",
+    "href": "/detections?pack=gcp",
+    "lookup_tables": [],
+    "name": "Google Cloud",
+    "pack_id": "gcp",
+    "rules_active": 0,
+    "rules_available": 41,
+    "rules_installed": 0,
+    "rules_paused": 0,
+    "rules_staging": 0,
+    "rules_total": 41,
+    "source_types": [
+     "gcp:audit"
+    ],
+    "state": "not_installed",
+    "try_first": {
+     "body": {
+      "status": "staging"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write"
+     ],
+     "path": "/v1/rule-packs/gcp/install"
+    },
+    "turn_on": {
+     "body": {
+      "activate": true,
+      "status": "active"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ],
+     "path": "/v1/rule-packs/gcp/install"
+    },
+    "update_available": false,
+    "version": "1"
+   },
+   {
+    "api": "/v1/rule-packs/cross-source",
+    "description": "Rules written only against `ecs.*` fields and enrichment fields, so that they apply to every source type that fills them in: sign-in abuse across identity providers, threat intelligence matches, access-denied bursts, account removal, and network behaviour summed over all flow sources. Several rules exist to feed the correlation pack and share its join keys: `account` (user email, else user name), `host_ip` (internal address of a machine), `repo` (repository) and `ecs.source.ip`.",
+    "href": "/detections?pack=cross-source",
+    "lookup_tables": [
+     {
+      "name": "feodo_tracker",
+      "provided_by": "threat_feed"
+     },
+     {
+      "name": "tor_exit_nodes",
+      "provided_by": "threat_feed"
+     }
+    ],
+    "name": "Cross-source",
+    "pack_id": "cross-source",
+    "rules_active": 0,
+    "rules_available": 3,
+    "rules_installed": 0,
+    "rules_paused": 0,
+    "rules_staging": 0,
+    "rules_total": 20,
+    "source_types": [
+     "gcp:audit"
+    ],
+    "state": "not_installed",
+    "try_first": {
+     "body": {
+      "status": "staging"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write"
+     ],
+     "path": "/v1/rule-packs/cross-source/install"
+    },
+    "turn_on": {
+     "body": {
+      "activate": true,
+      "status": "active"
+     },
+     "method": "POST",
+     "needs": [
+      "rules:write",
+      "rules:promote"
+     ],
+     "path": "/v1/rule-packs/cross-source/install"
+    },
+    "update_available": false,
+    "version": "1"
+   }
+  ]
+ },
+ "source_name": "Google Cloud audit logs",
+ "source_type": "gcp:audit",
+ "state": "active",
+ "status": "waiting",
+ "storage_account": {
+  "access_key_id": "GOOG1EXAMPLEACCESSIDEXAMPLEACCESSIDEXAMPLEACCESSIDEXAMPLE0001",
+  "bucket": "example-org-audit-logs",
+  "created_at": "2026-12-24T12:41:15.484716Z",
+  "id": "sa_01mam13sx5wqqsvapfh12e6vpj",
+  "name": "example-org-audit-logs",
+  "secret_access_key": {
+   "has_secret": true,
+   "redacted": "********",
+   "source": "inline"
+  },
+  "type": "gcs",
+  "updated_at": "2026-12-24T12:41:15.484716Z",
+  "version": 1
+ },
+ "storage_account_id": "sa_01mam13sx5wqqsvapfh12e6vpj",
+ "transforms": [],
+ "updated_at": "2026-12-24T12:41:15.485283Z",
+ "vendor": "Google Cloud",
+ "version": 1,
+ "waiting_for_first_event": true
+}
