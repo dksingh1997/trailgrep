@@ -75,7 +75,7 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP"]
+           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES"]
 
 REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
 META_FILE = "index.json"
@@ -112,6 +112,9 @@ def _seal_seconds() -> Optional[float]:
 #: names every segment there is at once. Until a record names a segment, its loss
 #: cannot be told from its never having been written. None: `seal_wait` of the index.
 SEAL_SECONDS: Optional[float] = _seal_seconds()
+#: How many times `IndexFolder` lists its folder for one look when a receipt goes while
+#: the listing is read (`IndexFolder._entries`).
+LISTING_TRIES = 8
 #: For `IndexFolder.write`: the segment is written for the index as it is now.
 CURRENT: Any = object()
 #: Whether an index that is created goes by receipts (`receipt.py`): `0` switches them
@@ -636,29 +639,48 @@ class IndexFolder(object):
                                 Dict[str, Tuple[str, int, str, int]]]:
         """One listing of the folder: the names of the segment files, in order; the
         commit records as `(number, name)`, in order; and the receipts by their names,
-        each as `(segment id, size, identity, receipt length)`."""
-        try:
-            names = os.listdir(self.path)
-        except FileNotFoundError:
-            raise EngineError("index %r not found" % (engine_index_id(self.name),), status=404)
-        except OSError as err:
-            raise EngineError("chunk engine: cannot list the index %s: %s" % (self.name, err))
-        records: List[Tuple[int, str]] = []
-        receipts: Dict[str, Tuple[str, int, str, int]] = {}
-        for name in names:
-            number = number_of(name)
-            if number is not None:
-                records.append((number, name))
-                continue
-            read = receipt_parts(name)
-            if read is not None:
-                try:
-                    length = os.path.getsize(os.path.join(self.path, name))
-                except FileNotFoundError:
-                    continue     # a commit retired it while this listing was read
-                except OSError as err:
-                    raise EngineError("chunk engine: cannot inspect receipt %s: %s" % (name, err))
-                receipts[name] = read + (length,)
+        each as `(segment id, size, identity, receipt length)`.
+
+        The names are read at once and the length of each receipt after that. A
+        receipt that is gone by then was removed by a commit, which writes its record
+        before it removes the receipts the record speaks for (`commit`): the names
+        are older than that record. Read by them, the segment would have no receipt
+        and no record that names it, like one whose receipt was lost
+        (`Survey.unacked`), and a search would leave it out and call its answer
+        partial. So the folder is listed again, `LISTING_TRIES` times at most; after
+        that the receipt is left out, as one that was never written."""
+        for left in range(LISTING_TRIES - 1, -1, -1):
+            try:
+                names = os.listdir(self.path)
+            except FileNotFoundError:
+                raise EngineError("index %r not found" % (engine_index_id(self.name),),
+                                  status=404)
+            except OSError as err:
+                raise EngineError("chunk engine: cannot list the index %s: %s"
+                                  % (self.name, err))
+            records: List[Tuple[int, str]] = []
+            receipts: Dict[str, Tuple[str, int, str, int]] = {}
+            stale = False
+            for name in names:
+                number = number_of(name)
+                if number is not None:
+                    records.append((number, name))
+                    continue
+                read = receipt_parts(name)
+                if read is not None:
+                    try:
+                        length = os.path.getsize(os.path.join(self.path, name))
+                    except FileNotFoundError:
+                        if left:
+                            stale = True     # a commit took it over: list again
+                            break
+                        continue
+                    except OSError as err:
+                        raise EngineError("chunk engine: cannot inspect receipt %s: %s"
+                                          % (name, err))
+                    receipts[name] = read + (length,)
+            if not stale:
+                break
         return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
                 receipts)
 
