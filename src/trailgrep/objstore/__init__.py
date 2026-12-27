@@ -386,8 +386,9 @@ class _ListedReader(io.BufferedReader):
 #: For `LocalStore.put_if_match` between the threads of one process, and all there is
 #: where files cannot be locked.
 _SWAP_GUARD = threading.Lock()
-#: How far the modification time of a file is moved on when it would have the etag of
-#: the file it replaces, in nanoseconds: the first that the file system keeps.
+#: How far the modification time of a file is moved past that of the file it replaces
+#: when it would not be later by itself, in nanoseconds: the first that the file system
+#: keeps.
 _ETAG_STEPS = (1, 1000, 1000000, 1000000000, 2000000000)
 
 
@@ -538,8 +539,11 @@ class LocalStore(object):
     def put_if_match(self, key: str, data: bytes, etag: str) -> Optional[bool]:
         """Replace the object under `key` only when it is still the one with this etag
         (see `put_if_match`). The look and the replacement are one step for everyone
-        who uses this method on the folder, and the new file never has the etag of the
-        one it replaces, however coarse the clock of the file system."""
+        who uses this method on the folder. The new file is always later than the one
+        it replaces, however coarse the clock of the file system, so it has the etag of
+        no file that was under the key before it: a file that is merely different from
+        the last one can have the time, and with it the etag, of the one before that
+        when three are written within one tick of the clock."""
         path = self._path(key)
         tmp_dir = os.path.join(self.root, TMP_DIR)
         os.makedirs(tmp_dir, exist_ok=True)
@@ -556,7 +560,7 @@ class LocalStore(object):
                     handle.write(data)
                 made = os.stat(tmp)
                 for step in _ETAG_STEPS:
-                    if (made.st_size, made.st_mtime_ns) != (found.st_size, found.st_mtime_ns):
+                    if made.st_mtime_ns > found.st_mtime_ns:
                         break
                     os.utime(tmp, ns=(made.st_atime_ns, found.st_mtime_ns + step))
                     made = os.stat(tmp)
