@@ -186,6 +186,7 @@ address       s3://logs-lake/trailgrep
 answers       yes
 index prefix  trailgrep-
 chunk reader  native (the library written in Rust)
+chunk writer  native (the library written in Rust)
 indexes       1
 events        39207
 
@@ -599,7 +600,9 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | `256` | The most chunks in a segment that a merge writes, from 2 to 4096. With `2`, segments are never merged. It was `64` until 26 December 2026: segments written with it are merged into larger ones as events come in, or at once by `trailgrep engine compact` |
 | none | `TRAILGREP_CHUNK_MERGE_AT` | `8` | How many small segments of about one size gather before they are merged into one, from 2 to 64. Fewer means fewer segments to read and more bytes written again |
 | none | `TRAILGREP_CHUNK_SLICE_KEYS` | `32768` | The most entries in a slice of the word index, from 64 to 4,194,304; an entry is a word in a chunk. `0` cuts no word index into slices. Read when a process starts, by every process that ingests or merges. A search reads either kind |
-| none | `TRAILGREP_CHUNK_NATIVE` | `auto` | Which code reads chunks. `auto` uses the library written in Rust when it can be loaded and the Python reader when it cannot, `off` always uses the Python reader, and `require` refuses to start without the library. Both give the same answers; the section "The native reader" below has what each costs |
+| none | `TRAILGREP_CHUNK_NATIVE` | `auto` | Which code reads chunks. `auto` uses the library written in Rust when it can be loaded and the Python reader when it cannot, `off` always uses the Python reader, and `require` refuses to start without the library. Both give the same answers; the section "The native reader and writer" below has what each costs |
+| none | `TRAILGREP_CHUNK_NATIVE_WRITE` | `auto` | Which code writes chunks. `auto` writes them with the library wherever the library reads them, and `off` always writes them with the Python writer. Both write the same chunks, so machines with either setting can write to one index. Read when a process starts, by every process that ingests or merges |
+| none | `TRAILGREP_CHUNK_WRITE_THREADS` | `auto` | The threads the library writes one chunk on: `auto`, or a number from 1 to 64. `auto` takes as many as the process may use, at most 4; a worker process of an ingest node takes the processors of its machine divided by the workers of the node, at most 4. The bytes of a chunk do not depend on it |
 | none | `TRAILGREP_NATIVE_LIB` | not set | The path of the library (`libtrailgrep_core.so`, or `.dylib` on macOS). When it is not set, the library is looked for in the `_native` folder of the installed package, then in `native/target/release` of a source checkout |
 | none | `TRAILGREP_CHUNK_REFERENCE` | not set | `1` writes new chunks in a simple format (JSON lines and zlib) that is larger and slower to search. For checking a doubt about the compact format; both are always readable |
 | none | `TRAILGREP_CHUNK_CACHE_DIR` | A folder of this user under the system's temporary files | Bucket only. Where the engine keeps what it has read from the bucket. Each bucket address gets a folder of its own inside it |
@@ -636,12 +639,13 @@ outside the range is moved to its nearest end. The worker processes start with t
 chunks and 40,000 events to read) and stay. A search that reads few chunks never uses
 them.
 
-## The native reader
+## The native reader and writer
 
-The code that reads a chunk exists twice: in Python, and as a library written in Rust
-that Python loads (`native/` in the repository). Both read the same bytes and give the
-same answers. Only reading is native: events are prepared, chunks are written, the
-word index is built and matches are checked by the same Python code with either.
+The code that reads a chunk and the code that writes one exist twice: in Python, and
+as a library written in Rust that Python loads (`native/` in the repository). Both
+read the same bytes and give the same answers, and both write the same chunks.
+Everything else is the same Python code with either: events are prepared, the word
+index is built and matches are checked by it.
 
 ```bash
 trailgrep engine show
@@ -653,18 +657,24 @@ address       /var/lib/trailgrep/chunks
 answers       yes
 index prefix  trailgrep-
 chunk reader  native (the library written in Rust)
+chunk writer  native (the library written in Rust)
 indexes       0
 events        0
 ```
 
-The row `chunk reader` says which reader this installation uses. The Docker image
-builds the library and uses it. A source checkout reads with Python until the library
-is built, which needs a Rust toolchain (`cargo`) and a C compiler; `native/README.md`
-has the command. Without the library nothing else changes.
+The rows `chunk reader` and `chunk writer` say which code this installation uses. The
+Docker image builds the library and uses it. A source checkout reads and writes with
+Python until the library is built, which needs a Rust toolchain (`cargo`) and a C
+compiler; `native/README.md` has the command. Without the library nothing else
+changes.
 
-`TRAILGREP_CHUNK_NATIVE=off` reads with Python although the library is there.
-`TRAILGREP_CHUNK_NATIVE=require` makes a process that cannot load the library stop
-when it starts, where `auto` would let it run slower.
+`TRAILGREP_CHUNK_NATIVE=off` reads and writes with Python although the library is
+there. `TRAILGREP_CHUNK_NATIVE=require` makes a process that cannot load the library
+stop when it starts, where `auto` would let it run slower.
+`TRAILGREP_CHUNK_NATIVE_WRITE=off` keeps the library for reading and writes chunks
+with Python.
+
+### Reading
 
 Measured on 26 December 2026 on one laptop with nothing else running, on the
 CloudTrail set (1,939,207 events, 221 chunks, the index in a local folder). Each
@@ -704,6 +714,51 @@ with both readers.
 The figures are in `bench/results/chunk-engine-native.json`, with three more data
 sets for the single chunk.
 
+### Writing
+
+Python hands the rows of a chunk to the library as JSON text and the library writes
+the chunk the Python writer would have written: it makes the same choices in the same
+order. In every comparison that was made the two wrote the same bytes, so an index can
+be written by machines with the library and machines without. A chunk with a row that
+holds something JSON does not have (a tuple, a key that is no text) is written by the
+Python writer, which stores or refuses it as before.
+
+A chunk with enough to compress is written on several threads:
+`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` (up to 4) or a number from 1 to 64. The
+bytes of a chunk do not depend on it. A worker process of an ingest node takes the
+processors of its machine divided by the workers of the node, so a node with one
+worker for each processor writes each chunk on one thread.
+
+Measured on 27 December 2026 on one laptop with nothing else running. One process
+ingested the events of a set into a new index in a local folder, in batches of 8,000;
+each writer ran three times and the fastest ingest is shown. The three indexes of a
+set gave the same answers and held the same chunk bytes. The events are those the
+pipeline hands to the engine, parsed and normalized, so their size is not the size
+of the raw log.
+
+| Set | Events | Python writer | Library, one thread | Library, up to four threads |
+|---|---|---|---|---|
+| CloudTrail (flaws.cloud) | 40,000 | 4.71 s | 4.05 s | 3.73 s |
+| Kubernetes audit | 40,000 | 5.94 s | 4.46 s | 3.80 s |
+| Zeek DNS (MACCDC 2012) | 40,000 | 4.43 s | 2.95 s | 2.62 s |
+| CloudTrail, generated | 40,000 | 7.61 s | 5.00 s | 4.73 s |
+| Okta system log, generated | 23,478 | 5.96 s | 4.03 s | 3.80 s |
+| GitHub audit log, generated | 33,994 | 4.40 s | 3.12 s | 2.74 s |
+
+- **Time.** An ingest took 1.2 to 1.5 times less time with the library on one thread
+  and 1.3 to 1.7 times less with up to four. In a container of the Docker image with
+  four CPUs it was 1.3 to 1.6 and 1.5 to 2.0 times.
+- **CPU.** The process used 21% to 33% less CPU time with the library on one thread,
+  and 25% to 38% less in the container. More threads shorten an ingest and do not
+  save CPU.
+- **The writer alone** took 1.8 to 2.3 times less time on one thread and 2.4 to 3.4
+  times less on up to four. It was about half of an ingest and is about a quarter;
+  most of the rest is the preparation of the events, which is Python.
+
+The figures are in `bench/results/chunk-writer-native.json` and
+`bench/results/chunk-writer-native.md`. The whole CloudTrail set under "Measured"
+below was ingested with the Python writer and was not measured again.
+
 ## Measured
 
 One laptop with 14 cores and a local SSD, 8 ingest worker processes, public data sets,
@@ -726,8 +781,8 @@ set. The gzip files the CloudTrail set is delivered in are 10.5% of raw.
 The CloudTrail index, 221 chunks in 5 segments. Each search covers the whole time
 range of the set and asks for an exact total. Quickwit holds the same events with the
 `lean` profile, on the same laptop. The chunk engine read with its Python reader in
-this table; the section "The native reader" above has the same searches with the
-library:
+this table; the section "The native reader and writer" above has the same searches
+with the library:
 
 | Search | Events matched | Chunk engine, one process | Chunk engine, 8 workers | Quickwit, `lean` |
 |---|---|---|---|---|
@@ -1001,12 +1056,14 @@ one. The cache is not part of a backup.
 - **Every `ingest` call writes at least one object**, and merges send events again:
   2.5 times the size of the index in the measured ingest. Batch events before
   they reach the engine.
-- **Ingest takes more CPU than Quickwit**, 1.6 times on the CloudTrail set, and ran
-  at a third of the speed, because the code that writes a chunk is Python.
-- **Only reading is native.** Writing a chunk, the word index and the check of each
-  match are Python with either reader, so ingest is as fast as before and a search
-  got 1.2 to 3.8 times faster, not more. Threads of one process still do not add
-  searches a second; worker processes and search nodes do.
+- **Ingest takes more CPU than Quickwit**: 1.6 times on the CloudTrail set, at a
+  third of the speed, measured when the code that writes a chunk was Python. With
+  the library an ingest of a sample of that set used 21% less CPU time; the whole
+  set was not measured again.
+- **Reading and writing a chunk are native, the rest is not.** Preparing an event,
+  the word index and the check of each match are Python, so an ingest got 1.2 to 1.7
+  times faster and a search 1.2 to 3.8 times, not more. Threads of one process still
+  do not add searches a second; worker processes and search nodes do.
 - **The library was built and tested on one laptop** (macOS, arm64) and in the
   Docker image for linux/arm64, where only a few commands were run with it. The
   library and the Python code that loads it have to come from the same build.

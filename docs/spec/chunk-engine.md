@@ -346,6 +346,19 @@ events as before.
   or rejected for good, and `rejected`, how many of those were rejected. Events the
   call took after its last segment are not written on the way out, so a caller that
   sends the events after the first `accepted` again has every event stored once.
+- **The chunk writer exists twice**, as the reader does (section 4.5).
+  `codec.encode_chunk` is the Python writer and the reference. The library in
+  `native/` is handed the rows of a chunk as JSON text and writes the chunk the
+  Python writer writes: it makes every choice of that writer in the same order, and
+  asks zlib the same questions where two forms of a group are weighed.
+  `store.Formats.encode` is the one place that chooses between them. It takes the
+  library where the library reads chunks, unless `TRAILGREP_CHUNK_NATIVE_WRITE` is
+  `off`, and the Python writer for a chunk with a row that holds something JSON does
+  not have (a tuple, a key that is no text; `rows.Prepared.plain` says so for each
+  event) and for rows the library declines. A large chunk is written on up to four
+  threads (`TRAILGREP_CHUNK_WRITE_THREADS`), and its bytes do not depend on their
+  number. The row of an event, the token index and the segment file are made by the
+  same Python code with either.
 - **The identity of an index.** Every creation of an index has an identity (`uid` in
   `index.json`), and each segment names in its footer the index it was written for. A
   segment that names another index is not read: it is what a deleted index of the
@@ -1165,6 +1178,32 @@ A thread that needs the interpreter for a moment every 5 ms was served 30 ms lat
 at the 95th percentile with the Python reader and 56 ms late with the native one, at
 8 threads without worker processes: the searches hold the interpreter either way.
 
+### The native writer
+
+Every ingest figure above this subsection was measured with the Python writer. On
+27 December 2026 the writer was written again in Rust (section 4.6). One process
+ingested the events of a set into a new index in a local folder, in batches of 8,000,
+with each writer three times in turns; the fastest ingest of each is shown, in
+seconds, on the laptop and in a container of the image with four CPUs. The events are
+those the pipeline hands to the engine. The record is
+`bench/results/chunk-writer-native.json`, with a write-up next to it.
+
+| Set, events | Laptop: Python | Library, one thread | Up to four | Container: Python | Library, one thread | Up to four |
+|---|---|---|---|---|---|---|
+| CloudTrail (flaws.cloud), 40,000 | 4.71 | 4.05 | 3.73 | 3.55 | 2.52 | 2.37 |
+| Kubernetes audit, 40,000 | 5.94 | 4.46 | 3.80 | 4.67 | 3.33 | 2.74 |
+| Zeek DNS (MACCDC 2012), 40,000 | 4.43 | 2.95 | 2.62 | 3.33 | 2.06 | 1.71 |
+| CloudTrail, generated, 40,000 | 7.61 | 5.00 | 4.73 | 6.22 | 4.13 | 3.13 |
+| Okta system log, generated, 23,478 | 5.96 | 4.03 | 3.80 | 4.28 | 3.09 | 2.47 |
+| GitHub audit log, generated, 33,994 | 4.40 | 3.12 | 2.74 | 3.01 | 2.26 | 1.75 |
+
+The three indexes of a set gave the same answers and held the same bytes of chunks
+and of token index. The writer alone, with `json.dumps` of the rows counted in, took
+1.8 to 2.3 times less time on one thread and 2.4 to 3.4 times less on up to four
+(1.7 to 2.2 and 2.2 to 4.0 in the container); it was 48% to 64% of an ingest and is
+25% to 35%. The process used 21% to 38% less CPU time with the library on one thread.
+Most of what is left of an ingest is `rows.prepare`, which is Python.
+
 ## 8. How it is tested
 
 | What | Where | How |
@@ -1187,6 +1226,8 @@ at the 95th percentile with the Python reader and 56 ms late with the native one
 | The engine contract, live | the tests marked `integration` with `TRAILGREP_ENGINE=chunk` | The same suite Quickwit passes |
 | The native reader against the Python one | `tests/engine/test_chunk_native.py` | Both are given the same bytes and asked the same things in the same order: every method of a chunk, on the events of the other codec tests, on random events, in both format versions and both efforts. The values, their types and their order must be the same, and so must the streams each has unpacked. Damaged chunks are read by both: nothing but an error about the chunk may come out, and what the Python reader refuses to open the library refuses too. Skipped when the library is not built |
 | The same on real indexes | scratch differential run | Every method on every chunk of the four measured indexes: 544 chunks, 4,509,871 events, 59,504 comparisons, 0 differences |
+| The native writer against the Python one | `tests/engine/test_chunk_native_write.py` | Both are given the same rows and arguments: the events of the other codec tests, 60 sets of random events, rows as the engine prepares them, both efforts, each compression setting, 26 values of the writer's constants, one thread and several, eight threads that write at once. The rows must come back through both readers. With the same zlib on both sides the chunk must be the one the Python writer made: the same bytes, or the same directory and the same bytes in every stream once unpacked. Rows with a value JSON does not have and rows `json.dumps` does not take go to the Python writer, and store or raise what they did before; `rows.prepare` is checked to say which rows those are. The two settings, a library without a writer, and an index ingested under each writer, which holds the same events |
+| The same on real events | scratch differential run | 28 chunks of 8,000 events from six sets and the 786 encodings of the test events: the same bytes from both writers, on macOS (zlib 1.2.12 on both sides) and in a Linux container (zlib 1.2.13 in Python, the zlib the library bundles in the library) |
 | The switch between the readers | `tests/engine/test_chunk_native_seam.py`, `tests/cli/test_cli_engine.py` | `off`, `auto` and `require` with and without a library; a value that is none of them; one index searched under both readers, in one process and with worker processes; an index ingested and merged under each; what `trailgrep engine show` says |
 | Every chunk suite under each reader | the suites above with `TRAILGREP_CHUNK_NATIVE=off` and `=require` | The same cases, once with each reader |
 | The index in a bucket | `tests/engine/test_chunk_bucket.py` | Three stand-ins without a network: a folder behind the local store, the in-memory S3 and the in-memory Azure Blob service of the store tests, which check every signature. Answers against the reference engine; the count of requests and bytes of a search; the cache wiped, damaged and over its limit; two engines on one bucket as two machines; merges under a search; the lease; damaged objects |
@@ -1302,10 +1343,12 @@ at the 95th percentile with the Python reader and 56 ms late with the native one
   values, and the Python reader builds a list of that length. The native reader
   checks the counts against what the chunk holds and refuses it. Only someone who
   can write to the index can make such a chunk.
-- **Ingest costs more CPU than Quickwit.** The codec is Python. On the CloudTrail set
-  it took 190.4 CPU seconds per GB against 118.3 for Quickwit's `lean` profile, and
-  13.7 MB a second against 40.3. Short records cost more per GB: 918 CPU seconds
-  for Zeek DNS.
+- **Ingest costs more CPU than Quickwit.** On the CloudTrail set it took 190.4 CPU
+  seconds per GB against 118.3 for Quickwit's `lean` profile, and 13.7 MB a second
+  against 40.3. Short records cost more per GB: 918 CPU seconds for Zeek DNS. Those
+  figures are from the Python writer. The native writer took 21% to 38% of the CPU
+  time off an ingest of 40,000 events of six sets (section 7); the whole sets were
+  not ingested again, and the preparation of an event is still Python.
 - **Every search opens the chunks that can hold a match.** It unpacks only the
   streams it reads, which costs 4 to 39 ms per chunk of 8,000 events in one
   process, by what the query reads. A word that is in every chunk costs that for
@@ -1357,8 +1400,8 @@ at the 95th percentile with the Python reader and 56 ms late with the native one
 |---|---|
 | `engine.py` | `ChunkEngine`: the engine contract on top of the rest |
 | `rows.py` | How an event becomes a row and back; the keys the index holds for it |
-| `codec.py` | The compact chunk format: the writer, and the reader in Python |
-| `native.py` | The reader in native code: finds and loads the library built from `native/`, and gives a chunk with the interface of the one in `codec.py` |
+| `codec.py` | The compact chunk format: the writer and the reader in Python |
+| `native.py` | The reader and the writer in native code: finds and loads the library built from `native/`, gives a chunk with the interface of the one in `codec.py`, and hands the rows of a new chunk to the library |
 | `reference.py` | The simple chunk and index formats that the compact ones are checked against |
 | `tokenindex.py` | The token index: build, look up, merge, remap; its slices and the reader that fetches them one by one |
 | `segment.py` | The segment file and its footer; the number of a chunk |
@@ -1403,14 +1446,15 @@ The footers object, which was first in this list, is built (section 4.7).
    engine holds every value whole but answers as Quickwit does, so a pattern
    on a field with long values is still checked event by event by the query layer
    (section 9).
-7. The rest of the native core. The reader is native since 26 December 2026
-   (section 7). Three parts are left, in the order of what they would give. The
-   exact check and the aggregation of a search in native code, or the chunks of one
-   search read by threads: a chunk is read 13 times faster by 8 threads than by one
-   thread with the Python reader, and a search does not see it yet. The writer of a
-   chunk, which with the preparation of an event is 108 of the 235 microseconds an
-   event costs to ingest. A second compression method for the streams: unpacking
-   LZMA is now most of what finding a word costs.
+7. The rest of the native core. The reader is native since 26 December 2026 and
+   the writer since 27 December 2026 (section 7). Three parts are left, in the order
+   of what they would give. The exact check and the aggregation of a search in
+   native code, or the chunks of one search read by threads: a chunk is read 13
+   times faster by 8 threads than by one thread with the Python reader, and a search
+   does not see it yet. The preparation of an event (`rows.prepare`), which is now
+   the larger part of an ingest, and with it a way to hand rows to the library
+   without writing them as JSON text first. A second compression method for the
+   streams: unpacking LZMA is now most of what finding a word costs.
 8. The roll-up tree without sample events in every bucket.
 9. A chunk that points at the source object instead of holding the events, for sources
    whose raw files stay in the lake: the index would then be the token index alone,

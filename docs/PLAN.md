@@ -63,8 +63,9 @@ Decisions that follow from the research:
    queries. Scanner has no Sigma runtime.
 6. **Python for the control and ingest path, plain JavaScript modules for the web app,
    Rust for the core of the built-in engine.** Since 26 December 2026 the chunk reader
-   is a Rust library (`native/`) that Python loads; the product still runs without it,
-   on the Python reader. The writer of a chunk and the check of a match are Python.
+   is a Rust library (`native/`) that Python loads, and since 27 December 2026 the
+   chunk writer is too; the product still runs without it, on the Python reader and
+   writer. The preparation of an event and the check of a match are Python.
 
 ## 3. Parity map
 
@@ -654,3 +655,16 @@ first design-partner conversations.
   does not notice a segment whose receipt was lost, and nothing but `engine repair`
   reports one; what was not known is not written down, so a process that stops
   before it has its answer sends the batch again; a real bucket.
+- 27 Dec: the chunk writer in Rust, asked for by the owner if it paid. It did: the
+  writer was 46% to 59% of an ingest in a profile. The library (`write.rs`, `pack.rs`,
+  `deflate.rs` in `native/trailgrep-core`) is handed the rows of a chunk as JSON text
+  and writes the chunk the Python writer writes, on up to four threads;
+  `store.Formats.encode` chooses between the two (`TRAILGREP_CHUNK_NATIVE_WRITE`,
+  `TRAILGREP_CHUNK_WRITE_THREADS`). Both gave the same bytes for 28 chunks of six sets
+  and 786 encodings of the test events, on macOS and in a Linux container. One process
+  ingests 1.2 to 1.5 times faster with the library on one thread and 1.3 to 1.7 times
+  faster on up to four (1.3 to 1.6 and 1.5 to 2.0 in the container), on 21% to 38% less
+  CPU time (`bench/results/chunk-writer-native.md`). Not done: the whole CloudTrail set
+  and a node with several workers were not ingested again, so the cost model still
+  has the CPU of the Python writer; the preparation of an event is Python and is now
+  the larger part of an ingest; the rows cross as JSON text.

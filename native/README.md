@@ -1,11 +1,12 @@
 # The native core of the chunk engine
 
-`trailgrep-core` is a Rust library that reads the chunks of the built-in `chunk`
-engine: the bytes `trailgrep.engine.chunk.codec.encode_chunk` writes, in format
-versions 1 and 2. It is the read side only. Chunks are still written by the Python
-codec, and the Python reader (`codec.decode_chunk`) stays in the tree as the reference:
-the native reader is held to its answers, value for value and type for type, by
-`tests/engine/test_chunk_native.py`.
+`trailgrep-core` is a Rust library that reads and writes the chunks of the built-in
+`chunk` engine. It reads the bytes `trailgrep.engine.chunk.codec.encode_chunk` writes,
+in format versions 1 and 2, and it writes version 2 chunks as that function does. The
+Python reader and writer (`codec.decode_chunk`, `codec.encode_chunk`) stay in the tree
+as the reference: the native reader is held to the answers of the Python one, value
+for value and type for type, by `tests/engine/test_chunk_native.py`, and the native
+writer to the chunks of the Python one by `tests/engine/test_chunk_native_write.py`.
 
 Python stays above it. `src/trailgrep/engine/chunk/native.py` loads the library with
 `ctypes` (there is no compiled extension module) and wraps a chunk in `NativeChunk`,
@@ -49,6 +50,59 @@ library. Plain `cargo build --release` in `native/` gives the same code without 
 `TRAILGREP_CHUNK_NATIVE` says whether it is used: `auto` (the default: when it can be
 loaded), `off`, or `require` (an error when it cannot be loaded). A library whose
 `tg_abi_version()` is not the number `native.py` expects counts as absent.
+`TRAILGREP_CHUNK_NATIVE_WRITE=off` keeps the library for reading and writes chunks
+with the Python writer; `trailgrep engine show` says which code does each.
+
+## The writer
+
+`native.encode_chunk(rows, effort, deflate_only=, deflate_within=, threads=)` gives the
+bytes `codec.encode_chunk` gives for the same rows and arguments, or None when the
+rows are left to the Python writer. `store.Formats.encode` is the one caller.
+
+Python hands the rows of a chunk over as one JSON text (`json.dumps` without spaces),
+and with it the constants of the Python writer (`codec._KIN`, `_INLINE`, `_BUNDLE`,
+`_FIXED_ROWS` and the others), so that `codec.py` stays the one place where they are
+set. The library takes the literals of the leaves and of the keys out of that text
+as they stand, and then does what the Python writer does, step for step: the shape of
+each row and the tables, the groups of values, the form of each group (text, one
+value, a dictionary, numbers, strings of one shape, a group that follows from another
+one), which groups share a stream, and the compression of each stream. Where the
+Python writer weighs two forms by what zlib makes of them, the library asks zlib the
+same question, and where the Python writer reads a packed group back before it trusts
+it, the library reads it back with its own reader.
+
+What it writes is therefore the chunk the Python writer writes. With the same zlib on
+both sides the tests found the same bytes for every chunk; with another zlib (a
+library that bundles its own) the bytes were still the same in every case that was
+tried, and the tests then hold the two to the same rows only, since another zlib may
+weigh two forms differently.
+
+A large chunk is written on several threads: the form of each group is chosen on
+one of them, and each stream is compressed on one. The pieces are put together in
+their order, so the bytes do not depend on the number of threads.
+`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` (as many as the process may use, four at
+most) or a number from 1 to 64; a chunk with less than 256 KiB to pack or to compress
+is written on one. A worker process of an ingest node is given the processors of its
+machine divided by the workers of the node (`ingestnode.writer_threads`).
+
+The library leaves the rows to the Python writer when
+
+* the row of an event holds something JSON does not have: a tuple, a key that is no
+  `str`, a subclass of `str`, `int`, `list` or `dict`. `rows.prepare` says so for
+  every event (`Prepared.plain`) and the chunk such a row is in is not offered to the
+  library. The Python writer stores what it stored before, or raises what it raised;
+* `json.dumps` does not take the rows (on Python 3.9, rows nested deeper than about a
+  thousand containers; the library itself writes rows of any depth up to the 100,000
+  of the Python writer, without a stack as deep as the rows);
+* the text is 4 GiB or more, a row is nested deeper than 100,000, or a constant of
+  the Python writer is no number the library takes.
+
+One difference is known and kept. A group of timestamps that all end in the same
+short text (`2026-12-20 10:00:00 UTC`) is packed as numbers and that text. The Python
+writer finds the text with a pattern whose `\d` means the digits of every script; the
+library does not carry that table, and leaves a group as text when the text after
+the seconds holds a numeral outside ASCII (`... ٣`). Both chunks are read as the rows
+that went in; the library's is the larger one.
 
 ## Testing
 
@@ -81,9 +135,14 @@ find the library where the build put it; the other unit tests run without it.
 | `spell.rs`, `ints.rs` | number forms: integers, decimals as `repr` writes them, timestamps |
 | `json.rs` | JSON as bytes: a scanner, a parser for directories, escapes |
 | `error.rs` | the two ways to fail, the limits, the output buffer |
+| `write.rs` | the writer: rows split into shapes and leaves, the plan of a chunk, its streams, directory and bytes; the threads |
+| `pack.rs` | the storage form of one group of values, as the writer chooses it, and groups that follow from other groups |
+| `deflate.rs` | zlib as the writer uses it: the size a text deflates to, raw deflate at a level |
 
-`unsafe` is in `ffi.rs` (pointers to slices and back) and in `lzma.rs` (the calls
-into liblzma); every other module is compiled with `#![deny(unsafe_code)]`.
+`unsafe` is in `ffi.rs` (pointers to slices and back), in `lzma.rs` (the calls into
+liblzma) and in `deflate.rs` (the calls into zlib); every other module is compiled
+with `#![deny(unsafe_code)]`. The threads of the writer are scoped threads of the
+standard library and need none.
 
 A value never becomes a Rust `String`: it is the bytes of its JSON literal from the
 chunk to Python, so a lone surrogate, a huge integer, `-0.0` or `NaN` arrive as they
@@ -126,13 +185,28 @@ that the caller gives back with `tg_buf_free`:
                       TgBuf *out);
     int32_t  tg_unpack(uint32_t method, uint32_t parameter, const uint8_t *data, size_t len,
                        uint64_t raw, TgBuf *out);
+    int32_t  tg_encode(const uint8_t *rows, size_t len, const double *options, size_t count,
+                       TgBuf *out);
+    int32_t  tg_zlib_version(TgBuf *out);
 
 The bytes given to `tg_open` must stay where they are, unchanged, until `tg_close`
 (`native.py` keeps an immutable `bytes` on the chunk). A handle has a lock in it:
 calls on one chunk wait for each other, calls on different chunks run side by side.
 `tg_spell` and `tg_unpack` exist for the tests of number spelling and decompression.
 `tg_keys` and `tg_times` were added without a new version number: `native.py` looks
-them up by name and does without them in a library that lacks them.
+them up by name and does without them in a library that lacks them. So were
+`tg_encode` and `tg_zlib_version`: with a library that lacks them chunks are written
+by the Python writer.
+
+`tg_encode` takes the JSON text of a list of rows and 18 numbers: whether the effort
+is `dense`, whether only deflate is used, the share within which deflate is taken,
+the deflate level, then `_INLINE`, `_BUNDLE`, `_KIN`, `_KIN_BYTES`, `_KIN_LINES`,
+`_TABLE_ROWS`, `_LOOSE_DEPTH`, `_FIXED_ROWS`, `_FIXED_BITS`, `_FIXED_SHAPES`,
+`_RANDOM_SHARE`, `_SMALL_DICT` and `_PROBE` of `codec.py`, and the threads (0: the
+library chooses). The buffer is the chunk. Status 2 means the rows are left to the
+Python writer. It needs no handle and holds no lock: any number of chunks are written
+side by side. `tg_zlib_version` gives the version of the zlib the library was built
+with, which the tests compare with Python's.
 
 One call does the work of one method and one buffer carries the answer:
 
@@ -173,7 +247,8 @@ One call does the work of one method and one buffer carries the answer:
 | --- | --- | --- |
 | `memchr` | Unlicense OR MIT | searching bytes |
 | `crc32fast` (with `cfg-if`) | MIT OR Apache-2.0 | the checksum of a chunk |
-| `flate2` (with `libz-sys`, `libc`) | MIT OR Apache-2.0 | zlib and raw deflate, through the zlib of the system |
+| `flate2` (with `libz-sys`, `libc`) | MIT OR Apache-2.0 | reading zlib and raw deflate, through the zlib of the system |
+| `libz-sys` | MIT OR Apache-2.0 | writing: zlib called as Python calls it (level, raw deflate, memory level 9). It links the zlib of the system, or builds the one it bundles (Zlib licence) where the system has no headers for it |
 | `liblzma-sys` (with `libc`) | MIT OR Apache-2.0 | raw LZMA2; it builds the xz it bundles (0BSD) into the library |
 
 At build time `cc`, `pkg-config`, `vcpkg`, `shlex`, `jobserver` and `find-msvc-tools`
