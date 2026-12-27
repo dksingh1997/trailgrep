@@ -25,7 +25,8 @@ The library is looked for in this order, under the names `libtrailgrep_core.dyli
   3. `native/target/release` of a source checkout, where `native/build.sh` puts it.
 
 A library whose `tg_abi_version()` is not the number this module expects is taken for
-absent.
+absent. A library that was built before `keys` and `times` were added is used without
+them: both then answer None, as they do for a chunk the Python reader has.
 
 How answers cross
 -----------------
@@ -138,6 +139,13 @@ class _Library(object):
             found.argtypes = list(arguments)
             return found
 
+        def later(name: str, *arguments: Any) -> Any:
+            """A function that an older build of the library does not have."""
+            try:
+                return function(name, *arguments)
+            except AttributeError:
+                return None
+
         self.open = function("tg_open", data, size, ctypes.POINTER(ctypes.c_void_p),
                              ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint32), out)
         self.opened = function("tg_opened", handle, out)
@@ -148,6 +156,8 @@ class _Library(object):
         self.holders = function("tg_holders", handle, data, size, out)
         self.leaves = function("tg_leaves", handle, data, size, out)
         self.stamps = function("tg_stamps", handle, data, size, out)
+        self.keys = later("tg_keys", handle, data, size, out)
+        self.times = later("tg_times", handle, data, size, out)
         self.top_values = function("tg_top_values", handle, data, size, ctypes.c_int32, out)
         self.top_keys = function("tg_top_keys", handle, out)
         self.fields = function("tg_fields", handle, out)
@@ -433,6 +443,32 @@ def _stamps(found: bytes) -> Optional[Tuple[List[int], Tuple[int, str], Tuple[in
     return _numbers(data[at + size:], _I64), (low, texts[0]), (high, texts[1])
 
 
+@_reading
+def _grouped(found: bytes, count: int) -> Tuple[List[Any], List[int]]:
+    """The answer of `tg_keys`: the keys, and for every row the number of its key."""
+    data = memoryview(found)
+    rows, keys, size = _THREE.unpack_from(data, 0)
+    at = _THREE.size + 4 * rows
+    numbers = _numbers(data[_THREE.size:at])
+    listed = _loads(data[at:at + size])
+    if rows != count or len(numbers) != count or len(listed) != keys \
+            or (numbers and max(numbers) >= keys):
+        raise ValueError("corrupt chunk: %d keys for %d rows of %d" % (keys, rows, count))
+    return listed, numbers
+
+
+@_reading
+def _times(found: bytes, count: int) -> Optional[List[int]]:
+    """The answer of `tg_times`: nothing, or the nanoseconds of every row."""
+    data = memoryview(found)
+    if not struct.unpack_from("<I", data, 0)[0]:
+        return None
+    numbers = _numbers(data[4:], _I64)
+    if len(numbers) != count:
+        raise ValueError("corrupt chunk: %d times for %d rows" % (len(numbers), count))
+    return numbers
+
+
 _keys = _reading(lambda found: set(_loads(found)))
 _names = _reading(_loads)
 
@@ -680,6 +716,53 @@ class NativeChunk(object):
             if found is None:
                 return self._twin.leaves(path)  # type: ignore[union-attr]
             return _leaves(found)
+
+    def keys(self, paths: Sequence[str]) -> Optional[Tuple[List[Any], List[int]]]:
+        """The rows by what they have in some fields: the distinct combinations of
+        leaves (a key is a list with, for each path, the leaves `leaves` gives for a
+        row), in the order in which the rows first have them, and for every row the
+        number of its key. Two rows with one number have the same leaves in these
+        fields; two keys can still be equal (`1.0` and `1.00` are one value), and the
+        caller that tells keys apart by their values finds that out.
+
+        None when this cannot say: a library without the call, a chunk the Python
+        reader has, a path that is no string. The caller then reads `leaves`, which
+        say the same row by row. `codec.Chunk` has no such method."""
+        function = self._library.keys
+        if function is None:
+            return None
+        try:
+            names = [path.encode("utf-8", "surrogatepass") for path in paths]
+        except (AttributeError, TypeError, UnicodeError):
+            return None
+        packed = struct.pack("<%dI" % (len(names) + 1), len(names),
+                             *map(len, names)) + b"".join(names)
+        with self._lock:
+            found = self._ask(function, packed, len(packed))
+            if found is None:
+                return None
+            return _grouped(found, self.count)
+
+    def times(self, path: str) -> Optional[List[int]]:
+        """For a field that every row has as one timestamp written like
+        `2026-12-20T10:00:00Z` or `2026-12-20T10:00:00.123Z` (see `strict_nanos` in
+        `native/trailgrep-core/src/leaves.rs`): the nanoseconds of each since 1970, in
+        the order of the rows, as `trailgrep.engine.fake._nanos` reads them. None for
+        every other field, for a library without the call and for a chunk the Python
+        reader has: `stamps` and `leaves` have the values. `codec.Chunk` has no such
+        method."""
+        function = self._library.times
+        if function is None or not isinstance(path, str):
+            return None
+        try:
+            key = path.encode("utf-8", "surrogatepass")
+        except UnicodeError:
+            return None
+        with self._lock:
+            found = self._ask(function, key, len(key))
+            if found is None:
+                return None
+            return _times(found, self.count)
 
     def stamps(self, path: str) -> Optional[Tuple[List[int], Tuple[int, str], Tuple[int, str]]]:
         """For a field that every row has as one timestamp, all in one spelling: the
