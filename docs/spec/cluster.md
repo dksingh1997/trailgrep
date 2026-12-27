@@ -42,6 +42,12 @@ A search that reads fewer than four chunks or fewer than
 `TRAILGREP_CHUNK_SCAN_MIN_ROWS` events is read by the server itself, with or without
 nodes.
 
+Whoever reads a chunk checks a filter once for every different value the chunk holds in
+the fields the filter reads. A chunk with more than `TRAILGREP_CHUNK_GROUP_VALUES`
+different values (2048; 0 to 1,000,000) is answered through the words of the filter: the
+rows that hold them are found first and only those are checked. The setting is read when
+a process starts, by the server and by every search node, and changes no answer.
+
 ### 2.2 The interface
 
 A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
@@ -315,6 +321,7 @@ process that ingests or merges.
 |---|---|---|
 | `TRAILGREP_CHUNK_ROWS` | 8000 | Events in a chunk (100 to 1,000,000). A chunk is fetched and decoded whole |
 | `TRAILGREP_CHUNK_COMPRESSION` | auto | Writers and compactors can use `deflate` to skip LZMA2 on new streams, keeping the same column encodings and format. Readers accept mixed chunks. |
+| `TRAILGREP_CHUNK_DEFLATE_WITHIN` | 5 | With `auto`: a stream is written with DEFLATE when that is at most this many percent larger than LZMA2 (0 to 1000). DEFLATE is read several times faster, so a larger number gives a larger index that is searched faster. Readers accept mixed chunks. |
 | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | 256 | The most chunks in a merged segment (2 to 4096). A segment is one object, with one footer and one word index. With 2, nothing is merged. The default was 64 until 26 Dec 2026 |
 | `TRAILGREP_CHUNK_MERGE_AT` | 8 | Small segments of about one size are merged once this many have gathered (2 to 64) |
 

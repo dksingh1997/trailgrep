@@ -103,6 +103,7 @@ is the same as without nodes.
 | `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | The search nodes, as `http://host:port` addresses separated by commas. A host name that resolves to several addresses stands for all of them |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` | Server | The processors less one, at most 8 | Worker processes of the server itself. They read when no search node answers |
+| `TRAILGREP_CHUNK_GROUP_VALUES` | Server and every search node | `2048` | The most different values of a filter's fields in a chunk that are checked one by one. A chunk with more is answered through the words of the filter. It changes no answer |
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
 | `--workers` | Search node | `TRAILGREP_CHUNK_SCAN_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Processes of the node that read chunks, from 0 to 64 |
 | `TRAILGREP_CHUNK_CACHE_DIR`, `TRAILGREP_CHUNK_CACHE_BYTES` | Search node | A temporary folder, `8GiB` | Where a node keeps what it read from the bucket, and how much |
@@ -303,6 +304,7 @@ it was built, a search read the last 256 KiB of each segment, and the search abo
 |---|---|---|
 | `TRAILGREP_CHUNK_ROWS` | `8000` | Events in a chunk, from 100 to 1,000,000 |
 | `TRAILGREP_CHUNK_COMPRESSION` | `auto` | Set on writers and compactors. `deflate` skips LZMA2 for faster compression and decompression. Measure the storage increase on your data. Readers accept both settings in the same index. |
+| `TRAILGREP_CHUNK_DEFLATE_WITHIN` | `5` | Set on writers and compactors. With `auto`, a stream is written with DEFLATE when that is at most this many percent larger than LZMA2, from 0 to 1000. A larger number gives chunks that are larger and read faster. Readers accept any mix |
 | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | `256` | The most chunks in a merged segment, from 2 to 4096. With `2` nothing is merged |
 | `TRAILGREP_CHUNK_MERGE_AT` | `8` | Small segments of about one size are merged once this many have gathered, from 2 to 64 |
 

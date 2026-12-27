@@ -31,6 +31,7 @@
       "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
       "TRAILGREP_CHUNK_SCAN_WORKERS": {"default": "processors - 1, at most 8", "meaning": "worker processes of the server itself; they read when no search node answers. 0: none"},
       "TRAILGREP_CHUNK_SCAN_MIN_ROWS": {"default": 40000, "meaning": "a search that reads fewer events is not spread at all"},
+      "TRAILGREP_CHUNK_GROUP_VALUES": {"default": 2048, "range": [0, 1000000], "meaning": "a filter is checked once for every different value a chunk holds in the fields it reads; a chunk with more different values than this is answered through the words of the filter, row by row. Set on every process that searches (the server and the search nodes). It changes no answer"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
       "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
       "TRAILGREP_CHUNK_LIST_SECONDS": {"default_seconds": 0, "meaning": "how long a listing of the index is used again. Each search then asks, with two small requests, whether the commit record of that listing is still the newest: a deletion or a merge on another machine, and an index that was deleted and created again, are seen at once, and only new events are seen later"},
@@ -89,6 +90,8 @@
       "TRAILGREP_CHUNK_SEGMENT_CHUNKS": {"default": 256, "range": [2, 4096], "meaning": "the most chunks in a merged segment (one object in the bucket); 2 means never merge. The default was 64 until 26 December 2026: segments written with it count as small and are merged as events come in, or at once by `trailgrep engine compact`"},
       "TRAILGREP_CHUNK_MERGE_AT": {"default": 8, "range": [2, 64], "meaning": "small segments of about one size are merged into one once this many have gathered; fewer means fewer segments to read and more bytes written again. Fixed in the code at 8 until 26 December 2026"},
       "TRAILGREP_CHUNK_SLICE_KEYS": {"default": 32768, "range": [64, 4194304], "meaning": "the most entries (a word in a chunk) in a slice of the word index, about 50 KB a slice; 0 cuts no word index into slices. A search fetches the slice a word is in"},
+      "TRAILGREP_CHUNK_COMPRESSION": {"default": "auto", "choices": ["auto", "deflate"], "meaning": "how the streams of a new chunk are compressed: auto chooses between DEFLATE and LZMA2 stream by stream (see TRAILGREP_CHUNK_DEFLATE_WITHIN), deflate never takes LZMA2, which gives a larger index that is written and searched faster. A search reads chunks written either way"},
+      "TRAILGREP_CHUNK_DEFLATE_WITHIN": {"default": 5, "range": [0, 1000], "meaning": "with auto compression, a stream is written with DEFLATE when that is at most this many percent larger than LZMA2; DEFLATE is read several times faster, so a larger number gives a larger index that is searched faster, and 0 always takes the smaller of the two. Measured on a 250 MB set: 20 stored 1.5% more and 30 stored 3.2% more than 5, deflate 7.5% more"},
       "fixed_in_code": {
         "largest_chunk_text_bytes": "12 MiB, or 1536 bytes for each event of TRAILGREP_CHUNK_ROWS when that is more"
       }

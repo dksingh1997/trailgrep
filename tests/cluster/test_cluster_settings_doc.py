@@ -14,7 +14,8 @@ from trailgrep.cli import parser as cli_parser
 from trailgrep.cli.commands import node
 from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
 from trailgrep.engine import registry
-from trailgrep.engine.chunk import commit, fanout, maintain, remote, store, tokenindex
+from trailgrep.engine.chunk import (codec, commit, fanout, maintain, remote, search, store,
+                                    tokenindex)
 from trailgrep.objstore import lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,6 +80,9 @@ def test_the_server_settings_have_the_defaults_of_the_code():
         remotefan.DEFAULT_TIMEOUT
     assert remotefan.TIMEOUT_VARIABLE == "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"
     assert settings["TRAILGREP_CHUNK_SCAN_MIN_ROWS"]["default"] == fanout.MIN_ROWS
+    values = settings[search.GROUP_VALUES_VARIABLE]
+    assert values["default"] == search.DEFAULT_GROUP_VALUES
+    assert values["range"] == [0, search.MOST_GROUP_VALUES]
     assert "at most %d" % fanout.MAX_WORKERS in settings["TRAILGREP_CHUNK_SCAN_WORKERS"]["default"]
     assert settings["TRAILGREP_CHUNK_CACHE_BYTES"]["default"] == \
         "%dGiB" % (remote.DEFAULT_CACHE_BYTES >> 30)
@@ -150,6 +154,12 @@ def test_the_writer_settings_are_those_of_the_command():
     slices = sizes[tokenindex.SLICE_VARIABLE]
     assert slices["default"] == tokenindex.DEFAULT_SLICE_PAIRS
     assert slices["range"] == [64, 1 << 22]
+    # How the streams of a chunk are compressed changes its size and nothing else.
+    assert sizes[store.COMPRESSION_VARIABLE] == dict(
+        sizes[store.COMPRESSION_VARIABLE], default="auto", choices=["auto", "deflate"])
+    within = sizes[store.DEFLATE_WITHIN_VARIABLE]
+    assert within["default"] == round(codec._DEFLATE_WITHIN * 100)
+    assert within["range"] == [0, store.DEFLATE_WITHIN_MOST]
     # What was fixed in the code and is a setting now is listed as a setting only.
     assert list(sizes["fixed_in_code"]) == ["largest_chunk_text_bytes"]
     for word in writers["command"].split():
