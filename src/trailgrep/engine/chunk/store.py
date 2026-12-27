@@ -76,10 +76,15 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
            "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS",
-           "COMPRESSION_VARIABLE"]
+           "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST"]
 
 REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
 COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
+#: With `auto` compression: a stream of a new chunk is deflated when that is at most
+#: this many percent larger than LZMA2, which is read several times slower. Not set,
+#: the codec's own share is used (5 percent).
+DEFLATE_WITHIN_VARIABLE = "TRAILGREP_CHUNK_DEFLATE_WITHIN"
+DEFLATE_WITHIN_MOST = 1000.0
 META_FILE = "index.json"
 LOCK_FILE = "lock"
 _REFERENCE_CHUNK = b"TGR1"
@@ -240,6 +245,19 @@ class Formats(object):
         if self.compression not in ("auto", "deflate"):
             raise EngineError("chunk engine: %s must be auto or deflate, got %r"
                               % (COMPRESSION_VARIABLE, self.compression))
+        #: The share by which a deflated stream may be larger than LZMA2 and still be
+        #: written (0.3 is 30 percent), or None for the share of the codec.
+        self.deflate_within: Optional[float] = None
+        text = os.environ.get(DEFLATE_WITHIN_VARIABLE, "").strip()
+        if text:
+            try:
+                percent = float(text)
+            except ValueError:
+                percent = -1.0
+            if not 0.0 <= percent <= DEFLATE_WITHIN_MOST:
+                raise EngineError("chunk engine: %s must be a percentage from 0 to %d, got %r"
+                                  % (DEFLATE_WITHIN_VARIABLE, DEFLATE_WITHIN_MOST, text))
+            self.deflate_within = percent / 100.0
         self.codec = codec
         self.index = index
         self.compact = codec is not reference and index is not reference
@@ -273,8 +291,12 @@ class Formats(object):
         return "native" if self.native is not None else "python"
 
     def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
-        if self.compression == "deflate" and self.codec is not reference:
+        if self.codec is reference:
+            return self.codec.encode_chunk(rows, effort)
+        if self.compression == "deflate":
             return self.codec.encode_chunk(rows, effort, deflate_only=True)
+        if self.deflate_within is not None:
+            return self.codec.encode_chunk(rows, effort, deflate_within=self.deflate_within)
         return self.codec.encode_chunk(rows, effort)
 
     def decode(self, data: Any) -> Any:

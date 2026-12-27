@@ -78,6 +78,8 @@ stream is an aux area followed by a text area and holds whole groups, or the loo
 "dense" compresses a stream with deflate when that is within `_DEFLATE_WITHIN` of what
 LZMA2 gives, which is read several times faster, and with LZMA2 otherwise; the head and
 the loose rows, which most readers need, are always deflated. "fast" deflates lightly.
+A writer can be told another share than `_DEFLATE_WITHIN` (`deflate_within` of
+`encode_chunk`): a larger one gives chunks that are larger and read faster.
 
 Version 1 is one stream for everything:
 
@@ -2711,19 +2713,20 @@ def _deflate(data: bytes, level: int) -> bytes:
     return engine.compress(data) + engine.flush()
 
 
-def _squeeze(data: bytes, effort: str, quick: bool = False) -> Tuple[int, int, bytes]:
+def _squeeze(data: bytes, effort: str, quick: bool = False,
+             within: Optional[float] = None) -> Tuple[int, int, bytes]:
     """(method, parameter, stored bytes) for one stream of a version 2 chunk. "fast"
     deflates lightly. "dense" takes the smaller of deflate and LZMA2, and deflate also
-    when it is larger by no more than `_DEFLATE_WITHIN`: it is read several times
-    faster. `quick` is for a stream that every reader needs: deflate, whatever LZMA2
-    would give."""
+    when it is larger by no more than the share `within` (`_DEFLATE_WITHIN` when it
+    is not given): it is read several times faster. `quick` is for a stream that
+    every reader needs: deflate, whatever LZMA2 would give."""
     if not data:
         return _STORED, 0, data
     packed = _deflate(data, 1 if effort == "fast" else _DEFLATE_LEVEL)
     method, parameter = _RAW_DEFLATE, 0
     if effort != "fast" and not quick:
         exponent, other = _lzma_stream(data)
-        if len(packed) > len(other) * (1.0 + _DEFLATE_WITHIN):
+        if len(packed) > len(other) * (1.0 + (_DEFLATE_WITHIN if within is None else within)):
             method, parameter, packed = _LZMA, exponent, other
     return (method, parameter, packed) if len(packed) < len(data) else (_STORED, 0, data)
 
@@ -2752,17 +2755,20 @@ class _Plan(object):
 
 
 def encode_chunk(events: Sequence[Dict[str, Any]], effort: str = "dense", *,
-                 deflate_only: bool = False) -> bytes:
+                 deflate_only: bool = False, deflate_within: Optional[float] = None) -> bytes:
     """Encode events (dicts as `json.loads` gives them) into the bytes of one chunk.
 
     `effort` "dense" gives the smallest bytes; "fast" takes for every column the first
     form that is cheap to find and compresses lightly. Both are read by `decode_chunk`.
-    With `deflate_only`, keep the column plan but skip LZMA2 on every stream.
+    With `deflate_only`, keep the column plan but skip LZMA2 on every stream. With
+    `deflate_within`, a stream is deflated when that is at most this share larger than
+    LZMA2 (0.3 is 30%), in place of the share this module has (`_DEFLATE_WITHIN`).
     The same settings and events always give the same bytes. Raises TypeError for a value that JSON
     does not have (a tuple, bytes, a key that is not a str, a subclass of a JSON type):
     it could not be given back as it is.
     """
-    return _write_two(_plan(events, effort), effort, deflate_only=deflate_only)
+    return _write_two(_plan(events, effort), effort, deflate_only=deflate_only,
+                      deflate_within=deflate_within)
 
 
 def _encode_one(events: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
@@ -2913,9 +2919,11 @@ def _kin(lines: List[bytes], homes: Dict[bytes, int]) -> int:
 
 def _write_two(plan: _Plan, effort: str,
                squeeze: Callable[..., Tuple[int, int, bytes]] = _squeeze, *,
-               deflate_only: bool = False) -> bytes:
+               deflate_only: bool = False, deflate_within: Optional[float] = None) -> bytes:
     """The bytes of a version 2 chunk: the head, the streams and the side area.
-    `squeeze` compresses one stream (the tests store them as they are)."""
+    `squeeze` compresses one stream (the tests store them as they are); it is given
+    `deflate_within` only when there is one."""
+    share = () if deflate_within is None else (deflate_within,)
     cells, tables = plan.cells, plan.tables
     # Stream 0 is the head, stream 1 the skeletons. Per stream: its aux and text parts.
     parts: List[Tuple[List[bytes], List[bytes]]] = [
@@ -2984,7 +2992,7 @@ def _write_two(plan: _Plan, effort: str,
     for number in range(1, len(parts)):
         # The loose rows are read by every `leaves`, like the head: deflate for both.
         method, parameter, stored = squeeze(b"".join(parts[number][0] + parts[number][1]),
-                                            effort, deflate_only or number == loose[1])
+                                            effort, deflate_only or number == loose[1], *share)
         packed.append(stored)
         listed.append([method, parameter, len(stored), sizes[number][0], sizes[number][1]])
     directory = _to_bytes(json.dumps(
