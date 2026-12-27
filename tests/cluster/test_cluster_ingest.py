@@ -739,6 +739,44 @@ def test_the_worker_processes_of_a_node_do_not_end_on_a_signal_to_the_group(monk
     assert results.items and results.items[0]["ok"] is False, "it still reports"
 
 
+def test_the_claimers_of_a_node_share_its_processors_for_writing_chunks(monkeypatch):
+    """Each claimer is a process, and the native writer of the chunk engine writes a
+    large chunk on several threads: a node gives each claimer its share, so that all
+    of them together take no more than the machine has."""
+    import signal
+
+    from trailgrep.engine.chunk import store
+    assert ingestnode.WRITER_THREADS_VARIABLE == store.WRITE_THREADS_VARIABLE
+    assert 1 <= ingestnode.WRITER_THREADS_MOST <= store.WRITE_THREADS_MOST
+    shares = [ingestnode.writer_threads(workers, 8) for workers in (1, 2, 3, 4, 5, 8, 9, 64)]
+    assert shares == [4, 4, 2, 2, 1, 1, 1, 1]
+    assert ingestnode.writer_threads(1, 2) == 2 and ingestnode.writer_threads(1, 1) == 1
+    assert ingestnode.writer_threads(0, 16) == 4 and ingestnode.writer_threads(3) >= 1
+
+    monkeypatch.setattr(signal, "signal", lambda number, handler: None)
+    seen = []
+
+    class Told(object):
+        def __init__(self, settings, halt, **options):
+            pass
+
+        def run(self):
+            seen.append(os.environ.get(ingestnode.WRITER_THREADS_VARIABLE))
+            return ingestnode._new_report()
+
+    class Results(object):
+        def put(self, item):
+            pass
+
+    monkeypatch.setattr(ingestnode, "Claimer", Told)
+    # What the operator set is kept; a claimer that is given no share sets nothing.
+    for before, share, after in (("", 2, "2"), ("  ", 1, "1"), ("auto", 2, "auto"),
+                                 ("6", 2, "6"), ("", 0, "")):
+        monkeypatch.setenv(ingestnode.WRITER_THREADS_VARIABLE, before)
+        ingestnode._claimer_main(None, None, Results(), False, share)
+        assert seen.pop() == after, (before, share)
+
+
 def test_unknown_request_survives_lease_handover_and_runner_timeout(tmp_path, monkeypatch):
     from trailgrep.ingest import runner
     monkeypatch.setattr(runner, "RESOLVE_SECONDS", 0.0)

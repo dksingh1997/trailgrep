@@ -201,6 +201,13 @@ class ChunkEngine(object):
         processes of a fanned-out search read it for themselves."""
         return self.formats.reader
 
+    @property
+    def writer(self) -> str:
+        """What writes new chunks: `native` (the library written in Rust), `python`, or
+        `reference`. Where the native reader is used the native writer is too, unless
+        `TRAILGREP_CHUNK_NATIVE_WRITE` is `off`."""
+        return self.formats.chunk_writer
+
     def __getstate__(self) -> Dict[str, Any]:
         state = {"root": self.root, "timeout": self.timeout, "chunk_rows": self.chunk_rows,
                  "chunk_bytes": self.chunk_bytes, "reference": not self.formats.compact,

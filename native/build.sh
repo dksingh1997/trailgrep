@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the native chunk reader, the library `trailgrep.engine.chunk.native` loads:
+# Build the native chunk reader and writer, the library `trailgrep.engine.chunk.native`
+# loads:
 #
 #   native/target/release/libtrailgrep_core.dylib    (macOS)
 #   native/target/release/libtrailgrep_core.so       (Linux)

@@ -87,8 +87,8 @@ from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
 __all__ = ["NodeSettings", "Claimer", "StaleJob", "run_node", "job_status", "forget_job",
-           "partition_of", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
-           "DEFAULT_BATCH_BYTES", "JOB_NAME"]
+           "partition_of", "writer_threads", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
+           "DEFAULT_BATCH_BYTES", "JOB_NAME", "WRITER_THREADS_VARIABLE", "WRITER_THREADS_MOST"]
 
 #: Parts the objects of a source are spread over. More parts than claimers, so that
 #: the last ones are not left to a few; few enough that looking at all of them is cheap.
@@ -99,6 +99,13 @@ DEFAULT_BATCH_EVENTS = 16000
 DEFAULT_BATCH_BYTES = 64 * 1024 * 1024
 #: How old the listing of the source may be before it is made again.
 DEFAULT_LIST_SECONDS = 30.0
+#: What the chunk engine reads for the threads its native writer writes one chunk on
+#: (`engine.chunk.store.WRITE_THREADS_VARIABLE`). Named here and not read from the
+#: engine package: a node works with any engine.
+WRITER_THREADS_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS"
+#: The most of those threads a claimer of a node with several is given when the
+#: variable is not set: what a process on its own takes.
+WRITER_THREADS_MOST = 4
 MAX_ATTEMPTS = 3
 #: Seconds a part that someone else holds is left alone before it is looked at again.
 #: It is looked at sooner when its lease changes: the holder let go of it, or wrote it again.
@@ -994,10 +1001,23 @@ class Claimer(object):
         return report
 
 
+def writer_threads(workers: int, processors: Optional[int] = None) -> int:
+    """The threads each of `workers` claimers of a node writes a chunk on when nothing
+    sets it: the processors of the machine shared between them, `WRITER_THREADS_MOST`
+    at most and one at least. A node with as many claimers as processors, which is
+    the default, then writes each chunk on one thread."""
+    processors = processors or os.cpu_count() or 1
+    return max(1, min(WRITER_THREADS_MOST, processors // max(1, int(workers))))
+
+
 def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
-                  speaks: bool = False) -> None:
+                  speaks: bool = False, threads: int = 0) -> None:
     """Runs in a process of its own: one claimer. One claimer of a node `speaks`: it
-    says on the standard error which files are left alone because of their names."""
+    says on the standard error which files are left alone because of their names.
+    `threads` is its share of the processors for writing a chunk (`writer_threads`),
+    taken where the operator set none; 0 leaves it to the engine."""
+    if threads and not os.environ.get(WRITER_THREADS_VARIABLE, "").strip():
+        os.environ[WRITER_THREADS_VARIABLE] = str(int(threads))
     # The node tells it to stop. A signal that went to the whole process group (Ctrl-C
     # in a terminal, `systemctl stop`) must not end it in the middle of a request.
     for name in ("SIGINT", "SIGTERM"):
@@ -1088,7 +1108,8 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     halt = context.Event()
     results = context.Queue()
     crew = [context.Process(target=_claimer_main,
-                            args=(settings, halt, results, number == 0),
+                            args=(settings, halt, results, number == 0,
+                                  writer_threads(settings.workers)),
                             name="trailgrep-ingest-%d" % (number,))
             for number in range(settings.workers)]
     for process in crew:

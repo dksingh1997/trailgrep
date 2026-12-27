@@ -30,7 +30,8 @@ RESULT_COLUMNS = [("index", "index"), ("status", "status"),
                   ("target", lambda row: _number(row.get("target_documents"))),
                   ("days compared", "days_compared"),
                   ("result", lambda row: "verified" if row.get("ok") else "NOT VERIFIED")]
-#: What `engine show` says of the reader of the built-in engine's chunks.
+#: What `engine show` says of the reader and of the writer of the built-in engine's
+#: chunks.
 CHUNK_READERS = {"native": "native (the library written in Rust)",
                  "python": "Python",
                  "reference": "Python (the reference format)"}
@@ -231,6 +232,10 @@ def engine_show(ctx: Context) -> int:
     if isinstance(reader, str):         # the built-in engine alone has one
         shown["chunk_reader"] = reader
         pairs.append(("chunk reader", CHUNK_READERS.get(reader, reader)))
+    writer = getattr(engine, "writer", None)
+    if isinstance(writer, str):
+        shown["chunk_writer"] = writer
+        pairs.append(("chunk writer", CHUNK_READERS.get(writer, writer)))
     if not shown["answers"]:
         ctx.emit(shown, output.record(pairs))
         raise CliError("The search engine (%s at %s) does not answer. Start it, or check "

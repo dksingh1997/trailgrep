@@ -162,15 +162,20 @@ def _add_all_tokens(texts: List[str], into: Set[str],
 
 
 class Prepared(object):
-    """One event, ready for a chunk."""
+    """One event, ready for a chunk. `plain` says that the row holds nothing but what
+    JSON has: dicts with `str` keys, lists, `str`, `int`, `float`, `bool` and None,
+    each of exactly that type. Only such rows may be given to the native writer; of
+    the others the Python writer says what is wrong with them."""
 
-    __slots__ = ("row", "time_ns", "types", "size")
+    __slots__ = ("row", "time_ns", "types", "size", "plain")
 
-    def __init__(self, row: Dict[str, Any], time_ns: int, types: List[str], size: int) -> None:
+    def __init__(self, row: Dict[str, Any], time_ns: int, types: List[str], size: int,
+                 plain: bool = False) -> None:
         self.row = row
         self.time_ns = time_ns
         self.types = types
         self.size = size
+        self.plain = plain
 
 
 def _entries(given: Any) -> List[str]:
@@ -224,9 +229,13 @@ def _moment(text: Any) -> Tuple[Optional[int], Optional[str]]:
 class _Notes(object):
     """What the walk over one event collects besides the kinds."""
 
-    __slots__ = ("types", "folded", "keys", "long_date", "long")
+    __slots__ = ("types", "folded", "keys", "long_date", "long", "odd")
 
     def __init__(self) -> None:
+        #: The event holds something JSON does not have (a tuple, a key that is no
+        #: `str`, a subclass of a JSON type, any other object). Set where the walk
+        #: leaves its fast paths, so an event without one pays nothing for it.
+        self.odd = False
         self.types: List[str] = []
         self.folded: List[str] = []
         self.keys: List[str] = []
@@ -315,6 +324,8 @@ def _walk(value: Any, path: str, convert: bool, kinds: Optional[Dict[str, int]],
             if not had & bit:
                 kinds[path] = had | bit
             return value
+        if kind is not int and kind is not bool and kind is not float:
+            notes.odd = True
         if isinstance(value, dict):
             new = _walk(dict(value), path, convert, kinds, notes)
             return new if convert else value
@@ -325,7 +336,10 @@ def _walk(value: Any, path: str, convert: bool, kinds: Optional[Dict[str, int]],
     if kind is dict:
         out = None
         for key, child in value.items():
-            name = key if type(key) is str else str(key)
+            name = key
+            if type(key) is not str:
+                name = str(key)
+                notes.odd = True
             if path:
                 new = _walk(child, path + "." + name, convert, kinds, notes)
             elif name == "_all":
@@ -355,7 +369,10 @@ def _stored(event: Dict[str, Any], kinds: Dict[str, int], notes: _Notes) -> Dict
     for key, value in event.items():
         if key == "_all":
             continue
-        name = key if type(key) is str else str(key)
+        name = key
+        if type(key) is not str:
+            name = str(key)
+            notes.odd = True
         if name == "_time" or name == "_ingest_time":
             spelled = _moment(value)[1]
             new: Any = value if spelled is None else spelled
@@ -464,7 +481,7 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
     size = 0
     for text in texts:
         size += len(text)
-    return Prepared(row, time_ns, notes.types, size)
+    return Prepared(row, time_ns, notes.types, size, not notes.odd)
 
 
 # --------------------------------------------------------------------------- reading

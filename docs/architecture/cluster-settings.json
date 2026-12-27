@@ -96,6 +96,14 @@
         "largest_chunk_text_bytes": "12 MiB, or 1536 bytes for each event of TRAILGREP_CHUNK_ROWS when that is more"
       }
     },
+    "what_writes_a_chunk": {
+      "TRAILGREP_CHUNK_NATIVE_WRITE": {"default": "auto", "choices": ["auto", "off"], "meaning": "which code writes chunks. auto: the library written in Rust, wherever that library reads chunks (TRAILGREP_CHUNK_NATIVE); off: the Python writer. Both write the same chunk, and where both are built with the same zlib the same bytes, so writers with either setting can write to one index. A row that holds a value JSON does not have is always written by the Python writer"},
+      "TRAILGREP_CHUNK_WRITE_THREADS": {"default": "auto", "range": [1, 64], "meaning": "threads of the library that write one chunk. auto: as many as the process may use, at most 4; a node with several worker processes gives each the processors of the machine divided by its workers, at most 4. A chunk with little to compress is written on one thread. The bytes of a chunk do not depend on the number"},
+      "fixed_in_code": {
+        "threads_with_auto_at_most": 4,
+        "bytes_of_a_chunk_before_more_than_one_thread": "256 KiB of text to pack or of streams to compress"
+      }
+    },
     "rewrite_what_is_there": {
       "command": "trailgrep engine compact",
       "options": {"--index": {"default": "every index of this deployment", "meaning": "merge this index only; repeat it or separate names with commas"}},

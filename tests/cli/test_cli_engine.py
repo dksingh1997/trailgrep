@@ -97,9 +97,10 @@ def test_show_names_the_provider_the_address_and_the_indexes_with_their_counts(c
     assert ["main", "6", "lean"] in [line.split() for line in lines]
 
     assert "chunk reader" not in result.out, "a row of the built-in engine alone"
+    assert "chunk writer" not in result.out
 
     found = cli.ok("engine", "show", "--json").json()
-    assert "chunk_reader" not in found
+    assert "chunk_reader" not in found and "chunk_writer" not in found
     assert found["provider"] == "quickwit" and found["url"] == QUICKWIT_URL
     assert found["answers"] is True and found["index_prefix"] == "trailgrep-"
     assert found["indexes"] == [{"index": "audit", "documents": 2, "profile": "full"},
@@ -328,6 +329,39 @@ def test_show_says_what_reads_the_chunks_of_the_built_in_engine(tmp_path, monkey
     rows = [line.split(None, 2) for line in cli.ok("engine", "show").out.splitlines()]
     assert ["chunk", "reader", "native (the library written in Rust)"] in rows
     assert cli.ok("engine", "show", "--json").json()["chunk_reader"] == "native"
+
+
+def test_show_says_what_writes_the_chunks_of_the_built_in_engine(tmp_path, monkeypatch):
+    """`chunk writer` is the row after it: the library writes chunks where it reads
+    them, unless `TRAILGREP_CHUNK_NATIVE_WRITE` is `off`."""
+    from trailgrep.engine.chunk import native
+    monkeypatch.delenv(native.WRITE_VARIABLE, raising=False)
+    monkeypatch.setenv(native.MODE_VARIABLE, "off")
+    cli, _ = chunk_cli(tmp_path / "off", batches=1)
+    lines = cli.ok("engine", "show").out.splitlines()
+    rows = [line.split() for line in lines]
+    assert ["chunk", "writer", "Python"] in rows
+    reader, writer = ["chunk", "reader", "Python"], ["chunk", "writer", "Python"]
+    assert rows.index(writer) == rows.index(reader) + 1
+    assert cli.ok("engine", "show", "--json").json()["chunk_writer"] == "python"
+    try:
+        native.library_path()
+    except native.NativeError:
+        return                              # the library is not built on this machine
+    if not native.can_write():
+        return                              # built before it had a writer
+    monkeypatch.setenv(native.MODE_VARIABLE, "require")
+    cli, _ = chunk_cli(tmp_path / "require", batches=1)
+    rows = [line.split(None, 2) for line in cli.ok("engine", "show").out.splitlines()]
+    assert ["chunk", "writer", "native (the library written in Rust)"] in rows
+    assert cli.ok("engine", "show", "--json").json()["chunk_writer"] == "native"
+    monkeypatch.setenv(native.WRITE_VARIABLE, "off")
+    cli, _ = chunk_cli(tmp_path / "reads", batches=1)
+    rows = [line.split(None, 2) for line in cli.ok("engine", "show").out.splitlines()]
+    assert ["chunk", "reader", "native (the library written in Rust)"] in rows
+    assert ["chunk", "writer", "Python"] in rows
+    found = cli.ok("engine", "show", "--json").json()
+    assert (found["chunk_reader"], found["chunk_writer"]) == ("native", "python")
 
 
 def test_compact_merges_the_segments_of_the_built_in_engine(tmp_path):

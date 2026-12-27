@@ -1,7 +1,9 @@
-"""The chunk reader in native code, behind the interface of `codec.Chunk`.
+"""The chunk reader and the chunk writer in native code.
 
     available() -> bool
     decode_chunk(data) -> NativeChunk    # .count .row(i) .rows(ordinals) .find(needle) ...
+    writes() -> bool
+    encode_chunk(rows, effort) -> bytes or None
 
 `decode_chunk` here reads the bytes `codec.encode_chunk` wrote, in either format
 version, and gives the answers `codec.decode_chunk` gives: the same values of the same
@@ -26,7 +28,35 @@ The library is looked for in this order, under the names `libtrailgrep_core.dyli
 
 A library whose `tg_abi_version()` is not the number this module expects is taken for
 absent. A library that was built before `keys` and `times` were added is used without
-them: both then answer None, as they do for a chunk the Python reader has.
+them: both then answer None, as they do for a chunk the Python reader has. One that
+was built before the writer was added writes nothing: `writes()` is False.
+
+The writer
+----------
+`encode_chunk` here gives the bytes of a chunk for rows that hold nothing but what
+JSON has (dicts with `str` keys, lists, `str`, `int`, `float`, `bool` and None, each
+of exactly that type). It makes what `codec.encode_chunk` makes: the same tables, the
+same groups, the same form for every group and the same streams, so either reader
+reads it. The rows cross as one JSON text (`json.dumps`), the constants of `codec`
+with them, and the library does the rest without holding the interpreter lock. A
+large chunk is written on several threads (choosing the form of every group, and
+compressing the streams); the bytes are the same on any number of them.
+
+`TRAILGREP_CHUNK_NATIVE_WRITE` says whether it is used: `auto` (the default) writes
+with the library when `TRAILGREP_CHUNK_NATIVE` lets it be loaded, `off` writes with
+`codec.encode_chunk`. `encode_chunk` answers None for rows it leaves to the Python
+writer: rows that `json.dumps` does not take, an event nested deeper than the
+interpreter's stack, a failure of the library. The caller then encodes them with
+`codec`; nothing is lost and nothing is written twice. Rows with values that JSON
+does not have must not be given to it: `json.dumps` would write a tuple as a list
+and a key that is a number as text, where `codec.encode_chunk` raises `TypeError`.
+
+Which bytes: the writer chooses between the forms of a group by what zlib makes of
+them, as the Python writer does. With the same zlib the two give the same form for
+every group and the same streams (`zlib_version()` names the library's); with another
+one, a group may get another form of the same values. Deflate and LZMA2 are those of
+the libraries each side is built with, so the compressed bytes of a stream can
+differ between the two while what they decompress to does not.
 
 How answers cross
 -----------------
@@ -86,12 +116,16 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from . import codec
 
-__all__ = ["NativeChunk", "NativeError", "available", "decode_chunk", "library_path", "mode",
-           "MODE_VARIABLE", "LIBRARY_VARIABLE"]
+__all__ = ["NativeChunk", "NativeError", "available", "can_write", "decode_chunk",
+           "encode_chunk", "library_path", "mode", "write_mode", "writes", "written",
+           "zlib_version",
+           "MODE_VARIABLE", "LIBRARY_VARIABLE", "WRITE_VARIABLE"]
 
 MODE_VARIABLE = "TRAILGREP_CHUNK_NATIVE"
 LIBRARY_VARIABLE = "TRAILGREP_NATIVE_LIB"
+WRITE_VARIABLE = "TRAILGREP_CHUNK_NATIVE_WRITE"
 _MODES = ("auto", "off", "require")
+_WRITE_MODES = ("auto", "off")
 #: What `tg_abi_version()` of a library this module can use returns.
 _ABI = 1
 _NAMES = ("libtrailgrep_core.dylib", "libtrailgrep_core.so")
@@ -165,6 +199,8 @@ class _Library(object):
         self.spell = function("tg_spell", data, size, data, size, out)
         self.unpack = function("tg_unpack", ctypes.c_uint32, ctypes.c_uint32, data, size,
                                ctypes.c_uint64, out)
+        self.encode = later("tg_encode", data, size, ctypes.POINTER(ctypes.c_double), size, out)
+        self.zlib_version = later("tg_zlib_version", out)
         self.close = library.tg_close
         self.close.restype = None
         self.close.argtypes = [handle]
@@ -258,6 +294,94 @@ def available() -> bool:
 def library_path() -> str:
     """The file the library was loaded from; `NativeError` when it cannot be loaded."""
     return _library().path
+
+
+# --------------------------------------------------------------------------- writing
+
+
+def write_mode() -> str:
+    """What `TRAILGREP_CHUNK_NATIVE_WRITE` asks for: "auto" (write chunks with the
+    library when it is used at all; the default) or "off"."""
+    value = os.environ.get(WRITE_VARIABLE, "").strip().lower() or "auto"
+    if value not in _WRITE_MODES:
+        raise ValueError("%s must be one of %s, got %r"
+                         % (WRITE_VARIABLE, ", ".join(_WRITE_MODES), value))
+    return value
+
+
+def can_write() -> bool:
+    """Does the library have a writer? `NativeError` when it cannot be loaded."""
+    return _library().encode is not None
+
+
+def writes() -> bool:
+    """Should chunks be written with the library? False when it is turned off
+    (`TRAILGREP_CHUNK_NATIVE_WRITE`, or `TRAILGREP_CHUNK_NATIVE` for all of it), cannot
+    be loaded, or was built before it had a writer."""
+    if write_mode() == "off" or not available():
+        return False
+    return can_write()
+
+
+def zlib_version() -> Optional[str]:
+    """The version of the zlib the library's writer compresses with, or None for a
+    library without a writer."""
+    library = _library()
+    if library.zlib_version is None:
+        return None
+    status, data = library.call(library.zlib_version)
+    return str(data, "ascii", "replace") if status == _OK else None
+
+
+#: How many chunks the library wrote, and how many it left to the Python writer.
+_WRITTEN = [0, 0]
+
+
+def written() -> Tuple[int, int]:
+    """(chunks the library wrote, chunks `encode_chunk` left to the Python writer)
+    since this module was loaded."""
+    return _WRITTEN[0], _WRITTEN[1]
+
+
+def _left() -> None:
+    with _LOCK:
+        _WRITTEN[1] += 1
+
+
+def encode_chunk(rows: Sequence[Dict[str, Any]], effort: str = "dense", *,
+                 deflate_only: bool = False, deflate_within: Optional[float] = None,
+                 threads: int = 0) -> Optional[bytes]:
+    """The bytes `codec.encode_chunk` gives for these rows and arguments, written by
+    the library; None when the rows are left to the Python writer (see the module's
+    text). The rows must hold nothing but what JSON has. `threads` is on how many
+    threads a large chunk is written (0: as many as the process may use, four at
+    most); the bytes do not depend on it."""
+    library = _library()
+    if library.encode is None or effort not in codec._EFFORTS:
+        return None
+    given = (effort == "dense", bool(deflate_only),
+             codec._DEFLATE_WITHIN if deflate_within is None else deflate_within,
+             codec._DEFLATE_LEVEL, codec._INLINE, codec._BUNDLE, codec._KIN, codec._KIN_BYTES,
+             codec._KIN_LINES, codec._TABLE_ROWS, codec._LOOSE_DEPTH, codec._FIXED_ROWS,
+             codec._FIXED_BITS, codec._FIXED_SHAPES, codec._RANDOM_SHARE, codec._SMALL_DICT,
+             codec._PROBE, threads)
+    # Numbers only: `float` would also take the text of one, which the Python writer
+    # does not.
+    if not all(isinstance(value, (int, float)) for value in given):
+        return _left()
+    try:
+        values = [float(value) for value in given]
+        text = json.dumps(rows, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8", "surrogatepass")
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return _left()
+    options = (ctypes.c_double * len(values))(*values)
+    status, data = library.call(library.encode, text, len(text), options, len(values))
+    if status != _OK:
+        return _left()
+    with _LOCK:
+        _WRITTEN[0] += 1
+    return data
 
 
 def _damaged(error: BaseException) -> ValueError:

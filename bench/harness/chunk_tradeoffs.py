@@ -125,12 +125,10 @@ def build(args):
     encode = db.formats.encode
     build_index = db.formats.build
 
-    def timed_encode(rows, effort="dense"):
+    def timed_encode(rows, effort="dense", **options):
+        # `options` is what the engine says of the rows (`plain`); it goes through.
         start = time.perf_counter()
-        if args.mode == "fast":
-            result = encode(rows, "fast")
-        else:
-            result = encode(rows, effort)
+        result = encode(rows, "fast" if args.mode == "fast" else effort, **options)
         timings["encode"] += time.perf_counter() - start
         return result
 

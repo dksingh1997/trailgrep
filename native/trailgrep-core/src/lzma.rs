@@ -1,8 +1,9 @@
 //! Raw LZMA2 with liblzma, which the `liblzma-sys` crate builds and links statically.
 //!
-//! This is the second of the two modules that hold `unsafe` (the C ABI of this
-//! library is the other): the safe wrapper crate over liblzma has no raw decoder to
-//! offer here, so the C functions are called as `liblzma-sys` declares them.
+//! This is one of the three modules that hold `unsafe` (with the C ABI of this
+//! library and `deflate`): the safe wrapper crate over liblzma has no raw decoder
+//! or encoder to offer here, so the C functions are called as `liblzma-sys` declares
+//! them.
 
 use liblzma_sys as sys;
 
@@ -121,8 +122,76 @@ pub fn raw_lzma2(dict_size: u32, data: &[u8], limit: usize, most: usize)
     Ok(out)
 }
 
-/// Frees what liblzma allocated for a stream (when the decoder was set up: the flag)
-/// as it goes out of scope.
+/// `data` as one raw LZMA2 stream, as the Python writer makes it (`codec._lzma_stream`):
+/// preset 6 with one dictionary over the whole stream, no position bits and the
+/// longest matches. Gives the log2 of the dictionary size and the bytes.
+pub fn raw_lzma2_encode(data: &[u8]) -> Result<(u8, Vec<u8>), String> {
+    let short = || "not enough memory to compress a stream".to_string();
+    let bits = usize::BITS - data.len().saturating_sub(1).leading_zeros();
+    let exponent = bits.clamp(12, 30);
+    // SAFETY: a plain C structure of numbers and pointers; all zero is valid, and the
+    // preset fills in every field.
+    let mut options: sys::lzma_options_lzma = unsafe { std::mem::zeroed() };
+    // SAFETY: the pointer is to that structure.
+    if unsafe { sys::lzma_lzma_preset(&mut options, 6) } != 0 {
+        return Err("liblzma has no preset 6".to_string());
+    }
+    options.dict_size = 1u32 << exponent;
+    options.pb = 0;
+    options.nice_len = 273;
+    let filters = [
+        sys::lzma_filter {
+            id: sys::LZMA_FILTER_LZMA2,
+            options: &mut options as *mut sys::lzma_options_lzma as *mut _,
+        },
+        sys::lzma_filter { id: sys::LZMA_VLI_UNKNOWN, options: std::ptr::null_mut() },
+    ];
+    // SAFETY: zeroed is how liblzma wants a stream to start (LZMA_STREAM_INIT).
+    let mut guard = Ended(unsafe { std::mem::zeroed() }, false);
+    // SAFETY: the stream is zeroed, `filters` ends with LZMA_VLI_UNKNOWN and outlives
+    // the call, which copies what it needs of the options.
+    let ret = unsafe { sys::lzma_raw_encoder(&mut guard.0, filters.as_ptr()) };
+    if ret != sys::LZMA_OK {
+        return Err(format!("the LZMA encoder cannot start (code {})", ret));
+    }
+    guard.1 = true;
+    let stream = &mut guard.0;
+    let mut out: Vec<u8> = Vec::new();
+    out.try_reserve_exact(data.len() / 4 + (1 << 12)).map_err(|_| short())?;
+    stream.next_in = data.as_ptr();
+    stream.avail_in = data.len();
+    // As `lzma.compress` does: all of the input, then the end of the stream.
+    for action in [sys::LZMA_RUN, sys::LZMA_FINISH] {
+        loop {
+            if out.len() == out.capacity() {
+                out.try_reserve(out.len().max(1 << 15)).map_err(|_| short())?;
+            }
+            let room = out.capacity() - out.len();
+            // SAFETY: the pointer is the end of the initialized part of `out` and
+            // `room` bytes of its capacity follow it; the input pointer lies in `data`.
+            stream.next_out = unsafe { out.as_mut_ptr().add(out.len()) };
+            stream.avail_out = room;
+            // SAFETY: the stream was set up by `lzma_raw_encoder` above.
+            let ret = unsafe { sys::lzma_code(stream, action) };
+            let made = room - stream.avail_out;
+            // SAFETY: liblzma wrote `made` bytes, within the room it was given.
+            unsafe { out.set_len(out.len() + made) };
+            if ret == sys::LZMA_STREAM_END {
+                break;
+            }
+            if ret != sys::LZMA_OK && !(ret == sys::LZMA_BUF_ERROR && stream.avail_out == 0) {
+                return Err(format!("the LZMA encoder failed (code {})", ret));
+            }
+            if action == sys::LZMA_RUN && stream.avail_in == 0 && stream.avail_out > 0 {
+                break;
+            }
+        }
+    }
+    Ok((exponent as u8, out))
+}
+
+/// Frees what liblzma allocated for a stream (when the decoder or the encoder was set
+/// up: the flag) as it goes out of scope.
 struct Ended(sys::lzma_stream, bool);
 
 impl Drop for Ended {
@@ -160,6 +229,25 @@ mod tests {
         assert_eq!(framed_size(&HELLO, 10), 10);
         assert_eq!(framed_size(&[], 10), 0);
         assert_eq!(framed_size(&[0x03], 10), 0);
+    }
+
+    #[test]
+    fn what_is_compressed_comes_back() {
+        let mut data = Vec::new();
+        for number in 0..19_000u32 {
+            data.extend_from_slice(format!("event {} of the same kind\n", number % 211).as_bytes());
+        }
+        let (exponent, packed) = raw_lzma2_encode(&data).unwrap();
+        assert_eq!(exponent, 19);                   // the stream has 2**19 bytes or fewer
+        assert!(data.len() <= 1 << 19 && data.len() > 1 << 18);
+        assert!(packed.len() < data.len() / 20);
+        assert_eq!(raw_lzma2(1 << exponent, &packed, data.len(), data.len()).unwrap(), data);
+        // The dictionary is never smaller than 4 KiB, as in the Python writer.
+        let (exponent, packed) = raw_lzma2_encode(b"hello hello hello hello").unwrap();
+        assert_eq!(exponent, 12);
+        assert_eq!(raw_lzma2(4096, &packed, 100, 23).unwrap(), b"hello hello hello hello");
+        // Python's lzma module writes the same bytes for this input (see `HELLO`).
+        assert_eq!(packed, HELLO);
     }
 
     #[test]

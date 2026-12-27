@@ -1,6 +1,6 @@
 //! The C ABI that `trailgrep/engine/chunk/native.py` calls through `ctypes`. Apart
-//! from the calls into liblzma, this is the only module with `unsafe` in it: it turns
-//! pointers into slices and back, and nothing else.
+//! from the calls into liblzma and zlib, this is the only module with `unsafe` in
+//! it: it turns pointers into slices and back, and nothing else.
 //!
 //! Every call that can fail returns a status and fills a `TgBuf`:
 //!
@@ -24,6 +24,8 @@ use crate::error::{corrupt, Fail, Out, Result};
 use crate::json::{parse, Value};
 use crate::spell::{spell, Form};
 use crate::streams::unpack;
+use crate::deflate::zlib_version;
+use crate::write::{encode, Options};
 
 /// What `native.py` must expect; it treats a library with another number as absent.
 pub const ABI_VERSION: u32 = 1;
@@ -458,6 +460,38 @@ pub unsafe extern "C" fn tg_unpack(method: u32, parameter: u32, data: *const u8,
         // SAFETY: see above.
         unpack(method, parameter, unsafe { bytes_at(data, len) }, raw)
     })
+}
+
+/// The bytes of one chunk for the rows at `rows`: the text of one JSON list of
+/// objects, as `json.dumps` writes it without spaces and with every character
+/// outside ASCII as it is. `options` points to the `count` numbers that
+/// `write::Options::read` takes. On `2` or `3` the caller encodes the rows itself.
+///
+/// # Safety
+/// `rows` points to `len` bytes, `options` to `count` doubles, `out` to a `TgBuf`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_encode(rows: *const u8, len: usize, options: *const f64,
+                                   count: usize, out: *mut TgBuf) -> i32 {
+    answer(out, || {
+        // SAFETY: see above.
+        let (rows, options) = unsafe {
+            (bytes_at(rows, len),
+             if options.is_null() || count == 0 { &[][..] }
+             else { std::slice::from_raw_parts(options, count) })
+        };
+        encode(rows, &Options::read(options)?)
+    })
+}
+
+/// The version of the zlib this library compresses with, as text. The writer
+/// chooses between forms by what zlib makes of them, so two writers give the same
+/// chunk when their zlib gives the same sizes.
+///
+/// # Safety
+/// `out` points to a `TgBuf`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_zlib_version(out: *mut TgBuf) -> i32 {
+    answer(out, || Ok(zlib_version().into_bytes()))
 }
 
 #[cfg(test)]

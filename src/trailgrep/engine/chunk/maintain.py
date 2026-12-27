@@ -108,6 +108,8 @@ class SegmentWriter(object):
         self._low: Optional[int] = None
         self._high: Optional[int] = None
         self._size = 0
+        #: Every row so far holds nothing but what JSON has (`rows.Prepared.plain`).
+        self._plain = True
 
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
@@ -115,6 +117,8 @@ class SegmentWriter(object):
         if prepared is None:
             return False
         self._rows.append(prepared.row)
+        if not prepared.plain:
+            self._plain = False
         moment = prepared.time_ns
         if self._low is None or moment < self._low:
             self._low = moment
@@ -131,7 +135,8 @@ class SegmentWriter(object):
         rows = self._rows
         if not rows:
             return
-        blob = self.formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast")
+        blob = self.formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast",
+                                   plain=self._plain)
         info = ChunkInfo(new_chunk_uid(), 0, 0, len(rows), self._low or 0, self._high or 0,
                          _types_of(self._types, len(rows)))
         token_hash = self.formats.token_hash
@@ -290,9 +295,10 @@ def stage_removals(folder: IndexFolder, segments: Sequence[Segment],
             origins: List[int] = []
             rows = _numbered(info, chunk.rows(keep), keep, origins)
             origins = _settled(rows, origins)
+            # Rows that were read from a chunk hold what JSON has and nothing else.
             changes[ordinal] = (_info_of(info.uid, rows, origins),
                                 formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK
-                                               else "fast"))
+                                               else "fast", plain=True))
         if not changes:
             continue
         chunks: List[Tuple[ChunkInfo, bytes]] = []
@@ -358,7 +364,8 @@ def _merge(folder: IndexFolder, group: Sequence[Segment]) -> None:
             origins = _settled(rows, origins)
             chunks.append((ChunkInfo(new_chunk_uid(), 0, 0, len(rows), low or 0, high or 0,
                                      _types_of(types, len(rows)), origins),
-                           formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast")))
+                           formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast",
+                                          plain=True)))
         for position, _, _ in pending:
             mapping[position] = target
         del pending[:]

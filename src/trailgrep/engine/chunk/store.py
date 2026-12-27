@@ -76,7 +76,8 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
            "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS",
-           "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST"]
+           "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST",
+           "WRITE_THREADS_VARIABLE", "WRITE_THREADS_MOST"]
 
 REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
 COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
@@ -85,6 +86,11 @@ COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
 #: the codec's own share is used (30 percent).
 DEFLATE_WITHIN_VARIABLE = "TRAILGREP_CHUNK_DEFLATE_WITHIN"
 DEFLATE_WITHIN_MOST = 1000.0
+#: On how many threads the native writer writes a large chunk: `auto` (as many as the
+#: process may use, four at most) or a number from 1 up. The bytes of a chunk do not
+#: depend on it.
+WRITE_THREADS_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS"
+WRITE_THREADS_MOST = 64
 META_FILE = "index.json"
 LOCK_FILE = "lock"
 _REFERENCE_CHUNK = b"TGR1"
@@ -221,8 +227,10 @@ class Formats(object):
 
     use_native: True reads chunks with the native reader and fails without it, False
     reads them with the Python reader; None (the default) does what
-    `TRAILGREP_CHUNK_NATIVE` says. What is written never depends on it: both readers
-    read the same bytes and give the same answers."""
+    `TRAILGREP_CHUNK_NATIVE` says. Where the native reader is used, new chunks are
+    written by the native writer as well, unless `TRAILGREP_CHUNK_NATIVE_WRITE` is
+    `off`. The events that come back never depend on either: both readers read what
+    both writers write and give the same answers."""
 
     def __init__(self, use_reference: Optional[bool] = None,
                  use_native: Optional[bool] = None) -> None:
@@ -274,6 +282,23 @@ class Formats(object):
                 self.native = native
             else:
                 self.native = _native_reader()
+        #: The module that writes the chunks of the compact codec in native code, or
+        #: None: `codec.encode_chunk` writes them.
+        self.writer: Any = None
+        #: On how many threads it writes a large chunk; 0 leaves it to the writer.
+        self.write_threads = 0
+        text = os.environ.get(WRITE_THREADS_VARIABLE, "").strip().lower()
+        if text and text != "auto":
+            if not text.isdigit() or not 1 <= int(text) <= WRITE_THREADS_MOST:
+                raise EngineError("chunk engine: %s must be auto or a number from 1 to %d, "
+                                  "got %r" % (WRITE_THREADS_VARIABLE, WRITE_THREADS_MOST, text))
+            self.write_threads = int(text)
+        if self.native is not None:
+            try:
+                if self.native.write_mode() != "off" and self.native.can_write():
+                    self.writer = self.native
+            except (self.native.NativeError, ValueError) as err:
+                raise EngineError("chunk engine: %s" % (err,))
         self.token_hash: Callable[[str], int] = index.token_hash
         self.build: Callable[[Sequence[Any]], bytes] = index.build
         #: What reads a token index that is cut into slices without reading all of it
@@ -290,14 +315,31 @@ class Formats(object):
             return "reference"
         return "native" if self.native is not None else "python"
 
-    def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
+    @property
+    def chunk_writer(self) -> str:
+        """What writes a new chunk: `native` (the library written in Rust), `python`
+        (the writer of the compact codec), or `reference`."""
+        if self.codec is reference:
+            return "reference"
+        return "native" if self.writer is not None else "python"
+
+    def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense",
+               plain: bool = False) -> bytes:
+        """The bytes of one chunk. `plain` says that the rows hold nothing but what
+        JSON has (`rows.Prepared.plain`): those the native writer may write. It
+        leaves some to the Python writer, which also writes all the others."""
         if self.codec is reference:
             return self.codec.encode_chunk(rows, effort)
+        options: Dict[str, Any] = {}
         if self.compression == "deflate":
-            return self.codec.encode_chunk(rows, effort, deflate_only=True)
-        if self.deflate_within is not None:
-            return self.codec.encode_chunk(rows, effort, deflate_within=self.deflate_within)
-        return self.codec.encode_chunk(rows, effort)
+            options["deflate_only"] = True
+        elif self.deflate_within is not None:
+            options["deflate_within"] = self.deflate_within
+        if plain and self.writer is not None:
+            blob = self.writer.encode_chunk(rows, effort, threads=self.write_threads, **options)
+            if blob is not None:
+                return blob
+        return self.codec.encode_chunk(rows, effort, **options)
 
     def decode(self, data: Any) -> Any:
         try:

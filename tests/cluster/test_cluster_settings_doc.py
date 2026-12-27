@@ -14,8 +14,8 @@ from trailgrep.cli import parser as cli_parser
 from trailgrep.cli.commands import node
 from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
 from trailgrep.engine import registry
-from trailgrep.engine.chunk import (codec, commit, fanout, maintain, remote, search, store,
-                                    tokenindex)
+from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, remote, search,
+                                    store, tokenindex)
 from trailgrep.objstore import lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -179,6 +179,39 @@ def test_the_sizes_of_what_is_written_have_the_ranges_of_the_code():
         sizes[name]["range"][0] for name in names]
     assert started(code, dict.fromkeys(names, "99999999")) == [
         sizes[name]["range"][1] for name in names]
+
+
+def test_what_writes_a_chunk_is_what_the_code_reads():
+    chosen = DOC["writers"]["what_writes_a_chunk"]
+    assert list(chosen) == [native.WRITE_VARIABLE, store.WRITE_THREADS_VARIABLE, "fixed_in_code"]
+    writer = chosen[native.WRITE_VARIABLE]
+    assert writer["choices"] == list(native._WRITE_MODES)
+    assert writer["default"] == native._WRITE_MODES[0] == "auto"
+    assert native.MODE_VARIABLE in writer["meaning"]
+    threads = chosen[store.WRITE_THREADS_VARIABLE]
+    assert threads["default"] == "auto"
+    assert threads["range"] == [1, store.WRITE_THREADS_MOST]
+    # What a claimer of an ingest node is given, and what the library takes by itself.
+    fixed = chosen["fixed_in_code"]
+    assert fixed["threads_with_auto_at_most"] == ingestnode.WRITER_THREADS_MOST
+    assert "at most %d" % ingestnode.WRITER_THREADS_MOST in threads["meaning"]
+    with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "write.rs"),
+              encoding="utf-8") as handle:
+        library = handle.read()
+    assert "const OWN_THREADS: usize = %d;" % fixed["threads_with_auto_at_most"] in library
+    assert "const MOST_THREADS: usize = %d;" % store.WRITE_THREADS_MOST in library
+    assert "const THREAD_BYTES: usize = 1 << 18;" in library
+    assert fixed["bytes_of_a_chunk_before_more_than_one_thread"].startswith("256 KiB")
+    # The setting is read when the engine opens, and one it does not know is refused.
+    code = ("from trailgrep.engine.chunk.store import Formats; "
+            "print(Formats(use_native=False).write_threads)")
+    assert started(code, {}) == [0]
+    assert started(code, {store.WRITE_THREADS_VARIABLE: "auto"}) == [0]
+    for value in threads["range"]:
+        assert started(code, {store.WRITE_THREADS_VARIABLE: str(value)}) == [value]
+    for value in (threads["range"][0] - 1, threads["range"][1] + 1):
+        with pytest.raises(subprocess.CalledProcessError):
+            started(code, {store.WRITE_THREADS_VARIABLE: str(value)})
 
 
 def test_the_command_that_writes_segments_again_is_a_command():
