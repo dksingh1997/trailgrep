@@ -203,8 +203,10 @@ _INLINE = 64
 #: compression); a group with more than that has a stream of its own.
 _BUNDLE = 1 << 16
 #: Version 2: a stream is deflated when that is at most this share larger than LZMA2,
-#: because deflate is read several times faster.
-_DEFLATE_WITHIN = 0.05
+#: because deflate is read several times faster. It was 0.05 until 27 December 2026.
+#: Against that, 0.30 stored 0.7% to 3.9% more on four sets of events and their searches
+#: took 11% to 42% less time (bench/results/chunk-search-grouping.md).
+_DEFLATE_WITHIN = 0.30
 #: Version 2: the deflate level of "dense". Level 9 gave 0.06% smaller chunks for a
 #: sixth more time in the write.
 _DEFLATE_LEVEL = 6

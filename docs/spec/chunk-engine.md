@@ -41,6 +41,11 @@ The same CloudTrail logs are 24.1% of raw in the smallest Quickwit profile (`sli
 of raw, so the chunk engine's whole searchable index is smaller than the compressed
 source.
 
+The table was measured when a stream was deflated within 5% of LZMA2. With 30%, the
+default since 27 December 2026 (`TRAILGREP_CHUNK_DEFLATE_WITHIN`), samples of the first
+three sets are 0.7% to 3.9% larger and are searched in 13% to 38% less time
+(`bench/results/chunk-search-grouping.md`).
+
 What it costs: a search over a whole data set takes 0.1 s to 1.3 s with 8 worker
 processes where Quickwit takes milliseconds, and ingest takes 1.6 times the CPU. The
 index is a folder of files or the same files as objects in a bucket (section 4.7). One
@@ -135,8 +140,9 @@ keys that start with U+0000, which no search sees.
   of its field. A search for a word decompresses the streams that hold text and not
   the skeletons of the tables. Only a row needs everything.
 - Small groups share a stream, and a field and its normalized copy lie in the same
-  one, so that they still compress as one. A stream is deflated when that is within
-  5% of what LZMA2 gives, which reads several times faster, and is LZMA2 otherwise.
+  one, so that they still compress as one. A stream is deflated when that is at most
+  30% larger than what LZMA2 gives (`TRAILGREP_CHUNK_DEFLATE_WITHIN`; 5% until 27
+  December 2026), which reads several times faster, and is LZMA2 otherwise.
 - One checksum covers the whole chunk and is checked when the chunk is opened.
 
 Chunks of format version 1, which is one LZMA2 stream for the whole chunk, are still

@@ -90,7 +90,7 @@ def test_the_share_that_deflate_may_cost_is_a_setting(monkeypatch):
     smallest = default.encode(data)
     assert smallest == codec.encode_chunk(data)
     sizes = []
-    for percent in ("5", "20", "50", "700"):
+    for percent in ("5", "20", "30", "700"):
         monkeypatch.setenv(store.DEFLATE_WITHIN_VARIABLE, " %s " % percent)
         writer = store.Formats(use_native=False)
         assert writer.deflate_within == float(percent) / 100
@@ -102,8 +102,8 @@ def test_the_share_that_deflate_may_cost_is_a_setting(monkeypatch):
         # A small chunk is deflated lightly and never tries LZMA2: nothing to change.
         assert writer.encode(data[:50], "fast") == codec.encode_chunk(data[:50], "fast")
         sizes.append(len(blob))
-    # Five percent is what the codec has; each larger share moves one more stream.
-    assert sizes[0] == len(smallest)
+    # Thirty percent is what the codec has; each larger share moves one more stream.
+    assert codec._DEFLATE_WITHIN == 0.30 and sizes[2] == len(default.encode(data))
     assert sizes == sorted(sizes) and len(set(sizes)) == 4
     # A share that no stream is beyond leaves nothing to LZMA2.
     assert blob == codec.encode_chunk(data, deflate_only=True)

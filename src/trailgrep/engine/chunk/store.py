@@ -82,7 +82,7 @@ REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
 COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
 #: With `auto` compression: a stream of a new chunk is deflated when that is at most
 #: this many percent larger than LZMA2, which is read several times slower. Not set,
-#: the codec's own share is used (5 percent).
+#: the codec's own share is used (30 percent).
 DEFLATE_WITHIN_VARIABLE = "TRAILGREP_CHUNK_DEFLATE_WITHIN"
 DEFLATE_WITHIN_MOST = 1000.0
 META_FILE = "index.json"

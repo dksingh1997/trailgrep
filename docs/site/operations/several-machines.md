@@ -304,7 +304,7 @@ it was built, a search read the last 256 KiB of each segment, and the search abo
 |---|---|---|
 | `TRAILGREP_CHUNK_ROWS` | `8000` | Events in a chunk, from 100 to 1,000,000 |
 | `TRAILGREP_CHUNK_COMPRESSION` | `auto` | Set on writers and compactors. `deflate` skips LZMA2 for faster compression and decompression. Measure the storage increase on your data. Readers accept both settings in the same index. |
-| `TRAILGREP_CHUNK_DEFLATE_WITHIN` | `5` | Set on writers and compactors. With `auto`, a stream is written with DEFLATE when that is at most this many percent larger than LZMA2, from 0 to 1000. A larger number gives chunks that are larger and read faster. Readers accept any mix |
+| `TRAILGREP_CHUNK_DEFLATE_WITHIN` | `30` | Set on writers and compactors. With `auto`, a stream is written with DEFLATE when that is at most this many percent larger than LZMA2, from 0 to 1000. A larger number gives chunks that are larger and read faster. Readers accept any mix |
 | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | `256` | The most chunks in a merged segment, from 2 to 4096. With `2` nothing is merged |
 | `TRAILGREP_CHUNK_MERGE_AT` | `8` | Small segments of about one size are merged once this many have gathered, from 2 to 64 |
 

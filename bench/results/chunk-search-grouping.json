@@ -28,7 +28,7 @@
   },
   "indexes": {
     "default": {
-      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=5 (the default)",
+      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=5 (the default when this was measured; 30 since)",
       "live_bytes": 15757673
     },
     "within-20": {
@@ -36,7 +36,7 @@
       "live_bytes": 15987879
     },
     "within-30": {
-      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=30",
+      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=30 (the default now)",
       "live_bytes": 16268252
     },
     "deflate": {
@@ -837,6 +837,269 @@
           "p50_ms": 48.136,
           "p95_ms": 97.14,
           "mean_ms": 49.827
+        }
+      }
+    }
+  },
+  "other_events": {
+    "what": "samples of three public sets of logs, each ingested into an index of its own with TRAILGREP_CHUNK_DEFLATE_WITHIN=5, with 30 and with TRAILGREP_CHUNK_COMPRESSION=deflate, TRAILGREP_CHUNK_ROWS=8000, and searched in one process with the Rust reader, the three indexes taking turns in every round; every answer was the same on the three indexes of a sample",
+    "sets": {
+      "cloudtrail": {
+        "type": "aws:cloudtrail",
+        "events": 80000,
+        "rounds": 25,
+        "queries": {
+          "one": "eventID=\"<the value of the event in the middle of the sample>\"",
+          "field": "eventName=RunInstances",
+          "rare": "eventName=CreateKeyPair",
+          "word": "RunInstances",
+          "count": "errorCode=\"Client.UnauthorizedOperation\" | stats count() as n",
+          "groups": "| stats count() as n by eventName | sort -n | head 10"
+        },
+        "matched": {
+          "one": 2,
+          "field": 78568,
+          "rare": 266,
+          "word": 78568,
+          "count": 17305,
+          "groups": 80000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 6871434,
+            "chunk_bytes": 5709398,
+            "write_s": 8.9,
+            "p50_ms": {
+              "one": 10.9,
+              "field": 21.4,
+              "rare": 20.6,
+              "word": 51.2,
+              "count": 10.8,
+              "groups": 16.8
+            },
+            "least_ms": {
+              "one": 10.0,
+              "field": 20.8,
+              "rare": 19.9,
+              "word": 50.5,
+              "count": 10.3,
+              "groups": 16.0
+            }
+          },
+          "30": {
+            "index_bytes": 6920801,
+            "chunk_bytes": 5758767,
+            "write_s": 8.8,
+            "p50_ms": {
+              "one": 9.1,
+              "field": 14.8,
+              "rare": 13.2,
+              "word": 42.3,
+              "count": 8.5,
+              "groups": 10.4
+            },
+            "least_ms": {
+              "one": 8.5,
+              "field": 14.2,
+              "rare": 12.6,
+              "word": 41.7,
+              "count": 7.8,
+              "groups": 9.9
+            }
+          },
+          "deflate": {
+            "index_bytes": 6920797,
+            "chunk_bytes": 5758767,
+            "write_s": 8.8,
+            "p50_ms": {
+              "one": 9.3,
+              "field": 14.8,
+              "rare": 13.1,
+              "word": 42.3,
+              "count": 8.4,
+              "groups": 10.3
+            },
+            "least_ms": {
+              "one": 8.7,
+              "field": 14.2,
+              "rare": 12.4,
+              "word": 41.3,
+              "count": 7.8,
+              "groups": 9.8
+            }
+          }
+        }
+      },
+      "kubernetes_audit": {
+        "type": "k8s:audit",
+        "events": 60000,
+        "rounds": 25,
+        "queries": {
+          "one": "auditID=\"<the value of the event in the middle of the sample>\"",
+          "field": "verb=get",
+          "rare": "verb=delete",
+          "word": "cainjector",
+          "count": "verb=create | stats count() as n",
+          "groups": "| stats count() as n by verb | sort -n | head 10"
+        },
+        "matched": {
+          "one": 1,
+          "field": 43015,
+          "rare": 828,
+          "word": 13220,
+          "count": 2224,
+          "groups": 60000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 2614655,
+            "chunk_bytes": 1742414,
+            "write_s": 8.0,
+            "p50_ms": {
+              "one": 11.5,
+              "field": 17.4,
+              "rare": 21.0,
+              "word": 50.3,
+              "count": 10.7,
+              "groups": 13.1
+            },
+            "least_ms": {
+              "one": 11.0,
+              "field": 16.9,
+              "rare": 20.3,
+              "word": 49.3,
+              "count": 10.5,
+              "groups": 12.8
+            }
+          },
+          "30": {
+            "index_bytes": 2683032,
+            "chunk_bytes": 1810790,
+            "write_s": 7.9,
+            "p50_ms": {
+              "one": 10.0,
+              "field": 13.4,
+              "rare": 16.0,
+              "word": 40.8,
+              "count": 7.7,
+              "groups": 9.8
+            },
+            "least_ms": {
+              "one": 9.6,
+              "field": 13.0,
+              "rare": 15.4,
+              "word": 40.3,
+              "count": 7.3,
+              "groups": 9.5
+            }
+          },
+          "deflate": {
+            "index_bytes": 3005267,
+            "chunk_bytes": 2133023,
+            "write_s": 6.8,
+            "p50_ms": {
+              "one": 7.2,
+              "field": 10.9,
+              "rare": 11.7,
+              "word": 23.6,
+              "count": 6.4,
+              "groups": 8.7
+            },
+            "least_ms": {
+              "one": 6.9,
+              "field": 10.6,
+              "rare": 11.3,
+              "word": 22.9,
+              "count": 6.2,
+              "groups": 8.3
+            }
+          }
+        }
+      },
+      "zeek_dns": {
+        "type": "zeek:dns",
+        "events": 80000,
+        "rounds": 25,
+        "queries": {
+          "one": "uid=\"<the value of the event in the middle of the sample>\"",
+          "field": "qtype_name=A",
+          "rare": "qclass_name=C_CHAOS",
+          "word": "NXDOMAIN",
+          "count": "rcode_name=NXDOMAIN | stats count() as n",
+          "groups": "| stats count() as n by qtype_name | sort -n | head 10"
+        },
+        "matched": {
+          "one": 1,
+          "field": 39140,
+          "rare": 712,
+          "word": 16099,
+          "count": 16099,
+          "groups": 80000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 1386844,
+            "chunk_bytes": 919069,
+            "write_s": 7.3,
+            "p50_ms": {
+              "one": 4.8,
+              "field": 14.6,
+              "rare": 16.2,
+              "word": 22.5,
+              "count": 5.3,
+              "groups": 12.7
+            },
+            "least_ms": {
+              "one": 4.2,
+              "field": 13.7,
+              "rare": 15.3,
+              "word": 21.6,
+              "count": 4.8,
+              "groups": 11.9
+            }
+          },
+          "30": {
+            "index_bytes": 1441534,
+            "chunk_bytes": 973756,
+            "write_s": 7.3,
+            "p50_ms": {
+              "one": 3.8,
+              "field": 10.7,
+              "rare": 10.5,
+              "word": 16.2,
+              "count": 3.8,
+              "groups": 9.1
+            },
+            "least_ms": {
+              "one": 3.5,
+              "field": 10.0,
+              "rare": 9.7,
+              "word": 15.5,
+              "count": 3.2,
+              "groups": 8.5
+            }
+          },
+          "deflate": {
+            "index_bytes": 1509341,
+            "chunk_bytes": 1041570,
+            "write_s": 6.8,
+            "p50_ms": {
+              "one": 3.3,
+              "field": 10.1,
+              "rare": 9.0,
+              "word": 13.6,
+              "count": 3.7,
+              "groups": 9.1
+            },
+            "least_ms": {
+              "one": 2.9,
+              "field": 9.6,
+              "rare": 8.4,
+              "word": 13.0,
+              "count": 3.1,
+              "groups": 8.3
+            }
+          }
         }
       }
     }

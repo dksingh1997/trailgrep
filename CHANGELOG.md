@@ -224,12 +224,14 @@ First public version. Everything below is new.
   matches 228 ms before and 147 ms after, a bare word 234 ms and 173 ms, a count by
   field 92 ms and 58 ms, a value that is in one event 33 ms and 16 ms.
   `bench/results/chunk-search-grouping.md` has the figures.
-- `TRAILGREP_CHUNK_DEFLATE_WITHIN` (5, a percentage from 0 to 1000): a stream of a chunk
-  is stored with DEFLATE, which is read several times faster, when that is at most this
-  much larger than LZMA2. It was 5% in the code. On the same events 30 stored 3.2% more
-  and took the field search from 147 ms to 95 ms and the bare word from 173 ms to
-  99 ms; `TRAILGREP_CHUNK_COMPRESSION=deflate` stored 7.5% more for 84 ms and 85 ms. An
-  index may hold chunks written with different values.
+- `TRAILGREP_CHUNK_DEFLATE_WITHIN` (30, a percentage from 0 to 1000): a stream of a
+  chunk is stored with DEFLATE, which is read several times faster, when that is at
+  most this much larger than LZMA2. It was 5% in the code, and `5` writes chunks as
+  before. On the same events 30 stored 3.2% more than 5 and took the field search from
+  147 ms to 95 ms and the bare word from 173 ms to 99 ms. On samples of CloudTrail,
+  Kubernetes audit and Zeek DNS logs it stored 0.7% to 3.9% more and searches took 13%
+  to 38% less time. `TRAILGREP_CHUNK_COMPRESSION=deflate` stored 0.7% to 14.9% more on
+  the four sets. An index may hold chunks written with different values.
 - Stream rules keep the state of their windows in a roll-up tree with nodes of 1, 5, 15,
   60, 360 and 1,440 minutes, fed while events are ingested. A window of 24 hours is read
   from at most 18 nodes, and a rule that runs every minute does not search the index.
