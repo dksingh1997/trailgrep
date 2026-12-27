@@ -1,0 +1,1107 @@
+{
+  "what": "Search latency of the chunk engine before and after the reader groups rows by value and returns times as numbers, and with four compression settings of the writer. Written up in chunk-search-grouping.md.",
+  "measured": "2026-12-27",
+  "machine": {
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "python": "3.9.6",
+    "reader": "native"
+  },
+  "data": {
+    "events": 172989,
+    "raw_mb": 250.8,
+    "chunks": 22,
+    "chunk_rows": 8000,
+    "sources": {
+      "cloudtrail": 115517,
+      "okta": 23478,
+      "github": 33994
+    },
+    "generated_with": "bench/harness/chunk_tradeoffs.py, --gb .25, default seed"
+  },
+  "method": {
+    "command": "bench/harness/chunk_tradeoffs.py read INDEX OUT --workers 0 --rounds 15 --clients 0 --compare BEFORE",
+    "process": "one process, no scan workers, no concurrent callers",
+    "rounds": 15,
+    "answers": "every answer is fingerprinted and a run stops when one differs from the first run's; all nine runs gave the same fingerprints"
+  },
+  "indexes": {
+    "default": {
+      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=5 (the default when this was measured; 30 since)",
+      "live_bytes": 15757673
+    },
+    "within-20": {
+      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=20",
+      "live_bytes": 15987879
+    },
+    "within-30": {
+      "setting": "TRAILGREP_CHUNK_DEFLATE_WITHIN=30 (the default now)",
+      "live_bytes": 16268252
+    },
+    "deflate": {
+      "setting": "TRAILGREP_CHUNK_COMPRESSION=deflate",
+      "live_bytes": 16938153
+    }
+  },
+  "queries": {
+    "total": "| stats count() as n",
+    "uid": "_id=<the id of one event>",
+    "uuid": "eventID=\"<the eventID of one event>\"",
+    "common": "eventName=<the most common name>",
+    "rare": "eventName=<the rarest name>",
+    "denied": "errorCode=AccessDenied | stats count() as n",
+    "git": "action=\"git.clone\"",
+    "okta": "eventType=\"user.session.start\"",
+    "groups": "| stats count() as n by eventName | sort -n | head 10",
+    "word": "<the most common name, as a bare word>"
+  },
+  "runs": {
+    "before-default": {
+      "code": "before",
+      "index": "default",
+      "first_ms": {
+        "common": 305.0,
+        "denied": 47.4,
+        "git": 27.9,
+        "groups": 102.9,
+        "okta": 87.8,
+        "rare": 11.9,
+        "total": 7.4,
+        "uid": 18.9,
+        "uuid": 35.0,
+        "word": 241.1
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 228.389,
+          "n": 15,
+          "p50_ms": 227.473,
+          "p95_ms": 244.498
+        },
+        "denied": {
+          "mean_ms": 48.79,
+          "n": 15,
+          "p50_ms": 48.118,
+          "p95_ms": 51.635
+        },
+        "git": {
+          "mean_ms": 26.517,
+          "n": 15,
+          "p50_ms": 25.731,
+          "p95_ms": 28.468
+        },
+        "groups": {
+          "mean_ms": 92.94,
+          "n": 15,
+          "p50_ms": 91.59,
+          "p95_ms": 110.085
+        },
+        "okta": {
+          "mean_ms": 76.072,
+          "n": 15,
+          "p50_ms": 75.183,
+          "p95_ms": 91.575
+        },
+        "rare": {
+          "mean_ms": 12.019,
+          "n": 15,
+          "p50_ms": 11.905,
+          "p95_ms": 13.551
+        },
+        "total": {
+          "mean_ms": 0.96,
+          "n": 15,
+          "p50_ms": 1.01,
+          "p95_ms": 1.054
+        },
+        "uid": {
+          "mean_ms": 20.594,
+          "n": 15,
+          "p50_ms": 21.32,
+          "p95_ms": 22.537
+        },
+        "uuid": {
+          "mean_ms": 33.95,
+          "n": 15,
+          "p50_ms": 33.23,
+          "p95_ms": 36.753
+        },
+        "word": {
+          "mean_ms": 237.735,
+          "n": 15,
+          "p50_ms": 233.479,
+          "p95_ms": 275.874
+        }
+      }
+    },
+    "after-default": {
+      "code": "after",
+      "index": "default",
+      "first_ms": {
+        "common": 171.4,
+        "denied": 32.1,
+        "git": 17.2,
+        "groups": 57.5,
+        "okta": 44.4,
+        "rare": 9.8,
+        "total": 5.5,
+        "uid": 18.7,
+        "uuid": 21.1,
+        "word": 177.5
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 151.896,
+          "n": 15,
+          "p50_ms": 147.435,
+          "p95_ms": 173.718
+        },
+        "denied": {
+          "mean_ms": 30.621,
+          "n": 15,
+          "p50_ms": 27.778,
+          "p95_ms": 50.577
+        },
+        "git": {
+          "mean_ms": 19.59,
+          "n": 15,
+          "p50_ms": 16.207,
+          "p95_ms": 41.566
+        },
+        "groups": {
+          "mean_ms": 62.466,
+          "n": 15,
+          "p50_ms": 58.06,
+          "p95_ms": 94.15
+        },
+        "okta": {
+          "mean_ms": 47.226,
+          "n": 15,
+          "p50_ms": 43.214,
+          "p95_ms": 63.738
+        },
+        "rare": {
+          "mean_ms": 12.036,
+          "n": 15,
+          "p50_ms": 8.983,
+          "p95_ms": 34.994
+        },
+        "total": {
+          "mean_ms": 2.545,
+          "n": 15,
+          "p50_ms": 1.047,
+          "p95_ms": 11.263
+        },
+        "uid": {
+          "mean_ms": 18.185,
+          "n": 15,
+          "p50_ms": 18.422,
+          "p95_ms": 25.269
+        },
+        "uuid": {
+          "mean_ms": 19.329,
+          "n": 15,
+          "p50_ms": 15.67,
+          "p95_ms": 32.21
+        },
+        "word": {
+          "mean_ms": 177.162,
+          "n": 15,
+          "p50_ms": 172.476,
+          "p95_ms": 198.309
+        }
+      }
+    },
+    "after-within-20": {
+      "code": "after",
+      "index": "within-20",
+      "first_ms": {
+        "common": 130.0,
+        "denied": 31.3,
+        "git": 21.3,
+        "groups": 61.2,
+        "okta": 47.2,
+        "rare": 12.6,
+        "total": 10.7,
+        "uid": 19.5,
+        "uuid": 23.3,
+        "word": 137.5
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 117.578,
+          "n": 15,
+          "p50_ms": 115.935,
+          "p95_ms": 131.401
+        },
+        "denied": {
+          "mean_ms": 25.283,
+          "n": 15,
+          "p50_ms": 23.963,
+          "p95_ms": 29.173
+        },
+        "git": {
+          "mean_ms": 15.382,
+          "n": 15,
+          "p50_ms": 14.16,
+          "p95_ms": 18.168
+        },
+        "groups": {
+          "mean_ms": 53.969,
+          "n": 15,
+          "p50_ms": 53.057,
+          "p95_ms": 63.574
+        },
+        "okta": {
+          "mean_ms": 40.656,
+          "n": 15,
+          "p50_ms": 38.889,
+          "p95_ms": 46.574
+        },
+        "rare": {
+          "mean_ms": 8.855,
+          "n": 15,
+          "p50_ms": 7.635,
+          "p95_ms": 12.998
+        },
+        "total": {
+          "mean_ms": 1.524,
+          "n": 15,
+          "p50_ms": 1.003,
+          "p95_ms": 4.471
+        },
+        "uid": {
+          "mean_ms": 15.391,
+          "n": 15,
+          "p50_ms": 14.284,
+          "p95_ms": 19.362
+        },
+        "uuid": {
+          "mean_ms": 15.153,
+          "n": 15,
+          "p50_ms": 12.838,
+          "p95_ms": 22.247
+        },
+        "word": {
+          "mean_ms": 129.216,
+          "n": 15,
+          "p50_ms": 127.029,
+          "p95_ms": 139.004
+        }
+      }
+    },
+    "after-within-30": {
+      "code": "after",
+      "index": "within-30",
+      "first_ms": {
+        "common": 95.1,
+        "denied": 23.6,
+        "git": 11.8,
+        "groups": 51.3,
+        "okta": 32.1,
+        "rare": 6.4,
+        "total": 5.7,
+        "uid": 12.6,
+        "uuid": 13.4,
+        "word": 102.5
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 94.777,
+          "n": 15,
+          "p50_ms": 94.569,
+          "p95_ms": 97.857
+        },
+        "denied": {
+          "mean_ms": 23.625,
+          "n": 15,
+          "p50_ms": 23.525,
+          "p95_ms": 25.595
+        },
+        "git": {
+          "mean_ms": 11.572,
+          "n": 15,
+          "p50_ms": 11.45,
+          "p95_ms": 13.285
+        },
+        "groups": {
+          "mean_ms": 51.977,
+          "n": 15,
+          "p50_ms": 51.858,
+          "p95_ms": 59.839
+        },
+        "okta": {
+          "mean_ms": 31.892,
+          "n": 15,
+          "p50_ms": 31.363,
+          "p95_ms": 38.675
+        },
+        "rare": {
+          "mean_ms": 6.515,
+          "n": 15,
+          "p50_ms": 6.546,
+          "p95_ms": 7.443
+        },
+        "total": {
+          "mean_ms": 1.056,
+          "n": 15,
+          "p50_ms": 1.014,
+          "p95_ms": 2.241
+        },
+        "uid": {
+          "mean_ms": 13.455,
+          "n": 15,
+          "p50_ms": 12.761,
+          "p95_ms": 15.685
+        },
+        "uuid": {
+          "mean_ms": 12.213,
+          "n": 15,
+          "p50_ms": 11.38,
+          "p95_ms": 14.443
+        },
+        "word": {
+          "mean_ms": 99.421,
+          "n": 15,
+          "p50_ms": 99.326,
+          "p95_ms": 101.137
+        }
+      }
+    },
+    "after-deflate": {
+      "code": "after",
+      "index": "deflate",
+      "first_ms": {
+        "common": 82.7,
+        "denied": 23.5,
+        "git": 10.3,
+        "groups": 49.8,
+        "okta": 29.9,
+        "rare": 5.4,
+        "total": 6.9,
+        "uid": 12.0,
+        "uuid": 13.2,
+        "word": 87.3
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 85.837,
+          "n": 15,
+          "p50_ms": 83.962,
+          "p95_ms": 95.486
+        },
+        "denied": {
+          "mean_ms": 24.947,
+          "n": 15,
+          "p50_ms": 23.879,
+          "p95_ms": 34.158
+        },
+        "git": {
+          "mean_ms": 10.4,
+          "n": 15,
+          "p50_ms": 10.338,
+          "p95_ms": 11.127
+        },
+        "groups": {
+          "mean_ms": 53.39,
+          "n": 15,
+          "p50_ms": 52.948,
+          "p95_ms": 60.469
+        },
+        "okta": {
+          "mean_ms": 31.422,
+          "n": 15,
+          "p50_ms": 30.653,
+          "p95_ms": 34.951
+        },
+        "rare": {
+          "mean_ms": 5.658,
+          "n": 15,
+          "p50_ms": 5.474,
+          "p95_ms": 6.779
+        },
+        "total": {
+          "mean_ms": 1.017,
+          "n": 15,
+          "p50_ms": 1.036,
+          "p95_ms": 1.196
+        },
+        "uid": {
+          "mean_ms": 13.002,
+          "n": 15,
+          "p50_ms": 12.143,
+          "p95_ms": 16.367
+        },
+        "uuid": {
+          "mean_ms": 11.828,
+          "n": 15,
+          "p50_ms": 10.823,
+          "p95_ms": 15.347
+        },
+        "word": {
+          "mean_ms": 86.506,
+          "n": 15,
+          "p50_ms": 85.163,
+          "p95_ms": 96.943
+        }
+      }
+    },
+    "before-deflate": {
+      "code": "before",
+      "index": "deflate",
+      "first_ms": {
+        "common": 258.6,
+        "denied": 55.8,
+        "git": 28.3,
+        "groups": 100.9,
+        "okta": 86.5,
+        "rare": 9.5,
+        "total": 8.1,
+        "uid": 15.2,
+        "uuid": 32.5,
+        "word": 155.1
+      },
+      "warm": {
+        "common": {
+          "mean_ms": 173.071,
+          "n": 15,
+          "p50_ms": 168.852,
+          "p95_ms": 189.417
+        },
+        "denied": {
+          "mean_ms": 47.509,
+          "n": 15,
+          "p50_ms": 45.551,
+          "p95_ms": 57.575
+        },
+        "git": {
+          "mean_ms": 21.948,
+          "n": 15,
+          "p50_ms": 22.605,
+          "p95_ms": 23.485
+        },
+        "groups": {
+          "mean_ms": 90.948,
+          "n": 15,
+          "p50_ms": 90.271,
+          "p95_ms": 97.582
+        },
+        "okta": {
+          "mean_ms": 65.646,
+          "n": 15,
+          "p50_ms": 64.224,
+          "p95_ms": 78.598
+        },
+        "rare": {
+          "mean_ms": 8.983,
+          "n": 15,
+          "p50_ms": 8.694,
+          "p95_ms": 10.475
+        },
+        "total": {
+          "mean_ms": 0.983,
+          "n": 15,
+          "p50_ms": 1.016,
+          "p95_ms": 1.129
+        },
+        "uid": {
+          "mean_ms": 16.395,
+          "n": 15,
+          "p50_ms": 15.273,
+          "p95_ms": 18.506
+        },
+        "uuid": {
+          "mean_ms": 30.848,
+          "n": 15,
+          "p50_ms": 29.969,
+          "p95_ms": 36.85
+        },
+        "word": {
+          "mean_ms": 150.078,
+          "n": 15,
+          "p50_ms": 147.756,
+          "p95_ms": 162.257
+        }
+      }
+    }
+  },
+  "counts": {
+    "common": 7871,
+    "denied": 877,
+    "git": 6810,
+    "groups": 172989,
+    "okta": 1186,
+    "rare": 1,
+    "total": 172989,
+    "uid": 1,
+    "uuid": 1,
+    "word": 7885
+  },
+  "fingerprints": {
+    "common": "fa2d30d7971435be0a52c02ac1048765e163561e5447065f8134378742c26ad7",
+    "denied": "e208fd9e39b305be0bfd0f52e0ffa4863d0fcd875810831930472f0d076158b6",
+    "git": "4d97fdd31e7c78e1416a4bd2eaf2237ab503d8f4963d703bfbfc55096ca85c08",
+    "groups": "88ac063b93c1578fb147a7103560a56f90f5f3816bda406ccbd3e424c72c12eb",
+    "okta": "c189d3e9506755cc50490513e387dc0cea790591750c0565fc4b53d16a0a090c",
+    "rare": "27b552a7386e41610d67c90fb996b97d011521e2cf883ca1a4d5f28a5dba6e4c",
+    "total": "44408f64503016fea62db852768ccfb4f4b88ae853eeb7222f12703c81101eca",
+    "uid": "ee1803ac78327566679399675c5a44c72696851a11720e3009ee0178aa63c4d1",
+    "uuid": "ee1803ac78327566679399675c5a44c72696851a11720e3009ee0178aa63c4d1",
+    "word": "4c7f2eef29a7d2e9e120c3fb8a64b78dd672ae801849abace8e00b1f1ac566cd"
+  },
+  "runs_with_workers": {
+    "command": "bench/harness/chunk_tradeoffs.py read INDEX OUT --workers 4 --rounds 12 --clients 4 --compare BEFORE",
+    "process": "four scan worker processes; after the warm rounds, four callers at a time run 72 queries of the mix",
+    "runs": {
+      "before-default": {
+        "code": "before",
+        "index": "default",
+        "first_ms": {
+          "common": 310.1,
+          "denied": 16.1,
+          "git": 38.5,
+          "groups": 46.9,
+          "okta": 61.2,
+          "rare": 14.0,
+          "total": 6.6,
+          "uid": 22.6,
+          "uuid": 39.4,
+          "word": 127.3
+        },
+        "warm": {
+          "common": {
+            "mean_ms": 85.957,
+            "n": 12,
+            "p50_ms": 81.397,
+            "p95_ms": 105.32
+          },
+          "denied": {
+            "mean_ms": 16.939,
+            "n": 12,
+            "p50_ms": 17.198,
+            "p95_ms": 18.277
+          },
+          "git": {
+            "mean_ms": 29.777,
+            "n": 12,
+            "p50_ms": 30.326,
+            "p95_ms": 31.936
+          },
+          "groups": {
+            "mean_ms": 46.927,
+            "n": 12,
+            "p50_ms": 46.299,
+            "p95_ms": 51.738
+          },
+          "okta": {
+            "mean_ms": 42.876,
+            "n": 12,
+            "p50_ms": 39.29,
+            "p95_ms": 60.558
+          },
+          "rare": {
+            "mean_ms": 13.212,
+            "n": 12,
+            "p50_ms": 13.021,
+            "p95_ms": 15.771
+          },
+          "total": {
+            "mean_ms": 1.11,
+            "n": 12,
+            "p50_ms": 0.991,
+            "p95_ms": 3.09
+          },
+          "uid": {
+            "mean_ms": 22.38,
+            "n": 12,
+            "p50_ms": 21.677,
+            "p95_ms": 25.614
+          },
+          "uuid": {
+            "mean_ms": 36.67,
+            "n": 12,
+            "p50_ms": 35.955,
+            "p95_ms": 40.253
+          },
+          "word": {
+            "mean_ms": 104.916,
+            "n": 12,
+            "p50_ms": 102.618,
+            "p95_ms": 123.686
+          }
+        },
+        "concurrent": {
+          "clients": 4,
+          "mix": [
+            "uid",
+            "common",
+            "word",
+            "denied",
+            "git",
+            "okta"
+          ],
+          "queries": 72,
+          "seconds": 2.269,
+          "qps": 31.738,
+          "p50_ms": 122.497,
+          "p95_ms": 238.393,
+          "mean_ms": 122.82
+        }
+      },
+      "after-default": {
+        "code": "after",
+        "index": "default",
+        "first_ms": {
+          "common": 250.5,
+          "denied": 10.5,
+          "git": 17.7,
+          "groups": 35.5,
+          "okta": 23.6,
+          "rare": 10.5,
+          "total": 8.5,
+          "uid": 17.2,
+          "uuid": 19.3,
+          "word": 80.2
+        },
+        "warm": {
+          "common": {
+            "mean_ms": 54.685,
+            "n": 12,
+            "p50_ms": 54.255,
+            "p95_ms": 57.713
+          },
+          "denied": {
+            "mean_ms": 10.575,
+            "n": 12,
+            "p50_ms": 10.518,
+            "p95_ms": 10.873
+          },
+          "git": {
+            "mean_ms": 17.553,
+            "n": 12,
+            "p50_ms": 17.519,
+            "p95_ms": 18.163
+          },
+          "groups": {
+            "mean_ms": 36.31,
+            "n": 12,
+            "p50_ms": 35.796,
+            "p95_ms": 39.723
+          },
+          "okta": {
+            "mean_ms": 23.627,
+            "n": 12,
+            "p50_ms": 23.635,
+            "p95_ms": 24.25
+          },
+          "rare": {
+            "mean_ms": 9.644,
+            "n": 12,
+            "p50_ms": 9.706,
+            "p95_ms": 9.795
+          },
+          "total": {
+            "mean_ms": 0.996,
+            "n": 12,
+            "p50_ms": 1.004,
+            "p95_ms": 1.06
+          },
+          "uid": {
+            "mean_ms": 19.189,
+            "n": 12,
+            "p50_ms": 20.0,
+            "p95_ms": 20.921
+          },
+          "uuid": {
+            "mean_ms": 16.969,
+            "n": 12,
+            "p50_ms": 16.952,
+            "p95_ms": 17.379
+          },
+          "word": {
+            "mean_ms": 80.227,
+            "n": 12,
+            "p50_ms": 80.214,
+            "p95_ms": 81.008
+          }
+        },
+        "concurrent": {
+          "clients": 4,
+          "mix": [
+            "uid",
+            "common",
+            "word",
+            "denied",
+            "git",
+            "okta"
+          ],
+          "queries": 72,
+          "seconds": 1.612,
+          "qps": 44.673,
+          "p50_ms": 85.094,
+          "p95_ms": 180.778,
+          "mean_ms": 86.65
+        }
+      },
+      "after-within-30": {
+        "code": "after",
+        "index": "within-30",
+        "first_ms": {
+          "common": 237.9,
+          "denied": 8.7,
+          "git": 14.7,
+          "groups": 33.6,
+          "okta": 20.3,
+          "rare": 8.3,
+          "total": 8.4,
+          "uid": 14.9,
+          "uuid": 15.5,
+          "word": 44.0
+        },
+        "warm": {
+          "common": {
+            "mean_ms": 34.839,
+            "n": 12,
+            "p50_ms": 34.653,
+            "p95_ms": 37.211
+          },
+          "denied": {
+            "mean_ms": 8.619,
+            "n": 12,
+            "p50_ms": 8.641,
+            "p95_ms": 8.771
+          },
+          "git": {
+            "mean_ms": 12.049,
+            "n": 12,
+            "p50_ms": 12.054,
+            "p95_ms": 12.258
+          },
+          "groups": {
+            "mean_ms": 34.729,
+            "n": 12,
+            "p50_ms": 33.948,
+            "p95_ms": 37.598
+          },
+          "okta": {
+            "mean_ms": 17.98,
+            "n": 12,
+            "p50_ms": 17.963,
+            "p95_ms": 18.421
+          },
+          "rare": {
+            "mean_ms": 6.964,
+            "n": 12,
+            "p50_ms": 6.951,
+            "p95_ms": 7.221
+          },
+          "total": {
+            "mean_ms": 1.01,
+            "n": 12,
+            "p50_ms": 1.004,
+            "p95_ms": 1.083
+          },
+          "uid": {
+            "mean_ms": 15.371,
+            "n": 12,
+            "p50_ms": 16.237,
+            "p95_ms": 16.795
+          },
+          "uuid": {
+            "mean_ms": 12.313,
+            "n": 12,
+            "p50_ms": 12.278,
+            "p95_ms": 12.835
+          },
+          "word": {
+            "mean_ms": 43.272,
+            "n": 12,
+            "p50_ms": 43.251,
+            "p95_ms": 43.719
+          }
+        },
+        "concurrent": {
+          "clients": 4,
+          "mix": [
+            "uid",
+            "common",
+            "word",
+            "denied",
+            "git",
+            "okta"
+          ],
+          "queries": 72,
+          "seconds": 0.933,
+          "qps": 77.184,
+          "p50_ms": 48.136,
+          "p95_ms": 97.14,
+          "mean_ms": 49.827
+        }
+      }
+    }
+  },
+  "other_events": {
+    "what": "samples of three public sets of logs, each ingested into an index of its own with TRAILGREP_CHUNK_DEFLATE_WITHIN=5, with 30 and with TRAILGREP_CHUNK_COMPRESSION=deflate, TRAILGREP_CHUNK_ROWS=8000, and searched in one process with the Rust reader, the three indexes taking turns in every round; every answer was the same on the three indexes of a sample",
+    "sets": {
+      "cloudtrail": {
+        "type": "aws:cloudtrail",
+        "events": 80000,
+        "rounds": 25,
+        "queries": {
+          "one": "eventID=\"<the value of the event in the middle of the sample>\"",
+          "field": "eventName=RunInstances",
+          "rare": "eventName=CreateKeyPair",
+          "word": "RunInstances",
+          "count": "errorCode=\"Client.UnauthorizedOperation\" | stats count() as n",
+          "groups": "| stats count() as n by eventName | sort -n | head 10"
+        },
+        "matched": {
+          "one": 2,
+          "field": 78568,
+          "rare": 266,
+          "word": 78568,
+          "count": 17305,
+          "groups": 80000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 6871434,
+            "chunk_bytes": 5709398,
+            "write_s": 8.9,
+            "p50_ms": {
+              "one": 10.9,
+              "field": 21.4,
+              "rare": 20.6,
+              "word": 51.2,
+              "count": 10.8,
+              "groups": 16.8
+            },
+            "least_ms": {
+              "one": 10.0,
+              "field": 20.8,
+              "rare": 19.9,
+              "word": 50.5,
+              "count": 10.3,
+              "groups": 16.0
+            }
+          },
+          "30": {
+            "index_bytes": 6920801,
+            "chunk_bytes": 5758767,
+            "write_s": 8.8,
+            "p50_ms": {
+              "one": 9.1,
+              "field": 14.8,
+              "rare": 13.2,
+              "word": 42.3,
+              "count": 8.5,
+              "groups": 10.4
+            },
+            "least_ms": {
+              "one": 8.5,
+              "field": 14.2,
+              "rare": 12.6,
+              "word": 41.7,
+              "count": 7.8,
+              "groups": 9.9
+            }
+          },
+          "deflate": {
+            "index_bytes": 6920797,
+            "chunk_bytes": 5758767,
+            "write_s": 8.8,
+            "p50_ms": {
+              "one": 9.3,
+              "field": 14.8,
+              "rare": 13.1,
+              "word": 42.3,
+              "count": 8.4,
+              "groups": 10.3
+            },
+            "least_ms": {
+              "one": 8.7,
+              "field": 14.2,
+              "rare": 12.4,
+              "word": 41.3,
+              "count": 7.8,
+              "groups": 9.8
+            }
+          }
+        }
+      },
+      "kubernetes_audit": {
+        "type": "k8s:audit",
+        "events": 60000,
+        "rounds": 25,
+        "queries": {
+          "one": "auditID=\"<the value of the event in the middle of the sample>\"",
+          "field": "verb=get",
+          "rare": "verb=delete",
+          "word": "cainjector",
+          "count": "verb=create | stats count() as n",
+          "groups": "| stats count() as n by verb | sort -n | head 10"
+        },
+        "matched": {
+          "one": 1,
+          "field": 43015,
+          "rare": 828,
+          "word": 13220,
+          "count": 2224,
+          "groups": 60000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 2614655,
+            "chunk_bytes": 1742414,
+            "write_s": 8.0,
+            "p50_ms": {
+              "one": 11.5,
+              "field": 17.4,
+              "rare": 21.0,
+              "word": 50.3,
+              "count": 10.7,
+              "groups": 13.1
+            },
+            "least_ms": {
+              "one": 11.0,
+              "field": 16.9,
+              "rare": 20.3,
+              "word": 49.3,
+              "count": 10.5,
+              "groups": 12.8
+            }
+          },
+          "30": {
+            "index_bytes": 2683032,
+            "chunk_bytes": 1810790,
+            "write_s": 7.9,
+            "p50_ms": {
+              "one": 10.0,
+              "field": 13.4,
+              "rare": 16.0,
+              "word": 40.8,
+              "count": 7.7,
+              "groups": 9.8
+            },
+            "least_ms": {
+              "one": 9.6,
+              "field": 13.0,
+              "rare": 15.4,
+              "word": 40.3,
+              "count": 7.3,
+              "groups": 9.5
+            }
+          },
+          "deflate": {
+            "index_bytes": 3005267,
+            "chunk_bytes": 2133023,
+            "write_s": 6.8,
+            "p50_ms": {
+              "one": 7.2,
+              "field": 10.9,
+              "rare": 11.7,
+              "word": 23.6,
+              "count": 6.4,
+              "groups": 8.7
+            },
+            "least_ms": {
+              "one": 6.9,
+              "field": 10.6,
+              "rare": 11.3,
+              "word": 22.9,
+              "count": 6.2,
+              "groups": 8.3
+            }
+          }
+        }
+      },
+      "zeek_dns": {
+        "type": "zeek:dns",
+        "events": 80000,
+        "rounds": 25,
+        "queries": {
+          "one": "uid=\"<the value of the event in the middle of the sample>\"",
+          "field": "qtype_name=A",
+          "rare": "qclass_name=C_CHAOS",
+          "word": "NXDOMAIN",
+          "count": "rcode_name=NXDOMAIN | stats count() as n",
+          "groups": "| stats count() as n by qtype_name | sort -n | head 10"
+        },
+        "matched": {
+          "one": 1,
+          "field": 39140,
+          "rare": 712,
+          "word": 16099,
+          "count": 16099,
+          "groups": 80000
+        },
+        "written_with": {
+          "5": {
+            "index_bytes": 1386844,
+            "chunk_bytes": 919069,
+            "write_s": 7.3,
+            "p50_ms": {
+              "one": 4.8,
+              "field": 14.6,
+              "rare": 16.2,
+              "word": 22.5,
+              "count": 5.3,
+              "groups": 12.7
+            },
+            "least_ms": {
+              "one": 4.2,
+              "field": 13.7,
+              "rare": 15.3,
+              "word": 21.6,
+              "count": 4.8,
+              "groups": 11.9
+            }
+          },
+          "30": {
+            "index_bytes": 1441534,
+            "chunk_bytes": 973756,
+            "write_s": 7.3,
+            "p50_ms": {
+              "one": 3.8,
+              "field": 10.7,
+              "rare": 10.5,
+              "word": 16.2,
+              "count": 3.8,
+              "groups": 9.1
+            },
+            "least_ms": {
+              "one": 3.5,
+              "field": 10.0,
+              "rare": 9.7,
+              "word": 15.5,
+              "count": 3.2,
+              "groups": 8.5
+            }
+          },
+          "deflate": {
+            "index_bytes": 1509341,
+            "chunk_bytes": 1041570,
+            "write_s": 6.8,
+            "p50_ms": {
+              "one": 3.3,
+              "field": 10.1,
+              "rare": 9.0,
+              "word": 13.6,
+              "count": 3.7,
+              "groups": 9.1
+            },
+            "least_ms": {
+              "one": 2.9,
+              "field": 9.6,
+              "rare": 8.4,
+              "word": 13.0,
+              "count": 3.1,
+              "groups": 8.3
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -185,7 +185,7 @@ TRAILGREP_ENGINE=chunk TRAILGREP_ENGINE_URL=/tmp/trailgrep-chunks \
   python3 -m pytest tests -m integration # integration tests on the built-in engine, no node needed
 TRAILGREP_ENGINE=quickwit \
   python3 -m pytest tests -m integration # the same tests on Quickwit, needs a node on 127.0.0.1:7280
-node --test tests/web/ tests/site/ # web app and site
+node --test tests/web/*.test.mjs tests/site/*.test.js # web app and site
 ```
 
 ## Contributing, security, licence

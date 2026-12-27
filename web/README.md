@@ -51,7 +51,7 @@ After a change on the server, bring the fixtures back in line and check them:
 
 ```
 cd <project root>
-node --test tests/web/                       # JavaScript tests (Node's built-in runner, no packages)
+node --test tests/web/*.test.mjs             # JavaScript tests (Node's built-in runner, no packages)
 /usr/bin/python3 -m pytest tests/web -q      # dev server, mock API, fixtures; also runs the node tests
 ```
 

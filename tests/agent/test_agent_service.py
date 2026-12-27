@@ -100,7 +100,8 @@ def test_importing_the_package_does_not_import_the_sdk():
             "trailgrep.agent.runner, trailgrep.agent.managed, trailgrep.api.routes.agent; "
             "print('anthropic' in sys.modules)")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    out = subprocess.run(["/usr/bin/python3", "-c", code], cwd=root, stdout=subprocess.PIPE,
+    # The interpreter the tests run on: another one may be absent, or another version.
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, universal_newlines=True)
     assert out.stdout.strip() == "False", out.stderr
 

@@ -25,12 +25,16 @@ READ_ELSEWHERE = {
     # its two file formats it writes. They change no answer, only speed and size.
     "TRAILGREP_CHUNK_SCAN_WORKERS": "trailgrep/engine/chunk/fanout.py",
     "TRAILGREP_CHUNK_SCAN_MIN_ROWS": "trailgrep/engine/chunk/fanout.py",
+    # When a filter is checked against the rows its words leave and not value by value.
+    "TRAILGREP_CHUNK_GROUP_VALUES": "trailgrep/engine/chunk/search.py",
     "TRAILGREP_CHUNK_REFERENCE": "trailgrep/engine/chunk/store.py",
     # Whether chunks are read by the library written in Rust, and where that library is.
     "TRAILGREP_CHUNK_NATIVE": "trailgrep/engine/chunk/native.py",
     "TRAILGREP_NATIVE_LIB": "trailgrep/engine/chunk/native.py",
     # The two sizes of the chunk engine: events in a chunk, chunks in a merged segment.
     "TRAILGREP_CHUNK_ROWS": "trailgrep/engine/chunk/maintain.py",
+    "TRAILGREP_CHUNK_COMPRESSION": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_DEFLATE_WITHIN": "trailgrep/engine/chunk/store.py",
     "TRAILGREP_CHUNK_SEGMENT_CHUNKS": "trailgrep/engine/chunk/maintain.py",
     "TRAILGREP_CHUNK_MERGE_AT": "trailgrep/engine/chunk/maintain.py",
     # How large a slice of the word index is: what a search fetches for one word.

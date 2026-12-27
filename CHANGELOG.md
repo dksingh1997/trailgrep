@@ -210,6 +210,28 @@ First public version. Everything below is new.
   876 ms and 374 ms with 8 worker processes), and four threads of a server with 8
   worker processes finished 3.31 searches a second where they finished 1.94. Ingest is
   as fast as before. `bench/results/chunk-engine-native.json` has the figures.
+- The Rust reader groups the rows of a chunk by the values of the fields a filter
+  reads and returns the times of a chunk as numbers (`tg_keys`, `tg_times`), so a
+  search runs a filter once for every different value and no longer walks the rows in
+  Python; `stats ... by` uses the same grouping. Opening a chunk builds the shape of a
+  table of rows only when a row of it is read, and the rows a chunk keeps whole are
+  checked and read in one pass. A filter on a field that differs in nearly every row is
+  answered through its words, where it was checked against every row: a chunk with more
+  than `TRAILGREP_CHUNK_GROUP_VALUES` different values (2048) is read that way. The
+  answers are the same, and a library built before this change is used without the two
+  calls.
+  Measured on one laptop on 172,989 events in one process: a field search with 7,871
+  matches 228 ms before and 147 ms after, a bare word 234 ms and 173 ms, a count by
+  field 92 ms and 58 ms, a value that is in one event 33 ms and 16 ms.
+  `bench/results/chunk-search-grouping.md` has the figures.
+- `TRAILGREP_CHUNK_DEFLATE_WITHIN` (30, a percentage from 0 to 1000): a stream of a
+  chunk is stored with DEFLATE, which is read several times faster, when that is at
+  most this much larger than LZMA2. It was 5% in the code, and `5` writes chunks as
+  before. On the same events 30 stored 3.2% more than 5 and took the field search from
+  147 ms to 95 ms and the bare word from 173 ms to 99 ms. On samples of CloudTrail,
+  Kubernetes audit and Zeek DNS logs it stored 0.7% to 3.9% more and searches took 13%
+  to 38% less time. `TRAILGREP_CHUNK_COMPRESSION=deflate` stored 0.7% to 14.9% more on
+  the four sets. An index may hold chunks written with different values.
 - Stream rules keep the state of their windows in a roll-up tree with nodes of 1, 5, 15,
   60, 360 and 1,440 minutes, fed while events are ingested. A window of 24 hours is read
   from at most 18 nodes, and a rule that runs every minute does not search the index.
@@ -299,6 +321,14 @@ First public version. Everything below is new.
   outside `trailgrep.engine` names an engine implementation.
 
 ### Fixed
+
+Found on a run of the tests in a Linux container on 27 December 2026.
+
+- A folder as the object store: a file written with `put_if_match` is now always later
+  than the file it replaces. It was only made different from that file, so of three
+  writes within one tick of the file system's clock the third could get the time, and
+  with it the etag, of the first, and a late request that still held that etag
+  replaced the newest file.
 
 Found on a run of the quick start on 26 December 2026.
 

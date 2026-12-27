@@ -121,20 +121,32 @@ def _add_tokens(text: str, into: Set[str]) -> None:
             into.add(first + "." + second)
 
 
-#: Put between the strings of an event before they are tokenized in one go: a token of
-#: its own, so no pair key reaches from one string into the next.
-_JOINT = " x "
+#: Repeated short ASCII values can share tokenization within one chunk. The
+#: cache holds references only, and never grows with an entire file or index.
+_SEEN_LIMIT = 32768
+_SEEN_LENGTH = 200
 
 
-def _add_all_tokens(texts: List[str], into: Set[str]) -> List[str]:
-    """The tokens and pair keys of all the strings of one event. Returns the
-    lower-cased copies the row filter needs (see the module docstring)."""
-    blob = _JOINT.join(texts)
-    if blob.isascii():
-        found = _ASCII_TOKEN.findall(blob.lower())
-        if len(blob) > _MAX_TOKEN and max(map(len, texts)) > _MAX_TOKEN:
-            # An over-long token is not indexed, and it still stands between its
-            # neighbours: the pair loop below reads the whole list.
+def _add_all_tokens(texts: List[str], into: Set[str],
+                    seen: Optional[Set[str]] = None) -> List[str]:
+    """Index each value independently. A pair must never straddle two leaves.
+    Folded Unicode copies belong to each row, even when the value repeats."""
+    copies = []
+    for text in texts:
+        if not text.isascii():
+            _add_tokens(text, into)
+            copy = folded(text)
+            if copy is not None:
+                copies.append(copy)
+            continue
+        if seen is not None and len(text) <= _SEEN_LENGTH:
+            if text in seen:
+                continue
+            if len(seen) < _SEEN_LIMIT:
+                seen.add(text)
+        found = _ASCII_TOKEN.findall(text.lower())
+        if len(text) > _MAX_TOKEN:
+            # An over-long token is not indexed but still separates numbers.
             into.update(token for token in found if len(token) <= _MAX_TOKEN)
         else:
             into.update(found)
@@ -146,13 +158,6 @@ def _add_all_tokens(texts: List[str], into: Set[str]) -> List[str]:
                 before = token
             else:
                 before = None
-        return []
-    copies = []
-    for text in texts:
-        _add_tokens(text, into)
-        copy = folded(text)
-        if copy is not None:
-            copies.append(copy)
     return copies
 
 
@@ -383,8 +388,10 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
         state = places[key] = [0, 0]
     elif state[1] >= _ID_MISSES:
         return None
-    if event_id(key, state[0]) == given:
-        place = state[0]
+    # Concurrent writers share this hint. Another writer can move it while the
+    # ID is being computed. Only store the exact position that we verified.
+    place = state[0]
+    if event_id(key, place) == given:
         state[0] = place + 1
         state[1] = 0
         return place
@@ -393,7 +400,8 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
 
 
 def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
-            places: Optional[Dict[str, List[int]]] = None) -> Optional[Prepared]:
+            places: Optional[Dict[str, List[int]]] = None,
+            seen: Optional[Set[str]] = None) -> Optional[Prepared]:
     """The row of an event, or None for an event the engine cannot store (no valid
     `_time`). The event's tokens are added to `tokens`, the kinds of its fields to
     `kinds` (`{path: bits of KIND_BITS}`). With `places` (kept by the caller from one
@@ -429,7 +437,7 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
             row = dict(row) if row is stored else row
             row[FULL_ALL] = entries
             texts = derived + [entry for entry in wanted if entry not in have]
-    copies = _add_all_tokens(texts, tokens) + notes.folded
+    copies = _add_all_tokens(texts, tokens, seen) + notes.folded
     tokens.update(notes.keys)
     # `_long`: what the search engine of the tests reads from the event as it came.
     if notes.long_date and not isinstance(event.get(LONG_FIELD), list):

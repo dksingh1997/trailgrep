@@ -261,3 +261,23 @@ def test_a_search_aggregates_from_counts(tmp_path, monkeypatch, workers):
             engine.compact(INDEX)       # the same again from merged chunks
     finally:
         engine.close()
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_sparse_single_field_groups_match_reference(tmp_path, workers):
+    events = _stored(180)
+    for number, event in enumerate(events):
+        if number % 4:
+            event["labels"] = ["a", "a", "b"] if number % 2 else "b"
+    engine = open_engine("chunk", str(tmp_path), chunk_rows=30,
+                         scan_workers=workers, scan_min_rows=0)
+    reference = FakeEngine()
+    try:
+        for db in (engine, reference):
+            db.create_index(INDEX)
+            db.ingest(INDEX, events)
+        body = {"size": 0, "aggs": {"groups": {"terms": {"field": "labels"}}}}
+        expected = reference.search([INDEX], body)["aggregations"]
+        assert engine.search([INDEX], body)["aggregations"] == expected
+    finally:
+        engine.close()

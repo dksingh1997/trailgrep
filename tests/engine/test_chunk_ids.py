@@ -267,3 +267,33 @@ def test_an_id_of_another_shape_is_never_taken_for_a_place():
     no_file = rows.prepare({"_time": "2026-12-20T10:00:00Z", "_id": event_id("y", 1)},
                            tokens, kinds, places).row
     assert rows.ID_PLACE not in no_file
+
+
+def test_shared_position_hint_cannot_change_the_id_we_just_verified(monkeypatch):
+    key = FILES[0]
+    places = {key: [0, 0]}
+    original = _event(key, 0, 1)
+
+    def racing_id(name, place):
+        # Another writer accepted the same file offset while the first was hashing it.
+        places[name][0] += 1
+        return event_id(name, place)
+
+    monkeypatch.setattr(rows, "event_id", racing_id)
+    prepared = rows.prepare(original, set(), {}, places)
+    assert prepared.row[rows.ID_PLACE] == 0
+    assert rows.visible(prepared.row)["_id"] == original["_id"]
+
+
+def test_exact_id_lookup_keeps_derived_and_explicit_duplicates(tmp_path):
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0)
+    try:
+        engine.create_index(INDEX)
+        key = FILES[0]
+        uid = event_id(key, 0)
+        engine.ingest(INDEX, [_event(key, 0, 1), _event(key, 1, 2, uid), _event(key, 1, 3)])
+        result = engine.search([INDEX], {"query": {"term": {"_id": uid}}, "size": 10})
+        assert result["hits"]["total"]["value"] == 2
+        assert sorted(hit["_source"]["n"] for hit in result["hits"]["hits"]) == [1, 2]
+    finally:
+        engine.close()

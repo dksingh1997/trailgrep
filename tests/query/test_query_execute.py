@@ -2542,3 +2542,21 @@ def test_the_flags_of_a_group_by_the_index_are_those_of_its_parts():
     del engine.kind_calls[:]
     counted = execute(Q(ast.MatchAll(), (ast.Stats((count(),), ("user", "_index")),)), engine, None, None)
     assert counted.meta["engine_queries"] == len(engine.calls) + len(engine.kind_calls) >= 8
+
+
+@pytest.mark.parametrize("limit", [1, 7, 100])
+def test_exact_small_page_does_not_materialize_a_thousand_events(limit):
+    engine = FakeEngine()
+    engine.add("main", [{"_id": str(i), "_time": "2026-12-20T10:00:00Z"}
+                        for i in range(1200)])
+    result = execute(Q(ast.MatchAll()), engine, None, None, limit=limit)
+    assert len(set(ids(result))) == limit
+    assert result.meta["matched"] == 1200
+    assert result.meta["more"] and result.meta["exact"] and not result.meta["partial"]
+    assert [body["size"] for _, body, _, _ in engine.calls if "sort" in body] == [limit + 1]
+
+
+def test_page_sizing_keeps_the_verification_and_full_scan_budgets():
+    assert execute_module._page_size(1, 0, True) == execute_module.MIN_PAGE
+    assert execute_module._page_size(None, 0, False) == execute_module.MAX_PAGE
+    assert execute_module._page_size(50000, 0, False) == execute_module.MAX_PAGE

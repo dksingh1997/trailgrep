@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::bad;
 use crate::error::{corrupt, Result};
 use crate::json::Value;
+use crate::search::FxBuild;
 
 // Skeleton tokens as they are stored.
 pub const END: i128 = 0;
@@ -343,7 +344,7 @@ pub struct Cells {
 /// table -> (start, size) of the values a group has in it, in the order of the cells.
 pub struct Held {
     pub spans: Vec<(u32, usize, usize)>,
-    at: HashMap<u32, usize>,
+    at: HashMap<u32, usize, FxBuild>,
 }
 
 impl Held {
@@ -392,7 +393,7 @@ impl Cells {
     pub fn held(&self) -> &Held {
         self.held.get_or_init(|| {
             let mut spans: Vec<(u32, usize, usize)> = Vec::new();
-            let mut at: HashMap<u32, usize> = HashMap::new();
+            let mut at: HashMap<u32, usize, FxBuild> = HashMap::default();
             for (cell, (&table, &start)) in self.tables.iter().zip(&self.starts).enumerate() {
                 let end = start + self.size(cell);
                 match at.get(&table) {

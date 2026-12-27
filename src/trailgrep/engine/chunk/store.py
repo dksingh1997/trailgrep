@@ -75,9 +75,16 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP"]
+           "UNACKED_SECONDS", "UNACKED_AFTER", "ADOPT", "DROP", "LISTING_TRIES", "LOOKS",
+           "COMPRESSION_VARIABLE", "DEFLATE_WITHIN_VARIABLE", "DEFLATE_WITHIN_MOST"]
 
 REFERENCE_VARIABLE = "TRAILGREP_CHUNK_REFERENCE"
+COMPRESSION_VARIABLE = "TRAILGREP_CHUNK_COMPRESSION"
+#: With `auto` compression: a stream of a new chunk is deflated when that is at most
+#: this many percent larger than LZMA2, which is read several times slower. Not set,
+#: the codec's own share is used (30 percent).
+DEFLATE_WITHIN_VARIABLE = "TRAILGREP_CHUNK_DEFLATE_WITHIN"
+DEFLATE_WITHIN_MOST = 1000.0
 META_FILE = "index.json"
 LOCK_FILE = "lock"
 _REFERENCE_CHUNK = b"TGR1"
@@ -112,6 +119,13 @@ def _seal_seconds() -> Optional[float]:
 #: names every segment there is at once. Until a record names a segment, its loss
 #: cannot be told from its never having been written. None: `seal_wait` of the index.
 SEAL_SECONDS: Optional[float] = _seal_seconds()
+#: How many times `IndexFolder` lists its folder for one look when a receipt goes while
+#: the listing is read (`IndexFolder._entries`).
+LISTING_TRIES = 8
+#: How many looks `IndexFolder.survey` takes at an index that changes while it looks:
+#: a look is taken again when what it read went meanwhile, and when it shows a segment
+#: without a receipt and was read across a commit (`IndexFolder._gaps`).
+LOOKS = 8
 #: For `IndexFolder.write`: the segment is written for the index as it is now.
 CURRENT: Any = object()
 #: Whether an index that is created goes by receipts (`receipt.py`): `0` switches them
@@ -227,6 +241,23 @@ class Formats(object):
                 index = compact_index
             except ImportError:
                 pass
+        self.compression = os.environ.get(COMPRESSION_VARIABLE, "").strip().lower() or "auto"
+        if self.compression not in ("auto", "deflate"):
+            raise EngineError("chunk engine: %s must be auto or deflate, got %r"
+                              % (COMPRESSION_VARIABLE, self.compression))
+        #: The share by which a deflated stream may be larger than LZMA2 and still be
+        #: written (0.3 is 30 percent), or None for the share of the codec.
+        self.deflate_within: Optional[float] = None
+        text = os.environ.get(DEFLATE_WITHIN_VARIABLE, "").strip()
+        if text:
+            try:
+                percent = float(text)
+            except ValueError:
+                percent = -1.0
+            if not 0.0 <= percent <= DEFLATE_WITHIN_MOST:
+                raise EngineError("chunk engine: %s must be a percentage from 0 to %d, got %r"
+                                  % (DEFLATE_WITHIN_VARIABLE, DEFLATE_WITHIN_MOST, text))
+            self.deflate_within = percent / 100.0
         self.codec = codec
         self.index = index
         self.compact = codec is not reference and index is not reference
@@ -260,6 +291,12 @@ class Formats(object):
         return "native" if self.native is not None else "python"
 
     def encode(self, rows: Sequence[Dict[str, Any]], effort: str = "dense") -> bytes:
+        if self.codec is reference:
+            return self.codec.encode_chunk(rows, effort)
+        if self.compression == "deflate":
+            return self.codec.encode_chunk(rows, effort, deflate_only=True)
+        if self.deflate_within is not None:
+            return self.codec.encode_chunk(rows, effort, deflate_within=self.deflate_within)
         return self.codec.encode_chunk(rows, effort)
 
     def decode(self, data: Any) -> Any:
@@ -340,11 +377,14 @@ class Survey(object):
         look was told to go on (`repair`).
     unread: the record could not be read, or an index that goes by records has none,
         and the look was told to go on: the segments are taken by what they say.
+    doubted: the look has segments in `unacked` and was read across a commit every
+        time it was taken (`IndexFolder._gaps`): one of them may be a segment that is
+        published. A search that goes by it says its answer is partial.
     """
 
     __slots__ = ("found", "strange", "loose", "removed", "record", "records", "uid",
                  "lost", "resized", "unread", "acks", "receipts", "spare", "stray", "voids",
-                 "unacked", "publishing")
+                 "unacked", "publishing", "doubted")
 
     def __init__(self, found: List[Segment], strange: List[Segment], loose: List[Segment],
                  removed: Any, record: Optional[Commit], records: Sequence[Tuple[int, str]],
@@ -366,6 +406,7 @@ class Survey(object):
         self.voids: List[str] = []
         self.publishing: Dict[str, str] = {}
         self.unacked: List[Segment] = []
+        self.doubted = False
 
     @property
     def numbers(self) -> List[int]:
@@ -636,29 +677,48 @@ class IndexFolder(object):
                                 Dict[str, Tuple[str, int, str, int]]]:
         """One listing of the folder: the names of the segment files, in order; the
         commit records as `(number, name)`, in order; and the receipts by their names,
-        each as `(segment id, size, identity, receipt length)`."""
-        try:
-            names = os.listdir(self.path)
-        except FileNotFoundError:
-            raise EngineError("index %r not found" % (engine_index_id(self.name),), status=404)
-        except OSError as err:
-            raise EngineError("chunk engine: cannot list the index %s: %s" % (self.name, err))
-        records: List[Tuple[int, str]] = []
-        receipts: Dict[str, Tuple[str, int, str, int]] = {}
-        for name in names:
-            number = number_of(name)
-            if number is not None:
-                records.append((number, name))
-                continue
-            read = receipt_parts(name)
-            if read is not None:
-                try:
-                    length = os.path.getsize(os.path.join(self.path, name))
-                except FileNotFoundError:
-                    continue     # a commit retired it while this listing was read
-                except OSError as err:
-                    raise EngineError("chunk engine: cannot inspect receipt %s: %s" % (name, err))
-                receipts[name] = read + (length,)
+        each as `(segment id, size, identity, receipt length)`.
+
+        The names are read at once and the length of each receipt after that. A
+        receipt that is gone by then was removed by a commit, which writes its record
+        before it removes the receipts the record speaks for (`commit`): the names
+        are older than that record. Read by them, the segment would have no receipt
+        and no record that names it, like one whose receipt was lost
+        (`Survey.unacked`), and a search would leave it out and call its answer
+        partial. So the folder is listed again, `LISTING_TRIES` times at most; after
+        that the receipt is left out, as one that was never written."""
+        for left in range(LISTING_TRIES - 1, -1, -1):
+            try:
+                names = os.listdir(self.path)
+            except FileNotFoundError:
+                raise EngineError("index %r not found" % (engine_index_id(self.name),),
+                                  status=404)
+            except OSError as err:
+                raise EngineError("chunk engine: cannot list the index %s: %s"
+                                  % (self.name, err))
+            records: List[Tuple[int, str]] = []
+            receipts: Dict[str, Tuple[str, int, str, int]] = {}
+            stale = False
+            for name in names:
+                number = number_of(name)
+                if number is not None:
+                    records.append((number, name))
+                    continue
+                read = receipt_parts(name)
+                if read is not None:
+                    try:
+                        length = os.path.getsize(os.path.join(self.path, name))
+                    except FileNotFoundError:
+                        if left:
+                            stale = True     # a commit took it over: list again
+                            break
+                        continue
+                    except OSError as err:
+                        raise EngineError("chunk engine: cannot inspect receipt %s: %s"
+                                          % (name, err))
+                    receipts[name] = read + (length,)
+            if not stale:
+                break
         return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
                 receipts)
 
@@ -699,7 +759,7 @@ class IndexFolder(object):
             return Survey([], [], [], (), None, (), None)   # no settings: no index
         uid, strict, gated = uid_of(meta), by_record(meta), by_receipt(meta)
         suspect: Any = None
-        for _ in range(8):
+        for left in range(LOOKS - 1, -1, -1):
             try:
                 every, sizes, records, receipts = self._stored()
                 record, unread = self._record_of(records, uid, go_on)
@@ -717,9 +777,65 @@ class IndexFolder(object):
                 suspect = mark
                 self._look_again()
                 continue
+            if found.unacked:
+                gaps = self._gaps(found)
+                if gaps is not None:
+                    found.unacked = gaps
+                elif left:
+                    # Read across a commit: the folder never was as this look has
+                    # it, and its segment without a receipt may be a published one.
+                    self._look_again()
+                    continue
+                else:
+                    found.doubted = True
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
+
+    def _gaps(self, found: Survey) -> Optional[List[Segment]]:
+        """Of the segments of new events a look found without a receipt
+        (`Survey.unacked`), those that have none; None when the look cannot say.
+
+        A look reads the names of the folder, then the receipts and the record, and
+        the names of a large folder are not read at one moment either. A look across
+        a write can have a segment and not the receipt that was reserved for it. A
+        look across a commit can have a segment, not the record that names it, and
+        not the receipt, which the commit removed once its record was written: a
+        segment that is published looks like one that lost its receipt, a search
+        leaves its events out, and nothing that is stored afterwards tells the two
+        apart.
+
+        So the files are asked. A segment that has a receipt now was being written
+        while the folder was listed: it is not part of this look, and no gap. For the
+        others: the record after the one the look went by is not stored, and that one
+        still is, so it is the newest, because the records that are stored have no
+        gap (`_drop_records`). Then no record spoke for these segments up to that
+        question, and no commit had removed their receipts before the first: they
+        had none. Else a commit came in between and the look is taken again. A
+        segment that is no longer stored is no gap either: it was removed, and a
+        record that named it once need not name it now."""
+        record = found.record
+        if record is None:
+            return found.unacked
+        gaps = []
+        for segment in found.unacked:
+            try:
+                name = receipt_name(segment.id, segment.size, segment.index_uid)
+            except ValueError:
+                gaps.append(segment)      # an id no receipt can be named for
+                continue
+            if not os.path.exists(os.path.join(self.path, name)):
+                gaps.append(segment)
+        if not gaps:
+            return gaps
+        if os.path.exists(os.path.join(self.path, name_of(record.number + 1, record.index))):
+            return None
+        own = ("", tag_of(found.uid))
+        if not any(os.path.exists(os.path.join(self.path, name))
+                   for number, name in found.records
+                   if number == record.number and (parts_of(name) or (0, None))[1] in own):
+            return None
+        return [segment for segment in gaps if os.path.exists(segment.path)]
 
     def _stored(self) -> Tuple[List[Segment], Dict[str, int], List[Tuple[int, str]],
                                Dict[str, Tuple[str, int, str, int]]]:
@@ -932,9 +1048,19 @@ class IndexFolder(object):
 
     def missing_receipt(self, segment: Segment) -> bool:
         """Recheck a publication gap after the search. A writer can finish storing
-        the receipt while the reader searches its pre-publication snapshot."""
+        the receipt while the reader searches its pre-publication snapshot, and a
+        search can outlive the commit that names the segment and removes the receipt
+        as well. A receipt that is not stored does not say which, so the index is
+        looked at again: the segment is no gap when the record speaks for it
+        (`Survey.confirms`)."""
         name = receipt_name(segment.id, segment.size, segment.index_uid)
-        return not os.path.exists(os.path.join(self.path, name))
+        if os.path.exists(os.path.join(self.path, name)):
+            return False
+        try:
+            found = self.survey()
+        except EngineError:
+            return True       # a look that fails does not make a partial answer exact
+        return found.doubted or not found.confirms([segment.id])
 
     def write(self, segment_id: str, chunks: Sequence[Tuple[ChunkInfo, bytes]],
               token_index: bytes, kinds: Dict[str, int], replaces: Sequence[str] = (),

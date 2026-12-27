@@ -404,6 +404,242 @@ def test_receipt_sealed_during_search_does_not_change_the_pinned_view(tmp_path, 
     assert count(reader).records() == [{"n": 2}]
 
 
+def sealed_folder(tmp_path, monkeypatch):
+    """An engine on a folder with one event whose segment still has its receipt."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", 60)       # as in a bucket: the receipt stays
+    chunk = ChunkEngine(str(tmp_path / "data"), scan_workers=0)
+    chunk.create_index("t")
+    chunk.ingest("t", [event(1)])
+    folder = chunk._folder("t")
+    receipt, = folder.survey().receipts.values()
+    return chunk, folder, receipt
+
+
+def test_a_receipt_a_commit_took_over_during_the_listing_is_not_a_lost_one(
+        tmp_path, monkeypatch):
+    """A commit writes its record, removes the receipts the record speaks for and
+    then the record before it. A reader that read the names of the folder before
+    that record, and asks for the receipt after it is gone, has names that lack the
+    record: by them the segment lost its receipt, and the search would leave its
+    event out and call the answer partial. It lists the folder again instead."""
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    size, sealed = os.path.getsize, []
+
+    def seal_first(path):
+        if os.path.basename(path) == receipt and not sealed:
+            sealed.append(path)
+            with monkeypatch.context() as patch:
+                # The commit has got as far as the receipts, not yet to the old record.
+                patch.setattr(folder, "_drop_records", lambda names: None)
+                with folder.locked():
+                    assert folder.seal(force=True)
+            assert not os.path.exists(path)
+        return size(path)
+
+    monkeypatch.setattr(store.os.path, "getsize", seal_first)
+    found = search(chunk)
+    assert sealed
+    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert not found.get("partial") and not found.get("unacknowledged")
+    assert [hit["_source"]["_id"] for hit in found["hits"]["hits"]] == ["1"]
+    result = count(chunk)
+    assert result.records() == [{"n": 1}]
+    assert result.meta["exact"] and not result.meta["partial"]
+
+
+def test_the_folder_is_listed_again_a_limited_number_of_times(tmp_path, monkeypatch):
+    """A receipt that is gone every time it is asked for does not keep a reader
+    listing for ever: after `LISTING_TRIES` listings it is left out."""
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    size, asked = os.path.getsize, []
+
+    def gone(path):
+        if os.path.basename(path) == receipt:
+            asked.append(path)
+            raise FileNotFoundError(path)
+        return size(path)
+
+    monkeypatch.setattr(store.os.path, "getsize", gone)
+    names, records, receipts = folder._entries()
+    assert len(asked) == store.LISTING_TRIES and receipt not in receipts
+    assert len(names) == 1 and len(records) == 1
+
+
+def test_a_look_across_a_commit_is_taken_again(tmp_path, monkeypatch):
+    """The names of a large folder are not read at one moment. A reader can get the
+    segment, then miss the record a commit writes behind it and the receipt the commit
+    removes ahead of it, with no receipt that goes while it is asked for: the segment
+    is published and looks like one that lost its receipt. The files say otherwise,
+    and the reader looks again."""
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    listing, torn = os.listdir, []
+
+    def across(path):
+        names = listing(path)
+        if path == folder.path and not torn:
+            torn.append(names)
+            with monkeypatch.context() as patch:
+                # The commit has got as far as the receipts, not yet to the old record.
+                patch.setattr(folder, "_drop_records", lambda names: None)
+                with folder.locked():
+                    assert folder.seal(force=True)
+            return [name for name in names if name != receipt]
+        return names
+
+    monkeypatch.setattr(store.os, "listdir", across)
+    found = search(chunk)
+    assert torn and receipt in torn[0]
+    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert not found.get("partial") and not found.get("unacknowledged")
+    assert [hit["_source"]["_id"] for hit in found["hits"]["hits"]] == ["1"]
+    result = count(chunk)
+    assert result.records() == [{"n": 1}]
+    assert result.meta["exact"] and not result.meta["partial"]
+
+
+def test_a_segment_written_during_the_listing_is_not_looked_at_again(tmp_path, monkeypatch):
+    """A writer reserves the receipt and then writes the segment. A reader whose
+    listing is past the receipt's place by then sees the segment alone. It has a
+    receipt: the segment is not part of this look, no gap, and no reason to list the
+    folder again, which under many writers would never end."""
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    listing, torn, later = os.listdir, [], []
+
+    def during(path):
+        names = listing(path)
+        if path != folder.path:
+            return names
+        if torn:
+            later.append(path)
+            return names
+        torn.append(names)
+        chunk.ingest("t", [event(2)])
+        del later[:]
+        written, = [name for name in listing(path)
+                    if name.endswith(store.SUFFIX) and name not in names]
+        return names + [written]
+
+    monkeypatch.setattr(store.os, "listdir", during)
+    found = search(chunk)
+    assert torn and not later                    # one listing, and no second look
+    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert not found.get("partial") and not found.get("unacknowledged")
+    assert ids(chunk) == ["1", "2"]
+
+
+def test_a_segment_without_a_receipt_is_asked_of_the_files(tmp_path, monkeypatch):
+    """What `_gaps` asks, one question at a time: the receipt, the record after the
+    one the look went by, that record, the segment."""
+    from trailgrep.engine.chunk.commit import name_of
+
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    aside = str(tmp_path / "aside")
+    os.mkdir(aside)
+
+    def away(name):
+        os.rename(os.path.join(folder.path, name), os.path.join(aside, name))
+
+    def back(name):
+        os.rename(os.path.join(aside, name), os.path.join(folder.path, name))
+
+    away(receipt)
+    found = folder.survey()
+    segment, = found.unacked
+    record, = [name for number, name in found.records if number == found.record.number]
+    following = os.path.join(folder.path, name_of(found.record.number + 1, found.uid))
+    assert folder._gaps(found) == [segment] and not found.doubted
+
+    back(receipt)                                # it has a receipt after all: no gap
+    assert folder._gaps(found) == []
+    away(receipt)
+    with open(following, "wb"):                  # a commit wrote the next record
+        pass
+    assert folder._gaps(found) is None
+    os.unlink(following)
+    away(record)                                 # and another commit the one after that
+    assert folder._gaps(found) is None
+    back(record)
+    away(os.path.basename(segment.path))         # the segment was removed: no gap
+    assert folder._gaps(found) == []
+    back(os.path.basename(segment.path))
+    assert folder._gaps(found) == [segment]
+
+    # A segment that did lose its receipt is what it was: left out, and said to be.
+    answer = search(chunk)
+    assert answer["partial"] and answer["unacknowledged"]
+    assert answer["hits"]["total"] == {"value": 0, "relation": "gte"}
+
+
+def test_a_look_that_never_settles_makes_the_answer_partial(tmp_path, monkeypatch):
+    """A look across a commit is taken again `LOOKS` times, not for ever. The last one
+    is handed out and says that it is unproven: its search does not fail, and does not
+    call its answer exact, whatever a later look finds."""
+    chunk, folder, receipt = sealed_folder(tmp_path, monkeypatch)
+    listing, asked = os.listdir, []
+
+    def without(path):
+        names = listing(path)
+        if path == folder.path:
+            return [name for name in names if name != receipt]
+        return names
+
+    def never(found):
+        asked.append(found)
+        return None
+
+    monkeypatch.setattr(store.os, "listdir", without)
+    monkeypatch.setattr(folder, "_gaps", never)
+    found = folder.survey()
+    assert len(asked) == store.LOOKS and found.doubted and len(found.unacked) == 1
+    answer = search(chunk)
+    assert answer["partial"] and answer["unacknowledged"]
+    assert answer["hits"]["total"] == {"value": 0, "relation": "gte"}
+    monkeypatch.undo()
+    assert search(chunk)["hits"]["total"] == {"value": 1, "relation": "eq"}
+
+
+def test_a_segment_sealed_during_a_search_of_a_folder_is_not_a_lost_receipt(
+        tmp_path, monkeypatch):
+    """Where a receipt cannot be reserved (no `fcntl`), it follows its segment, and a
+    reader may look between the two. The search can then outlive the receipt and the
+    commit that names the segment and removes it: no receipt is stored, and the record
+    says what became of the segment. The answer is the index as it was before the
+    segment, and it is exact."""
+    from trailgrep.engine.chunk import search as chunk_search
+
+    monkeypatch.setattr(store, "fcntl", None)
+    chunk = ChunkEngine(str(tmp_path / "data"), scan_workers=0)
+    chunk.create_index("t")
+    chunk.ingest("t", [event(1)])
+    folder = chunk._folder("t")
+    acknowledge, run = folder._acknowledge, chunk_search.run
+    previous = []
+
+    def pause(*args):
+        done = []
+
+        def finish(*values, **options):
+            if not done:
+                done.append(acknowledge(*args))
+                with folder.locked():
+                    assert folder.seal(force=True)
+                assert not [name for name in os.listdir(folder.path)
+                            if name.startswith("added.")]
+            return run(*values, **options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(chunk_search, "run", finish)
+            previous.append(search(chunk))
+        assert done
+
+    monkeypatch.setattr(folder, "_acknowledge", pause)
+    chunk.ingest("t", [event(2)])
+    found, = previous
+    assert found["hits"]["total"] == {"value": 1, "relation": "eq"}
+    assert not found.get("partial") and not found.get("unacknowledged")
+    assert ids(chunk) == ["1", "2"]
+
+
 @pytest.mark.parametrize("bucket", [False, True])
 def test_a_crash_before_the_checkpoint_keeps_the_committed_snapshot_exact(
         tmp_path, monkeypatch, bucket):

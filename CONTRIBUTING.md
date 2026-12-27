@@ -27,7 +27,7 @@ TRAILGREP_ENGINE=quickwit python3 -m pytest tests -m integration
 The web app and the site have their own tests, run with Node 20 or later:
 
 ```bash
-node --test tests/web/ tests/site/
+node --test tests/web/*.test.mjs tests/site/*.test.js
 ```
 
 To look at the web app while you work, `python3 web/dev_server.py --demo` starts the real

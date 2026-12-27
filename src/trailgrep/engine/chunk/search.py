@@ -20,7 +20,9 @@ distinct combination of the values they read (`rows.ThinDoc`), not one per event
 Rows are built only when they are returned. A query is first checked by column: the
 matcher runs on a narrow document that holds only the fields it asks for, once for
 every distinct combination of their values, and its answer is kept for the rows that
-share the combination. A matcher that asks for more than columns can give (the fields
+share the combination. Where the reader can say which rows share a combination
+(`NativeChunk.keys`), no row is looked at for it: the matcher is asked once per
+combination of the chunk, and the aggregations take their documents the same way. A matcher that asks for more than columns can give (the fields
 below a name, the long values) gets the rows themselves; the answer is the same
 either way, because the narrow document refuses what it cannot answer exactly.
 Aggregations read their fields by column too.
@@ -42,10 +44,12 @@ clause on `_all` the answer it has for the row.
 from __future__ import annotations
 
 import heapq
+import os
 import re
 import time
 from array import array
 from collections import Counter
+from itertools import compress
 from typing import (Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set,
                     Tuple)
 
@@ -64,7 +68,8 @@ from .segment import ChunkInfo, Segment, Vanished
 from .weighted import aggregate, compile_aggs
 
 __all__ = ["run", "matching_rows", "matching_ordinals", "only_time", "Source", "Job",
-           "scan_chunk", "page_rows"]
+           "scan_chunk", "page_rows", "group_values", "GROUP_VALUES_VARIABLE",
+           "DEFAULT_GROUP_VALUES", "MOST_GROUP_VALUES"]
 
 #: A page is cut back to `size` documents when it holds this many times `size`.
 _PAGE_SLACK = 4
@@ -75,6 +80,31 @@ _BATCH_PER_WORKER = 4
 #: most answers kept for it.
 _MAX_FIELDS = 12
 _MAX_KNOWN = 200000
+#: A chunk with more distinct combinations of leaves in the fields of a matcher than
+#: this is not asked combination by combination when the needles of the query leave
+#: rows out: those rows are asked. Asking a combination took about 3 microseconds and
+#: looking for a needle in a chunk of 8,000 events 3 to 9 milliseconds where this was
+#: measured, so the two cost the same at one to three thousand combinations.
+#: `TRAILGREP_CHUNK_GROUP_VALUES` sets it, from 0 (the rows the needles leave are always
+#: the ones asked) to a million. It is read once, when the program starts, by every
+#: process that searches; it changes no answer.
+GROUP_VALUES_VARIABLE = "TRAILGREP_CHUNK_GROUP_VALUES"
+DEFAULT_GROUP_VALUES = 2048
+MOST_GROUP_VALUES = 1000000
+
+
+def group_values() -> int:
+    """What `TRAILGREP_CHUNK_GROUP_VALUES` says: a whole number from 0 to
+    `MOST_GROUP_VALUES`, and the default when it is unset or is not a number."""
+    text = (os.environ.get(GROUP_VALUES_VARIABLE) or "").strip()
+    try:
+        value = int(text) if text else DEFAULT_GROUP_VALUES
+    except ValueError:
+        return DEFAULT_GROUP_VALUES
+    return max(0, min(value, MOST_GROUP_VALUES))
+
+
+_CROWDED = group_values()
 #: `the text of a time -> its nanoseconds`, shared by every search of the process.
 _TIMES: Dict[str, Optional[int]] = {}
 
@@ -557,10 +587,15 @@ class _Memo(object):
     With the query the matcher was compiled from, its clauses on `_all` are asked of
     single values (`_taken`)."""
 
-    __slots__ = ("matcher", "fields", "known", "off", "wide", "clauses", "alone")
+    __slots__ = ("matcher", "fields", "known", "off", "wide", "clauses", "alone", "exact_id")
 
     def __init__(self, matcher: Callable[[Any], bool], query: Any = None) -> None:
         self.matcher = matcher
+        # A direct, case-sensitive ID lookup has virtually no repeated values.
+        # Only handle the bare string form. Compound clauses still use matcher.
+        term = query.get("term") if isinstance(query, dict) and len(query) == 1 else None
+        uid = term.get("_id") if isinstance(term, dict) and len(term) == 1 else None
+        self.exact_id = uid if type(uid) is str else None
         self.fields: List[str] = []
         self.known: Dict[Any, bool] = {}
         self.off = False             # the matcher needs the rows themselves
@@ -816,7 +851,7 @@ class _View(object):
     """One decoded chunk, read by column where its format can."""
 
     __slots__ = ("chunk", "base", "origins", "index", "count", "_columns", "_plain",
-                 "_times", "_seqs", "_uids")
+                 "_times", "_seqs", "_uids", "_groups")
 
     def __init__(self, chunk: Any, info: ChunkInfo, index: str) -> None:
         self.chunk = chunk
@@ -829,6 +864,33 @@ class _View(object):
         self._times: Any = False
         self._seqs: Optional[List[int]] = None
         self._uids: Optional[List[int]] = None
+        self._groups: Dict[Tuple[str, ...], Any] = {}
+
+    def grouped(self, fields: Sequence[Any]) -> Optional[Tuple[List[Any], List[int], bool]]:
+        """The rows by what they have in some fields: the distinct combinations of
+        their leaves (for each, one list of leaves per field, as `column` gives them
+        for a row), for every row the number of its combination, and whether every
+        leaf is a string. The combinations are numbered as the rows first have them.
+        None when the reader cannot say it (`NativeChunk.keys`) or a field is one a
+        column answers in its own way: the columns are then read row by row."""
+        key = tuple(fields)
+        try:
+            return self._groups[key]
+        except KeyError:
+            pass
+        found = None
+        read = getattr(self.chunk, "keys", None)
+        # `_id` is not always kept as it is read (`column`).
+        if read is not None and key and "_id" not in key \
+                and all([type(name) is str and "\x00" not in name for name in key]):
+            answer = read(key)
+            if answer is not None:
+                keys, numbers = answer
+                plain = all([type(leaf) is str for parts in keys for leaves in parts
+                             for leaf in leaves])
+                found = (keys, numbers, plain)
+        self._groups[key] = found
+        return found
 
     def seqs(self) -> Optional[List[int]]:
         """The number of the event in every row, for a chunk whose rows say it
@@ -931,6 +993,10 @@ class _View(object):
         """The time of every row in nanoseconds; None when the column cannot say."""
         if self._times is False:
             times = self._stamped()
+            if times is None:
+                # The reader may read the timestamps itself (`NativeChunk.times`).
+                read = getattr(self.chunk, "times", None)
+                times = read("_time") if read is not None else None
             column = self.column("_time") if times is None else None
             if column is not None:
                 times = []
@@ -1004,6 +1070,10 @@ def _by_column(view: _View, candidates: Optional[Sequence[int]], memo: _Memo,
     that took the query's clauses on `_all` (`_taken`): the whole of `_all` as far as
     the matcher can tell."""
     fields = memo.fields
+    if entries is None:
+        grouped = view.grouped(fields)
+        if grouped is not None:
+            return _by_key(view, candidates, memo, grouped)
     columns = []
     plain = True
     for name in fields:
@@ -1036,6 +1106,52 @@ def _by_column(view: _View, candidates: Optional[Sequence[int]], memo: _Memo,
             if len(known) >= _MAX_KNOWN:
                 known.clear()
             known[key] = hit
+        if hit:
+            out.append(ordinal)
+    return out
+
+
+def _by_key(view: _View, candidates: Optional[Sequence[int]], memo: _Memo,
+            grouped: Tuple[List[Any], List[int], bool]) -> List[int]:
+    """What `_by_column` gives, from the combinations of leaves the rows of the chunk
+    have in the matcher's fields (`_View.grouped`): the matcher is asked once per
+    combination, in the order in which the rows first have them, which is the order
+    in which the walk over the rows asks it. An answer is kept under the key that
+    walk keeps it under, so the two share what they know. With candidates, only
+    the combinations of those rows are asked."""
+    keys, numbers, plain = grouped
+    fields = memo.fields
+    known, matcher = memo.known, memo.matcher
+    single = len(fields) == 1 and plain
+    hits: List[Optional[bool]] = [None] * len(keys)
+
+    def ask(number: int) -> bool:
+        parts = keys[number]
+        if single:
+            key: Any = tuple(parts[0])
+        elif plain:
+            key = tuple([tuple(leaves) for leaves in parts])
+        else:
+            key = tuple([_typed(leaves) for leaves in parts])
+        hit = known.get(key)
+        if hit is None:
+            hit = bool(matcher(_Narrow(dict(zip(fields, parts)))))
+            if len(known) >= _MAX_KNOWN:
+                known.clear()
+            known[key] = hit
+        hits[number] = hit
+        return hit
+
+    if candidates is None:
+        for number in range(len(keys)):
+            ask(number)
+        return list(compress(range(view.count), map(hits.__getitem__, numbers)))
+    out = []
+    for ordinal in candidates:
+        number = numbers[ordinal]
+        hit = hits[number]
+        if hit is None:
+            hit = ask(number)
         if hit:
             out.append(ordinal)
     return out
@@ -1096,9 +1212,25 @@ def _by_value(view: _View, candidates: Optional[Sequence[int]], memo: _Memo,
     return rows
 
 
+def _crowded(view: _View, memo: _Memo) -> bool:
+    """Does the chunk have more combinations of leaves in the matcher's fields than
+    are worth asking one by one (`_CROWDED`)? Only where the reader counts them
+    (`_View.grouped`), which the matcher is then asked through anyway."""
+    if not memo.fields:
+        return False
+    grouped = view.grouped(memo.fields)
+    return grouped is not None and len(grouped[0]) > _CROWDED
+
+
 def _match(view: _View, need: Any, memo: _Memo) -> Tuple[List[int], Optional[List[LazyDoc]]]:
     """The rows of one chunk that match, and their documents when they had to be built
     to find that out."""
+    if memo.exact_id is not None:
+        column = view.column("_id")
+        if column is not None:
+            # column() restores derived IDs as well as explicitly stored ones.
+            # Keep duplicates: exact totals and pagination still need them.
+            return [i for i, values in enumerate(column) if memo.exact_id in values], None
     cache: Dict[bytes, List[int]] = {}
     if memo.clauses is not None and not memo.off and \
             getattr(view.chunk, "holders", None) is not None:
@@ -1119,6 +1251,12 @@ def _match(view: _View, need: Any, memo: _Memo) -> Tuple[List[int], Optional[Lis
         fields = list(memo.fields)
         while True:
             try:
+                if _crowded(view, memo) \
+                        and row_candidates(need, view.chunk, cache) is not None:
+                    # Nearly every row has leaves of its own in these fields (a
+                    # search for one event by its request ID) and the needles leave
+                    # rows out: those rows are asked below, in this chunk.
+                    break
                 return _by_column(view, None, memo), None
             except _Need as need_more:
                 name = need_more.name
@@ -1382,6 +1520,11 @@ class _Thin(object):
         the columns cannot give what the aggregations read: nothing was added."""
         if self.ingest:
             return False
+        if view.origins is None and self.dynamic and not (self.exact_time or self.width_ms):
+            grouped = view.grouped(self.dynamic)
+            if grouped is not None:
+                self._add_keys(view, rows, grouped)
+                return True
         columns = []
         plain = True
         for name in self.dynamic:
@@ -1401,6 +1544,14 @@ class _Thin(object):
         origin = -1
         if uids is None:
             self._mark(view.base >> 20)
+            if rows is None and times is None and len(columns) == 1 and plain:
+                # Single-field groups over a complete chunk need neither a
+                # per-row column loop nor an intermediate list of keys.
+                for values in columns[0]:
+                    key = (None, None, (tuple(values),))
+                    code = known.get(key)
+                    codes.append(self._new(key) if code is None else code)
+                return True
         for ordinal in (range(view.count) if rows is None else rows):
             if uids is not None and uids[ordinal] != origin:
                 origin = uids[ordinal]
@@ -1419,6 +1570,41 @@ class _Thin(object):
             else:
                 self._take(moment, None, parts, False)
         return True
+
+
+    def _add_keys(self, view: _View, rows: Optional[Sequence[int]],
+                  grouped: Tuple[List[Any], List[int], bool]) -> None:
+        """What `add_rows` adds for a chunk whose rows are its own events and whose
+        time is not read, from the combinations of leaves its rows have in the
+        fields the aggregations read (`_View.grouped`): one document per combination,
+        numbered as the rows that are added first have them."""
+        keys, numbers, plain = grouped
+        self._mark(view.base >> 20)
+        known, codes = self._known, self.codes
+        local: List[Optional[int]] = [None] * len(keys)
+
+        def code_of(number: int) -> int:
+            parts = tuple([tuple(leaves) for leaves in keys[number]])
+            key: Any = (None, None, parts)
+            if not plain:
+                # As `_take` tells documents apart.
+                key = key + (tuple([type(value) for values in parts for value in values]),
+                             tuple([repr(value) for values in parts for value in values
+                                    if type(value) is float]))
+            code = known.get(key)
+            if code is None:
+                code = self._new(key)
+            local[number] = code
+            return code
+
+        if rows is None:
+            for number in range(len(keys)):
+                code_of(number)
+            codes.extend(map(local.__getitem__, numbers))
+            return
+        for ordinal in rows:
+            code = local[numbers[ordinal]]
+            codes.append(code_of(numbers[ordinal]) if code is None else code)
 
 
 class Job(object):

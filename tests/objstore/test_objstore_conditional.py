@@ -236,6 +236,32 @@ def test_a_folder_never_gives_the_new_object_the_tag_of_the_old(tmp_path):
         assert store.put_if_match("a", b"late", old) is False
 
 
+def test_a_folder_gives_the_new_object_a_later_time_than_the_old(tmp_path):
+    """Three writes within one tick of a coarse clock: the second is moved past the
+    first, and the third, which the clock gives the time of the first again, used to
+    keep it, because it differed from the second. It then had the tag of the first, and
+    a late request with that tag was let through. Here the clock is behind the file,
+    which is the same to the store: the new file must still be the later one."""
+    store = LocalStore(str(tmp_path))
+    store.put("a", b"0000")
+    path = os.path.join(str(tmp_path), "a")
+    ahead = (os.stat(path).st_mtime_ns // 1000000000 + 3600) * 1000000000
+    os.utime(path, ns=(ahead, ahead))
+    seen = [tag_of(store, "a")]
+    assert seen[0] == "4-%x" % ahead
+    for number in range(1, 6):
+        # Another size as well: a tag is the size and the time, and the time alone
+        # must tell the files of a key apart.
+        data = (b"%04d" % number) * (1 + number % 2)
+        assert store.put_if_match("a", data, seen[-1]) is True
+        seen.append(tag_of(store, "a"))
+    times = [int(tag.split("-")[1], 16) for tag in seen]
+    assert times == sorted(set(times)) and times[0] == ahead, times
+    for old in seen[:-1]:
+        assert store.put_if_match("a", b"late", old) is False
+    assert read(store, "a") == b"00050005"
+
+
 def test_of_many_writers_of_a_folder_none_is_lost(tmp_path):
     """Each adds one to a number, as often as it takes: read, add, replace what was
     read. A replace that went through on another object than the one read would lose

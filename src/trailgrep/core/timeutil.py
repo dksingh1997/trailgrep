@@ -23,12 +23,36 @@ class TimeError(ValueError):
     pass
 
 
+#: The longest duration that is read, in days: the longest a `timedelta` holds.
+LONGEST_DAYS = timedelta.max.days
+_LONGEST_SECONDS = LONGEST_DAYS * 86400
+#: The digits of the longest duration written in the smallest unit, milliseconds.
+_MOST_DIGITS = len(str(_LONGEST_SECONDS * 1000))
+#: How much of a duration that is too long an error message shows.
+_SHOWN = 24
+
+
 def parse_duration(text: str) -> float:
-    """`5m` -> 300.0. Units: ms, s, m, h, d, w (7 days), y (365 days)."""
+    """`5m` -> 300.0. Units: ms, s, m, h, d, w (7 days), y (365 days). More than
+    `LONGEST_DAYS` days is a TimeError.
+
+    The digits are counted before the number is read: Python 3.11 and later refuse
+    to read a number of more than 4,300 digits from text, with a ValueError that is
+    not a TimeError, and older ones read it."""
     match = _DURATION.match(str(text).strip())
     if not match:
         raise TimeError("not a duration: %r (use forms like 30s, 5m, 1h, 7d)" % (text,))
-    return int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
+    digits = match.group(1).lstrip("0")
+    seconds = None
+    if len(digits) <= _MOST_DIGITS:
+        seconds = int(digits or "0") * _UNIT_SECONDS[match.group(2)]
+    if seconds is None or seconds > _LONGEST_SECONDS:
+        shown = str(text).strip()
+        if len(shown) > _SHOWN:
+            shown = shown[:_SHOWN] + "..."
+        raise TimeError("the duration %s is too long: the longest is %d days"
+                        % (shown, LONGEST_DAYS))
+    return seconds
 
 
 def parse_rfc3339(text: str) -> datetime:
@@ -91,7 +115,7 @@ def parse_time(value: Union[str, int, float, datetime], now: Optional[datetime] 
 def to_rfc3339(value: datetime, precision: str = "ms") -> str:
     """Format as `2026-12-20T10:00:01.123Z` (`ms`) or `2026-12-20T10:00:01Z` (`s`)."""
     value = value.astimezone(UTC)
-    base = value.strftime("%Y-%m-%dT%H:%M:%S")
+    base = value.isoformat(timespec="seconds")[:19]
     if precision == "s":
         return base + "Z"
     return "%s.%03dZ" % (base, value.microsecond // 1000)

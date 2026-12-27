@@ -292,6 +292,58 @@ pub unsafe extern "C" fn tg_holders(handle: *const Handle, needles: *const u8, l
     })
 }
 
+/// Some byte strings in their packed form, `u32 count | u32 length of each | the
+/// strings`, as slices of it.
+fn unpacked(packed: &[u8]) -> Result<Vec<&[u8]>> {
+    let word = |at: usize| -> Result<usize> {
+        match packed.get(at..at + 4) {
+            Some(word) => Ok(u32::from_le_bytes([word[0], word[1], word[2], word[3]]) as usize),
+            None => Err(corrupt("names that are cut short")),
+        }
+    };
+    let count = word(0)?;
+    let mut found: Vec<&[u8]> = Vec::new();
+    let mut at = count.saturating_mul(4).saturating_add(4);
+    for number in 0..count {
+        let size = word(4 + 4 * number)?;
+        match packed.get(at..at.saturating_add(size)) {
+            Some(one) => found.push(one),
+            None => return Err(corrupt("names that are cut short")),
+        }
+        at += size;
+    }
+    Ok(found)
+}
+
+/// For every row which combination of leaves it has in some fields, and the distinct
+/// combinations: see `Chunk::keys` for the answer. The dotted paths of the fields
+/// (UTF-8) are packed: `u32 count | u32 length of each | the paths`.
+///
+/// # Safety
+/// As `tg_rows`; `paths` points to `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn tg_keys(handle: *const Handle, paths: *const u8, len: usize,
+                                 out: *mut TgBuf) -> i32 {
+    on_chunk(handle, out, |chunk, out| {
+        // SAFETY: see above.
+        let paths = unpacked(unsafe { bytes_at(paths, len) })?;
+        chunk.keys(&paths, out)
+    })
+}
+
+/// The nanoseconds of a field of timestamps: see `Chunk::times` for the answer.
+///
+/// # Safety
+/// As `tg_leaves`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_times(handle: *const Handle, path: *const u8, len: usize,
+                                  out: *mut TgBuf) -> i32 {
+    on_chunk(handle, out, |chunk, out| {
+        // SAFETY: see above.
+        chunk.times(unsafe { bytes_at(path, len) }, out)
+    })
+}
+
 /// For every row, in order, the leaves of the field with this dotted path (UTF-8):
 /// see `leaves.rs` for the answer.
 ///

@@ -4,7 +4,9 @@
 //! lone surrogate, which is not valid UTF-8: nothing here is ever a `str`. Three
 //! readers share one scanner:
 //!
-//! * `parse` builds a small tree, for the directory and the skeletons;
+//! * `parse` builds a small tree, for the directory and one skeleton; `items` reads
+//!   a list through as `parse` does and says where its items are, so that the
+//!   skeletons are held to the grammar at once and each is built when it is needed;
 //! * `Walker` gives the tokens of a document one by one without recursion, for the
 //!   rows that are kept whole;
 //! * `scan_scalar` and `unescape` read one literal.
@@ -89,6 +91,11 @@ pub enum Kind {
 /// Is `data` UTF-8 as Python reads it with `surrogatepass`: valid UTF-8, where the
 /// three bytes of a surrogate (U+D800 to U+DFFF) are let through as well?
 pub fn check_utf8(data: &[u8]) -> Result<()> {
+    // Nearly all text has no surrogate, and for that the check of the standard
+    // library is several times faster.
+    if std::str::from_utf8(data).is_ok() {
+        return Ok(());
+    }
     let size = data.len();
     let mut at = 0;
     while at < size {
@@ -425,6 +432,113 @@ impl<'a> Parser<'a> {
     }
 }
 
+impl<'a> Parser<'a> {
+    /// Read past one value: what `value` reads, refused where `value` refuses it,
+    /// and nothing built.
+    fn pass(&mut self, depth: usize) -> Result<()> {
+        let text = self.text;
+        match text.get(self.at) {
+            Some(b'"') => {
+                self.at = scan_string(text, self.at, None)?.0;
+                Ok(())
+            }
+            Some(b'[') => {
+                if depth >= JSON_DEPTH {
+                    bad!("bad JSON: lists inside each other beyond {} levels", JSON_DEPTH);
+                }
+                self.at = skip_space(text, self.at + 1);
+                if text.get(self.at) == Some(&b']') {
+                    self.at += 1;
+                    return Ok(());
+                }
+                loop {
+                    self.pass(depth + 1)?;
+                    self.at = skip_space(text, self.at);
+                    match text.get(self.at) {
+                        Some(b',') => self.at = skip_space(text, self.at + 1),
+                        Some(b']') => {
+                            self.at += 1;
+                            return Ok(());
+                        }
+                        _ => bad!("bad JSON: a list that does not go on at byte {}", self.at),
+                    }
+                }
+            }
+            Some(b'{') => {
+                if depth >= JSON_DEPTH {
+                    bad!("bad JSON: objects inside each other beyond {} levels", JSON_DEPTH);
+                }
+                self.at = skip_space(text, self.at + 1);
+                if text.get(self.at) == Some(&b'}') {
+                    self.at += 1;
+                    return Ok(());
+                }
+                loop {
+                    if text.get(self.at) != Some(&b'"') {
+                        bad!("bad JSON: no key at byte {}", self.at);
+                    }
+                    self.at = skip_space(text, scan_string(text, self.at, None)?.0);
+                    if text.get(self.at) != Some(&b':') {
+                        bad!("bad JSON: no colon at byte {}", self.at);
+                    }
+                    self.at = skip_space(text, self.at + 1);
+                    self.pass(depth + 1)?;
+                    self.at = skip_space(text, self.at);
+                    match text.get(self.at) {
+                        Some(b',') => self.at = skip_space(text, self.at + 1),
+                        Some(b'}') => {
+                            self.at += 1;
+                            return Ok(());
+                        }
+                        _ => bad!("bad JSON: an object that does not go on at byte {}", self.at),
+                    }
+                }
+            }
+            _ => {
+                self.at = scan_scalar(text, self.at)?.0;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Where the items of the list in `text` are: `parse` of the text from the start of
+/// one to its end gives that item. None for a document that is no list. The whole
+/// text is read through, so this fails exactly where `parse` of it fails.
+pub fn items(text: &[u8]) -> Result<Option<Vec<(usize, usize)>>> {
+    check_utf8(text)?;
+    let mut parser = Parser { text, at: skip_space(text, 0) };
+    let mut found = Vec::new();
+    let listed = text.get(parser.at) == Some(&b'[');
+    if listed {
+        parser.at = skip_space(text, parser.at + 1);
+        if text.get(parser.at) == Some(&b']') {
+            parser.at += 1;
+        } else {
+            loop {
+                let start = parser.at;
+                parser.pass(1)?;
+                found.push((start, parser.at));
+                parser.at = skip_space(text, parser.at);
+                match text.get(parser.at) {
+                    Some(b',') => parser.at = skip_space(text, parser.at + 1),
+                    Some(b']') => {
+                        parser.at += 1;
+                        break;
+                    }
+                    _ => bad!("bad JSON: a list that does not go on at byte {}", parser.at),
+                }
+            }
+        }
+    } else {
+        parser.pass(0)?;
+    }
+    if skip_space(text, parser.at) != text.len() {
+        bad!("bad JSON: text after the document at byte {}", parser.at);
+    }
+    Ok(if listed { Some(found) } else { None })
+}
+
 /// The document in `text` as a tree. Refuses what `json.loads` refuses.
 pub fn parse(text: &[u8]) -> Result<Value> {
     check_utf8(text)?;
@@ -657,6 +771,57 @@ mod tests {
         let mut deep = vec![b'['; JSON_DEPTH + 2];
         deep.extend(vec![b']'; JSON_DEPTH + 2]);
         assert!(parse(&deep).is_err());
+    }
+
+    #[test]
+    fn the_items_of_a_list_are_where_parse_finds_them() {
+        fn message(result: Result<Value>) -> String {
+            match result {
+                Ok(_) => String::new(),
+                Err(error) => format!("{:?}", error),
+            }
+        }
+        let mut deep = vec![b'['; JSON_DEPTH];
+        deep.extend(vec![b']'; JSON_DEPTH]);
+        let mut deeper = vec![b'['; JSON_DEPTH + 1];
+        deeper.extend(vec![b']'; JSON_DEPTH + 1]);
+        let mut keyed = b"[".to_vec();
+        for _ in 0..JSON_DEPTH {
+            keyed.extend_from_slice(b"{\"k\":");
+        }
+        keyed.extend_from_slice(b"1");
+        keyed.extend(vec![b'}'; JSON_DEPTH]);
+        keyed.push(b']');
+        let documents: Vec<&[u8]> = vec![
+            b"[]", b" [ ] ", b"[1]", br#" [1, -2, 1.5, "a\tb", null, true, [], {"k": [0]}, 1e3] "#,
+            br#"[["a",0,["b","c"]],[{"x":{"y":[1,2,{"z":null}]}}], "s" ,[ ] ,{ }]"#,
+            br#"["\ud83d\ude00", "\u00e9", "a\"b", "[", "]", ",", "{\"k\":1}"]"#,
+            b"[\"\xed\xa0\x80\"]", b"[NaN, Infinity, -Infinity, 0, -0, 1E5, 2e-3]",
+            b"7", b"\"text\"", b"{\"a\": [1, 2]}", b"null", b" {} ",
+            b"", b"[1,]", b"[1 2]", b"[,1]", b"[1,,2]", b"{\"a\":1,}", b"{a:1}", b"[01]", b"[1.]",
+            b"[1] x", b"[1]]", b"\xef\xbb\xbf[]", b"[\"\xff\"]", b"[", b"[[1]", b"{\"a\"}",
+            b"[{\"a\" 1}]", b"[{\"a\":}]", b"[{1:2}]", b"[-]", b"nul", b"[nul]", b"[\"a]",
+            b"[\"a\\x\"]", b"[\"a\nb\"]", b"[\"\\u12\"]", b"[1}", b"{\"a\":1]", b"1 2",
+            &deep, &deeper, &keyed,
+        ];
+        for text in documents {
+            let whole = parse(text);
+            let listed = items(text);
+            match (&whole, &listed) {
+                (Ok(Value::List(values)), Ok(Some(spans))) => {
+                    assert_eq!(values.len(), spans.len(), "{:?}", text);
+                    for (value, &(start, end)) in values.iter().zip(spans) {
+                        assert_eq!(&parse(&text[start..end]).unwrap(), value, "{:?}", text);
+                    }
+                }
+                (Ok(value), Ok(None)) => assert!(value.list().is_none(), "{:?}", text),
+                (Err(_), Err(error)) => {
+                    assert_eq!(message(whole), format!("{:?}", error), "{:?}", text);
+                }
+                _ => panic!("parse and items differ on {:?}", text),
+            }
+        }
+        assert!(parse(&deep).is_ok() && parse(&deeper).is_err() && parse(&keyed).is_err());
     }
 
     #[test]

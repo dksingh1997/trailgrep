@@ -1,7 +1,8 @@
 """Run the JavaScript tests of the web app from pytest.
 
-`node --test tests/web/` runs every `*.test.mjs` file in this directory with Node's
-built-in test runner (no packages). This wrapper makes one pytest run cover both
+`node --test tests/web/*.test.mjs` runs every test file in this directory with Node's
+built-in test runner (no packages). The files are named because Node 21 and later read a
+folder argument as a module to load. This wrapper makes one pytest run cover both
 languages: it fails when any JavaScript test fails and shows Node's report.
 
 Skipped, with the reason, only when no `node` binary is on PATH or it is older than the
@@ -29,7 +30,8 @@ def _node():
     # type: () -> str
     node = shutil.which("node")
     if not node:
-        pytest.skip("node is not installed; run `node --test tests/web/` on a machine that has it")
+        pytest.skip("node is not installed; run `node --test tests/web/*.test.mjs` "
+                    "on a machine that has it")
     out = subprocess.run([node, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
     match = re.match(r"v(\d+)\.", out.stdout.strip())
     if not match or int(match.group(1)) < MIN_NODE:
@@ -49,7 +51,8 @@ def test_web_javascript_tests_pass():
     assert test_files, "no *.test.mjs files in tests/web"
     try:
         run = subprocess.run(
-            [node, "--test", "--test-timeout=%d" % TEST_TIMEOUT_MS, "tests/web/"],
+            [node, "--test", "--test-timeout=%d" % TEST_TIMEOUT_MS]
+            + ["tests/web/" + name for name in test_files],
             cwd=ROOT,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -61,7 +64,8 @@ def test_web_javascript_tests_pass():
     report = run.stdout
     # Keep the failure output readable: the summary and the failing tests, not every line.
     tail = report[report.find("\u2716 failing tests:"):] if "\u2716 failing tests:" in report else report[-4000:]
-    assert run.returncode == 0, "node --test tests/web/ failed (exit %d):\n%s" % (run.returncode, tail)
+    assert run.returncode == 0, "node --test tests/web/*.test.mjs failed (exit %d):\n%s" % (
+        run.returncode, tail)
     passed, failed = _count(report, "pass"), _count(report, "fail")
     assert failed == 0, tail
     assert passed >= len(test_files), "expected at least one passing test per file, got %d:\n%s" % (passed, report[-2000:])

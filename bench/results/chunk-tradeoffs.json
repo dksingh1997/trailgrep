@@ -1,0 +1,3793 @@
+{
+  "base": "3395ca7",
+  "engine": "f1d9377",
+  "harness": "3fe939f",
+  "generator": {
+    "cloudtrail_share": 0.7,
+    "days": 2.0,
+    "employees": 400,
+    "end": "2026-12-21T00:00:00Z",
+    "gb": 0.55,
+    "github_share": 0.1,
+    "gzip_level": 6,
+    "min_file_kb": 1024,
+    "okta_share": 0.2,
+    "scenario_instances": 1,
+    "seed": 121
+  },
+  "source": {
+    "bytes": 550326223,
+    "events": 388198,
+    "files": 410,
+    "gzip_bytes": 55272620
+  },
+  "source_by_type": {
+    "aws:cloudtrail": {
+      "bytes": 385212655,
+      "events": 256581,
+      "files": 266,
+      "gzip_bytes": 38010492
+    },
+    "github:audit": {
+      "bytes": 55015659,
+      "events": 79416,
+      "files": 48,
+      "gzip_bytes": 6989271
+    },
+    "okta:system": {
+      "bytes": 110097909,
+      "events": 52201,
+      "files": 96,
+      "gzip_bytes": 10272857
+    }
+  },
+  "answers": {
+    "388198": {
+      "common": 17955,
+      "denied": 1106,
+      "git": 27758,
+      "groups": 388198,
+      "okta": 3286,
+      "rare": 1,
+      "total": 388198,
+      "uid": 1,
+      "uuid": 1,
+      "word": 17988
+    },
+    "96000": {
+      "common": 3499,
+      "denied": 294,
+      "git": 4643,
+      "groups": 96000,
+      "okta": 981,
+      "rare": 1,
+      "total": 96000,
+      "uid": 1,
+      "uuid": 1,
+      "word": 3509
+    }
+  },
+  "warm_units": [
+    "p50_ms",
+    "p95_ms"
+  ],
+  "concurrent_mix": [
+    "uid",
+    "common",
+    "word",
+    "denied",
+    "git",
+    "okta"
+  ],
+  "platforms": {
+    "macOS": "15.8.2 arm64 Python 3.9.6",
+    "Docker": "Linux aarch64 Python 3.12.16"
+  },
+  "runs": {
+    "mac_full": {
+      "base": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 1838.4,
+          "full_batch": {
+            "mean_ms": 8644.326,
+            "n": 23,
+            "p50_ms": 7298.409,
+            "p95_ms": 13407.174
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 28030779,
+            "events": 388198,
+            "footers": 6579,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 34296768
+          },
+          "physical": 34297162,
+          "seconds": {
+            "encode": 33.40417,
+            "final_compaction": 2.61218,
+            "ingest": 211.15619,
+            "token_build": 1.1734
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              147.517,
+              166.988
+            ],
+            "denied": [
+              37.532,
+              39.932
+            ],
+            "git": [
+              62.238,
+              94.842
+            ],
+            "groups": [
+              103.358,
+              120.757
+            ],
+            "okta": [
+              100.966,
+              127.208
+            ],
+            "rare": [
+              2.711,
+              3.992
+            ],
+            "total": [
+              0.806,
+              0.963
+            ],
+            "uid": [
+              27.077,
+              34.634
+            ],
+            "uuid": [
+              33.059,
+              35.894
+            ],
+            "word": [
+              189.016,
+              197.866
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 5.179371,
+            "qps": 13.901,
+            "mean_ms": 281.495,
+            "n": 72,
+            "p50_ms": 253.909,
+            "p95_ms": 497.435
+          }
+        }
+      },
+      "size8000": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 5666.5,
+          "full_batch": {
+            "mean_ms": 2858.276,
+            "n": 23,
+            "p50_ms": 2944.47,
+            "p95_ms": 3493.376
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 28030779,
+            "events": 388198,
+            "footers": 6585,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 34296774
+          },
+          "physical": 34297167,
+          "seconds": {
+            "encode": 33.63588,
+            "final_compaction": 2.64104,
+            "ingest": 68.50731,
+            "token_build": 1.18518
+          }
+        },
+        "verified": 388198
+      },
+      "final8000": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6199.6,
+          "full_batch": {
+            "mean_ms": 2608.141,
+            "n": 23,
+            "p50_ms": 2636.717,
+            "p95_ms": 3306.178
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 28030779,
+            "events": 388198,
+            "footers": 6586,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 34296775
+          },
+          "physical": 34297169,
+          "seconds": {
+            "encode": 33.59758,
+            "final_compaction": 2.63965,
+            "ingest": 62.6169,
+            "token_build": 1.16551
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              120.201,
+              135.477
+            ],
+            "denied": [
+              30.048,
+              30.915
+            ],
+            "git": [
+              60.128,
+              76.989
+            ],
+            "groups": [
+              86.335,
+              93.312
+            ],
+            "okta": [
+              59.646,
+              78.226
+            ],
+            "rare": [
+              2.643,
+              2.706
+            ],
+            "total": [
+              0.813,
+              0.878
+            ],
+            "uid": [
+              17.464,
+              20.96
+            ],
+            "uuid": [
+              32.869,
+              34.52
+            ],
+            "word": [
+              157.993,
+              172.202
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 3.59648,
+            "qps": 16.683,
+            "mean_ms": 234.686,
+            "n": 60,
+            "p50_ms": 251.697,
+            "p95_ms": 390.909
+          }
+        }
+      },
+      "final16000": {
+        "write": {
+          "mode": "default",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6014.1,
+          "full_batch": {
+            "mean_ms": 2695.968,
+            "n": 23,
+            "p50_ms": 2774.98,
+            "p95_ms": 3406.687
+          },
+          "storage": {
+            "chunk_count": 25,
+            "chunks": 27136566,
+            "events": 388198,
+            "footers": 5263,
+            "segments": 1,
+            "token_index": 5662128,
+            "total": 32803957
+          },
+          "physical": 32804350,
+          "seconds": {
+            "encode": 34.04296,
+            "final_compaction": 2.82117,
+            "ingest": 64.54768,
+            "token_build": 0.85051
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              133.231,
+              150.582
+            ],
+            "denied": [
+              24.19,
+              26.043
+            ],
+            "git": [
+              51.525,
+              115.661
+            ],
+            "groups": [
+              79.027,
+              86.938
+            ],
+            "okta": [
+              66.563,
+              84.608
+            ],
+            "rare": [
+              3.656,
+              4.062
+            ],
+            "total": [
+              0.826,
+              0.979
+            ],
+            "uid": [
+              37.457,
+              40.569
+            ],
+            "uuid": [
+              66.108,
+              68.18
+            ],
+            "word": [
+              167.131,
+              177.371
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 3.610725,
+            "qps": 16.617,
+            "mean_ms": 235.055,
+            "n": 60,
+            "p50_ms": 225.488,
+            "p95_ms": 402.518
+          }
+        }
+      },
+      "deflate8": {
+        "write": {
+          "mode": "deflate",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6967.2,
+          "full_batch": {
+            "mean_ms": 2320.543,
+            "n": 23,
+            "p50_ms": 2291.518,
+            "p95_ms": 3046.526
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 30485562,
+            "events": 388198,
+            "footers": 6585,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 36751557
+          },
+          "physical": 36751950,
+          "seconds": {
+            "encode": 26.66263,
+            "final_compaction": 2.67246,
+            "ingest": 55.71821,
+            "token_build": 1.17819
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              93.432,
+              110.587
+            ],
+            "denied": [
+              27.021,
+              28.636
+            ],
+            "git": [
+              53.343,
+              96.203
+            ],
+            "groups": [
+              83.762,
+              84.693
+            ],
+            "okta": [
+              54.126,
+              74.35
+            ],
+            "rare": [
+              2.476,
+              2.706
+            ],
+            "total": [
+              0.677,
+              0.905
+            ],
+            "uid": [
+              14.876,
+              18.777
+            ],
+            "uuid": [
+              29.477,
+              31.577
+            ],
+            "word": [
+              93.759,
+              127.065
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.494841,
+            "qps": 24.05,
+            "mean_ms": 162.636,
+            "n": 60,
+            "p50_ms": 182.987,
+            "p95_ms": 260.114
+          }
+        }
+      },
+      "deflate16": {
+        "write": {
+          "mode": "deflate",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6952.2,
+          "full_batch": {
+            "mean_ms": 2323.56,
+            "n": 23,
+            "p50_ms": 2323.748,
+            "p95_ms": 3100.038
+          },
+          "storage": {
+            "chunk_count": 25,
+            "chunks": 29364143,
+            "events": 388198,
+            "footers": 5250,
+            "segments": 1,
+            "token_index": 5662128,
+            "total": 35031521
+          },
+          "physical": 35031913,
+          "seconds": {
+            "encode": 26.78862,
+            "final_compaction": 2.77185,
+            "ingest": 55.83833,
+            "token_build": 0.81538
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              90.858,
+              121.51
+            ],
+            "denied": [
+              22.139,
+              23.407
+            ],
+            "git": [
+              65.845,
+              102.874
+            ],
+            "groups": [
+              76.148,
+              79.729
+            ],
+            "okta": [
+              59.467,
+              78.576
+            ],
+            "rare": [
+              3.783,
+              3.888
+            ],
+            "total": [
+              0.873,
+              1.017
+            ],
+            "uid": [
+              28.91,
+              29.732
+            ],
+            "uuid": [
+              56.713,
+              59.773
+            ],
+            "word": [
+              89.887,
+              111.439
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.356187,
+            "qps": 25.465,
+            "mean_ms": 152.692,
+            "n": 60,
+            "p50_ms": 158.506,
+            "p95_ms": 244.993
+          }
+        }
+      }
+    },
+    "mac_same_index_full": {
+      "oldA": {
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              147.517,
+              166.988
+            ],
+            "denied": [
+              37.532,
+              39.932
+            ],
+            "git": [
+              62.238,
+              94.842
+            ],
+            "groups": [
+              103.358,
+              120.757
+            ],
+            "okta": [
+              100.966,
+              127.208
+            ],
+            "rare": [
+              2.711,
+              3.992
+            ],
+            "total": [
+              0.806,
+              0.963
+            ],
+            "uid": [
+              27.077,
+              34.634
+            ],
+            "uuid": [
+              33.059,
+              35.894
+            ],
+            "word": [
+              189.016,
+              197.866
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 5.179371,
+            "qps": 13.901,
+            "mean_ms": 281.495,
+            "n": 72,
+            "p50_ms": 253.909,
+            "p95_ms": 497.435
+          }
+        }
+      },
+      "finalA": {
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              123.917,
+              139.186
+            ],
+            "denied": [
+              33.004,
+              36.87
+            ],
+            "git": [
+              54.641,
+              77.533
+            ],
+            "groups": [
+              88.651,
+              97.494
+            ],
+            "okta": [
+              62.888,
+              78.93
+            ],
+            "rare": [
+              4.916,
+              9.078
+            ],
+            "total": [
+              2.103,
+              4.025
+            ],
+            "uid": [
+              20.258,
+              24.081
+            ],
+            "uuid": [
+              36.491,
+              37.821
+            ],
+            "word": [
+              159.317,
+              168.629
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.221805,
+            "qps": 17.054,
+            "mean_ms": 230.362,
+            "n": 72,
+            "p50_ms": 245.252,
+            "p95_ms": 386.255
+          }
+        }
+      },
+      "finalB": {
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              116.696,
+              153.061
+            ],
+            "denied": [
+              30.352,
+              31.216
+            ],
+            "git": [
+              53.697,
+              76.534
+            ],
+            "groups": [
+              86.925,
+              99.836
+            ],
+            "okta": [
+              64.43,
+              88.646
+            ],
+            "rare": [
+              2.711,
+              3.736
+            ],
+            "total": [
+              0.792,
+              0.946
+            ],
+            "uid": [
+              17.874,
+              20.687
+            ],
+            "uuid": [
+              32.379,
+              36.951
+            ],
+            "word": [
+              153.72,
+              166.68
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.175521,
+            "qps": 17.243,
+            "mean_ms": 227.859,
+            "n": 72,
+            "p50_ms": 241.157,
+            "p95_ms": 378.866
+          }
+        }
+      },
+      "oldB": {
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              142.235,
+              168.353
+            ],
+            "denied": [
+              37.233,
+              47.015
+            ],
+            "git": [
+              75.047,
+              122.528
+            ],
+            "groups": [
+              100.581,
+              103.362
+            ],
+            "okta": [
+              91.56,
+              121.237
+            ],
+            "rare": [
+              2.758,
+              2.884
+            ],
+            "total": [
+              0.848,
+              0.966
+            ],
+            "uid": [
+              26.474,
+              29.536
+            ],
+            "uuid": [
+              32.211,
+              35.606
+            ],
+            "word": [
+              182.243,
+              213.653
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.905097,
+            "qps": 14.679,
+            "mean_ms": 266.533,
+            "n": 72,
+            "p50_ms": 241.567,
+            "p95_ms": 456.838
+          }
+        }
+      }
+    },
+    "mac_sweep_96000": {
+      "base8": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 5981.1,
+          "full_batch": {
+            "mean_ms": 2675.081,
+            "n": 6,
+            "p50_ms": 2725.099,
+            "p95_ms": 3326.794
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4352,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333470
+          },
+          "physical": 8333873,
+          "seconds": {
+            "encode": 8.84913,
+            "final_compaction": 0.35149,
+            "ingest": 16.05048,
+            "token_build": 0.30489
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              58.684,
+              61.986
+            ],
+            "denied": [
+              10.436,
+              14.831
+            ],
+            "git": [
+              19.794,
+              22.48
+            ],
+            "groups": [
+              32.214,
+              43.882
+            ],
+            "okta": [
+              43.794,
+              82.246
+            ],
+            "rare": [
+              16.291,
+              18.378
+            ],
+            "total": [
+              0.776,
+              1.959
+            ],
+            "uid": [
+              20.558,
+              23.642
+            ],
+            "uuid": [
+              34.211,
+              37.142
+            ],
+            "word": [
+              62.828,
+              85.081
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.889486,
+            "qps": 47.218,
+            "mean_ms": 80.867,
+            "n": 42,
+            "p50_ms": 73.451,
+            "p95_ms": 166.254
+          }
+        }
+      },
+      "repeat": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6132.5,
+          "full_batch": {
+            "mean_ms": 2609.053,
+            "n": 6,
+            "p50_ms": 2634.011,
+            "p95_ms": 3239.792
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4359,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333477
+          },
+          "physical": 8333879,
+          "seconds": {
+            "encode": 8.7211,
+            "final_compaction": 0.31885,
+            "ingest": 15.65432,
+            "token_build": 0.28166
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              46.994,
+              60.816
+            ],
+            "denied": [
+              10.747,
+              10.992
+            ],
+            "git": [
+              18.988,
+              20.86
+            ],
+            "groups": [
+              28.747,
+              55.11
+            ],
+            "okta": [
+              38.405,
+              68.702
+            ],
+            "rare": [
+              15.588,
+              16.289
+            ],
+            "total": [
+              0.799,
+              0.893
+            ],
+            "uid": [
+              20.161,
+              22.081
+            ],
+            "uuid": [
+              33.496,
+              37.089
+            ],
+            "word": [
+              56.075,
+              70.034
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.721655,
+            "qps": 58.2,
+            "mean_ms": 65.292,
+            "n": 42,
+            "p50_ms": 60.239,
+            "p95_ms": 131.743
+          }
+        }
+      },
+      "small": {
+        "write": {
+          "mode": "default",
+          "rows": 4000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6050.0,
+          "full_batch": {
+            "mean_ms": 2644.609,
+            "n": 6,
+            "p50_ms": 2627.546,
+            "p95_ms": 3454.277
+          },
+          "storage": {
+            "chunk_count": 24,
+            "chunks": 7121313,
+            "events": 96000,
+            "footers": 5040,
+            "segments": 1,
+            "token_index": 1813548,
+            "total": 8939901
+          },
+          "physical": 8940304,
+          "seconds": {
+            "encode": 8.73633,
+            "final_compaction": 0.3513,
+            "ingest": 15.86765,
+            "token_build": 0.32014
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              47.244,
+              59.459
+            ],
+            "denied": [
+              12.379,
+              14.829
+            ],
+            "git": [
+              15.672,
+              18.602
+            ],
+            "groups": [
+              31.971,
+              33.133
+            ],
+            "okta": [
+              33.06,
+              49.041
+            ],
+            "rare": [
+              11.572,
+              12.477
+            ],
+            "total": [
+              0.595,
+              0.972
+            ],
+            "uid": [
+              12.002,
+              12.599
+            ],
+            "uuid": [
+              19.689,
+              19.912
+            ],
+            "word": [
+              63.223,
+              66.792
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.848047,
+            "qps": 49.526,
+            "mean_ms": 77.253,
+            "n": 42,
+            "p50_ms": 77.923,
+            "p95_ms": 149.212
+          }
+        }
+      },
+      "short": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 4000,
+          "bundle": 65536,
+          "events_s": 6201.5,
+          "full_batch": {
+            "mean_ms": 645.003,
+            "n": 24,
+            "p50_ms": 645.808,
+            "p95_ms": 821.055
+          },
+          "storage": {
+            "chunk_count": 24,
+            "chunks": 7121313,
+            "events": 96000,
+            "footers": 4983,
+            "segments": 1,
+            "token_index": 1813548,
+            "total": 8939844
+          },
+          "physical": 8940212,
+          "seconds": {
+            "encode": 8.27105,
+            "final_compaction": 0.33414,
+            "ingest": 15.48008,
+            "token_build": 0.22121
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              53.773,
+              62.766
+            ],
+            "denied": [
+              13.02,
+              17.097
+            ],
+            "git": [
+              16.867,
+              19.693
+            ],
+            "groups": [
+              32.597,
+              39.053
+            ],
+            "okta": [
+              32.627,
+              49.551
+            ],
+            "rare": [
+              12.439,
+              13.411
+            ],
+            "total": [
+              0.871,
+              0.953
+            ],
+            "uid": [
+              12.198,
+              13.389
+            ],
+            "uuid": [
+              20.842,
+              22.122
+            ],
+            "word": [
+              64.42,
+              68.305
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.993722,
+            "qps": 42.265,
+            "mean_ms": 90.354,
+            "n": 42,
+            "p50_ms": 88.023,
+            "p95_ms": 181.632
+          }
+        }
+      },
+      "tight8": {
+        "write": {
+          "mode": "tight",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 5774.3,
+          "full_batch": {
+            "mean_ms": 2770.892,
+            "n": 6,
+            "p50_ms": 2867.78,
+            "p95_ms": 3462.994
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6697491,
+            "events": 96000,
+            "footers": 4352,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8322564
+          },
+          "physical": 8322970,
+          "seconds": {
+            "encode": 9.23277,
+            "final_compaction": 0.32355,
+            "ingest": 16.62535,
+            "token_build": 0.30239
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              53.759,
+              104.327
+            ],
+            "denied": [
+              10.408,
+              25.654
+            ],
+            "git": [
+              20.446,
+              25.732
+            ],
+            "groups": [
+              27.751,
+              44.241
+            ],
+            "okta": [
+              50.597,
+              77.485
+            ],
+            "rare": [
+              17.147,
+              23.16
+            ],
+            "total": [
+              0.745,
+              3.183
+            ],
+            "uid": [
+              21.48,
+              35.507
+            ],
+            "uuid": [
+              34.447,
+              56.034
+            ],
+            "word": [
+              68.121,
+              104.528
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.831004,
+            "qps": 50.541,
+            "mean_ms": 75.598,
+            "n": 42,
+            "p50_ms": 70.402,
+            "p95_ms": 149.384
+          }
+        }
+      },
+      "bundle8": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 262144,
+          "events_s": 6123.4,
+          "full_batch": {
+            "mean_ms": 2612.947,
+            "n": 6,
+            "p50_ms": 2680.628,
+            "p95_ms": 3263.944
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6624706,
+            "events": 96000,
+            "footers": 4357,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8249784
+          },
+          "physical": 8250186,
+          "seconds": {
+            "encode": 8.74562,
+            "final_compaction": 0.30184,
+            "ingest": 15.67768,
+            "token_build": 0.28619
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              59.08,
+              72.427
+            ],
+            "denied": [
+              16.512,
+              18.571
+            ],
+            "git": [
+              19.322,
+              22.174
+            ],
+            "groups": [
+              34.049,
+              35.488
+            ],
+            "okta": [
+              48.298,
+              81.231
+            ],
+            "rare": [
+              20.717,
+              21.59
+            ],
+            "total": [
+              0.719,
+              0.866
+            ],
+            "uid": [
+              24.092,
+              26.681
+            ],
+            "uuid": [
+              38.31,
+              40.625
+            ],
+            "word": [
+              79.864,
+              84.097
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.02089,
+            "qps": 41.141,
+            "mean_ms": 93.101,
+            "n": 42,
+            "p50_ms": 90.467,
+            "p95_ms": 186.76
+          }
+        }
+      },
+      "bigger": {
+        "write": {
+          "mode": "default",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6149.3,
+          "full_batch": {
+            "mean_ms": 2601.906,
+            "n": 6,
+            "p50_ms": 2691.092,
+            "p95_ms": 3300.551
+          },
+          "storage": {
+            "chunk_count": 6,
+            "chunks": 6420041,
+            "events": 96000,
+            "footers": 4006,
+            "segments": 1,
+            "token_index": 1487791,
+            "total": 7911838
+          },
+          "physical": 7912240,
+          "seconds": {
+            "encode": 8.34321,
+            "final_compaction": 0.26802,
+            "ingest": 15.61143,
+            "token_build": 0.19633
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              91.144,
+              114.86
+            ],
+            "denied": [
+              11.884,
+              14.159
+            ],
+            "git": [
+              22.998,
+              27.092
+            ],
+            "groups": [
+              31.724,
+              34.122
+            ],
+            "okta": [
+              32.806,
+              68.574
+            ],
+            "rare": [
+              22.789,
+              25.271
+            ],
+            "total": [
+              0.73,
+              0.849
+            ],
+            "uid": [
+              38.02,
+              39.429
+            ],
+            "uuid": [
+              66.094,
+              71.705
+            ],
+            "word": [
+              107.228,
+              129.491
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.737853,
+            "qps": 56.922,
+            "mean_ms": 66.286,
+            "n": 42,
+            "p50_ms": 45.365,
+            "p95_ms": 135.9
+          }
+        }
+      },
+      "bundle16": {
+        "write": {
+          "mode": "tight",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 262144,
+          "events_s": 6149.6,
+          "full_batch": {
+            "mean_ms": 2601.792,
+            "n": 6,
+            "p50_ms": 2678.133,
+            "p95_ms": 3321.652
+          },
+          "storage": {
+            "chunk_count": 6,
+            "chunks": 6380750,
+            "events": 96000,
+            "footers": 4012,
+            "segments": 1,
+            "token_index": 1487791,
+            "total": 7872553
+          },
+          "physical": 7872955,
+          "seconds": {
+            "encode": 8.42575,
+            "final_compaction": 0.25582,
+            "ingest": 15.61075,
+            "token_build": 0.19899
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              125.064,
+              146.507
+            ],
+            "denied": [
+              22.349,
+              23.794
+            ],
+            "git": [
+              24.584,
+              27.984
+            ],
+            "groups": [
+              35.013,
+              38.731
+            ],
+            "okta": [
+              41.612,
+              66.799
+            ],
+            "rare": [
+              29.14,
+              32.535
+            ],
+            "total": [
+              0.842,
+              1.106
+            ],
+            "uid": [
+              44.196,
+              45.83
+            ],
+            "uuid": [
+              71.535,
+              74.772
+            ],
+            "word": [
+              150.382,
+              173.949
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.880903,
+            "qps": 47.678,
+            "mean_ms": 78.109,
+            "n": 42,
+            "p50_ms": 49.407,
+            "p95_ms": 167.416
+          }
+        }
+      },
+      "largest": {
+        "write": {
+          "mode": "default",
+          "rows": 32000,
+          "batch": 32000,
+          "bundle": 65536,
+          "events_s": 6063.6,
+          "full_batch": {
+            "mean_ms": 5360.841,
+            "n": 2,
+            "p50_ms": 5360.841,
+            "p95_ms": 5459.089
+          },
+          "storage": {
+            "chunk_count": 4,
+            "chunks": 6251845,
+            "events": 96000,
+            "footers": 3862,
+            "segments": 1,
+            "token_index": 1397779,
+            "total": 7653486
+          },
+          "physical": 7653866,
+          "seconds": {
+            "encode": 8.43922,
+            "final_compaction": 0.25802,
+            "ingest": 15.83215,
+            "token_build": 0.19295
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              110.744,
+              118.415
+            ],
+            "denied": [
+              18.933,
+              19.645
+            ],
+            "git": [
+              23.677,
+              27.695
+            ],
+            "groups": [
+              41.112,
+              137.02
+            ],
+            "okta": [
+              49.935,
+              53.637
+            ],
+            "rare": [
+              37.827,
+              41.504
+            ],
+            "total": [
+              0.635,
+              0.792
+            ],
+            "uid": [
+              63.287,
+              70.524
+            ],
+            "uuid": [
+              122.164,
+              125.259
+            ],
+            "word": [
+              102.939,
+              105.881
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.396972,
+            "qps": 30.065,
+            "mean_ms": 125.747,
+            "n": 42,
+            "p50_ms": 118.548,
+            "p95_ms": 230.231
+          }
+        }
+      },
+      "tight32": {
+        "write": {
+          "mode": "tight",
+          "rows": 32000,
+          "batch": 32000,
+          "bundle": 262144,
+          "events_s": 6113.7,
+          "full_batch": {
+            "mean_ms": 5437.032,
+            "n": 2,
+            "p50_ms": 5437.032,
+            "p95_ms": 5437.229
+          },
+          "storage": {
+            "chunk_count": 4,
+            "chunks": 6219371,
+            "events": 96000,
+            "footers": 3859,
+            "segments": 1,
+            "token_index": 1397779,
+            "total": 7621009
+          },
+          "physical": 7621388,
+          "seconds": {
+            "encode": 8.4224,
+            "final_compaction": 0.23922,
+            "ingest": 15.70256,
+            "token_build": 0.18078
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              137.931,
+              141.653
+            ],
+            "denied": [
+              22.213,
+              23.795
+            ],
+            "git": [
+              25.868,
+              28.519
+            ],
+            "groups": [
+              42.678,
+              132.095
+            ],
+            "okta": [
+              52.05,
+              53.595
+            ],
+            "rare": [
+              40.302,
+              44.743
+            ],
+            "total": [
+              0.696,
+              0.952
+            ],
+            "uid": [
+              64.906,
+              71.007
+            ],
+            "uuid": [
+              125.559,
+              127.926
+            ],
+            "word": [
+              131.143,
+              133.919
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.440601,
+            "qps": 29.155,
+            "mean_ms": 129.914,
+            "n": 42,
+            "p50_ms": 121.22,
+            "p95_ms": 239.351
+          }
+        }
+      },
+      "fast": {
+        "write": {
+          "mode": "fast",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 9235.3,
+          "full_batch": {
+            "mean_ms": 1732.483,
+            "n": 6,
+            "p50_ms": 1789.414,
+            "p95_ms": 2199.1
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 10522085,
+            "events": 96000,
+            "footers": 4365,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 12147171
+          },
+          "physical": 12147574,
+          "seconds": {
+            "encode": 3.63959,
+            "final_compaction": 0.29639,
+            "ingest": 10.3949,
+            "token_build": 0.28968
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              39.311,
+              49.464
+            ],
+            "denied": [
+              9.699,
+              10.31
+            ],
+            "git": [
+              13.559,
+              16.166
+            ],
+            "groups": [
+              28.828,
+              31.005
+            ],
+            "okta": [
+              30.335,
+              65.472
+            ],
+            "rare": [
+              12.857,
+              13.092
+            ],
+            "total": [
+              0.75,
+              0.887
+            ],
+            "uid": [
+              17.294,
+              19.381
+            ],
+            "uuid": [
+              30.96,
+              34.785
+            ],
+            "word": [
+              38.758,
+              49.602
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.557692,
+            "qps": 75.31,
+            "mean_ms": 50.247,
+            "n": 42,
+            "p50_ms": 48.003,
+            "p95_ms": 99.867
+          }
+        }
+      },
+      "deflate": {
+        "write": {
+          "mode": "deflate",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 7109.4,
+          "full_batch": {
+            "mean_ms": 2250.55,
+            "n": 6,
+            "p50_ms": 2291.499,
+            "p95_ms": 2896.078
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 7282809,
+            "events": 96000,
+            "footers": 4362,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8907892
+          },
+          "physical": 8908293,
+          "seconds": {
+            "encode": 6.73555,
+            "final_compaction": 0.30501,
+            "ingest": 13.5033,
+            "token_build": 0.2895
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 7,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              34.171,
+              45.532
+            ],
+            "denied": [
+              8.955,
+              9.629
+            ],
+            "git": [
+              12.892,
+              16.605
+            ],
+            "groups": [
+              27.041,
+              28.12
+            ],
+            "okta": [
+              28.015,
+              61.005
+            ],
+            "rare": [
+              11.049,
+              11.281
+            ],
+            "total": [
+              0.838,
+              0.883
+            ],
+            "uid": [
+              14.738,
+              18.503
+            ],
+            "uuid": [
+              29.62,
+              32.308
+            ],
+            "word": [
+              32.114,
+              45.533
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.505581,
+            "qps": 83.073,
+            "mean_ms": 45.044,
+            "n": 42,
+            "p50_ms": 44.296,
+            "p95_ms": 87.533
+          }
+        }
+      },
+      "deflate12": {
+        "write": {
+          "mode": "deflate",
+          "rows": 12000,
+          "batch": 12000,
+          "bundle": 65536,
+          "events_s": 7112.5,
+          "full_batch": {
+            "mean_ms": 1730.331,
+            "n": 7,
+            "p50_ms": 1764.641,
+            "p95_ms": 2375.473
+          },
+          "storage": {
+            "chunk_count": 8,
+            "chunks": 7128226,
+            "events": 96000,
+            "footers": 4290,
+            "segments": 1,
+            "token_index": 1510530,
+            "total": 8643046
+          },
+          "physical": 8643489,
+          "seconds": {
+            "encode": 7.32812,
+            "final_compaction": 1.86745,
+            "ingest": 13.49742,
+            "token_build": 0.20195
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              43.299,
+              57.633
+            ],
+            "denied": [
+              11.099,
+              16.805
+            ],
+            "git": [
+              21.498,
+              47.046
+            ],
+            "groups": [
+              30.237,
+              37.28
+            ],
+            "okta": [
+              28.634,
+              53.77
+            ],
+            "rare": [
+              11.325,
+              14.489
+            ],
+            "total": [
+              0.738,
+              0.895
+            ],
+            "uid": [
+              21.612,
+              24.575
+            ],
+            "uuid": [
+              44.641,
+              49.105
+            ],
+            "word": [
+              41.65,
+              64.6
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.77962,
+            "qps": 76.961,
+            "mean_ms": 49.225,
+            "n": 60,
+            "p50_ms": 39.675,
+            "p95_ms": 93.19
+          }
+        }
+      },
+      "deflate16": {
+        "write": {
+          "mode": "deflate",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6780.1,
+          "full_batch": {
+            "mean_ms": 2359.855,
+            "n": 6,
+            "p50_ms": 2395.351,
+            "p95_ms": 3098.095
+          },
+          "storage": {
+            "chunk_count": 6,
+            "chunks": 6940370,
+            "events": 96000,
+            "footers": 4011,
+            "segments": 1,
+            "token_index": 1487791,
+            "total": 8432172
+          },
+          "physical": 8432576,
+          "seconds": {
+            "encode": 6.93503,
+            "final_compaction": 0.26046,
+            "ingest": 14.15913,
+            "token_build": 0.1981
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              58.129,
+              84.388
+            ],
+            "denied": [
+              10.827,
+              13.128
+            ],
+            "git": [
+              16.972,
+              20.826
+            ],
+            "groups": [
+              29.54,
+              32.091
+            ],
+            "okta": [
+              22.032,
+              56.791
+            ],
+            "rare": [
+              14.748,
+              17.809
+            ],
+            "total": [
+              0.831,
+              0.886
+            ],
+            "uid": [
+              27.883,
+              28.43
+            ],
+            "uuid": [
+              55.58,
+              71.351
+            ],
+            "word": [
+              57.716,
+              80.954
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 0.790782,
+            "qps": 75.874,
+            "mean_ms": 50.641,
+            "n": 60,
+            "p50_ms": 41.324,
+            "p95_ms": 88.065
+          }
+        }
+      },
+      "deflate32": {
+        "write": {
+          "mode": "deflate",
+          "rows": 32000,
+          "batch": 32000,
+          "bundle": 65536,
+          "events_s": 6821.3,
+          "full_batch": {
+            "mean_ms": 4711.8,
+            "n": 2,
+            "p50_ms": 4711.8,
+            "p95_ms": 4738.745
+          },
+          "storage": {
+            "chunk_count": 4,
+            "chunks": 6751267,
+            "events": 96000,
+            "footers": 3859,
+            "segments": 1,
+            "token_index": 1397779,
+            "total": 8152905
+          },
+          "physical": 8153285,
+          "seconds": {
+            "encode": 6.85964,
+            "final_compaction": 0.24146,
+            "ingest": 14.07347,
+            "token_build": 0.17416
+          }
+        },
+        "read": {
+          "workers": 4,
+          "rounds": 10,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              79.943,
+              90.703
+            ],
+            "denied": [
+              18.791,
+              23.695
+            ],
+            "git": [
+              17.931,
+              23.091
+            ],
+            "groups": [
+              40.674,
+              217.766
+            ],
+            "okta": [
+              41.405,
+              69.922
+            ],
+            "rare": [
+              24.885,
+              49.146
+            ],
+            "total": [
+              0.803,
+              13.495
+            ],
+            "uid": [
+              52.088,
+              60.163
+            ],
+            "uuid": [
+              109.875,
+              111.117
+            ],
+            "word": [
+              66.4,
+              82.735
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.957157,
+            "qps": 30.657,
+            "mean_ms": 123.454,
+            "n": 60,
+            "p50_ms": 119.058,
+            "p95_ms": 225.181
+          }
+        }
+      }
+    },
+    "docker_write_96000": {
+      "new1": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 7759.6,
+          "full_batch": {
+            "mean_ms": 2061.96,
+            "n": 6,
+            "p50_ms": 2097.605,
+            "p95_ms": 2572.409
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4347,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333465
+          },
+          "physical": 8333865,
+          "seconds": {
+            "encode": 7.40945,
+            "final_compaction": 0.29899,
+            "ingest": 12.37176,
+            "token_build": 0.29836
+          }
+        }
+      },
+      "old1": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6941.6,
+          "full_batch": {
+            "mean_ms": 2304.941,
+            "n": 6,
+            "p50_ms": 2404.783,
+            "p95_ms": 2806.428
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4356,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333474
+          },
+          "physical": 8333875,
+          "seconds": {
+            "encode": 7.44106,
+            "final_compaction": 0.30894,
+            "ingest": 13.82964,
+            "token_build": 0.29509
+          }
+        }
+      },
+      "old2": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6913.9,
+          "full_batch": {
+            "mean_ms": 2314.189,
+            "n": 6,
+            "p50_ms": 2370.351,
+            "p95_ms": 2914.195
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4353,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333471
+          },
+          "physical": 8333870,
+          "seconds": {
+            "encode": 7.48241,
+            "final_compaction": 0.31211,
+            "ingest": 13.88513,
+            "token_build": 0.30484
+          }
+        }
+      },
+      "new2": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 7583.2,
+          "full_batch": {
+            "mean_ms": 2109.938,
+            "n": 6,
+            "p50_ms": 2202.646,
+            "p95_ms": 2602.696
+          },
+          "storage": {
+            "chunk_count": 12,
+            "chunks": 6708397,
+            "events": 96000,
+            "footers": 4361,
+            "segments": 1,
+            "token_index": 1620721,
+            "total": 8333479
+          },
+          "physical": 8333878,
+          "seconds": {
+            "encode": 7.55028,
+            "final_compaction": 0.33367,
+            "ingest": 12.65963,
+            "token_build": 0.29982
+          }
+        }
+      }
+    },
+    "docker_same_index_96000": {
+      "oldA": {
+        "read": {
+          "workers": 4,
+          "rounds": 20,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              69.667,
+              82.626
+            ],
+            "denied": [
+              12.017,
+              14.812
+            ],
+            "git": [
+              29.249,
+              32.674
+            ],
+            "groups": [
+              32.886,
+              35.418
+            ],
+            "okta": [
+              57.576,
+              80.66
+            ],
+            "rare": [
+              15.421,
+              18.301
+            ],
+            "total": [
+              1.592,
+              1.796
+            ],
+            "uid": [
+              23.446,
+              27.976
+            ],
+            "uuid": [
+              27.322,
+              31.127
+            ],
+            "word": [
+              78.003,
+              85.547
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.97108,
+            "qps": 40.389,
+            "mean_ms": 96.36,
+            "n": 120,
+            "p50_ms": 99.642,
+            "p95_ms": 171.656
+          }
+        }
+      },
+      "newA": {
+        "read": {
+          "workers": 4,
+          "rounds": 20,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              45.093,
+              58.818
+            ],
+            "denied": [
+              10.542,
+              15.282
+            ],
+            "git": [
+              16.157,
+              19.889
+            ],
+            "groups": [
+              29.136,
+              35.64
+            ],
+            "okta": [
+              35.505,
+              61.889
+            ],
+            "rare": [
+              15.002,
+              17.113
+            ],
+            "total": [
+              1.469,
+              1.738
+            ],
+            "uid": [
+              19.374,
+              22.199
+            ],
+            "uuid": [
+              26.322,
+              31.495
+            ],
+            "word": [
+              55.6,
+              69.964
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.929845,
+            "qps": 62.181,
+            "mean_ms": 62.383,
+            "n": 120,
+            "p50_ms": 57.775,
+            "p95_ms": 123.918
+          }
+        }
+      },
+      "newB": {
+        "read": {
+          "workers": 4,
+          "rounds": 20,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              47.938,
+              53.498
+            ],
+            "denied": [
+              12.646,
+              17.77
+            ],
+            "git": [
+              17.842,
+              23.279
+            ],
+            "groups": [
+              31.232,
+              37.877
+            ],
+            "okta": [
+              38.109,
+              56.351
+            ],
+            "rare": [
+              17.46,
+              23.973
+            ],
+            "total": [
+              1.583,
+              4.379
+            ],
+            "uid": [
+              19.851,
+              23.085
+            ],
+            "uuid": [
+              29.589,
+              32.131
+            ],
+            "word": [
+              54.637,
+              58.892
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.091114,
+            "qps": 57.386,
+            "mean_ms": 68.077,
+            "n": 120,
+            "p50_ms": 61.886,
+            "p95_ms": 126.827
+          }
+        }
+      },
+      "oldB": {
+        "read": {
+          "workers": 4,
+          "rounds": 20,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              65.915,
+              74.078
+            ],
+            "denied": [
+              12.17,
+              13.924
+            ],
+            "git": [
+              27.528,
+              32.903
+            ],
+            "groups": [
+              31.637,
+              35.605
+            ],
+            "okta": [
+              56.521,
+              75.903
+            ],
+            "rare": [
+              15.148,
+              17.895
+            ],
+            "total": [
+              1.509,
+              1.687
+            ],
+            "uid": [
+              22.654,
+              25.831
+            ],
+            "uuid": [
+              26.64,
+              31.609
+            ],
+            "word": [
+              75.745,
+              81.903
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.759365,
+            "qps": 43.488,
+            "mean_ms": 88.88,
+            "n": 120,
+            "p50_ms": 87.121,
+            "p95_ms": 162.536
+          }
+        }
+      }
+    },
+    "docker_full": {
+      "base": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 6684.6,
+          "full_batch": {
+            "mean_ms": 2424.497,
+            "n": 23,
+            "p50_ms": 2507.839,
+            "p95_ms": 2960.633
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 28030779,
+            "events": 388198,
+            "footers": 6583,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 34296772
+          },
+          "physical": 34297161,
+          "seconds": {
+            "encode": 30.60369,
+            "final_compaction": 2.4157,
+            "ingest": 58.07358,
+            "token_build": 1.22659
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              140.206,
+              175.375
+            ],
+            "denied": [
+              41.761,
+              48.139
+            ],
+            "git": [
+              69.417,
+              92.386
+            ],
+            "groups": [
+              100.276,
+              109.869
+            ],
+            "okta": [
+              92.456,
+              111.575
+            ],
+            "rare": [
+              7.206,
+              10.274
+            ],
+            "total": [
+              4.655,
+              13.832
+            ],
+            "uid": [
+              27.133,
+              33.555
+            ],
+            "uuid": [
+              31.287,
+              44.442
+            ],
+            "word": [
+              183.404,
+              197.022
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.643909,
+            "qps": 15.504,
+            "mean_ms": 252.322,
+            "n": 72,
+            "p50_ms": 228.555,
+            "p95_ms": 432.693
+          }
+        }
+      },
+      "tuned": {
+        "write": {
+          "mode": "default",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 7475.8,
+          "full_batch": {
+            "mean_ms": 2164.241,
+            "n": 23,
+            "p50_ms": 2211.526,
+            "p95_ms": 2674.031
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 28030779,
+            "events": 388198,
+            "footers": 6579,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 34296768
+          },
+          "physical": 34297158,
+          "seconds": {
+            "encode": 30.56386,
+            "final_compaction": 2.39718,
+            "ingest": 51.92712,
+            "token_build": 1.21318
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              117.947,
+              139.623
+            ],
+            "denied": [
+              33.744,
+              40.789
+            ],
+            "git": [
+              49.013,
+              93.947
+            ],
+            "groups": [
+              90.167,
+              93.669
+            ],
+            "okta": [
+              55.56,
+              77.707
+            ],
+            "rare": [
+              3.828,
+              5.472
+            ],
+            "total": [
+              1.581,
+              3.452
+            ],
+            "uid": [
+              19.121,
+              22.574
+            ],
+            "uuid": [
+              27.24,
+              28.483
+            ],
+            "word": [
+              156.448,
+              167.669
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.092654,
+            "qps": 17.592,
+            "mean_ms": 223.415,
+            "n": 72,
+            "p50_ms": 239.699,
+            "p95_ms": 373.101
+          }
+        }
+      },
+      "deflate8": {
+        "write": {
+          "mode": "deflate",
+          "rows": 8000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 8595.7,
+          "full_batch": {
+            "mean_ms": 1884.54,
+            "n": 23,
+            "p50_ms": 1902.466,
+            "p95_ms": 2447.142
+          },
+          "storage": {
+            "chunk_count": 50,
+            "chunks": 30485562,
+            "events": 388198,
+            "footers": 6576,
+            "segments": 1,
+            "token_index": 6259410,
+            "total": 36751548
+          },
+          "physical": 36751937,
+          "seconds": {
+            "encode": 23.67199,
+            "final_compaction": 2.393,
+            "ingest": 45.16164,
+            "token_build": 1.24244
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              93.489,
+              115.371
+            ],
+            "denied": [
+              29.401,
+              31.763
+            ],
+            "git": [
+              40.435,
+              60.389
+            ],
+            "groups": [
+              81.185,
+              87.444
+            ],
+            "okta": [
+              51.888,
+              68.025
+            ],
+            "rare": [
+              3.633,
+              5.562
+            ],
+            "total": [
+              1.554,
+              1.979
+            ],
+            "uid": [
+              16.451,
+              18.633
+            ],
+            "uuid": [
+              24.345,
+              27.715
+            ],
+            "word": [
+              101.184,
+              114.765
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.990981,
+            "qps": 24.072,
+            "mean_ms": 162.866,
+            "n": 72,
+            "p50_ms": 181.296,
+            "p95_ms": 263.706
+          }
+        }
+      },
+      "deflate16": {
+        "write": {
+          "mode": "deflate",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 8669.1,
+          "full_batch": {
+            "mean_ms": 1869.91,
+            "n": 23,
+            "p50_ms": 1875.709,
+            "p95_ms": 2544.22
+          },
+          "storage": {
+            "chunk_count": 25,
+            "chunks": 29364143,
+            "events": 388198,
+            "footers": 5247,
+            "segments": 1,
+            "token_index": 5662128,
+            "total": 35031518
+          },
+          "physical": 35031906,
+          "seconds": {
+            "encode": 23.4717,
+            "final_compaction": 2.47642,
+            "ingest": 44.77943,
+            "token_build": 0.85717
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              92.748,
+              113.775
+            ],
+            "denied": [
+              25.252,
+              27.334
+            ],
+            "git": [
+              40.03,
+              85.287
+            ],
+            "groups": [
+              75.64,
+              81.148
+            ],
+            "okta": [
+              58.058,
+              70.975
+            ],
+            "rare": [
+              4.541,
+              7.9
+            ],
+            "total": [
+              1.506,
+              1.718
+            ],
+            "uid": [
+              27.444,
+              28.778
+            ],
+            "uuid": [
+              42.799,
+              46.933
+            ],
+            "word": [
+              98.833,
+              112.61
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.926513,
+            "qps": 24.603,
+            "mean_ms": 158.894,
+            "n": 72,
+            "p50_ms": 162.127,
+            "p95_ms": 257.891
+          }
+        }
+      },
+      "dense16": {
+        "write": {
+          "mode": "default",
+          "rows": 16000,
+          "batch": 16000,
+          "bundle": 65536,
+          "events_s": 7455.2,
+          "full_batch": {
+            "mean_ms": 2173.226,
+            "n": 23,
+            "p50_ms": 2226.108,
+            "p95_ms": 2845.915
+          },
+          "storage": {
+            "chunk_count": 25,
+            "chunks": 27136566,
+            "events": 388198,
+            "footers": 5239,
+            "segments": 1,
+            "token_index": 5662128,
+            "total": 32803933
+          },
+          "physical": 32804325,
+          "seconds": {
+            "encode": 30.44629,
+            "final_compaction": 2.68305,
+            "ingest": 52.07085,
+            "token_build": 0.868
+          }
+        },
+        "verified": 388198,
+        "read": {
+          "workers": 4,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              127.668,
+              146.488
+            ],
+            "denied": [
+              28.73,
+              30.916
+            ],
+            "git": [
+              48.431,
+              101.327
+            ],
+            "groups": [
+              81.677,
+              110.92
+            ],
+            "okta": [
+              52.843,
+              80.973
+            ],
+            "rare": [
+              4.457,
+              8.203
+            ],
+            "total": [
+              1.263,
+              1.512
+            ],
+            "uid": [
+              36.105,
+              37.475
+            ],
+            "uuid": [
+              51.565,
+              57.607
+            ],
+            "word": [
+              164.311,
+              182.737
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.177076,
+            "qps": 17.237,
+            "mean_ms": 227.573,
+            "n": 72,
+            "p50_ms": 219.749,
+            "p95_ms": 388.875
+          }
+        }
+      }
+    },
+    "docker_read_full": {
+      "originalReadsDeflate8": {
+        "read": {
+          "workers": 4,
+          "rounds": 8,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              120.384,
+              127.25
+            ],
+            "denied": [
+              36.474,
+              38.566
+            ],
+            "git": [
+              65.297,
+              97.872
+            ],
+            "groups": [
+              94.973,
+              98.791
+            ],
+            "okta": [
+              81.391,
+              92.635
+            ],
+            "rare": [
+              3.655,
+              3.809
+            ],
+            "total": [
+              1.343,
+              1.571
+            ],
+            "uid": [
+              22.114,
+              26.559
+            ],
+            "uuid": [
+              25.424,
+              29.58
+            ],
+            "word": [
+              129.305,
+              137.442
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.603791,
+            "qps": 18.435,
+            "mean_ms": 209.994,
+            "n": 48,
+            "p50_ms": 194.06,
+            "p95_ms": 357.448
+          }
+        }
+      },
+      "workers0": {
+        "read": {
+          "workers": 0,
+          "rounds": 8,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              348.438,
+              366.052
+            ],
+            "denied": [
+              126.001,
+              132.464
+            ],
+            "git": [
+              44.503,
+              47.207
+            ],
+            "groups": [
+              221.652,
+              234.265
+            ],
+            "okta": [
+              150.2,
+              156.823
+            ],
+            "rare": [
+              3.671,
+              6.158
+            ],
+            "total": [
+              1.527,
+              3.505
+            ],
+            "uid": [
+              21.767,
+              25.565
+            ],
+            "uuid": [
+              28.784,
+              42.948
+            ],
+            "word": [
+              456.698,
+              478.078
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 3.737788,
+            "qps": 12.842,
+            "mean_ms": 300.48,
+            "n": 48,
+            "p50_ms": 253.775,
+            "p95_ms": 620.146
+          }
+        }
+      },
+      "workers2": {
+        "read": {
+          "workers": 2,
+          "rounds": 8,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              182.962,
+              186.935
+            ],
+            "denied": [
+              64.762,
+              66.307
+            ],
+            "git": [
+              58.991,
+              110.332
+            ],
+            "groups": [
+              137.844,
+              142.486
+            ],
+            "okta": [
+              93.83,
+              131.095
+            ],
+            "rare": [
+              3.759,
+              4.163
+            ],
+            "total": [
+              1.311,
+              1.511
+            ],
+            "uid": [
+              18.887,
+              24.005
+            ],
+            "uuid": [
+              29.649,
+              31.53
+            ],
+            "word": [
+              273.339,
+              276.863
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 4.908922,
+            "qps": 9.778,
+            "mean_ms": 397.156,
+            "n": 48,
+            "p50_ms": 309.623,
+            "p95_ms": 860.168
+          }
+        }
+      },
+      "workers8": {
+        "read": {
+          "workers": 8,
+          "rounds": 8,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              78.222,
+              86.898
+            ],
+            "denied": [
+              20.657,
+              23.55
+            ],
+            "git": [
+              55.022,
+              57.194
+            ],
+            "groups": [
+              65.422,
+              71.165
+            ],
+            "okta": [
+              49.973,
+              52.084
+            ],
+            "rare": [
+              3.505,
+              4.096
+            ],
+            "total": [
+              1.249,
+              1.484
+            ],
+            "uid": [
+              21.131,
+              22.564
+            ],
+            "uuid": [
+              27.386,
+              28.82
+            ],
+            "word": [
+              98.886,
+              106.419
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.572095,
+            "qps": 30.533,
+            "mean_ms": 127.135,
+            "n": 48,
+            "p50_ms": 131.133,
+            "p95_ms": 198.885
+          }
+        }
+      },
+      "repeat4": {
+        "read": {
+          "workers": 4,
+          "rounds": 8,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              122.833,
+              151.305
+            ],
+            "denied": [
+              34.17,
+              41.314
+            ],
+            "git": [
+              57.072,
+              95.747
+            ],
+            "groups": [
+              86.718,
+              105.873
+            ],
+            "okta": [
+              68.141,
+              74.613
+            ],
+            "rare": [
+              3.443,
+              5.167
+            ],
+            "total": [
+              1.247,
+              9.434
+            ],
+            "uid": [
+              21.897,
+              30.29
+            ],
+            "uuid": [
+              27.536,
+              38.723
+            ],
+            "word": [
+              161.982,
+              168.331
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.854243,
+            "qps": 16.817,
+            "mean_ms": 232.279,
+            "n": 48,
+            "p50_ms": 251.869,
+            "p95_ms": 386.583
+          }
+        }
+      }
+    },
+    "docker_eight_workers": {
+      "original8": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              96.329,
+              116.869
+            ],
+            "denied": [
+              25.332,
+              29.654
+            ],
+            "git": [
+              68.96,
+              74.306
+            ],
+            "groups": [
+              73.134,
+              79.467
+            ],
+            "okta": [
+              79.022,
+              84.983
+            ],
+            "rare": [
+              3.672,
+              6.123
+            ],
+            "total": [
+              1.363,
+              2.058
+            ],
+            "uid": [
+              25.58,
+              31.599
+            ],
+            "uuid": [
+              28.182,
+              31.245
+            ],
+            "word": [
+              120.856,
+              181.72
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.948477,
+            "qps": 24.419,
+            "mean_ms": 158.901,
+            "n": 72,
+            "p50_ms": 161.015,
+            "p95_ms": 258.785
+          }
+        }
+      },
+      "tuned8": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              72.638,
+              88.134
+            ],
+            "denied": [
+              21.456,
+              23.636
+            ],
+            "git": [
+              53.617,
+              58.201
+            ],
+            "groups": [
+              65.732,
+              72.099
+            ],
+            "okta": [
+              48.72,
+              54.244
+            ],
+            "rare": [
+              3.465,
+              3.972
+            ],
+            "total": [
+              1.289,
+              1.541
+            ],
+            "uid": [
+              20.333,
+              22.873
+            ],
+            "uuid": [
+              27.236,
+              31.151
+            ],
+            "word": [
+              94.923,
+              121.55
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.323841,
+            "qps": 30.983,
+            "mean_ms": 126.027,
+            "n": 72,
+            "p50_ms": 125.994,
+            "p95_ms": 212.474
+          }
+        }
+      },
+      "d8a": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              65.145,
+              73.526
+            ],
+            "denied": [
+              19.575,
+              21.943
+            ],
+            "git": [
+              48.317,
+              52.389
+            ],
+            "groups": [
+              65.375,
+              71.151
+            ],
+            "okta": [
+              42.927,
+              46.617
+            ],
+            "rare": [
+              3.445,
+              6.617
+            ],
+            "total": [
+              1.31,
+              2.896
+            ],
+            "uid": [
+              17.383,
+              19.561
+            ],
+            "uuid": [
+              25.184,
+              26.189
+            ],
+            "word": [
+              66.405,
+              73.205
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.881348,
+            "qps": 38.27,
+            "mean_ms": 101.889,
+            "n": 72,
+            "p50_ms": 104.893,
+            "p95_ms": 163.987
+          }
+        }
+      },
+      "d16a": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              67.67,
+              77.026
+            ],
+            "denied": [
+              17.22,
+              20.15
+            ],
+            "git": [
+              85.277,
+              90.675
+            ],
+            "groups": [
+              64.332,
+              67.286
+            ],
+            "okta": [
+              58.606,
+              62.682
+            ],
+            "rare": [
+              4.253,
+              18.156
+            ],
+            "total": [
+              1.254,
+              3.972
+            ],
+            "uid": [
+              28.528,
+              31.749
+            ],
+            "uuid": [
+              44.831,
+              49.372
+            ],
+            "word": [
+              70.197,
+              76.006
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.703179,
+            "qps": 42.274,
+            "mean_ms": 91.85,
+            "n": 72,
+            "p50_ms": 88.926,
+            "p95_ms": 146.504
+          }
+        }
+      },
+      "d16b": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              67.767,
+              74.308
+            ],
+            "denied": [
+              16.354,
+              17.874
+            ],
+            "git": [
+              85.049,
+              92.949
+            ],
+            "groups": [
+              64.259,
+              70.473
+            ],
+            "okta": [
+              57.832,
+              65.629
+            ],
+            "rare": [
+              4.179,
+              4.53
+            ],
+            "total": [
+              1.217,
+              1.522
+            ],
+            "uid": [
+              28.899,
+              30.068
+            ],
+            "uuid": [
+              44.677,
+              49.927
+            ],
+            "word": [
+              70.742,
+              74.047
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.813209,
+            "qps": 39.709,
+            "mean_ms": 97.765,
+            "n": 72,
+            "p50_ms": 89.757,
+            "p95_ms": 157.934
+          }
+        }
+      },
+      "d8b": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              60.471,
+              72.033
+            ],
+            "denied": [
+              19.523,
+              21.382
+            ],
+            "git": [
+              46.55,
+              52.777
+            ],
+            "groups": [
+              64.886,
+              81.52
+            ],
+            "okta": [
+              41.897,
+              64.51
+            ],
+            "rare": [
+              3.271,
+              3.613
+            ],
+            "total": [
+              1.28,
+              4.739
+            ],
+            "uid": [
+              16.507,
+              19.439
+            ],
+            "uuid": [
+              24.483,
+              29.273
+            ],
+            "word": [
+              70.431,
+              90.87
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 1.748943,
+            "qps": 41.168,
+            "mean_ms": 94.373,
+            "n": 72,
+            "p50_ms": 95.831,
+            "p95_ms": 154.318
+          }
+        }
+      },
+      "tuned8b": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              77.084,
+              93.988
+            ],
+            "denied": [
+              21.671,
+              22.583
+            ],
+            "git": [
+              54.162,
+              58.096
+            ],
+            "groups": [
+              66.013,
+              79.262
+            ],
+            "okta": [
+              48.252,
+              53.026
+            ],
+            "rare": [
+              3.363,
+              4.573
+            ],
+            "total": [
+              1.235,
+              1.424
+            ],
+            "uid": [
+              19.812,
+              22.116
+            ],
+            "uuid": [
+              27.472,
+              31.669
+            ],
+            "word": [
+              97.95,
+              114.604
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.32773,
+            "qps": 30.931,
+            "mean_ms": 126.421,
+            "n": 72,
+            "p50_ms": 127.787,
+            "p95_ms": 201.239
+          }
+        }
+      },
+      "original8b": {
+        "read": {
+          "workers": 8,
+          "rounds": 12,
+          "matched_control": true,
+          "warm": {
+            "common": [
+              95.533,
+              107.686
+            ],
+            "denied": [
+              24.393,
+              27.814
+            ],
+            "git": [
+              66.343,
+              73.719
+            ],
+            "groups": [
+              70.712,
+              74.645
+            ],
+            "okta": [
+              77.153,
+              83.127
+            ],
+            "rare": [
+              3.417,
+              4.512
+            ],
+            "total": [
+              1.25,
+              2.286
+            ],
+            "uid": [
+              24.872,
+              29.341
+            ],
+            "uuid": [
+              27.814,
+              31.388
+            ],
+            "word": [
+              112.981,
+              190.604
+            ]
+          },
+          "concurrent": {
+            "clients": 4,
+            "seconds": 2.816244,
+            "qps": 25.566,
+            "mean_ms": 152.357,
+            "n": 72,
+            "p50_ms": 155.435,
+            "p95_ms": 254.835
+          }
+        }
+      }
+    }
+  },
+  "original_python_read_deflate16": {
+    "checked": 388198,
+    "reader": "python"
+  },
+  "original_linux_python_read_deflate16": {
+    "checked": 388198,
+    "reader": "python"
+  },
+  "token_microbench": {
+    "original1": {
+      "repeating": {
+        "median_ms": 64.96179200000002,
+        "size": 146,
+        "seen": 0,
+        "samples_ms": [
+          61.9,
+          68.48395800000002,
+          64.07979199999997,
+          63.0695,
+          64.96179200000002,
+          65.07208399999998,
+          65.45654100000003
+        ]
+      },
+      "unique": {
+        "median_ms": 44.83724999999994,
+        "size": 128001,
+        "seen": 0,
+        "samples_ms": [
+          44.83724999999994,
+          44.74429099999999,
+          44.702875000000034,
+          44.85691599999997,
+          45.426624999999945,
+          43.926374999999965,
+          45.022542
+        ]
+      }
+    },
+    "trial1": {
+      "repeating": {
+        "median_ms": 8.024208000000005,
+        "size": 145,
+        "seen": 128,
+        "samples_ms": [
+          9.011083000000003,
+          8.033749999999992,
+          7.850416999999998,
+          8.048292000000012,
+          7.921958000000007,
+          7.913749999999997,
+          8.024208000000005
+        ]
+      },
+      "unique": {
+        "median_ms": 61.97304100000001,
+        "size": 128000,
+        "seen": 32768,
+        "samples_ms": [
+          63.264292,
+          63.64987500000002,
+          63.524165999999994,
+          60.814458000000016,
+          61.97304100000001,
+          58.96675000000001,
+          57.763291999999964
+        ]
+      }
+    },
+    "trial2": {
+      "repeating": {
+        "median_ms": 7.925374999999985,
+        "size": 145,
+        "seen": 128,
+        "samples_ms": [
+          8.837374999999994,
+          7.900083999999988,
+          7.925374999999985,
+          7.8099169999999996,
+          7.753875000000021,
+          7.991500000000013,
+          8.050625000000005
+        ]
+      },
+      "unique": {
+        "median_ms": 64.251167,
+        "size": 128000,
+        "seen": 32768,
+        "samples_ms": [
+          64.251167,
+          62.04204199999997,
+          64.61687500000002,
+          64.18658299999997,
+          65.343333,
+          65.78416600000003,
+          62.003750000000025
+        ]
+      }
+    },
+    "original2": {
+      "repeating": {
+        "median_ms": 65.09624999999997,
+        "size": 146,
+        "seen": 0,
+        "samples_ms": [
+          62.580834,
+          63.04970800000001,
+          62.428082999999994,
+          66.39670800000003,
+          67.41604099999998,
+          65.511125,
+          65.09624999999997
+        ]
+      },
+      "unique": {
+        "median_ms": 44.608290999999966,
+        "size": 128001,
+        "seen": 0,
+        "samples_ms": [
+          41.88575000000006,
+          44.965457999999956,
+          43.44158300000001,
+          44.349041000000035,
+          44.608290999999966,
+          45.52029099999999,
+          44.62925000000006
+        ]
+      }
+    }
+  }
+}

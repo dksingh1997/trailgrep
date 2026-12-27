@@ -572,8 +572,11 @@ def _hit_key(hit: Dict[str, Any]) -> str:
 def _page_size(want: Optional[int], have: int, verifying: bool) -> int:
     if want is None:
         return MAX_PAGE
-    need = (want - have) * (10 if verifying else 1) + 1
-    return min(max(need, MIN_PAGE), MAX_PAGE)
+    # One extra hit suffices to detect more results. Only the row verifier
+    # can discard candidates, so only it needs a minimum page of spare rows.
+    if not verifying:
+        return min(want - have + 1, MAX_PAGE)
+    return min(max((want - have) * 10 + 1, MIN_PAGE), MAX_PAGE)
 
 
 class _Scan(object):
