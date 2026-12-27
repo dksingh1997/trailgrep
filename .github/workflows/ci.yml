@@ -1,9 +1,9 @@
 # Runs the test suite on every push to main and every pull request.
 #
-# Four jobs: the Python unit tests, the web and site tests (Node's built-in test runner),
-# the live tests on the built-in engine, and the live tests against a real Quickwit node.
-# Nothing here deploys anything and the
-# workflow only reads the repository.
+# Five jobs: the Python unit tests, the web and site tests (Node's built-in test runner),
+# the Rust chunk reader with the engine tests on it, the live tests on the built-in
+# engine, and the live tests against a real Quickwit node. Nothing here deploys anything
+# and the workflow only reads the repository.
 #
 # Python 3.9 has no build for the newest runner image, so that leg of the unit tests
 # names the last image that has one. The web and site tests name their files, because
@@ -64,6 +64,25 @@ jobs:
         run: node --test tests/site/*.test.js
       - name: Web fixtures and mock server tests
         run: python -m pytest tests/web -o addopts="" -q -rf
+
+  native:
+    name: Rust chunk reader and the engine tests on it
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pyyaml>=6" "pytest>=7"
+      - name: Run the Rust unit tests and build the library
+        # The runner image has cargo; the crates of native/Cargo.lock come from crates.io.
+        run: native/build.sh --test
+      - name: Run the engine and query tests on the library
+        # The unit tests above have no library: they read every chunk with the Python
+        # reader and skip the tests that compare the two. Here the engine finds the
+        # library where the build put it, so no reader is named.
+        run: python -m pytest tests/engine tests/query -m "not integration" -o addopts="" -q -rf
 
   live-chunk:
     name: Live tests on the built-in engine

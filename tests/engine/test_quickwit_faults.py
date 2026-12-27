@@ -763,6 +763,29 @@ def test_ci_runs_the_live_tests_on_the_built_in_engine_as_well():
     assert step["run"] == live_tests(flow)[1]["run"], "the same tests as on Quickwit"
 
 
+def test_ci_builds_the_rust_reader_and_runs_the_engine_tests_on_it():
+    """The unit tests of CI have no library, so they read every chunk with the Python
+    reader and skip the tests that need the other. The job `native` runs the tests of
+    the crate, builds the library where a source checkout looks for it, and then runs
+    the engine tests, which find it there."""
+    flow = workflow()
+    job = flow["jobs"]["native"]
+    runs = [str(step.get("run") or "") for step in job["steps"]]
+    build = [at for at, run in enumerate(runs) if run.split()[:1] == ["native/build.sh"]]
+    tests = [at for at, run in enumerate(runs) if "pytest" in run and "tests/engine" in run]
+    assert len(build) == 1 and len(tests) == 1 and build[0] < tests[0]
+    assert "--test" in runs[build[0]].split(), "the unit tests of the crate run as well"
+    assert '-m "not integration"' in runs[tests[0]]
+    environ = {}
+    for level in (flow, job, job["steps"][tests[0]]):
+        environ.update(level.get("env") or {})
+    # Neither a library from somewhere else nor a reader: the default finds the build.
+    assert "TRAILGREP_NATIVE_LIB" not in environ and "TRAILGREP_CHUNK_NATIVE" not in environ
+    unit = [str(step.get("run") or "") for step in flow["jobs"]["unit"]["steps"]]
+    assert not [run for run in unit if "build.sh" in run or "cargo" in run], \
+        "the unit tests stay on the Python reader"
+
+
 def test_the_check_of_the_live_job_notices_a_step_that_names_no_engine():
     """The workflow as it was: the same step without its `env`."""
     flow = copy.deepcopy(workflow())
