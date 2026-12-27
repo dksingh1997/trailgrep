@@ -13,6 +13,20 @@ which has the interface of `codec.Chunk`: `count`, `streams`, `opened()`, `row`,
 `rows`, `find`, `top_keys`, `loose_rows`, `fields`, `top_values`, `holders`, `leaves`
 and `stamps`.
 
+Two more answers have no counterpart in the Python reader, and the search asks for them
+when the chunk it holds has them (`search._View.grouped` and `times`):
+
+* `keys(paths)` says for every row which of the distinct combinations of leaves of
+  some fields it has. A search then asks its matcher once for each combination, and an
+  aggregation makes one document for each, in place of once per row.
+* `times(path)` gives a field of timestamps written like `2026-12-20T10:00:00.123Z` as
+  nanoseconds.
+
+Both answer None for a chunk the Python reader took over and for a library that was
+built before they were added, and the search then reads `leaves` as before. They are
+held to `leaves` and to `fake._nanos` by `tests/engine/test_chunk_native_keys.py`,
+which also holds a search to the same answers with them and without.
+
 ## Building
 
     native/build.sh              # native/target/release/libtrailgrep_core.dylib (or .so)
@@ -47,7 +61,9 @@ the Python reader, on the events of the other codec tests, on random events, on
 damaged chunks, and on real data when `TRAILGREP_TEST_CORPUS` names a folder with
 `sample-cloudtrail.jsonl`, `sample-k8s.jsonl`, `sample-zeek-dns.jsonl` or segment files
 (`*.tgs`, there, in `TRAILGREP_TEST_SEGMENTS`, or in `size/v2-flaws/trailgrep-bench`
-below it). The Python tests are skipped when the library is not built.
+below it). The Python tests are skipped when the library is not built. In CI the
+job `native` runs `native/build.sh --test` and then the engine and query tests, which
+find the library where the build put it; the other unit tests run without it.
 
 ## The source
 
@@ -99,6 +115,8 @@ that the caller gives back with `tg_buf_free`:
     int32_t  tg_holders(const Handle *h, const uint8_t *needles, size_t len, TgBuf *out);
     int32_t  tg_leaves(const Handle *h, const uint8_t *path, size_t len, TgBuf *out);
     int32_t  tg_stamps(const Handle *h, const uint8_t *path, size_t len, TgBuf *out);
+    int32_t  tg_keys(const Handle *h, const uint8_t *paths, size_t len, TgBuf *out);
+    int32_t  tg_times(const Handle *h, const uint8_t *path, size_t len, TgBuf *out);
     int32_t  tg_top_values(const Handle *h, const uint8_t *name, size_t len, int32_t named,
                            TgBuf *out);
     int32_t  tg_top_keys(const Handle *h, TgBuf *out);
@@ -113,6 +131,8 @@ The bytes given to `tg_open` must stay where they are, unchanged, until `tg_clos
 (`native.py` keeps an immutable `bytes` on the chunk). A handle has a lock in it:
 calls on one chunk wait for each other, calls on different chunks run side by side.
 `tg_spell` and `tg_unpack` exist for the tests of number spelling and decompression.
+`tg_keys` and `tg_times` were added without a new version number: `native.py` looks
+them up by name and does without them in a library that lacks them.
 
 One call does the work of one method and one buffer carries the answer:
 
@@ -135,6 +155,14 @@ One call does the work of one method and one buffer carries the answer:
   lists;
 * `tg_stamps`: `u32 0`, or `u32 1 | u32 text length | i64 low | i64 high | the JSON
   list of the two timestamps | an i64 for every row`;
+* `tg_keys`: `u32 rows | u32 keys | u32 text length | for every row the u32 number of
+  its key | the JSON list of the keys`, a key being a list with, for each path, the
+  list of the leaves of a row. The keys are numbered as the rows first have them. Its
+  argument is `u32 count | u32 length of each | the paths`;
+* `tg_times`: `u32 0`, or `u32 1 | an i64 of nanoseconds for every row`, when every
+  row has one leaf under the path and each is a timestamp in the one form
+  `"YYYY-MM-DD(T|t| )hh:mm:ss[.digits](Z|z)"` that fits 64 bits. Any other field,
+  and any other way to write a time, is `u32 0`: the caller reads the leaves;
 * `tg_holders`: `u32 groups | u32 text length | the JSON list of [keys, leaves] of each
   group | a u32 row for every leaf`. Its argument is `u32 count | u32 length of each |
   the needles`.

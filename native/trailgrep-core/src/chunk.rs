@@ -14,7 +14,7 @@ use crate::bad;
 use crate::directory::{self, size};
 use crate::error::{declined, filled, room, Fail, Result, DEEP, MAX_ROWS, TEXT_BUDGET,
                    VALUE_BUDGET};
-use crate::json::{check_utf8, parse, plain_size, Value, Walker};
+use crate::json::{check_utf8, items, parse, plain_size, Value, Walker};
 use crate::layout::{self, Cells, Paths, Shape, Table};
 use crate::nodes::{Cursor, Ints, Node, TEXT};
 use crate::search::{hit_lines, FxBuild, Needle, Scratch};
@@ -63,7 +63,9 @@ pub struct Loose {
 }
 
 impl Loose {
-    fn area<'c>(&self, chunk: &'c Chunk) -> Result<(&'c Arc<Vec<u8>>, usize, usize)> {
+    /// The bytes the loose rows are in, and where their text starts and ends.
+    pub(crate) fn area<'c>(&self, chunk: &'c Chunk)
+                           -> Result<(&'c Arc<Vec<u8>>, usize, usize)> {
         let stream = self.stream as usize;
         let raw = chunk.store.raw(stream)?;
         let (_, aux) = chunk.store.sizes(stream)?;
@@ -74,9 +76,24 @@ impl Loose {
         Ok((raw, start, end))
     }
 
+    /// Were the loose rows read through (`rows`)?
+    pub fn checked(&self) -> bool {
+        self.checked.get().is_some()
+    }
+
     /// All loose rows: the bytes they are in and where each is, every one read
     /// through once to see that it is one JSON document.
     pub fn rows<'c>(&'c self, chunk: &'c Chunk) -> Result<(&'c Arc<Vec<u8>>, &'c [(u32, u32)])> {
+        self.rows_read(chunk, |line, _| check_document(line))
+    }
+
+    /// `rows`, where the reading through is left to `read`: it is given every row
+    /// and where the row starts in the bytes, and must refuse a row that is not one
+    /// JSON document. For a reader that walks every row anyway. `read` is not called
+    /// when the rows were read through before.
+    pub fn rows_read<'c>(&'c self, chunk: &'c Chunk,
+                         mut read: impl FnMut(&[u8], usize) -> Result<()>)
+                         -> Result<(&'c Arc<Vec<u8>>, &'c [(u32, u32)])> {
         let (raw, start, end) = self.area(chunk)?;
         if let Some(lines) = self.checked.get() {
             return Ok((raw, lines));
@@ -92,7 +109,7 @@ impl Loose {
                 if lines.len() == self.count {
                     bad!("more than {} loose rows", self.count);
                 }
-                check_document(&text[first..stop])?;
+                read(&text[first..stop], start + first)?;
                 lines.push(((start + first) as u32, (start + stop) as u32));
                 first = stop + 1;
             }
@@ -166,7 +183,10 @@ struct Head {
     entries: Vec<u32>,
     /// Per group: the leaf positions whose slot names it, ascending.
     places: OnceCell<(Vec<u32>, Vec<u32>)>,
-    skeletons: OnceCell<Vec<Value>>,
+    /// Per table: where its skeleton is in the text of stream 1, which was read
+    /// through once. A skeleton is built when its table is first asked for: a
+    /// reader of a few rows needs one or two of the hundreds a chunk can have.
+    skeletons: OnceCell<Vec<(usize, usize)>>,
 }
 
 impl Head {
@@ -678,17 +698,19 @@ impl<'a> Chunk<'a> {
         let Some(head) = &self.head else {
             bad!("a table without its skeleton");
         };
+        let text = self.store.text(1)?;
         let skeletons = match head.skeletons.get() {
             Some(skeletons) => skeletons,
             None => {
-                let skeletons = match parse(self.store.text(1)?)? {
-                    Value::List(skeletons) if skeletons.len() == self.table_rows.len() => skeletons,
+                let skeletons = match items(text)? {
+                    Some(skeletons) if skeletons.len() == self.table_rows.len() => skeletons,
                     _ => bad!("the skeletons do not fit the tables"),
                 };
                 head.skeletons.get_or_init(|| skeletons)
             }
         };
-        let shape = Shape::read(&skeletons[at], &mut self.paths.borrow_mut())?;
+        let (start, end) = skeletons[at];
+        let shape = Shape::read(&parse(&text[start..end])?, &mut self.paths.borrow_mut())?;
         let first = head.firsts[at];
         if shape.paths.len() != head.firsts[at + 1] - first {
             bad!("a skeleton with {} leaf positions, the head says {}", shape.paths.len(),

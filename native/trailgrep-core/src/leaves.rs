@@ -13,6 +13,11 @@
 //!
 //! where a leaf is the number of its literal. Leaves that are the same bytes of one
 //! buffer (the values of a dictionary) share a number, so each is read once.
+//!
+//! Two answers go further, for a search that looks at every row of a chunk. `keys`
+//! says for every row which of the distinct combinations of leaves of some fields it
+//! has, so that the caller checks each combination once and not each row. `times`
+//! gives a field of timestamps as nanoseconds.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -67,6 +72,18 @@ impl Filing {
         self.ends.push(self.refs.len() as u32);
     }
 
+    /// Where the leaves of one list are among `refs`.
+    #[inline]
+    fn span(&self, list: usize) -> (usize, usize) {
+        (if list > 0 { self.ends[list - 1] as usize } else { 0 }, self.ends[list] as usize)
+    }
+
+    /// The literal of a leaf.
+    #[inline]
+    fn literal(&self, leaf: (u32, u32)) -> &[u8] {
+        self.sources[leaf.0 as usize].at(leaf.1 as usize)
+    }
+
     /// Write the block described at the top of this module. `order` gives, for
     /// every list that is written, its index among the lists filed.
     fn write(&self, order: Option<&[u32]>, out: &mut Out) -> Result<()> {
@@ -114,6 +131,75 @@ impl Filing {
         }
         out.put(&text.bytes)
     }
+}
+
+/// The nanoseconds since 1970 of a timestamp, given as its JSON literal, when it is
+/// written as `"2026-12-20T10:00:00Z"` or with a fraction of a second after a point:
+/// four digits of year, `T`, `t` or a space between the date and the time, `Z` or
+/// `z` at the end, a date and a time that exist, and an instant that fits in 64 bits
+/// of nanoseconds. A fraction of more than nine digits is cut to nine. None for
+/// everything else, among it what `trailgrep.engine.fake._nanos` reads as well (an
+/// offset, a leap second): this answers only where the two cannot differ.
+pub fn strict_nanos(literal: &[u8]) -> Option<i64> {
+    let size = literal.len();
+    if size < 22 || literal[0] != b'"' || literal[size - 1] != b'"' {
+        return None;
+    }
+    let text = &literal[1..size - 1];
+    let number = |at: usize, digits: usize| -> Option<i64> {
+        let mut value = 0i64;
+        for &byte in &text[at..at + digits] {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value = value * 10 + (byte - b'0') as i64;
+        }
+        Some(value)
+    };
+    if text[4] != b'-' || text[7] != b'-' || text[13] != b':' || text[16] != b':'
+        || !matches!(text[10], b'T' | b't' | b' ') {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 2)?, number(8, 2)?);
+    let (hour, minute, second) = (number(11, 2)?, number(14, 2)?, number(17, 2)?);
+    let mut at = 19;
+    let mut nanos = 0i64;
+    if text[at] == b'.' {
+        at += 1;
+        let mut digits = 0;
+        while at < text.len() && text[at].is_ascii_digit() {
+            if digits < 9 {
+                nanos = nanos * 10 + (text[at] - b'0') as i64;
+                digits += 1;
+            }
+            at += 1;
+        }
+        if at == 20 {
+            return None;                        // a point and no digit
+        }
+        while digits < 9 {
+            nanos *= 10;
+            digits += 1;
+        }
+    }
+    if at + 1 != text.len() || !matches!(text[at], b'Z' | b'z') {
+        return None;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_of = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59
+        || day < 1 || day > days_of[month as usize - 1] {
+        return None;
+    }
+    // Days from 1970-01-01 in the proleptic Gregorian calendar (`fake._civil_days`).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let days = era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468;
+    let seconds = days * 86400 + hour * 3600 + minute * 60 + second;
+    // In 128 bits: the first instant that fits has seconds that do not, times 10**9.
+    i64::try_from(seconds as i128 * 1_000_000_000 + nanos as i128).ok()
 }
 
 pub fn put_numbers(out: &mut Out, numbers: &[u32]) -> Result<()> {
@@ -217,10 +303,37 @@ fn leaves_at(line: &[u8], offset: usize, wanted: &[u8], walk: &mut Walk,
 impl Chunk<'_> {
     /// Per loose row: the leaves of one dotted field path.
     fn loose_leaves(&self, loose: &Loose, path: &[u8], filing: &mut Filing) -> Result<()> {
-        let (raw, lines) = loose.rows(self)?;
         let source = filing.sources.len() as u32;
         let mut spans: Vec<(u32, u32)> = Vec::new();
         let mut walk = Walk::default();
+        if !loose.checked() {
+            // The rows were not read through yet, and taking the leaves of a row
+            // reads it through: one walk does both. If that walk refuses anything,
+            // the rows are read as they were before, first all of them through and
+            // then for their leaves, so that what is said is what that order says.
+            // Bytes that cannot be had at all are refused here, once, as they were.
+            loose.area(self)?;
+            let mut ends: Vec<u32> = Vec::new();
+            let read = loose.rows_read(self, |line, offset| {
+                leaves_at(line, offset, path, &mut walk, &mut spans)?;
+                ends.push(spans.len() as u32);
+                Ok(())
+            });
+            if let Ok((raw, _)) = read {
+                let mut index = 0;
+                for &end in &ends {
+                    while index < end as usize {
+                        filing.leaf(source, index);
+                        index += 1;
+                    }
+                    filing.end();
+                }
+                filing.sources.push(Arc::new(Values { buf: raw.clone(), spans }));
+                return Ok(());
+            }
+            spans.clear();
+        }
+        let (raw, lines) = loose.rows(self)?;
         for &(start, end) in lines {
             let before = spans.len();
             leaves_at(&raw[start as usize..end as usize], start as usize, path, &mut walk,
@@ -339,6 +452,14 @@ impl Chunk<'_> {
     /// UTF-8), in the packed form of this module. Only the groups of this path are
     /// decoded (and the loose rows read, if there are any).
     pub fn leaves(&self, path: &[u8], out: &mut Out) -> Result<()> {
+        let filing = self.filed(path)?;
+        let order = self.in_rows(filing.ends.len())?;
+        filing.write(order, out)
+    }
+
+    /// The leaves of the field `path`, a list for every row, table after table and
+    /// the loose rows last: `in_rows` puts the lists in the order of the rows.
+    fn filed(&self, path: &[u8]) -> Result<Filing> {
         let numbers: Vec<u32> = self.fields().of(path).to_vec();
         let tables = self.table_rows.len();
         let mut filing = Filing::default();
@@ -366,8 +487,127 @@ impl Chunk<'_> {
                 self.loose_leaves(loose, path, &mut filing)?;
             }
         }
+        Ok(filing)
+    }
+
+    /// For every row, in order, which combination of leaves it has in the fields
+    /// `paths`, and the distinct combinations. Written as
+    ///
+    /// ```text
+    /// u32 rows | u32 keys | u32 length of the text
+    /// u32 per row: the number of its key
+    /// text: a JSON list of the keys; a key is a list with, for each path in the
+    ///       order given, the list of the leaves of a row as `leaves` has them
+    /// ```
+    ///
+    /// The keys are numbered in the order in which the rows first have them. Two
+    /// keys can spell the same leaves when one of them is written in another way
+    /// (`1.0` and `1.00`); two rows with the same key have the same leaves.
+    pub fn keys(&self, paths: &[&[u8]], out: &mut Out) -> Result<()> {
+        let mut filings: Vec<Filing> = Vec::with_capacity(paths.len());
+        let mut order = if paths.is_empty() { self.in_rows(self.count)? } else { None };
+        for (number, path) in paths.iter().enumerate() {
+            let filing = self.filed(path)?;
+            if number == 0 {
+                // The order of the rows is asked for where `leaves` asks for it,
+                // after the first field: a damaged chunk is then refused for what
+                // `leaves` of that field refuses it for.
+                order = self.in_rows(filing.ends.len())?;
+            } else if filing.ends.len() != self.count {
+                bad!("{} rows by table, expected {}", filing.ends.len(), self.count);
+            }
+            filings.push(filing);
+        }
+        // A key is first known by where its leaves are, which costs nothing to ask
+        // for the values of a dictionary, and then by its text.
+        let mut by_place: HashMap<Box<[u32]>, u32, FxBuild> = HashMap::default();
+        let mut by_text: HashMap<Vec<u8>, u32, FxBuild> = HashMap::default();
+        let mut codes: Vec<u32> = room(self.count)?;
+        let mut place: Vec<u32> = Vec::new();
+        let mut key: Vec<u8> = Vec::new();
+        let mut text = Out::new();
+        text.byte(b'[')?;
+        for at in 0..self.count {
+            let list = order.map_or(at, |order| order[at] as usize);
+            place.clear();
+            for filing in &filings {
+                let (start, end) = filing.span(list);
+                place.push((end - start) as u32);
+                for &(source, index) in &filing.refs[start..end] {
+                    let (first, stop) = filing.sources[source as usize].spans[index as usize];
+                    place.extend_from_slice(&[source, first, stop]);
+                }
+            }
+            let number = match by_place.get(place.as_slice()) {
+                Some(&number) => number,
+                None => {
+                    key.clear();
+                    key.push(b'[');
+                    for (position, filing) in filings.iter().enumerate() {
+                        if position > 0 {
+                            key.push(b',');
+                        }
+                        key.push(b'[');
+                        let (start, end) = filing.span(list);
+                        for (item, &leaf) in filing.refs[start..end].iter().enumerate() {
+                            if item > 0 {
+                                key.push(b',');
+                            }
+                            key.extend_from_slice(filing.literal(leaf));
+                        }
+                        key.push(b']');
+                    }
+                    key.push(b']');
+                    let number = match by_text.get(key.as_slice()) {
+                        Some(&number) => number,
+                        None => {
+                            let new = by_text.len() as u32;
+                            if new > 0 {
+                                text.byte(b',')?;
+                            }
+                            text.put(&key)?;
+                            by_text.insert(key.clone(), new);
+                            new
+                        }
+                    };
+                    by_place.insert(place.clone().into_boxed_slice(), number);
+                    number
+                }
+            };
+            codes.push(number);
+        }
+        text.byte(b']')?;
+        out.u32(self.count as u32)?;
+        out.u32(by_text.len() as u32)?;
+        out.u32(text.len() as u32)?;
+        put_numbers(out, &codes)?;
+        out.put(&text.bytes)
+    }
+
+    /// For a field that every row has as one timestamp in the form `strict_nanos`
+    /// reads: the nanoseconds of each since 1970, in the order of the rows. Written
+    /// as `u32 1 | i64 per row`; for every other field as `u32 0`, and the caller
+    /// reads the timestamps from `leaves`.
+    pub fn times(&self, path: &[u8], out: &mut Out) -> Result<()> {
+        if self.count == 0 {
+            return out.u32(0);
+        }
+        let filing = self.filed(path)?;
         let order = self.in_rows(filing.ends.len())?;
-        filing.write(order, out)
+        let mut packed: Vec<u8> = room(self.count.saturating_mul(8))?;
+        for at in 0..self.count {
+            let list = order.map_or(at, |order| order[at] as usize);
+            let (start, end) = filing.span(list);
+            if end - start != 1 {
+                return out.u32(0);
+            }
+            let Some(nanos) = strict_nanos(filing.literal(filing.refs[start])) else {
+                return out.u32(0);
+            };
+            packed.extend_from_slice(&nanos.to_le_bytes());
+        }
+        out.u32(1)?;
+        out.put(&packed)
     }
 
     /// For a field that every row has as one timestamp, all in one spelling: the
@@ -543,6 +783,36 @@ mod tests {
         Ok(spans.iter().map(|&(start, end)| {
             String::from_utf8_lossy(&row[start as usize..end as usize]).to_string()
         }).collect())
+    }
+
+    #[test]
+    fn a_timestamp_is_read_only_in_the_one_form() {
+        let nanos = |text: &str| strict_nanos(format!("\"{}\"", text).as_bytes());
+        assert_eq!(nanos("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(nanos("1970-01-01T00:00:01Z"), Some(1_000_000_000));
+        assert_eq!(nanos("1969-12-31T23:59:59Z"), Some(-1_000_000_000));
+        assert_eq!(nanos("2026-12-20T10:00:00Z"), Some(1_797_760_800_000_000_000));
+        assert_eq!(nanos("2026-12-20t10:00:00z"), Some(1_797_760_800_000_000_000));
+        assert_eq!(nanos("2026-12-20 10:00:00Z"), Some(1_797_760_800_000_000_000));
+        assert_eq!(nanos("2026-12-20T10:00:00.5Z"), Some(1_797_760_800_500_000_000));
+        assert_eq!(nanos("2026-12-20T10:00:00.123456789Z"), Some(1_797_760_800_123_456_789));
+        assert_eq!(nanos("2026-12-20T10:00:00.1234567899Z"), Some(1_797_760_800_123_456_789));
+        assert_eq!(nanos("2024-02-29T00:00:00Z"), Some(1_709_164_800_000_000_000));
+        assert_eq!(nanos("2000-02-29T00:00:00Z"), Some(951_782_400_000_000_000));
+        assert_eq!(nanos("1677-09-21T00:12:43.145224192Z"), Some(i64::MIN));
+        assert_eq!(nanos("2262-04-11T23:47:16.854775807Z"), Some(i64::MAX));
+        for other in ["2026-12-20T10:00:00", "2026-12-20T10:00:00+00:00", "2026-12-20T10:00:60Z",
+                      "2026-12-20T10:00:00.Z", "2026-12-20X10:00:00Z", "2026-13-20T10:00:00Z",
+                      "2026-02-29T10:00:00Z", "1900-02-29T10:00:00Z", "2026-12-00T10:00:00Z",
+                      "2026-12-20T24:00:00Z", "2026-12-20T10:60:00Z", "2026-12-20T10:00:00Z ",
+                      " 2026-12-20T10:00:00Z", "2026-12-20T10:00:00ZZ", "202a-12-20T10:00:00Z",
+                      "2026-12-20T10:00:0\\u0030Z", "1677-09-21T00:12:43.145224191Z",
+                      "2262-04-11T23:47:16.854775808Z", "9999-12-31T23:59:59Z",
+                      "0000-01-01T00:00:00Z", "2026-12-20", ""] {
+            assert_eq!(nanos(other), None, "{}", other);
+        }
+        assert_eq!(strict_nanos(b"1797760800"), None);
+        assert_eq!(strict_nanos(b"\"2026-12-20T10:00:00Z"), None);
     }
 
     #[test]
