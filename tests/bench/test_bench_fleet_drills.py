@@ -1,0 +1,508 @@
+"""The parts of the failure-drill harness that need no container: what an index of a
+set of files has to hold, the plans, what an answer of a client is taken for, what a run
+is judged to be, and the words a container of the fleet is started with."""
+
+import argparse
+import gzip
+import json
+import os
+
+import pytest
+
+from bench.harness import fleet_drills as drills
+from bench.harness import s3_standin
+
+
+def event(number, name, error=None):
+    out = {"eventID": "id-%04d" % (number,), "eventName": name,
+           "eventTime": "2020-01-01T00:00:%02dZ" % (number % 60,), "other": number}
+    if error:
+        out["errorCode"] = error
+    return out
+
+
+def write_files(root, files):
+    for key, events in files.items():
+        path = os.path.join(str(root), key)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with gzip.open(path, "wb") as out:
+            out.write(json.dumps({"Records": events}).encode("utf-8"))
+
+
+FILES = {
+    "copy-00/a.json.gz": [event(1, "ListBuckets"), event(2, "GetObject", "AccessDenied"),
+                          event(3, "ListBuckets")],
+    "copy-01/b.json.gz": [event(4, "GetObject", "AccessDenied"), event(5, "RunInstances",
+                                                                       "Throttled")],
+}
+
+
+# --------------------------------------------------------------------------- the truth
+
+
+def test_a_fingerprint_is_32_bytes_of_the_values_in_their_order():
+    one = drills.fingerprint(["a", "b", None, None])
+    assert len(one) == 32 and one == drills.fingerprint(("a", "b", None, None))
+    assert one != drills.fingerprint(["b", "a", None, None])
+    # A field an event does not have is not the same as an empty one.
+    assert one != drills.fingerprint(["a", "b", "", None])
+    assert drills.fingerprint(["1"]) != drills.fingerprint([1])
+
+
+def test_a_file_is_described_by_its_events_in_their_order():
+    events = FILES["copy-00/a.json.gz"]
+    count, prints, names, denied = drills.describe(json.dumps({"Records": events}).encode())
+    assert (count, denied) == (3, 1)
+    assert names == {"ListBuckets": 2, "GetObject": 1}
+    assert len(prints) == 3 * 32
+    for at, one in enumerate(events):
+        want = drills.fingerprint(one.get(name) for name in drills.FIELDS)
+        assert prints[32 * at:32 * at + 32] == want
+    # A field that is not compared changes nothing, a compared one does.
+    other = [dict(events[0], other="else")] + events[1:]
+    assert drills.describe(json.dumps({"Records": other}).encode())[1] == prints
+    other = [dict(events[0], eventTime="2021-01-01T00:00:00Z")] + events[1:]
+    assert drills.describe(json.dumps({"Records": other}).encode())[1] != prints
+
+
+def test_only_gzipped_files_one_level_down_are_source_files(tmp_path):
+    write_files(tmp_path, FILES)
+    (tmp_path / "copy-00" / "notes.txt").write_text("not a file of events")
+    (tmp_path / "stray.json.gz").write_bytes(b"")
+    (tmp_path / "copy-02").mkdir()
+    assert drills.source_files(str(tmp_path)) == ["copy-00/a.json.gz", "copy-01/b.json.gz"]
+
+
+def test_the_oracle_of_a_folder_and_what_it_says_the_answers_are(tmp_path):
+    raw, oracle = tmp_path / "raw", tmp_path / "oracle"
+    write_files(raw, FILES)
+    said = drills.prepare(argparse.Namespace(raw=str(raw), oracle=str(oracle), jobs=1))
+    assert said["rows"] == 5 and said["denied"] == 2
+    manifest = json.loads((oracle / "manifest.json").read_text())
+    assert manifest["fields"] == list(drills.FIELDS)
+    assert [line[:2] for line in manifest["files"]] == [["copy-00/a.json.gz", 3],
+                                                       ["copy-01/b.json.gz", 2]]
+    for key, count, zipped, digest in manifest["files"]:
+        assert os.path.getsize(str(oracle / (key + ".sha256"))) == 32 * count
+        assert zipped == os.path.getsize(str(raw / key)) and len(digest) == 64
+    assert manifest["gzip_bytes"] == sum(line[2] for line in manifest["files"])
+    assert manifest["names"] == {"ListBuckets": 2, "GetObject": 2, "RunInstances": 1}
+
+    facts = drills.truth(manifest)
+    assert facts["count"] == 5 and facts["denied"] == 2
+    # The most frequent first, and of two that are as frequent the one that sorts first.
+    assert facts["group"] == [["GetObject", 2], ["ListBuckets", 2], ["RunInstances", 1]]
+    assert facts["name:GetObject"] == 2 and facts["name:RunInstances"] == 1
+    assert facts["names"] == manifest["names"]
+
+
+def test_a_folder_without_files_is_said_to_be_one(tmp_path):
+    with pytest.raises(drills.DrillError, match="no gzipped file"):
+        drills.prepare(argparse.Namespace(raw=str(tmp_path), oracle=str(tmp_path / "o"),
+                                          jobs=1))
+
+
+# --------------------------------------------------------------------------- the plans
+
+
+def test_the_plans_that_are_written_down_are_given_as_copies():
+    ingest, search = drills.plan_of("standard", 1)
+    assert ingest == drills.INGEST_PLAN and search == drills.SEARCH_PLAN
+    ingest.pop()
+    assert len(drills.INGEST_PLAN) == len(ingest) + 1
+    assert drills.plan_of("smoke", 9) == (drills.SMOKE_INGEST_PLAN, drills.SMOKE_SEARCH_PLAN)
+    with pytest.raises(drills.DrillError, match="no plan is called"):
+        drills.plan_of("other", 1)
+
+
+def test_every_drill_of_a_plan_is_something_the_fleet_can_do():
+    kinds = {line[1] for line in drills.INGEST_PLAN + drills.SMOKE_INGEST_PLAN}
+    kinds |= {line[0] for line in drills.SEARCH_PLAN + drills.SMOKE_SEARCH_PLAN}
+    for kind in sorted(kinds):
+        assert callable(getattr(drills.Fleet, "_" + kind)), kind
+    # The standard plan does not have two drills on one node at the same time.
+    busy = {}
+    for at, kind, target, options in drills.INGEST_PLAN:
+        assert at >= busy.get(target, 0.0), (at, kind, target)
+        busy[target] = at + float(options.get("hold", options.get("back_after", 0.0)))
+
+
+def test_a_round_can_be_only_the_drills_of_some_kinds():
+    ingest, search = drills.plan_of("standard", 1)
+    assert drills.only_kinds(ingest, search, "") == (ingest, search)
+    some, asked = drills.only_kinds(ingest, search, "kill_process, stop_process")
+    assert [line[1:3] for line in some] == [("stop_process", "writer6"),
+                                            ("kill_process", "writer6")]
+    assert [line[:2] for line in asked] == [("stop_process", "reader2"),
+                                            ("kill_process", "reader1")]
+    assert [line[0] for line in some] == [245, 465]      # when they come stays as it was
+    with pytest.raises(drills.DrillError, match="no drill is called melt"):
+        drills.only_kinds(ingest, search, "kill,melt")
+
+
+def test_a_worker_is_found_by_how_multiprocessing_starts_one():
+    # A process started with `spawn` has `spawn_main(tracker_fd=...)` on its command
+    # line: a helper that left out every line with "tracker" found no worker at all.
+    assert "'spawn_main' not in words" in drills._CHILD
+    assert "tracker" not in drills._CHILD
+    compile(drills._CHILD, "<child>", "exec")
+
+
+@pytest.mark.parametrize("seed", range(1, 25))
+def test_a_shuffled_plan_is_the_standard_drills_elsewhere(seed):
+    ingest, search = drills.plan_of("shuffled", seed)
+    assert (ingest, search) == drills.plan_of("shuffled", seed)
+    assert sorted(search, key=repr) == sorted(drills.SEARCH_PLAN, key=repr)
+    assert [line[0] for line in ingest] == sorted(line[0] for line in ingest)
+    standard = sorted(line[1] for line in drills.INGEST_PLAN)
+    kinds = sorted(line[1] for line in ingest)
+    assert all(kinds.count(kind) <= standard.count(kind) for kind in kinds)
+    assert "replace" in kinds and "kill_all" in kinds
+    known = {"writers", "store"} | {"writer%d" % (n,) for n in range(1, 7)} \
+        | {"reader%d" % (n,) for n in range(1, 4)}
+    busy, gone = {}, set()
+    for at, kind, target, options in ingest:
+        assert target in known and target not in gone, (kind, target)
+        # Only the last writer has worker processes: one of them is stopped or killed.
+        assert kind.endswith("_process") == (target == "writer6")
+        assert at >= busy.get(target, 0.0), "two drills on %s at once" % (target,)
+        busy[target] = at + float(options.get("hold", options.get("back_after", 0.0)))
+        if kind == "replace":
+            gone.add(target)
+
+
+def test_another_seed_is_another_plan():
+    plans = {json.dumps(drills.plan_of("shuffled", seed)) for seed in range(1, 9)}
+    assert len(plans) == 8
+
+
+# --------------------------------------------------------------------------- one answer
+
+
+FACTS = {"count": 100, "denied": 7, "group": [["A", 60], ["B", 40]],
+         "names": {"A": 60, "B": 40}, "name:A": 60}
+
+
+def verdicts(records, complete=200.0, facts=FACTS):
+    seen, last = {}, {}
+    return [drills.classify(dict({"client": "c1", "seconds": 0.1}, **record), facts, complete,
+                            seen, last) for record in records]
+
+
+def test_a_count_may_grow_but_not_shrink_and_not_pass_the_truth():
+    assert verdicts([{"at": 110, "query": "count", "n": 40},
+                     {"at": 120, "query": "count", "n": 80},
+                     {"at": 130, "query": "count", "n": 79},        # went down
+                     {"at": 140, "query": "count", "n": 101},       # more than there is
+                     {"at": 150, "query": "denied", "n": 8},
+                     {"at": 160, "query": "denied", "n": None},     # no event yet: no row
+                     {"at": 170, "query": "name:A", "n": 60}]) \
+        == ["ok", "ok", "wrong", "wrong", "wrong", "ok", "ok"]
+
+
+def test_after_the_last_file_a_client_has_a_minute_and_then_the_truth_only():
+    late = 200 + drills.CONVERGE_SECONDS
+    assert verdicts([{"at": 199, "query": "count", "n": 90},
+                     {"at": 205, "query": "count", "n": 95},        # not yet seen: stale
+                     {"at": 206, "query": "denied", "n": 6},
+                     {"at": 210, "query": "count", "n": 100},
+                     {"at": 215, "query": "denied", "n": 6},        # seen whole, then less
+                     {"at": late + 1, "query": "denied", "n": 7},
+                     {"at": late + 2, "query": "name:A", "n": 59}]) \
+        == ["ok", "stale", "stale", "ok", "wrong", "ok", "wrong"]
+    # A client that never saw every event is wrong once the minute is over.
+    assert verdicts([{"at": late + 1, "query": "count", "n": 99}]) == ["wrong"]
+    # While the ingest has not finished, less than the truth is what there is.
+    assert verdicts([{"at": 900, "query": "count", "n": 99}], complete=None) == ["ok"]
+
+
+def test_groups_are_within_the_truth_before_and_the_truth_after():
+    late = 200 + drills.CONVERGE_SECONDS + 1
+    assert verdicts([{"at": 150, "query": "group", "groups": [["A", 30], ["B", 12]]},
+                     {"at": 151, "query": "group", "groups": [["A", 61]]},
+                     {"at": 152, "query": "fresh:group", "groups": []},
+                     {"at": late, "query": "group", "groups": [["B", 40], ["A", 60]]},
+                     {"at": late, "query": "fresh:group", "groups": [["A", 60], ["B", 39]]},
+                     {"at": late, "query": "group", "groups": [["A", 60]]}]) \
+        == ["ok", "wrong", "ok", "ok", "wrong", "wrong"]
+
+
+def test_what_is_not_a_number_is_judged_by_how_it_ended():
+    assert verdicts([{"at": 101, "query": "count", "error": "KeyError: unknown index flaws"},
+                     {"at": 102, "query": "word", "rows": 100},
+                     {"at": 103, "query": "id", "rows": 1},
+                     {"at": 104, "query": "count", "n": 10, "partial": True},
+                     {"at": 105, "query": "count", "n": 10},
+                     {"at": 106, "query": "count", "error": "KeyError: unknown index flaws"},
+                     {"at": 107, "query": "fresh:denied", "n": 8},
+                     {"at": 108, "query": "count", "error": "ScanError: no node answered"}]) \
+        == ["early", "ok", "ok", "partial", "ok", "error", "wrong", "error"]
+
+
+# --------------------------------------------------------------------------- one run
+
+
+MANIFEST = {"rows": 100, "denied": 7, "names": {"A": 60, "B": 40},
+            "files": [["copy-00/a.json.gz", 100, 10, "0" * 64]]}
+GOOD_AUDIT = {"rc": 0, "events": 100, "missing": 0, "extra": 0, "changed": 0, "segments": 3,
+              "seconds": 1.0}
+
+
+def a_run():
+    events = [
+        {"t": 100, "action": "ingest_start"},
+        {"t": 200, "action": "ingest_complete", "seconds": 100.0, "skipped": []},
+        {"t": 210, "action": "writers_stopped",
+         "states": {"writer1": {"running": False, "exit": 0, "restarts": 2}}},
+        {"t": 220, "action": "writers_again",
+         "results": {"again1": {"rc": 0, "events": 0, "objects": 0, "ok": True}},
+         "status": {"done": 1, "events": 100, "failed": 0, "partial": 0, "left": 0}},
+        dict(GOOD_AUDIT, t=230, action="audit", label="after_ingest"),
+        {"t": 240, "action": "merged", "rc": 0, "said": ""},
+        dict(GOOD_AUDIT, t=245, action="audit", label="after_merge"),
+        {"t": 250, "action": "search_start"},
+        {"t": 260, "action": "search_quiet_end"},
+        {"t": 270, "action": "drill_start", "phase": "search", "kind": "kill",
+         "target": "reader1", "options": {"back_after": 5}},
+        {"t": 280, "action": "drill_end", "phase": "search", "kind": "kill",
+         "target": "reader1", "error": None, "states": {}},
+        {"t": 300, "action": "swept", "rc": 0, "said": ""},
+        {"t": 310, "action": "run_end"},
+        {"t": 320, "action": "stopped",
+         "states": {"writer1": {"running": False, "exit": 0, "restarts": 2},
+                    "reader1": {"running": True, "exit": 0, "restarts": 0}}},
+    ]
+    answers = [
+        {"at": 110, "query": "count", "n": 40, "seconds": 0.2},
+        {"at": 150, "query": "count", "n": 80, "seconds": 0.2},
+        {"at": 205, "query": "count", "n": 90, "seconds": 0.2},
+        {"at": 215, "query": "count", "n": 100, "seconds": 0.2},
+        {"at": 255, "query": "denied", "n": 7, "seconds": 0.1},
+        {"at": 272, "query": "count", "error": "ScanError: node gone", "seconds": 3.0},
+        {"at": 276, "query": "count", "n": 100, "seconds": 0.5,
+         "fan": {"failed": 1, "moved_chunks": 12}},
+        {"at": 290, "query": "group", "groups": [["A", 60], ["B", 40]], "seconds": 0.4},
+        {"at": 305, "query": "denied", "n": 7, "seconds": 0.1},
+    ]
+    return events, [dict(record, client="client1") for record in answers]
+
+
+def judged(tmp_path, events, answers, logs=None):
+    out = tmp_path / "run"
+    (out / "logs").mkdir(parents=True)
+    (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
+    text = "".join(json.dumps(line) + "\n" for line in answers)
+    # The last line of a client that was stopped while it wrote is left out.
+    (out / "logs" / "client1.jsonl").write_text(text + '{"at": 306, "client": "cli')
+    for name, said in (logs or {}).items():
+        (out / "logs" / name).write_text(said)
+    report = drills.judge(str(out), MANIFEST)
+    assert json.loads((out / "report.json").read_text()) == json.loads(json.dumps(report))
+    return report
+
+
+def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tmp_path):
+    events, answers = a_run()
+    trace = "Traceback (most recent call last):\n  x\n"
+    report = judged(tmp_path, events, answers, logs={"store.log": trace * 2, "ok.log": "fine"})
+    assert report["passed"] is True and report["hard_failures"] == [] and not report["notes"]
+    summary = report["summary"]
+    assert summary["ingest_seconds"] == 100.0
+    assert summary["seconds_until_every_client_saw_every_event"] == 15.0
+    assert summary["answers"]["answers"] == 9 and summary["answers"]["errors"] == 1
+    assert summary["answers"]["stale"] == 1 and summary["answers"]["wrong"] == 0
+    assert summary["while_ingesting"]["answers"] == 2
+    assert summary["search_quiet"]["answers"] == 1 and summary["search_quiet"]["errors"] == 0
+    assert [audit["label"] for audit in summary["audits"]] == ["after_ingest", "after_merge"]
+    assert summary["restarts"] == {"writer1": 2}
+    assert summary["tracebacks_in_logs"] == {"store.log": 2}
+    assert summary["most_memory_bytes"] == {}
+    (drill,) = report["drills"]
+    assert (drill["kind"], drill["target"], drill["seconds"]) == ("kill", "reader1", 10.0)
+    # What was asked from the start of the drill until a little after its end.
+    assert (drill["answers"], drill["errors"], drill["ok"]) == (3, 1, 2)
+    assert drill["slowest_seconds"] == 3.0 and drill["moved_chunks"] == 12
+    assert drill["error_texts"] == {"ScanError: node gone": 1}
+
+
+def test_the_most_memory_a_node_held_is_in_the_report(tmp_path):
+    events, answers = a_run()
+    events = events[:3] + [
+        {"t": 211, "action": "memory", "bytes": {"reader1": 500, "client1": 70}},
+        {"t": 226, "action": "memory", "bytes": {"reader1": 900}},
+        {"t": 241, "action": "memory", "bytes": {"reader1": 400, "client1": 90}}] + events[3:]
+    report = judged(tmp_path, events, answers)
+    assert report["passed"] is True
+    assert report["summary"]["most_memory_bytes"] == {"client1": 90, "reader1": 900}
+
+
+@pytest.mark.parametrize("text, held", [
+    ("413.7MiB / 3GiB", int(413.7 * (1 << 20))), ("1.5GiB / 6GiB", 3 << 29), ("0B / 0B", 0),
+    ("512kB", 512000), ("2e3B", 2000), ("", None), ("--", None), ("12 parsecs", None)])
+def test_what_docker_says_a_container_holds_is_read_as_bytes(text, held):
+    assert drills.memory_bytes(text) == held
+
+
+def test_a_fleet_reads_the_memory_of_its_own_containers_only(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path)
+    said = ("tgd-round1-reader1\t1GiB / 6GiB\nother-thing\t5GiB / 8GiB\n"
+            "tgd-round1-store\t--\n")
+    monkeypatch.setattr(fleet, "docker", lambda *words, **more: said)
+    assert fleet.memory() == {"reader1": 1 << 30}
+
+
+def change(events, action, **fields):
+    return [dict(line, **fields) if line["action"] == action else line for line in events]
+
+
+def test_what_makes_a_run_fail(tmp_path):
+    events, answers = a_run()
+    cases = {
+        "the ingest did not finish": (
+            [dict(line, action="ingest_incomplete") if line["action"] == "ingest_complete"
+             else line for line in events], answers),
+        "1 answers were wrong": (events, answers + [
+            {"at": 307, "client": "client1", "query": "count", "n": 99, "seconds": 0.1}]),
+        "the audit after_ingest found": (
+            [dict(line, missing=1) if line.get("label") == "after_ingest" else line
+             for line in events], answers),
+        "the audit after_merge found": (
+            [dict(line, events=101, extra=1) if line.get("label") == "after_merge" else line
+             for line in events], answers),
+        "client1 was killed for its memory": (change(events, "stopped", states={
+            "client1": {"running": False, "exit": 137, "oom_killed": True}}), answers),
+        "client1 ended with status 1": (change(events, "stopped", states={
+            "client1": {"running": False, "exit": 1, "oom_killed": False}}), answers),
+        "writer1, told to stop, left with status 1": (change(events, "writers_stopped", states={
+            "writer1": {"running": False, "exit": 1, "restarts": 0}}), answers),
+        "writer1, told to stop, still ran": (change(events, "writers_stopped", states={
+            "writer1": {"running": True, "exit": 0, "restarts": 0}}), answers),
+        "again1, started when nothing was left": (change(events, "writers_again", results={
+            "again1": {"rc": 0, "events": 16000, "objects": 1, "ok": True}}), answers),
+        "the job says of itself": (change(events, "writers_again", status={
+            "done": 1, "events": 100, "failed": 1, "partial": 0, "left": 0}), answers),
+        "merged ended with status 137": (change(events, "merged", rc=137), answers),
+        "swept ended with status 1": (change(events, "swept", rc=1), answers),
+        "client1 wrote nothing for 295 seconds": (change(events, "run_end", t=600.1), answers),
+    }
+    for number, (text, (lines, records)) in enumerate(sorted(cases.items())):
+        report = judged(tmp_path / str(number), lines, records)
+        assert report["passed"] is False, text
+        assert len(report["hard_failures"]) == 1 and text in report["hard_failures"][0], \
+            (text, report["hard_failures"])
+
+
+def test_a_drill_that_could_not_be_done_is_a_note_and_no_failure(tmp_path):
+    events, answers = a_run()
+    events = change(events, "drill_end", error="DrillError: docker exec: no such process")
+    report = judged(tmp_path, events, answers)
+    assert report["passed"] is True
+    assert report["notes"] == ["the drill kill on reader1 could not be done as planned: "
+                               "DrillError: docker exec: no such process"]
+    assert report["drills"][0]["error"].startswith("DrillError")
+
+
+def test_a_run_without_an_answer_fails(tmp_path):
+    events, _ = a_run()
+    report = judged(tmp_path, events, [])
+    assert "no client wrote an answer" in report["hard_failures"]
+
+
+# --------------------------------------------------------------------------- the containers
+
+
+def fleet_of(tmp_path, **more):
+    oracle = tmp_path / "oracle"
+    oracle.mkdir(exist_ok=True)
+    (oracle / "manifest.json").write_text(json.dumps(MANIFEST))
+    options = dict(out=str(tmp_path / "runs" / "round1"), tag=None, tree="/checkout",
+                   raw=str(tmp_path / "raw"), oracle=str(oracle), seed=1, code="tree",
+                   library="/built/libtrailgrep_core.so", image="trailgrep:local", readers=3,
+                   index="flaws", partitions=64, reader_workers=8)
+    options.update(more)
+    return drills.Fleet(argparse.Namespace(**options))
+
+
+def pairs(words, flag):
+    return [words[at + 1] for at, word in enumerate(words[:-1]) if word == flag]
+
+
+def test_a_node_of_the_fleet_is_started_with_its_share_and_this_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_SECRET_OF_THE_HOST", "not for a container")
+    fleet = fleet_of(tmp_path)
+    words = fleet.words("writer1", ["-m", "trailgrep", "node", "ingest"], cpus=2.0,
+                        memory="4g", restart=True)
+    assert words[:3] == ["docker", "run", "--pull=never"]
+    assert pairs(words, "--name") == ["tgd-round1-writer1"]
+    assert pairs(words, "--network") == ["tgd-round1-net"]
+    assert pairs(words, "--restart") == ["on-failure"]
+    assert pairs(words, "--cpus") == ["2"]
+    assert pairs(words, "--memory") == ["4g"] and pairs(words, "--memory-swap") == ["4g"]
+    assert pairs(words, "-v") == ["/checkout:/work:ro",
+                                  "/built/libtrailgrep_core.so:/native/libtrailgrep_core.so:ro"]
+    assert words[-7:] == ["--entrypoint", "python", "trailgrep:local", "-m", "trailgrep",
+                          "node", "ingest"]
+    env = dict(pair.split("=", 1) for pair in pairs(words, "-e"))
+    assert env["PYTHONPATH"] == "/work/src:/work"
+    assert env["TRAILGREP_NATIVE_LIB"] == "/native/libtrailgrep_core.so"
+    assert env["TRAILGREP_CHUNK_NATIVE"] == "require"
+    assert env["TRAILGREP_S3_ENDPOINT"] == "http://store:%d" % (drills.STORE_PORT,)
+    # The keys of the stand-in, which are the examples of the documentation, and
+    # nothing of the computer the fleet runs on.
+    assert env["AWS_ACCESS_KEY_ID"] == s3_standin.ACCESS_KEY
+    assert env["AWS_SHARED_CREDENTIALS_FILE"] == "/dev/null"
+    assert "TRAILGREP_SECRET_OF_THE_HOST" not in env
+    assert set(env) == set(fleet.environment())
+    # The key of the cluster is made for the run and is no constant.
+    assert len(env["TRAILGREP_CLUSTER_KEY"]) == 48
+    assert fleet_of(tmp_path).key != fleet.key
+
+
+def test_a_container_that_runs_to_its_end_and_one_without_a_network(tmp_path):
+    fleet = fleet_of(tmp_path, tag="x")
+    words = fleet.words("audit", ["-m", "x"], detach=False, network=False, alias="audit",
+                        mounts=["/a:/data:ro"], env={"EXTRA": "1"})
+    assert "--rm" in words and "-d" not in words and "--restart" not in words
+    assert pairs(words, "--network") == ["none"] and "--network-alias" not in words
+    assert "--cpus" not in words and "--memory" not in words
+    assert pairs(words, "-v")[-1] == "/a:/data:ro" and "EXTRA=1" in pairs(words, "-e")
+    assert pairs(words, "--name") == ["tgd-x-audit"]
+    assert pairs(fleet.words("reader1", [], alias="reader1"), "--network-alias") == ["reader1"]
+
+
+def test_with_the_code_of_the_image_only_the_harness_is_mounted(tmp_path):
+    fleet = fleet_of(tmp_path, code="image")
+    words = fleet.words("writer1", ["-m", "trailgrep"])
+    assert pairs(words, "-v") == ["/checkout/bench:/drill/bench:ro"]
+    env = dict(pair.split("=", 1) for pair in pairs(words, "-e"))
+    assert env["PYTHONPATH"] == "/drill" and "TRAILGREP_NATIVE_LIB" not in env
+    assert env["TRAILGREP_CHUNK_NATIVE"] == "require"
+    # The store is the stand-in of the checkout in either case.
+    words = fleet.words("store", ["-c", "serve"], tree=True)
+    assert pairs(words, "-v") == ["/checkout:/work:ro"]
+    env = dict(pair.split("=", 1) for pair in pairs(words, "-e"))
+    assert env["PYTHONPATH"] == "/work/src:/work" and "TRAILGREP_CHUNK_NATIVE" not in env
+
+
+def test_the_words_of_the_job_and_the_addresses_of_the_readers(tmp_path):
+    fleet = fleet_of(tmp_path)
+    assert fleet.job_words() == ["s3://fleet/raw", "--source", "aws:cloudtrail", "--index",
+                                 "flaws", "--all-files", "--partitions", "64", "--json"]
+    assert fleet.reader_urls() == ["http://reader1:8321", "http://reader2:8322",
+                                   "http://reader3:8323"]
+    assert fleet.targets("writers") == [] and fleet.targets("readers") == fleet.readers
+    assert fleet.targets("reader1,reader2") == ["reader1", "reader2"]
+    assert fleet.finished({"done": 1, "events": 100, "left": 0, "failed": 0, "partial": 0})
+    assert not fleet.finished({"done": 1, "events": 100, "left": 0, "failed": 1})
+    assert not fleet.finished({"done": 1, "events": 99, "left": 0}) and not fleet.finished(None)
+
+
+def test_the_command_line_names_what_a_run_needs():
+    args = drills._parser().parse_args(["run", "--raw", "r", "--oracle", "o", "--out", "x"])
+    assert (args.plan, args.writers, args.readers, args.reader_workers) \
+        == ("standard", 6, 3, 8)
+    assert args.code == "tree" and args.image == "trailgrep:local"
+    assert args.phases.split(",") == ["ingest-drills", "merge", "search", "sweep"]
+    assert args.only == ""
+    with pytest.raises(SystemExit):
+        drills._parser().parse_args(["run", "--raw", "r"])
