@@ -135,7 +135,7 @@ def test_a_round_can_be_only_the_drills_of_some_kinds():
                                             ("kill_process", "writer6")]
     assert [line[:2] for line in asked] == [("stop_process", "reader2"),
                                             ("kill_process", "reader1")]
-    assert [line[0] for line in some] == [245, 465]      # when they come stays as it was
+    assert [line[0] for line in some] == [196, 386]      # when they come stays as it was
     with pytest.raises(drills.DrillError, match="no drill is called melt"):
         drills.only_kinds(ingest, search, "kill,melt")
 
@@ -390,6 +390,46 @@ def test_what_makes_a_run_fail(tmp_path):
         assert report["passed"] is False, text
         assert len(report["hard_failures"]) == 1 and text in report["hard_failures"][0], \
             (text, report["hard_failures"])
+
+
+def test_a_client_that_was_killed_and_came_back_is_read_line_by_line(tmp_path):
+    # It left half a line; started again it writes on a line of its own.
+    events, answers = a_run()
+    out = tmp_path / "run"
+    (out / "logs").mkdir(parents=True)
+    (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
+    lines = [json.dumps(dict(record)) for record in answers]
+    text = "\n".join(lines[:4]) + '\n{"at": 216, "client": "cli\n\n' + "\n".join(lines[4:])
+    (out / "logs" / "client1.jsonl").write_text(text + "\n")
+    report = drills.judge(str(out), MANIFEST)
+    assert report["summary"]["answers"]["answers"] == 9 and report["passed"] is True
+    assert ("kill", "client2", {"back_after": 5}) in drills.SEARCH_PLAN
+
+
+def test_a_drill_whose_time_came_after_the_last_file_is_a_note(tmp_path):
+    events, answers = a_run()
+    events = change(events, "ingest_complete", skipped=[["kill_process", "writer6"]])
+    report = judged(tmp_path, events, answers)
+    assert report["passed"] is True and report["hard_failures"] == []
+    assert report["notes"] == ["the drill kill_process on writer6 was not run: every file "
+                               "was in before its time"]
+    assert report["summary"]["drills_skipped"] == [["kill_process", "writer6"]]
+
+
+def test_the_drills_of_the_standard_plan_come_while_the_files_go_in():
+    # Six writers have 24 GB in after about 450 seconds: the last drill and what it
+    # holds a node for are over a minute before that.
+    last = max(at for at, _, _, _ in drills.INGEST_PLAN)
+    assert last <= 390
+    assert len(drills.INGEST_PLAN) == 17
+    assert sorted(set(line[1] for line in drills.INGEST_PLAN)) == [
+        "burn", "disconnect", "kill", "kill_all", "kill_process", "oom", "pause", "replace",
+        "restart", "starve", "stop_process"]
+    # Every writer is left alone when all of them are killed at once.
+    at_once = [at for at, kind, _, _ in drills.INGEST_PLAN if kind == "kill_all"][0]
+    for at, kind, target, options in drills.INGEST_PLAN:
+        if target.startswith("writer") and target != "writers" and at < at_once:
+            assert at + float(options.get("hold", options.get("back_after", 0.0))) <= at_once
 
 
 def test_a_drill_that_could_not_be_done_is_a_note_and_no_failure(tmp_path):

@@ -373,6 +373,14 @@ smaller than half of it. `trailgrep engine compact` merges what is there at once
   same time wait their turn at each node.
 - The server plans every search and reads the word index itself. Nodes add reading
   capacity, not planning capacity.
+- For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,
+  a node sends one number for each matching event and the server holds them until the
+  search ends: four bytes an event. The other aggregations are answered from counts
+  (section 2.1).
+- A search lists the index in the bucket before it asks a node. While the bucket does
+  not answer, searches wait for it and no node can stand in. In the failure drills
+  (`bench/results/failure-drills-24gb.md`) the bucket was frozen for 12 and 15
+  seconds: the searches of that time took that long, and none failed or was wrong.
 - Stream detections (rules that look at each event as it arrives) are fed the events
   the server ingests, not the events ingest nodes write. Once a minute the evaluator
   compares, per index and minute, what the stream matcher was fed with what the

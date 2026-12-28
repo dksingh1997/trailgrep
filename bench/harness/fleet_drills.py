@@ -28,7 +28,8 @@ is killed at once; a reader is killed and another frozen; the store is frozen an
 restarted. When every file is in:
 the writers are started once more and must write nothing, a merge is killed twice and
 then finished, and the readers go through the same failures one by one, then two at
-once, then all of them, while the clients keep asking.
+once, then all of them, while the clients keep asking. One of the clients is killed
+too and comes back.
 
 What is checked:
 
@@ -108,25 +109,27 @@ def memory_bytes(text: str) -> Optional[int]:
         return None
 
 #: The drills while the files are ingested: seconds after the first writer started,
-#: what is done, to whom, and with what.
+#: what is done, to whom, and with what. The last one comes well before six writers
+#: have 24 GB in (about 450 seconds on the machine this was written on): a drill whose
+#: time comes after the last file is not run, and the report says so.
 INGEST_PLAN: List[Tuple[float, str, str, Dict[str, Any]]] = [
-    (25, "kill", "writer1", {"back_after": 40}),
-    (50, "pause", "writer2", {"hold": LEASE_SECONDS + 25}),
-    (75, "kill", "reader2", {"back_after": 15}),
-    (100, "starve", "writer3", {"hold": 60, "cpus": 0.05}),
-    (130, "pause", "store", {"hold": 12}),
-    (155, "disconnect", "writer4", {"hold": LEASE_SECONDS + 20}),
-    (185, "pause", "reader3", {"hold": 40}),
-    (215, "oom", "writer5", {"hold": 30}),
-    (245, "stop_process", "writer6", {"hold": LEASE_SECONDS + 20}),
-    (275, "restart", "writer1", {}),
-    (300, "kill_all", "writers", {"back_after": 10}),
-    (330, "restart", "store", {}),
-    (355, "burn", "writer2", {"hold": 40, "processes": 6}),
-    (385, "replace", "writer3", {}),
-    (410, "pause", "writer4", {"hold": LEASE_SECONDS + 25}),
-    (440, "kill", "writer5", {"back_after": 5}),
-    (465, "kill_process", "writer6", {}),
+    (20, "kill", "writer1", {"back_after": 40}),
+    (42, "pause", "writer2", {"hold": LEASE_SECONDS + 25}),
+    (64, "kill", "reader2", {"back_after": 15}),
+    (86, "starve", "writer3", {"hold": 60, "cpus": 0.05}),
+    (108, "pause", "store", {"hold": 12}),
+    (130, "disconnect", "writer4", {"hold": LEASE_SECONDS + 20}),
+    (152, "pause", "reader3", {"hold": 40}),
+    (174, "oom", "writer5", {"hold": 30}),
+    (196, "stop_process", "writer6", {"hold": LEASE_SECONDS + 20}),
+    (218, "restart", "writer1", {}),
+    (252, "kill_all", "writers", {"back_after": 10}),
+    (276, "restart", "store", {}),
+    (298, "burn", "writer2", {"hold": 40, "processes": 6}),
+    (320, "replace", "writer3", {}),
+    (342, "pause", "writer4", {"hold": LEASE_SECONDS + 25}),
+    (364, "kill", "writer5", {"back_after": 5}),
+    (386, "kill_process", "writer6", {}),
 ]
 
 #: The drills on the readers when every file is in, one after another.
@@ -141,6 +144,9 @@ SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
     ("disconnect", "reader1", {"hold": 30}),
     ("oom", "reader2", {"hold": 20}),
     ("restart", "reader3", {}),
+    # The process that plans the searches, a server in a deployment: what it was asked
+    # is lost with it, and it has to answer right when it is back.
+    ("kill", "client2", {"back_after": 5}),
     ("kill", "reader1,reader2", {"back_after": 20}),
     ("kill", "reader1,reader2,reader3", {"back_after": 30}),
     ("pause", "store", {"hold": 15}),
@@ -293,6 +299,8 @@ def client(args: Any) -> int:
     known: Optional[str] = None
     turn = args.offset
     with open(args.log, "a") as log:
+        if log.tell():
+            log.write("\n")         # a client that was killed left half a line
         while not stop:
             label, text = asked[turn % len(asked)]
             turn += 1
@@ -1205,6 +1213,8 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if name.startswith("client") and name.endswith(".jsonl"):
             with open(os.path.join(logs, name)) as stream:
                 for line in stream:
+                    if not line.strip():
+                        continue
                     try:
                         records.append(json.loads(line))
                     except ValueError:
@@ -1224,6 +1234,10 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
 
     if complete is None:
         hard.append("the ingest did not finish in the time given")
+    for event in by_action["ingest_complete"][:1]:
+        for kind, target in event.get("skipped") or []:
+            notes.append("the drill %s on %s was not run: every file was in before its "
+                         "time" % (kind, target))
     wrong = [record for record in records if record["verdict"] == "wrong"]
     if wrong:
         first = {key: wrong[0].get(key) for key in ("at", "client", "query", "n", "groups")}

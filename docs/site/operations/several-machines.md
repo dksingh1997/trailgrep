@@ -672,6 +672,14 @@ not found. The figures are in `bench/results/chunk-engine-containers.json`.
   same time wait their turn at each node.
 - The server plans every search and reads the word index itself. Search nodes add
   reading capacity; they do not make a search that reads few chunks faster.
+- For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,
+  a search node sends one number for each matching event and the server holds them
+  until the search ends: four bytes an event. The other aggregations are answered
+  from counts.
+- A search lists the index in the bucket before it asks a search node. While the
+  bucket does not answer, searches wait for it. In the failure drills the bucket was
+  frozen for 12 and 15 seconds: the searches of that time took that long, and none
+  failed or was wrong.
 - Detection rules that look at each event as it arrives are fed the events the server
   ingests, not the events ingest nodes write. Once a minute the server compares, for
   each index such a rule reads and each minute, what the rules were fed with what the
