@@ -460,3 +460,49 @@ def test_broken_resume_cannot_splice_versions_or_ranges(changed):
     with client.get_object(Bucket="my-bucket", Key="k")["Body"] as body:
         with pytest.raises(IncompleteBody, match="version or range"):
             body.read()
+
+
+def test_repeated_listing_reuses_only_the_parse_and_never_the_result(monkeypatch):
+    from trailgrep.aws import s3
+
+    client, server, _ = make()
+    server.objects["my-bucket", "dir/a"] = b"abc"
+    server.objects["my-bucket", "file"] = b"old"
+    reads = []
+    parse = s3.parse_xml
+
+    def counted(document):
+        reads.append(len(document))
+        return parse(document)
+
+    monkeypatch.setattr(s3, "parse_xml", counted)
+
+    def listing():
+        return client.list_objects_v2(Bucket="my-bucket", Delimiter="/")
+
+    first = listing()
+    tag = first["Contents"][0]["ETag"]
+    first["Contents"][0]["ETag"] = "mutation"
+    first["CommonPrefixes"][0]["Prefix"] = "bad/"
+    first["IsTruncated"] = True
+    again = listing()
+    assert not again["IsTruncated"] and again["CommonPrefixes"] == [{"Prefix": "dir/"}]
+    assert again["Contents"][0]["ETag"] == tag
+    again["Contents"].clear()
+    assert listing()["Contents"][0]["Key"] == "file"
+    assert len(reads) == 1 and len(server.requests) == 3
+    server.objects["my-bucket", "file"] = b"new"
+    assert listing()["Contents"][0]["ETag"] != tag
+    del server.objects["my-bucket", "file"]
+    assert listing()["Contents"] == []
+    assert len(reads) == 3 and len(server.requests) == 5
+    server.failures.append(Response(200, body=b"<broken>"))
+    with pytest.raises(S3Error, match="InvalidListing"):
+        listing()
+
+
+def test_listing_decode_cache_has_a_fixed_byte_limit():
+    doc = b"<ListBucketResult>" + b" " * 65536 + b"</ListBucketResult>"
+    client, _, _ = make(lambda request: Response(200, body=doc))
+    assert client.list_objects_v2(Bucket="my-bucket")["KeyCount"] == 0
+    assert client._decoded_listing is None
