@@ -1305,16 +1305,16 @@ def test_monitor_all_writer_volumes_and_defer_background_merge(tmp_path, monkeyp
 
 
 def test_writer_watch_observes_progress_not_just_lease_renewal():
-    from trailgrep.cluster.writerwatch import Watch
+    from trailgrep.cluster.writerwatch import Watch, shared_time
     watch = Watch(1, 30)
     progress = watch.workers[0]
     assert not watch.ready()
-    assert not Watch(1, 3).workers[0].stale(time.monotonic() + 10)
+    assert not Watch(1, 3).workers[0].stale(shared_time() + 10)
     progress.touch(wait=600)
-    assert watch.ready() and not progress.stale(time.monotonic() + 610)
+    assert watch.ready() and not progress.stale(shared_time() + 610)
     progress.acquired()
     assert watch.ready() and watch.stats()["writer_partitions_held"] == 1
-    progress.set("deadline", time.monotonic() - 0.1)
+    progress.set("deadline", shared_time() - 0.1)
     progress.inc("lease_renewals_total")
     assert not watch.ready()
     assert watch.stats()["writer_workers_stalled"] == 1
@@ -1387,7 +1387,7 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
                         else:
                             raise AssertionError("worker never acknowledged the stop signal")
                         seen.append(worker.pid)
-                        watch.workers[0].set("deadline", time.monotonic() + 1)
+                        watch.workers[0].set("deadline", writerwatch.shared_time() + 1)
                     elif seen and worker.pid != seen[0]:
                         seen.append(worker.pid)
                         return
@@ -1414,3 +1414,27 @@ def test_stored_job_and_diagnostics_exclude_url_credentials(tmp_path):
     assert "secret" not in json.dumps(report)
     assert "secret" not in ingestnode.diagnostic(
         settings, ValueError("could not read %s or %s" % (settings.source, settings.state)))
+
+
+def test_worker_watchdog_uses_one_clock_across_fresh_interpreters(monkeypatch):
+    from types import SimpleNamespace
+
+    from trailgrep.cluster import writerwatch
+
+    boot = [1000.0]
+    local = [150.0]
+    fake = SimpleNamespace(CLOCK_MONOTONIC=1, clock_gettime=lambda _: boot[0],
+                           monotonic=lambda: local[0], time=lambda: 1280000000.0)
+    monkeypatch.setattr(writerwatch, "time", fake)
+    watch = writerwatch.Watch(1, 30)
+    child = watch.workers[0]
+    local[0] = 0.1  # newly spawned worker
+    child.touch()
+    child.acquired()
+    local[0] = 150.5  # supervisor
+    boot[0] += 0.5
+    assert watch.ready()
+    assert child.get("since") == 1000.0
+    assert not child.stale(writerwatch.shared_time())
+    boot[0] += 30
+    assert not watch.ready() and child.stale(writerwatch.shared_time())

@@ -26,6 +26,18 @@ _COUNT = len(_FIELDS)
 _WIDTH = _COUNT + len(telemetry.BUCKETS) + 1
 
 
+def shared_time() -> float:
+    """Monotonic seconds with the same origin in the parent and child.
+
+    On macOS before Python 3.10, time.monotonic() starts near zero in every
+    spawned interpreter. A worker deadline based on that clock can already be
+    expired in its supervisor. Windows has a shared monotonic clock.
+    """
+    if hasattr(time, "CLOCK_MONOTONIC"):
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
 class StopFlag:
     """Only the parent writes the flag. No child can die owning an Event lock."""
 
@@ -57,7 +69,7 @@ class Progress:
         self.set("alive", 1)
         # Startup includes interpreter import, opening the index and verifying
         # the shared job. A short test timeout must not kill a booting child.
-        self.set("deadline", time.monotonic() + max(self.seconds, 30))
+        self.set("deadline", shared_time() + max(self.seconds, 30))
 
     def set(self, field: str, value: float) -> None:
         self.row[_FIELDS[field]] = value
@@ -74,11 +86,11 @@ class Progress:
     def failed(self) -> None:
         """The supervisor saw an unexpected death. Keep the first time across failed boots."""
         if not self.get("recovery_start"):
-            self.set("recovery_start", time.monotonic())
+            self.set("recovery_start", shared_time())
 
     def touch(self, wait: float = 0, ready: bool = True) -> None:
         # Long polling a quiet source or waiting for capacity is intentional.
-        now = time.monotonic()
+        now = shared_time()
         self.set("deadline", now + self.seconds + wait)
         self.set("ready", int(ready))
         since = self.get("recovery_start")
@@ -89,7 +101,7 @@ class Progress:
 
     def acquired(self) -> None:
         self.set("partitions_held", 1)
-        self.set("since", time.monotonic())
+        self.set("since", shared_time())
         self.touch()
 
     def released(self) -> None:
@@ -120,12 +132,12 @@ class Watch:
         self.stopping = False
 
     def ready(self) -> bool:
-        now = time.monotonic()
+        now = shared_time()
         return not self.stopping and all(
             p.get("alive") and p.get("ready") and not p.stale(now) for p in self.workers)
 
     def stats(self) -> Dict[str, Any]:
-        now = time.monotonic()
+        now = shared_time()
         alive = [p for p in self.workers if p.get("alive")]
         out = {"writer_" + field: sum(p.get(field) for p in self.workers)
                for field in _COUNTERS}

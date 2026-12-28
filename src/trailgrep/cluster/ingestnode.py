@@ -1475,7 +1475,7 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
                 progress = watch.workers[place]
                 if process.exitcode is not None:
                     progress.set("alive", 0)
-                elif deadline is None and progress.stale(time.monotonic()):
+                elif deadline is None and progress.stale(writerwatch.shared_time()):
                     watch.stalls += 1
                     _to_stderr("worker process %d stopped making progress, "
                                "ending it for lease recovery" % (place + 1,))
