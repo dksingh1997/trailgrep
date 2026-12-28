@@ -52,7 +52,8 @@ class Detection(dict):
 def iso(seconds: float) -> str:
     """Epoch seconds as `2026-12-20T10:05:00.000Z`."""
     moment = datetime.fromtimestamp(float(seconds), timezone.utc)
-    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (moment.microsecond // 1000)
+    # Convert the known UTC offset to Z without routing each detection through libc.
+    return moment.isoformat(timespec="milliseconds")[:-6] + "Z"
 
 
 def epoch(value: Any) -> Optional[float]:

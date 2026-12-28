@@ -600,3 +600,10 @@ def test_changing_the_rules_keeps_the_schedule():
     assert evaluator.tick(T0 + 120) == []
     out = evaluator.tick(T0 + 180)
     assert [(d["rule_name"], d["suppressed"]) for d in out] == [("Renamed", True)]
+
+
+def test_detection_iso_preserves_utc_millisecond_truncation():
+    assert iso(0) == "1970-01-01T00:00:00.000Z"
+    assert iso(-0.0001) == "1969-12-31T23:59:59.999Z"
+    assert iso(951782400.1259) == "2000-02-29T00:00:00.125Z"
+    assert iso(1797775200.999999) == "2026-12-20T14:00:00.999Z"
