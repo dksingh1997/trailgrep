@@ -774,6 +774,93 @@ def test_reply_limits_and_duplicate_fills(monkeypatch):
     assert cache.get(one) is None and cache.stats()["bytes"] == 7
 
 
+@pytest.mark.parametrize("value, limit", [(None, 8 << 20), ("0", 0), ("64KiB", 64 << 10),
+                                          ("1048576", 1 << 20), (" 2 MiB ", 2 << 20)])
+def test_the_size_of_the_reply_cache_is_a_setting(tmp_path, monkeypatch, value, limit):
+    """`TRAILGREP_CHUNK_REPLY_CACHE_BYTES`, written as the size of the disk cache is. A
+    node answers the same with any size; with 0 it keeps no reply at all."""
+    if value is None:
+        monkeypatch.delenv(searchnode.REPLY_CACHE_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(searchnode.REPLY_CACHE_VARIABLE, value)
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    node = Running(root)
+    planner = planner_of(root, [node.url])
+    try:
+        assert node.node.stats()["reply_cache"]["limit"] == limit
+        for _ in range(3):
+            for body in BODIES[:5]:
+                assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+        kept = node.node.stats()["reply_cache"]
+        assert kept["bytes"] <= limit and kept["misses"] > 0
+        if limit:
+            assert kept["hits"] > 0 and kept["entries"] > 0
+        else:
+            assert kept["hits"] == kept["entries"] == kept["bytes"] == 0
+            # The scans of each chunk are still shared: that is another cache.
+            assert node.node.stats()["scan_cache"]["hits"] > 0
+    finally:
+        planner.close()
+        node.stop()
+        alone.close()
+
+
+def test_a_node_given_a_size_keeps_that_and_not_what_the_variable_says(tmp_path, monkeypatch):
+    monkeypatch.setenv(searchnode.REPLY_CACHE_VARIABLE, "4MiB")
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
+    node = SearchNode(engine, KEY, reply_cache_bytes=0)
+    try:
+        assert node.stats()["reply_cache"]["limit"] == 0
+    finally:
+        node.close()
+
+
+@pytest.mark.parametrize("value", ["-1", "many", "8 furlongs", "nan"])
+def test_a_size_of_the_reply_cache_that_is_none_is_an_error(tmp_path, monkeypatch, value):
+    monkeypatch.setenv(searchnode.REPLY_CACHE_VARIABLE, value)
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
+    try:
+        with pytest.raises(EngineError):
+            SearchNode(engine, KEY)
+    finally:
+        engine.close()
+
+
+def test_warm_replies_stay_true_through_deletions_and_a_compaction(tmp_path):
+    """Events are deleted and segments are merged while a node holds replies about the
+    segments that were there: every search after it gives what the engine alone gives.
+    A deletion and a merge write new segments under new names, and the planner asks
+    for those."""
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    node = Running(root)
+    planner = planner_of(root, [node.url])
+
+    def agree():
+        for _ in range(2):
+            for body in BODIES:
+                assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+
+    try:
+        agree()
+        warm = node.node.stats()["reply_cache"]["hits"]
+        assert warm > 0
+        before = alone.search([INDEX], BODIES[0])["hits"]["total"]["value"]
+        alone.delete_matching(INDEX, 'eventName:"GetObject"')
+        assert alone.search([INDEX], BODIES[0])["hits"]["total"]["value"] < before
+        agree()
+        alone.compact(INDEX)
+        agree()
+        alone.delete_matching(INDEX, 'user.name:"user5"')
+        agree()
+        assert node.node.stats()["reply_cache"]["hits"] > warm
+    finally:
+        planner.close()
+        node.stop()
+        alone.close()
+
+
 def test_warm_replies_do_not_hide_new_writes_or_a_recreated_index(tmp_path):
     root = str(tmp_path / "chunks")
     alone, _ = filled(root)

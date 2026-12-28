@@ -107,6 +107,7 @@ is the same as without nodes.
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
 | `--workers` | Search node | `TRAILGREP_CHUNK_SCAN_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Processes of the node that read chunks, from 0 to 64 |
 | `TRAILGREP_CHUNK_CACHE_DIR`, `TRAILGREP_CHUNK_CACHE_BYTES` | Search node | A temporary folder, `8GiB` | Where a node keeps what it read from the bucket, and how much |
+| `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
 
 To add a search node, start it and add its address to `TRAILGREP_CHUNK_SEARCH_NODES`.
 When the list holds one host name for all nodes, such as the name of a service in a
@@ -125,9 +126,12 @@ for first-time queries. A high hit rate can hide the cost of a cold scan.
 
 Each node keeps up to 64 MiB of per-chunk scan answers. An additional 8 MiB
 stores encoded replies for exact repeats of an entire scan or page request.
-This second cache holds up to 512 replies, each at most 512 KiB. Its
-`reply_cache` counters measure requests, while `scan_cache` counts chunks
-only when the full reply was unavailable. Both report `entries` and `bytes`.
+`TRAILGREP_CHUNK_REPLY_CACHE_BYTES` sets that size, and `0` turns this second
+cache off. It holds up to 512 replies, each at most 512 KiB, so it never holds
+more than 256 MiB whatever the setting. Its `reply_cache` counters measure
+requests, while `scan_cache` counts chunks only when the full reply was
+unavailable. Both report `entries` and `bytes`, and `reply_cache` reports its
+`limit`.
 
 The planner still discovers the live segments for each query. A change to the
 requested segments, rows, order, query or footer version changes the cache key.

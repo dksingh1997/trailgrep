@@ -107,6 +107,16 @@ def test_the_reader_settings_are_those_of_the_command():
     assert fixed["largest_request_bytes"] == searchnode.MAX_REQUEST_BYTES
     assert fixed["signature_valid_for_seconds"] == signing.WINDOW_SECONDS
     assert fixed["requests_served_at_once"] == 1
+    # What a node keeps in memory of its answers: the size of the replies is a setting,
+    # the other numbers are in the code.
+    kept = readers["settings"][searchnode.REPLY_CACHE_VARIABLE]
+    assert kept["default"] == "%dMiB" % (searchnode._REPLY_BYTES >> 20)
+    assert searchnode.REPLY_CACHE_VARIABLE == "TRAILGREP_CHUNK_REPLY_CACHE_BYTES"
+    assert fixed["replies_kept_at_most"] == searchnode._REPLY_ENTRIES
+    assert fixed["largest_reply_kept_bytes"] == searchnode._REPLY_ITEM_BYTES
+    assert fixed["scan_answers_kept_bytes"] == searchnode._SCAN_BYTES
+    assert fixed["scan_answers_kept_at_most"] == searchnode._SCAN_ENTRIES
+    assert fixed["largest_scan_answer_kept_bytes"] == searchnode._SCAN_ITEM_BYTES
     node_workers(readers["settings"]["--workers"], options["--workers"],
                  node.SEARCH_WORKERS_VARIABLE, 0)
     assert node.SEARCH_WORKERS_VARIABLE == fanout.WORKERS_VARIABLE

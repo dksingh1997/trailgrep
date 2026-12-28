@@ -246,6 +246,16 @@ First public version. Everything below is new.
   times less on up to four (1.3 to 1.6 and 1.5 to 2.0 in a Linux container with four
   CPUs), and 21% to 38% less CPU time. `bench/results/chunk-writer-native.md` has the
   figures, and `python3 -m bench.harness.chunk_writer` takes them again.
+- A search node keeps whole replies in memory: an exact repeat of a scan or page
+  request is answered from them, after the request was authenticated and with a
+  signature for that request. A reply is about segments, which never change; a
+  deletion, a merge and new events write segments under new names, and the planner
+  asks for those. On two 24 GB indexes in a local Docker fleet, a repeated mix of four
+  searches went from 79.32 to 235.57 searches a second and its p95 from 111.87 ms to
+  27.61 ms (`bench/results/warm-search-24gb.md`, which says which builds were
+  compared). A search that is no repeat gains nothing from it.
+  `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` is its size (8 MiB; `0` keeps none), and
+  `GET /v1/stats` of a node reports it as `reply_cache`.
 - Stream rules keep the state of their windows in a roll-up tree with nodes of 1, 5, 15,
   60, 360 and 1,440 minutes, fed while events are ingested. A window of 24 hours is read
   from at most 18 nodes, and a rule that runs every minute does not search the index.

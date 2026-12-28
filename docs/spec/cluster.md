@@ -106,6 +106,18 @@ search, including after deletion, compaction and retention. The cache holds up
 to 65,536 entries or 64 MiB of encoded answers, with a 256 KiB limit per entry.
 It excludes failures. A restart discards it.
 
+Above it a node keeps whole replies. The key is the path of the request and the
+SHA-256 of its bytes, so a hit is an exact repeat of a scan or page request: the same
+items in the same order, the same rows, flags, search body and footers object. Only
+the body of a complete answer is kept: no error, no page with fewer rows than were
+asked for, no signature. The request is authenticated before the cache is read, and
+the reply is signed for that request. The cache holds up to 512 replies in
+`TRAILGREP_CHUNK_REPLY_CACHE_BYTES` (8 MiB; `0` keeps none), none of them larger
+than 512 KiB. A reply stays true for as long as it can be asked for: a segment has a
+name of its own (the time and 48 random bits) and never changes, and a deletion, a
+merge, new events and an index that is created again all write segments under new
+names, which the planner asks for.
+
 ### 2.5 When a node fails
 
 | What happens | What the server does |

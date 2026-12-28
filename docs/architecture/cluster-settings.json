@@ -58,12 +58,18 @@
       "--listen": {"default": "127.0.0.1:8291"},
       "--workers": {"default": "TRAILGREP_CHUNK_SCAN_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [0, 64], "meaning": "processes of this node that read chunks; the server gives a node work in proportion to this number"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
-      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"}
+      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": {"default": "8MiB", "meaning": "bytes of whole replies a node keeps in memory and gives again to an exact repeat of a scan or page request, each signed for its own request. 0 keeps none. A reply is about segments, which never change: a deletion, a merge and new events write segments under new names, and the planner asks for those"}
     },
     "fixed_in_code": {
       "requests_served_at_once": 1,
       "largest_request_bytes": 67108864,
-      "signature_valid_for_seconds": 300
+      "signature_valid_for_seconds": 300,
+      "replies_kept_at_most": 512,
+      "largest_reply_kept_bytes": 524288,
+      "scan_answers_kept_bytes": 67108864,
+      "scan_answers_kept_at_most": 65536,
+      "largest_scan_answer_kept_bytes": 262144
     }
   },
 

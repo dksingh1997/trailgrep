@@ -625,6 +625,7 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_REQUEST_BYTES` | `1MiB` | Bucket only. What one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. From 0 to 1 GiB. Raise it where a request is slow and bytes are cheap |
 | none | `TRAILGREP_CHUNK_SEARCH_NODES` | not set | The search nodes that read chunks for this server, as `http://host:port` addresses separated by commas. See [Run on several machines](several-machines.md) |
 | none | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | `120` | Seconds the server waits for one search node before it gives its chunks to the others |
+| none | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | `8MiB` | Search nodes only. How many bytes of whole replies a node keeps in memory and gives again to an exact repeat of a request, as bytes or with a unit (`512KiB`, `64MiB`). `0` keeps none. A node keeps at most 512 replies of at most 512 KiB each. It changes no answer |
 | none | `TRAILGREP_CLUSTER_KEY` | not set | The key the server and the search nodes sign their requests with. At least 16 characters. Needed when search nodes are named |
 
 An address that is neither a folder nor a bucket stops the start with one line:

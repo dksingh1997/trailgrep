@@ -45,7 +45,7 @@ from ..engine.chunk.segment import Vanished
 from . import signing, wire
 
 __all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
-           "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES"]
+           "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES", "REPLY_CACHE_VARIABLE"]
 
 DEFAULT_PORT = 8291
 SCAN_PATH, PAGE_PATH, HEALTH_PATH, STATS_PATH = "/v1/scan", "/v1/page", "/healthz", "/v1/stats"
@@ -62,7 +62,13 @@ _JOBS = itertools.count(1)
 _SCAN_BYTES = 64 << 20
 _SCAN_ENTRIES = 65536
 _SCAN_ITEM_BYTES = 256 << 10
+#: How many bytes of whole replies a node keeps (`_Replies`): a number of bytes or a
+#: size such as `8MiB`, as `TRAILGREP_CHUNK_CACHE_BYTES` is written. `0` keeps none:
+#: every request is then answered from the chunks, or from the scans of `_Scans`.
+REPLY_CACHE_VARIABLE = "TRAILGREP_CHUNK_REPLY_CACHE_BYTES"
 _REPLY_BYTES = 8 << 20
+#: Fixed: the most replies kept and the largest one that is kept. Together they bound
+#: what the setting above can make a node hold, at 256 MiB.
 _REPLY_ENTRIES = 512
 _REPLY_ITEM_BYTES = 512 << 10
 
@@ -76,10 +82,15 @@ class _Replies:
     Store only the reply body. Sign it for the current authenticated request.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, limit: Optional[int] = None) -> None:
+        #: The most bytes kept: None is `_REPLY_BYTES`, 0 keeps no reply.
+        self.limit = limit
         self.lock = threading.Lock()
         self.saved: OrderedDict[Tuple[str, bytes], Tuple[bytes, int]] = OrderedDict()
         self.size = self.hits = self.misses = 0
+
+    def _most(self) -> int:
+        return _REPLY_BYTES if self.limit is None else self.limit
 
     def get(self, key: Tuple[str, bytes]) -> Optional[Tuple[bytes, int]]:
         with self.lock:
@@ -92,7 +103,8 @@ class _Replies:
             return item
 
     def put(self, key: Tuple[str, bytes], data: bytes, chunks: int) -> None:
-        if len(data) > min(_REPLY_BYTES, _REPLY_ITEM_BYTES):
+        most = self._most()
+        if len(data) > min(most, _REPLY_ITEM_BYTES):
             return
         with self.lock:
             # Another request can have filled this entry while we were reading.
@@ -100,13 +112,13 @@ class _Replies:
                 return
             self.saved[key] = data, chunks
             self.size += len(data)
-            while self.size > _REPLY_BYTES or len(self.saved) > _REPLY_ENTRIES:
+            while self.size > most or len(self.saved) > _REPLY_ENTRIES:
                 self.size -= len(self.saved.popitem(last=False)[1][0])
 
     def stats(self) -> Dict[str, int]:
         with self.lock:
             return {"hits": self.hits, "misses": self.misses,
-                    "entries": len(self.saved), "bytes": self.size}
+                    "entries": len(self.saved), "bytes": self.size, "limit": self._most()}
 
 
 class _Scans:
@@ -190,10 +202,13 @@ class SearchNode(object):
 
     engine: a chunk engine at the address the planner's engine has.
     key: the cluster key. workers: worker processes; fewer than 2 reads in the
-    process itself, one request at a time.
+    process itself, one request at a time. reply_cache_bytes: how many bytes of
+    whole replies are kept (None: what `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` says, 8 MiB
+    when it is not set; 0: none).
     """
 
-    def __init__(self, engine: Any, key: bytes, workers: Optional[int] = None) -> None:
+    def __init__(self, engine: Any, key: bytes, workers: Optional[int] = None,
+                 reply_cache_bytes: Any = None) -> None:
         if getattr(engine, "name", None) != "chunk":
             raise ValueError("a search node reads the indexes of the chunk engine: set "
                              "TRAILGREP_ENGINE=chunk and the engine address the server has")
@@ -207,7 +222,10 @@ class SearchNode(object):
         self._fan: Optional[fanout.Fan] = None
         self._fan_lock = threading.Lock()
         self._scans = _Scans()
-        self._replies = _Replies()
+        # A size that is none is an `EngineError`, when the node starts.
+        from ..engine.chunk.remote import _size
+
+        self._replies = _Replies(_size(reply_cache_bytes, REPLY_CACHE_VARIABLE, _REPLY_BYTES))
         self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
                         "busy_seconds": 0.0}
         self._count_lock = threading.Lock()
