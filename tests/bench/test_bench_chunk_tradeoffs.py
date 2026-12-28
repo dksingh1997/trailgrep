@@ -45,3 +45,16 @@ def test_invalid_sample_fails_without_leaving_a_report(dataset, tmp_path):
     with pytest.raises(RuntimeError, match="event count differs"):
         lab.prepare(broken, tmp_path / "prepared")
     assert not (tmp_path / "prepared" / "prepared.json").exists()
+
+
+def test_writer_keys_checks_the_result_before_reporting_speed(monkeypatch):
+    from trailgrep.engine.chunk import native
+
+    if not native.available() or not native.can_hash_ascii():
+        pytest.skip("build the current native library")
+    result = lab.writer_keys(2, 20)
+    assert set(result["median_ms"]) == {"rust", "python"}
+    assert result["rows"] == 20 and result["repeats"] == 2 and result["tokens"] > 20
+    monkeypatch.setattr(native, "ascii_hashes", lambda leaves: [])
+    with pytest.raises(RuntimeError, match="keys differ"):
+        lab.writer_keys(2, 20)

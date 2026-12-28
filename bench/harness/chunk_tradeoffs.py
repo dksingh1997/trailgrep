@@ -357,9 +357,57 @@ def read(args):
         db.close()
 
 
+def writer_keys(rounds=12, count=8000):
+    """Compare just the keys made from value leaves. Check equality on every run."""
+    import random
+    import uuid
+
+    from trailgrep.engine.chunk import native, rows, tokenindex
+
+    if not native.available() or not native.can_hash_ascii():
+        raise RuntimeError("Build the current native library before benchmarking writer keys")
+    if rounds < 1 or count < 1:
+        raise ValueError("rounds and rows must be positive")
+    rng = random.Random(20261227)
+    events = [
+        ["CreateKeyPair", "192.168.%d.%d" % divmod(i, 256), "AccessDenied", "us-west-1",
+         "arn:aws:iam::123456789012:role/test", str(uuid.UUID(int=rng.getrandbits(128))),
+         "x.y.internal", str(uuid.UUID(int=rng.getrandbits(128))), "aws:cloudtrail",
+         "2026-10-18T16:%02d:%02dZ" % divmod(i % 3600, 60)]
+        for i in range(count)
+    ]
+
+    def keys(use_native):
+        tokens, seen = set(), set()
+        batch = [] if use_native else None
+        for event in events:
+            rows._add_all_tokens(event, tokens, seen, batch)
+        hashed = {tokenindex.token_hash(token) for token in tokens}
+        if batch:
+            hashed.update(native.ascii_hashes(batch))
+        return hashed
+
+    expected = keys(False)
+    if keys(True) != expected:
+        raise RuntimeError("native writer keys differ from the Python reference")
+    timings = {"python": [], "rust": []}
+    for repeat in range(rounds):
+        for use_native in (repeat % 2 == 0, repeat % 2 != 0):
+            start = time.perf_counter()
+            actual = keys(use_native)
+            elapsed = time.perf_counter() - start
+            if actual != expected:
+                raise RuntimeError("different writer keys on repeat %d" % repeat)
+            timings["rust" if use_native else "python"].append(elapsed * 1000)
+    return {"rows": count, "tokens": len(expected), "repeats": rounds,
+            "median_ms": {k: round(statistics.median(v), 3) for k, v in timings.items()}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("writer-keys", help="compare native and Python token keys")
+    p.add_argument("--rounds", type=int, default=12)
     p = sub.add_parser("prepare")
     p.add_argument("source", type=Path)
     p.add_argument("prepared", type=Path)
@@ -387,7 +435,11 @@ def main():
         parser.error("batch and bundle sizes must be positive")
     if args.command == "read" and (args.rounds < 1 or args.clients < 0 or args.workers < 0):
         parser.error("rounds must be positive and clients/workers nonnegative")
-    if args.command == "prepare":
+    if args.command == "writer-keys":
+        if args.rounds < 1:
+            parser.error("rounds must be positive")
+        print(json.dumps(writer_keys(args.rounds), indent=2))
+    elif args.command == "prepare":
         prepare(args.source, args.prepared)
     elif args.command == "build":
         build(args)
