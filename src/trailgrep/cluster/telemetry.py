@@ -33,7 +33,7 @@ _LABELS = {
 }
 _COUNTERS = {
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
-    "node_metric_worker_errors_total",
+    "node_metric_worker_errors_total", "writer_merges_deferred_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
     "search_moved_chunks_total", "search_local_fallback_chunks_total",
     "search_remote_failures_total", "search_abandoned_total",
@@ -332,6 +332,8 @@ class NodeMetrics:
         self._bearer = ("Bearer " + token).encode() if token else b""
         self.role, self.stats, self.ready = role, stats, ready
         self.started = time.monotonic()
+        self._registry = None
+        self._init_lock = threading.Lock()
 
     def _ready(self) -> bool:
         try:
@@ -360,10 +362,16 @@ class NodeMetrics:
         if not self._bearer or not hmac.compare_digest(self._bearer, authorization.encode()):
             return 401, plain, b"unauthorized\n"
         from ..server.metrics import CONTENT_TYPE, Metrics
-        registry = Metrics(standard=False)
-        registry.add_collector(self.samples, "node")
-        registry.add_collector(event_samples, "events")
-        return 200, CONTENT_TYPE, registry.render().encode()
+        from .node_samples import application, resources
+        with self._init_lock:
+            if self._registry is None:
+                registry = Metrics(standard=False)
+                registry.add_collector(lambda: application(self.role, self.stats()), "application")
+                registry.add_collector(lambda: resources(self.role), "resources")
+                registry.add_collector(self.samples, "node")
+                registry.add_collector(event_samples, "events")
+                self._registry = registry
+        return 200, CONTENT_TYPE, self._registry.render().encode()
 
     @contextlib.contextmanager
     def serve(self):

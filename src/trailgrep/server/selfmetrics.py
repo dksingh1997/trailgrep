@@ -73,7 +73,12 @@ def _engine_up(app: Any) -> Optional[int]:
 
 def register_collectors(app: Any) -> None:
     """Add the server's read-time samples to `app.metrics`."""
+    from ..cluster import telemetry
+    from ..cluster.node_samples import resources
+
     metrics = app.metrics
+    metrics.add_collector(telemetry.event_samples, "events")
+    metrics.add_collector(lambda: resources("planner", app.config.get("data_dir")), "resources")
 
     def build() -> List[Sample]:
         from .app import VERSION
