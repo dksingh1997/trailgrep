@@ -1,0 +1,53 @@
+# Run in this directory with promtool test rules alerts.test.yml.
+rule_files: [trailgrep.rules.yml, canary.rules.yml]
+evaluation_interval: 15s
+tests:
+  - name: Every primary and canary alert fires on its own signal
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="lost"}', values: '0+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="writer"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'trailgrep_node_ready{instance="blocked"}', values: '0+0x40'}
+      - {series: 'trailgrep_search_outcomes_total{outcome="partial"}', values: '0+1x40'}
+      - {series: trailgrep_writer_workers_stalled, values: '1+0x40'}
+      - {series: trailgrep_writer_checkpoint_failures_total, values: '0+1x40'}
+      - {series: trailgrep_writer_pending_receipts, values: '1+0x40'}
+      - {series: trailgrep_writer_last_commit_timestamp_seconds, values: '1+0x40'}
+      - {series: trailgrep_search_pool_oldest_queued_seconds, values: '2+0x40'}
+      - {series: trailgrep_node_cpu_usage_seconds_total, values: '0+15x40'}
+      - {series: trailgrep_node_cpu_limit_cores, values: '1+0x40'}
+      - {series: trailgrep_node_memory_working_set_bytes, values: '95+0x40'}
+      - {series: trailgrep_node_memory_limit_bytes, values: '100+0x40'}
+      - {series: trailgrep_node_memory_oom_kills_total, values: '0+1x40'}
+      - {series: trailgrep_node_disk_free_inodes, values: '2+0x40'}
+      - {series: trailgrep_node_max_process_fds, values: '99+0x40'}
+      - {series: trailgrep_node_fd_limit, values: '100+0x40'}
+      - {series: trailgrep_storage_retries_total, values: '0+30x40'}
+      - {series: trailgrep_metrics_collector_errors_total, values: '0+1x40'}
+      - {series: trailgrep_index_integrity_ok, values: '0+0x40'}
+      - {series: trailgrep_canary_ok, values: '0+0x40'}
+      - {series: trailgrep_canary_time_to_search_seconds, values: '68+0x40'}
+    promql_expr_test:
+      - expr: 'count(count by (alertname) (ALERTS{alertstate="firing"}))'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 20}]
+      - expr: 'ALERTS{alertname="TrailgrepHighCPU",alertstate="firing"}'
+        eval_time: 4m
+        exp_samples: []
+  - name: Healthy targets and a brief CPU spike do not page
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="reader"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="writer"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'trailgrep_index_last_check_timestamp_seconds{job="trailgrep-planner",instance="api"}', values: '0+15x40'}
+      - {series: trailgrep_node_cpu_usage_seconds_total, values: '0+15x4 62+3x36'}
+      - {series: trailgrep_node_cpu_limit_cores, values: '1+0x40'}
+      - {series: trailgrep_node_ready, values: '1+0x40'}
+      - {series: trailgrep_canary_ok, values: '1+0x40'}
+      - {series: trailgrep_canary_last_attempt_timestamp_seconds, values: '0+15x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 8m
+        exp_samples: []

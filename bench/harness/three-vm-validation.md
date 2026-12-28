@@ -221,7 +221,7 @@ sleep 30
 wc -l "$E"/client*.jsonl
 ```
 
-Confirm both files grow and every reader's request counters advance. For longer tests copy the [Prometheus example](../../deploy/monitoring/prometheus.yml), [rules](../../deploy/monitoring/trailgrep.rules.yml) and [Grafana dashboard](../../deploy/monitoring/trailgrep.grafana.json) into your lab installation. Configure three reader and six writer targets, a TLS CA file and a credentials file containing only the token. Remove the planner scrape job if running only these CLI clients. Validate with `promtool check config` and `promtool check rules`. Short faults may end before an alert's hold time.
+Confirm both files grow and every reader's request counters advance. For longer tests copy the [Prometheus example](../../deploy/monitoring/prometheus.yml), [rules](../../deploy/monitoring/trailgrep.rules.yml) and [Grafana dashboard](../../deploy/monitoring/trailgrep.grafana.json) into your lab installation. Configure three reader and six writer targets, a TLS CA file and a credentials file containing only the token. For a CLI-only lab, omit the planner scrape job and the planner clause of the role-availability rule in the lab copy. Otherwise the missing planner will generate a false alert. Validate the deployed copy with `promtool check config` and `promtool check rules`. In the original monitoring directory, run `promtool test rules alerts.test.yml` to test all 20 alerts against synthetic failures and a healthy fleet. Short faults may end before an alert's hold time.
 
 ## 7. Kill readers and writers together, twice
 
