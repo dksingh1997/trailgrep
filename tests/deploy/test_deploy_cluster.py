@@ -124,7 +124,15 @@ def test_the_server_finds_the_search_nodes_by_the_name_of_their_service():
 def test_the_ingest_service_runs_a_command_that_parses():
     service = COMPOSE["services"]["ingest"]
     assert service["profiles"] == ["ingest"]
-    assert service["healthcheck"] == {"disable": True}, "an ingest node listens on no port"
+    probe = service["healthcheck"]["test"]
+    assert probe[:3] == ["CMD", "python", "-c"]
+    compile(probe[3], "<ingest readiness probe>", "exec")
+    assert '"/readyz"' in probe[3] and '"127.0.0.1", 8292' in probe[3]
+    assert service["environment"]["TRAILGREP_NODE_METRICS_LISTEN"] == "0.0.0.0:8292"
+    assert service["environment"]["TRAILGREP_METRICS_TOKEN"] is None
+    assert service["expose"] == ["8292"] and "ports" not in service
+    from trailgrep.cluster.ingestnode import STOP_SECONDS
+    assert int(service["stop_grace_period"].rstrip("s")) > STOP_SECONDS
     args = run_of([filled(word) for word in service["command"]])
     assert (args.path, args.source, args.index) == ("/srv/logs", "aws:cloudtrail", "cloudtrail")
     assert args.workers == 2 and args.lease_seconds == 60 and args.watch is True
