@@ -263,7 +263,7 @@ def test_writer_recovery_includes_failed_restarts_until_first_ready_progress(mon
     from trailgrep.cluster import writerwatch
 
     now = [20]
-    monkeypatch.setattr(writerwatch.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(writerwatch, "shared_time", lambda: now[0])
     progress = writerwatch.Progress(30)
     progress.touch()
     assert "writer_recovery_seconds" not in measurements._events
