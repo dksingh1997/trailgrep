@@ -10,6 +10,7 @@ on a real one, in the data directory of the test.
 """
 
 import os
+from pathlib import Path
 
 import pytest
 from cli_testlib import Cli, events, one_error
@@ -541,3 +542,16 @@ def test_compact_is_for_the_engine_that_keeps_its_own_segments(tmp_path):
               "The engine in use is quickwit, which merges by itself.")
     remote = cli.run("engine", "compact", "--api-url", "http://127.0.0.1:8280")
     one_error(remote, 2, "talks to the search engine itself, not to a server")
+
+
+def test_verify_reads_exact_live_events_and_fails_on_an_absent_segment(tmp_path):
+    cli, _ = chunk_cli(tmp_path, batches=2)
+    report = cli.ok("engine", "verify", "--index", "main", "--deep", "--json").json()
+    assert report["ok"] and report["deep"]
+    row, = report["indexes"]
+    assert row["events"] == 12 and row["bytes"] > 0 and row["unresolved"] == 0
+    folder = Path(cli.data_dir) / "chunks" / "trailgrep-main"
+    next(folder.glob("*.tgs")).unlink()
+    result = cli.run("engine", "verify", "--index", "main", "--deep", "--json")
+    assert result.code == 1 and not result.json()["ok"]
+    assert str(folder) not in result.out

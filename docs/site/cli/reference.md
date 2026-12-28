@@ -1310,6 +1310,19 @@ Stop the server first. The backup is checked against its checksums before anythi
 
 Show the search engine, or move to another.
 
+### trailgrep engine verify
+
+Verify committed segments and receipts without changing the index.
+
+```text
+trailgrep engine verify [--index NAME] [--deep]
+```
+
+| Argument or option | Meaning |
+|---|---|
+| `--index NAME` | Indexes to verify, defaults to all listed indexes |
+| `--deep` | Also read and validate every live token index and chunk |
+
 ### trailgrep engine show
 
 Show which search engine this deployment uses and what is in it.
@@ -1392,7 +1405,7 @@ The node reads the place --engine-url (TRAILGREP_ENGINE_URL) names: the bucket o
 Ingest the objects of a source together with every other node started with the same command.
 
 ```text
-trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitions N] [--state URL] [--all-files] [--profile full|lean|compact|slim] [--workers N] [--batch-events N] [--lease-seconds SECONDS] [--watch] [--interval SECONDS] [--forget]
+trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitions N] [--state URL] [--all-files] [--profile full|lean|compact|slim] [--workers N] [--batch-events N] [--batch-bytes N] [--lease-seconds SECONDS] [--watch] [--interval SECONDS] [--forget]
 ```
 
 | Argument or option | Meaning |
@@ -1407,6 +1420,7 @@ trailgrep node ingest <path> --source TYPE --index NAME [--job NAME] [--partitio
 | `--profile full\|lean\|compact\|slim` | The profile of an index this command creates (default lean) |
 | `--workers N` | Processes of this node that ingest (default: TRAILGREP_INGEST_WORKERS, else one for each processor of the machine) |
 | `--batch-events N` | Events in one request to the engine (default 16000) |
+| `--batch-bytes N` | Input bytes per worker batch before flushing, subject to the node's input allowance (default 67108864) |
 | `--lease-seconds SECONDS` | How long after a node died its work is taken over (default 60) |
 | `--watch` | Keep running and ingest new files as they arrive |
 | `--interval SECONDS` | With --watch, how often to look for new files (default 30) |
