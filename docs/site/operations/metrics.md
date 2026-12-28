@@ -221,6 +221,36 @@ metadata paths that can be inspected. Several paths can share a filesystem.
 A missing reading means unknown. Hosts without cgroup v2 have fewer readings,
 and the fallback CPU counter covers the parent only.
 
+## Contention and recovery
+
+Compare `trailgrep_lock_wait_seconds` with `trailgrep_lock_held_seconds`.
+The `lock` label identifies the operation.
+
+- `metadata` measures the outer SQLite write transaction. This includes
+  waiting for the in-memory mutex or `BEGIN IMMEDIATE`. A nested savepoint
+  adds no sample. Holding ends after commit or rollback.
+- `folder` measures the local index file lock where advisory locks are available.
+- `bucket` includes both the local file lock and the shared rewrite lease.
+  Holding includes the refresh and the attempt to release the lease.
+
+The wait histogram includes refusals. Check `trailgrep_lock_refusals_total`
+for failed nonblocking acquisitions and busy timeouts. These can include
+normal maintenance that yielded to another worker. Storage errors are tracked
+separately. None of the lock labels contains an index name or a database path.
+
+`trailgrep_search_recovery_seconds` records a successful scan or page batch
+that encountered a failed or saturated reader. It starts before dispatch,
+includes failure detection and reassignment, and ends after validating the
+complete replies. Inspect search outcome counters for failed recoveries.
+`trailgrep_writer_recovery_seconds` measures from when the supervisor detects
+an unexpected worker death to the replacement's first ready signal. This
+includes restart backoff and repeated startup failures. It ends before the
+worker necessarily commits data or a previous lease expires.
+
+The recovery panel shows the mean of successful samples over an hour. Gaps
+mean no observed recoveries. For full VM outages use the independent scrape
+history and freshness probe. A dead node cannot measure its own downtime.
+
 ## Optional end-to-end freshness probe
 
 The planner's `trailgrep_index_integrity_ok` can be zero even when the process
