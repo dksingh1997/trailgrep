@@ -773,9 +773,18 @@ class Fleet(object):
         return [self.prefix + name for name in names]
 
     def _kill(self, names: List[str], back_after: float = 10.0) -> None:
-        self.docker("kill", *self._names(names))
-        time.sleep(back_after)
-        self.docker("start", *self._names(names))
+        # One of them may be down already, by another drill or by itself. The others
+        # are killed all the same, and every one of them is started again: a drill
+        # that stopped here left the writers it had killed dead for the rest of a run.
+        said = self.docker("kill", *self._names(names), check=False)
+        wrong = [line for line in said.splitlines()
+                 if "Error" in line and "is not running" not in line]
+        try:
+            time.sleep(back_after)
+        finally:
+            self.docker("start", *self._names(names))
+        if wrong:
+            raise DrillError("docker kill: %s" % ("; ".join(wrong)[-400:],))
 
     _kill_all = _kill
 
@@ -1058,11 +1067,16 @@ def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str,
     gone: List[str] = []
     busy: Dict[str, float] = {}
     kept = []
+    every = ["writer%d" % (n,) for n in range(1, 7)]
     for at, kind, target, options in sorted(ingest, key=lambda line: line[0]):
         if target in gone:
             continue                # that writer is no longer there
-        at = round(max(at, busy.get(target, 0.0)), 1)
-        busy[target] = at + _length(options)
+        # All writers at once is a drill on each of them: it waits until none is in
+        # another drill, and the drills after it wait for it.
+        touched = every if target == "writers" else [target]
+        at = round(max([at] + [busy.get(name, 0.0) for name in touched]), 1)
+        for name in touched:
+            busy[name] = at + _length(options)
         if kind == "replace":
             gone.append(target)
         kept.append((at, kind, target, options))

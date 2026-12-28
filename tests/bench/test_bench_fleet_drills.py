@@ -169,6 +169,13 @@ def test_a_shuffled_plan_is_the_standard_drills_elsewhere(seed):
         busy[target] = at + float(options.get("hold", options.get("back_after", 0.0)))
         if kind == "replace":
             gone.add(target)
+    # All writers are killed when none of them is in a drill of its own, and no drill
+    # on one writer begins while all of them are down.
+    (at_once, _, _, how), = [line for line in ingest if line[1] == "kill_all"]
+    for at, kind, target, options in ingest:
+        if target.startswith("writer") and target != "writers":
+            ends = at + float(options.get("hold", options.get("back_after", 0.0)))
+            assert ends <= at_once or at >= at_once + how["back_after"], (seed, kind, target)
 
 
 def test_another_seed_is_another_plan():
@@ -539,6 +546,34 @@ def test_with_the_code_of_the_image_only_the_harness_is_mounted(tmp_path):
     assert pairs(words, "-v") == ["/checkout:/work:ro"]
     env = dict(pair.split("=", 1) for pair in pairs(words, "-e"))
     assert env["PYTHONPATH"] == "/work/src:/work" and "TRAILGREP_CHUNK_NATIVE" not in env
+
+
+def test_a_kill_starts_every_node_again_also_when_one_was_down_already(tmp_path,
+                                                                        monkeypatch):
+    fleet = fleet_of(tmp_path, tag="x")
+    monkeypatch.setattr(drills.time, "sleep", lambda seconds: None)
+    calls = []
+
+    def docker(*words, **more):
+        calls.append((words, more.get("check", True)))
+        if words[0] == "kill":
+            return ("tgd-x-writer1\nError response from daemon: cannot kill container: "
+                    "tgd-x-writer2: container 1d58 is not running")
+        return ""
+
+    monkeypatch.setattr(fleet, "docker", docker)
+    fleet._kill(["writer1", "writer2"], back_after=3)
+    assert calls == [(("kill", "tgd-x-writer1", "tgd-x-writer2"), False),
+                     (("start", "tgd-x-writer1", "tgd-x-writer2"), True)]
+    assert drills.Fleet._kill_all is drills.Fleet._kill
+    # Something else that goes wrong is still said, after the nodes are started.
+    del calls[:]
+    monkeypatch.setattr(fleet, "docker", lambda *words, **more: calls.append(words) or (
+        "Error response from daemon: No such container: tgd-x-writer9"
+        if words[0] == "kill" else ""))
+    with pytest.raises(drills.DrillError, match="No such container"):
+        fleet._kill(["writer9"], back_after=3)
+    assert [words[0] for words in calls] == ["kill", "start"]
 
 
 def test_the_words_of_the_job_and_the_addresses_of_the_readers(tmp_path):
