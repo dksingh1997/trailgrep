@@ -247,6 +247,7 @@ so stop every node of a job before you upgrade them.
 | Every search node is gone | The worker processes of the server read the chunks. The search is slower and does not fail |
 | An ingest node is stopped | It writes its progress and releases its parts. Another node goes on at once, in the middle of the file |
 | An ingest node is killed, or its machine is lost | Its parts are free after `--lease-seconds`. Another node goes on after the last request that was written down |
+| An ingest node is held up for longer than `--lease-seconds`: its container was frozen, its machine slept | It sends nothing more for the part and another node goes on after the last request that was written down. The node says that it lost the lease, takes another part, and leaves with status 0 when it is stopped |
 | An ingest node is killed while it merges segments | The other nodes go on writing and do not merge until its merge lease ends, 95 seconds after it was last renewed. Then one of them merges what gathered |
 | A node or the server is held up while it merges or removes events, for longer than its lease | Another machine takes the lease and rewrites the index. The commit record of the first one is refused with status 409, and what it wrote is removed. Run again, its merge or deletion starts from the index as it is now |
 | The upload of a merged segment gets no answer and arrives later | No commit record names the segment. It is not read, and it is removed an hour later |

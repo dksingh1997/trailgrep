@@ -257,7 +257,7 @@
     "writer_killed_or_vm_lost": "its parts are free after --lease-seconds; another writer goes on after the last request written down; at most --batch-events events per worker process of the lost node are ingested twice (same _id)",
     "worker_process_of_a_writer_killed": "the node starts another in its place, TRAILGREP_INGEST_WORKER_RESTARTS times at most and 5 s apart; the part it held is free after --lease-seconds, as for a lost node. After the last allowed start the node goes on with the workers it has and ends with status 1",
     "writer_killed_while_it_merged": "the other writers go on writing and do not merge until its merge lease ends, 95 s after its last renewal; then one of them merges what gathered. Searches are slower in between (more small segments), nothing is lost",
-    "writer_paused_longer_than_its_lease": "it notices before its next request, sends none and gives the part up",
+    "writer_paused_longer_than_its_lease": "it notices before its next request, sends none and gives the part up; it says that the lease was lost, takes another part, and leaves with status 0 when it is told to stop (until 28 December 2026 with status 1, when no pass had gone through since)",
     "writer_paused_while_it_merged_or_deleted": "another writer takes the lease and rewrites the index; the first one's commit record is refused (status 409), what it wrote is removed, and it runs again from the index as it is now",
     "upload_of_a_merged_segment_arrives_late": "no commit record names it: it is not read, and it is removed an hour later",
     "upload_of_new_events_arrives_late": "its ingest call failed and wrote a void receipt for it: the segment is not read, and it is removed an hour later. The events that were sent again are in the index once",

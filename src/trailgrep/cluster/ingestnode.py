@@ -119,7 +119,7 @@ MAX_ATTEMPTS = 3
 BUSY_SECONDS = 5.0
 #: Seconds between two looks when every part that is left is someone else's.
 WAIT_SECONDS = 1.0
-#: After this many failed passes in a row a claimer gives up.
+#: After this many passes in a row that failed or lost their lease a claimer gives up.
 MAX_FAILURES = 5
 RETRY_SECONDS = 5.0
 #: Seconds the claimers of a node get to finish their object when the node stops.
@@ -142,7 +142,11 @@ _KNOWN_VERSIONS = (1, 2)
 _STATE = ".state.json"
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
 
-_WORKED, _BUSY, _IDLE, _FAILED = "worked", "busy", "idle", "failed"
+#: What a pass came to. `_LOST`: the lease of the part ended while the claimer worked on
+#: it, because the process was held up for longer than the lease lasts or could not write
+#: it again. Another node has the part or takes it: nothing is left to be put right
+#: here, so a claimer that is told to stop after it leaves as one that worked.
+_WORKED, _BUSY, _IDLE, _FAILED, _LOST = "worked", "busy", "idle", "failed", "lost"
 
 
 @dataclass
@@ -916,11 +920,22 @@ class Claimer(object):
             if not todo:
                 return _WORKED
             self._check_job()
-            state.writable = lambda: kept.held
+            ended: List[bool] = []
+
+            def held() -> bool:
+                """Whether the lease is ours. A pass that saw it ended once has lost
+                its lease, also when the thread that writes the lease again finds
+                it free a moment later and takes it once more."""
+                if kept.held:
+                    return True
+                ended.append(True)
+                return False
+
+            state.writable = held
             subset = _Subset(self.source, todo,
-                             lambda: bool(not kept.held or self.stop.is_set()))
+                             lambda: bool(not held() or self.stop.is_set()))
             guarded = _Guarded(self.engine,
-                               lambda: bool(kept.held and not self.stop.is_set()))
+                               lambda: bool(held() and not self.stop.is_set()))
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
                                   batch_bytes=int(settings.batch_bytes),
@@ -937,7 +952,8 @@ class Claimer(object):
                     failure = str(err)
             finally:
                 state.flush()
-            if not kept.held:
+            lost = bool(ended) or not kept.held
+            if lost:
                 failure = failure or "the lease of part %d was lost" % (number,)
         if totals is not None:
             for name in ("objects", "events", "raw_bytes", "failed", "bad_records",
@@ -949,7 +965,7 @@ class Claimer(object):
         report["busy_seconds"] += self.clock() - started
         if failure is not None:
             report["errors"].append(failure)
-            return _FAILED
+            return _LOST if lost else _FAILED
         return _WORKED
 
     def _leave_out(self, infos: List[ObjectInfo], changed: List[Tuple[str, str]]) -> None:
@@ -989,7 +1005,8 @@ class Claimer(object):
     def _run(self) -> Dict[str, Any]:
         report = _new_report()
         report["owner"] = self.owner
-        failures = 0
+        failures = 0        # passes in a row that did not go through
+        unsettled = 0       # those of them that failed with the lease held
         gave_up = False
         try:
             self.open()
@@ -1009,9 +1026,11 @@ class Claimer(object):
                 report["errors"].append("%s: %s" % (type(err).__name__, err))
                 outcome = _FAILED
             if outcome == _WORKED:
-                failures = 0
-            elif outcome == _FAILED:
+                failures = unsettled = 0
+            elif outcome in (_FAILED, _LOST):
                 failures += 1
+                if outcome == _FAILED:
+                    unsettled += 1
                 if failures >= MAX_FAILURES:
                     gave_up = True
                     break
@@ -1021,12 +1040,14 @@ class Claimer(object):
             elif self.settings.once:
                 break
             else:
-                failures = 0
+                failures = unsettled = 0
                 self.stop.wait(self.settings.interval)
         del report["errors"][20:]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
         # Not ok: it gave up, or it was sent away with a failure it had not got past.
-        report["ok"] = not gave_up and failures == 0
+        # A lease that was lost is said in `errors` and is no such failure: the part is
+        # another node's, and that node goes on from what is written down.
+        report["ok"] = not gave_up and unsettled == 0
         report["busy_seconds"] = round(report["busy_seconds"], 3)
         return report
 

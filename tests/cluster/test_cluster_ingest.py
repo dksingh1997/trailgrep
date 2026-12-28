@@ -585,7 +585,7 @@ def test_a_holder_whose_lease_ran_out_sends_and_writes_nothing_more(tmp_path):
     claimer = Claimer(settings, threading.Event(), engine=engine, clock=clock)
     claimer.open()
     report = ingestnode._new_report()
-    assert claimer._pass(report) == "failed"
+    assert claimer._pass(report) == "lost"
     assert "lease" in report["errors"][0]
     # The second request was in flight. The expired worker cannot publish it.
     assert engine.requests == 1
@@ -594,6 +594,107 @@ def test_a_holder_whose_lease_ran_out_sends_and_writes_nothing_more(tmp_path):
     assert other["ok"] is True
     found = sequences(tmp_path)
     assert found == wanted
+
+
+class StopsWhenWaitedOn(threading.Event):
+    """A node that is told to stop while it waits to try again: after a pass that did
+    not go through, and before the next one."""
+
+    def wait(self, timeout=None):
+        self.set()
+        return True
+
+
+def test_a_node_that_lost_a_lease_and_is_then_told_to_stop_did_not_fail(tmp_path):
+    """Never: a node that leaves with a failure, and its command with status 1, because
+    it was held up for longer than its lease shortly before it was told to stop. The
+    part is another node's and nothing is left to put right. A round of the failure
+    drills froze a writer for 55 seconds half a minute before the end; every event was
+    in the index once, and that writer said it had failed."""
+    wanted = fill(tmp_path)
+    clock = Clock()
+
+    def held_up():
+        clock.now += 100        # longer than the lease, as a container that was frozen
+
+    engine = Counting(engine_of(tmp_path), before={2: held_up})
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(), engine=engine, clock=clock).run()
+    assert report["ok"] is True, report["errors"]
+    assert len(report["errors"]) == 1 and "lease" in report["errors"][0], "it is still said"
+    assert engine.requests == 1
+    # Another node goes on from what is written down: every event is there once.
+    other = Claimer(one_part(tmp_path), threading.Event(), clock=clock).run()
+    assert other["ok"] is True and sequences(tmp_path) == wanted
+
+
+def test_a_lease_that_was_seen_ended_is_lost_also_when_it_is_written_again(tmp_path,
+                                                                            monkeypatch):
+    """A node that was held up sees its lease ended and sends nothing more. When no
+    other node took the part meanwhile, the thread that writes the lease again takes
+    it once more a moment later. The pass has lost its lease all the same: that it
+    holds one at the end does not make what stopped it a failure of the engine."""
+    fill(tmp_path)
+    clock = Clock()
+    seen = []
+
+    class TakenAgain(ingestnode.Renewer):
+        @property
+        def held(self):
+            held = not self.lost and self.lease.clock() < self._good_until
+            seen.append(held)
+            if not held and not self.lost:
+                # What `Renewer._run` does when its next look finds the lease free.
+                self._good_until = self.lease.clock() + self.lease.seconds
+            return held
+
+    monkeypatch.setattr(ingestnode, "Renewer", TakenAgain)
+
+    def held_up():
+        clock.now += 100
+
+    engine = Counting(engine_of(tmp_path), before={2: held_up})
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(), engine=engine, clock=clock).run()
+    assert False in seen and seen[-1] is True, "ended once, and held again at the end"
+    assert report["ok"] is True, report["errors"]
+    assert len(report["errors"]) == 1 and "lease" in report["errors"][0]
+    assert engine.requests == 1
+
+
+def test_a_node_that_is_told_to_stop_after_its_engine_failed_says_that_it_failed(tmp_path):
+    """The other side: a failure with the lease held is one the node has not got past
+    when it is sent away before a pass went through."""
+    fill(tmp_path)
+
+    class Away(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if self.requests == 2:
+                raise EngineError("the engine is away", status=503)
+            return self.engine.ingest(index, events)
+
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(),
+                     engine=Away(engine_of(tmp_path))).run()
+    assert report["ok"] is False
+    assert len(report["errors"]) == 1 and "the engine is away" in report["errors"][0]
+
+
+def test_a_node_that_loses_its_lease_again_and_again_gives_up(tmp_path, monkeypatch):
+    """A lost lease is not a failure of the node, and five in a row with no pass that
+    went through in between still end it: a process that is held up that often is
+    better started again."""
+    fill(tmp_path)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+    passes = []
+
+    def lost(self, report):
+        passes.append(1)
+        report["errors"].append("the lease of part 0 was lost")
+        return "lost"
+
+    monkeypatch.setattr(Claimer, "_pass", lost)
+    report = Claimer(one_part(tmp_path), threading.Event()).run()
+    assert report["ok"] is False and len(passes) == ingestnode.MAX_FAILURES
+    assert len(report["errors"]) == ingestnode.MAX_FAILURES
 
 
 def test_an_engine_that_fails_is_tried_again_and_then_given_up(tmp_path, monkeypatch):
