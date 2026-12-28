@@ -100,7 +100,18 @@ is the same as without nodes.
 | Setting | Where | Default | Meaning |
 |---|---|---|---|
 | `TRAILGREP_CLUSTER_KEY` | Server and every search node | none | The key requests between them are signed with. At least 16 characters, the same everywhere |
-| `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | The search nodes, as `http://host:port` addresses separated by commas. A host name that resolves to several addresses stands for all of them |
+| `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | Comma-separated reader URLs. Use a separate `https://host:port` URL for each TLS identity. Plain HTTP expands DNS to all addresses |
+| `TRAILGREP_CLUSTER_REQUIRE_TLS` | Planner and node listeners | `0` | Set to 1 to refuse plaintext reader targets and require a certificate on node listeners. See [TLS](tls.md) |
+| `TRAILGREP_SEARCH_MAX_CONCURRENT` | Server | 8 | Active API searches per process. Sustained pressure halves capacity, rounded down to at least one |
+| `TRAILGREP_SEARCH_QUEUE_SIZE` | Server | 32 | Additional waiting searches. Zero disables queueing |
+| `TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS` | Server | 1000 | Maximum time to wait for an API slot |
+| `TRAILGREP_SEARCH_MAX_QUEUE_BYTES` | Server | 67108864 | Combined UTF-8 text bytes waiting for API slots |
+| `TRAILGREP_SEARCH_TIMEOUT_SECONDS` | Server | 30 | Cooperative deadline including queueing, discovery, reads and aggregation |
+| `TRAILGREP_SEARCH_MAX_AGGREGATION_BYTES` | Server | 268435456 | Estimated retained aggregation data per query, including subqueries |
+| `TRAILGREP_SEARCH_MAX_BUCKETS` | Server | 50000 | Maximum charged groups per query |
+| `TRAILGREP_SEARCH_ALLOW_PARTIAL_RESULTS` | Server | false | Keep false to reject results with unresolved publication receipts. Check the partial flag separately for query scan limits |
+| `TRAILGREP_STORAGE_MAX_READS` | Every storage client | 32 | Concurrent HTTP reads, including streams until consumed or closed |
+| `TRAILGREP_STORAGE_MAX_WRITES` | Every storage client | 8 | Concurrent writes. Lease renewal has two reserved slots |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
 | `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
 | `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once; so is one that missed a single look, once another node has answered for it. `0`: never looked at |
@@ -117,6 +128,15 @@ is the same as without nodes.
 | `TRAILGREP_READER_TASK_TIMEOUT_SECONDS` | Search node | `120` | Cooperative deadline for one request, including time in the queue, 1–3,600 seconds |
 | `TRAILGREP_METRICS_TOKEN` | Search node | unset | Separate read-only bearer credential for `GET /metrics`, at least 16 printable ASCII characters |
 | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
+
+Store capacity is shared on POSIX by processes with the same user, temporary
+directory and settings. Containers with separate temporary filesystems have
+separate allowances. Other platforms limit each process. Use consistent limits
+on every worker, and add the per-container budgets when sizing a host.
+The query budget estimates retained data. Allow extra headroom for decoding,
+request bodies, Python and native memory. A synchronous operation can run
+until its next cooperative check. Monitor configured and effective API capacity,
+queued bytes, timeouts and rejections while tuning these settings.
 
 To add a search node, start it and add its address to `TRAILGREP_CHUNK_SEARCH_NODES`.
 When the list holds one host name for all nodes, such as the name of a service in a

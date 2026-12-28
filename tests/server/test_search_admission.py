@@ -118,3 +118,18 @@ def test_select_descriptor_limit_does_not_cancel_live_clients(monkeypatch):
     with socket.socket() as client:
         assert not _disconnected(client)
     assert _disconnected(client)
+
+
+def test_planner_capacity_is_scraped_before_the_first_query(tmp_path, monkeypatch):
+    from trailgrep.cluster import telemetry
+
+    app = make_app(tmp_path, config={"search_max_concurrent": 7, "search_queue_size": 3})
+    try:
+        monkeypatch.setattr(telemetry, "pressure", lambda: True)
+        scrape = app.metrics.render().splitlines()
+        for name, expected in [("capacity", 7), ("effective_capacity", 3),
+                               ("queue_capacity", 3), ("queued_bytes", 0)]:
+            line, = [s for s in scrape if s.startswith("trailgrep_search_" + name + " ")]
+            assert float(line.rsplit(" ", 1)[1]) == expected
+    finally:
+        app.close()

@@ -80,6 +80,24 @@ def register_collectors(app: Any) -> None:
     metrics.add_collector(telemetry.event_samples, "events")
     metrics.add_collector(lambda: resources("planner", app.config.get("data_dir")), "resources")
 
+    def limits() -> List[Sample]:
+        # Source the values at scrape time, including any reduction due to pressure.
+        gate = app.search_admission
+        bound = gate.config["search_max_concurrent"]
+        effective = max(1, bound // 2) if telemetry.pressure() else bound
+        with gate.condition:
+            pending = gate.pending_bytes
+        return [Sample("trailgrep_search_" + name, "gauge", help_text, [({}, value)])
+                for name, value, help_text in (
+                    ("capacity", bound, "Configured API query slots."),
+                    ("effective_capacity", effective, "API query slots after pressure checks."),
+                    ("queue_capacity", gate.config["search_queue_size"], "API waiting slots."),
+                    ("queue_byte_capacity", gate.config["search_max_queue_bytes"],
+                     "Maximum bytes of waiting query text."),
+                    ("queued_bytes", pending, "Bytes of query text waiting for admission."))]
+
+    metrics.add_collector(limits, "admission")
+
     def build() -> List[Sample]:
         from .app import VERSION
         return [
