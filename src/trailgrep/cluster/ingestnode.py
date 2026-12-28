@@ -241,6 +241,27 @@ def _open_engine(settings: NodeSettings) -> Any:
     return open_engine(settings.engine, settings.engine_url, **options)
 
 
+def public_address(address: str) -> str:
+    """Omit URL authority credentials, query options and fragments in reports."""
+    if "://" not in address:
+        return address
+    public = address.split("?", 1)[0].split("#", 1)[0]
+    scheme, rest = public.split("://", 1)
+    host, slash, path = rest.partition("/")
+    return scheme + "://" + host.rpartition("@")[2] + slash + path
+
+
+def diagnostic(settings: NodeSettings, error: Any) -> str:
+    """An exception may include verbatim store URLs, including signed options."""
+    from ..server.logs import scrub
+
+    message = str(error)
+    for address in (settings.source, settings.state, settings.engine_url):
+        if isinstance(address, str) and "://" in address:
+            message = message.replace(address, public_address(address))
+    return scrub(message)
+
+
 def _destination(settings: NodeSettings) -> str:
     """Where a node was told to write: the engine and its address, as `_open_engine`
     finds them, without the parts of a URL that can hold a secret."""
@@ -728,7 +749,7 @@ class Claimer(object):
     def _job(self) -> Dict[str, Any]:
         rule = self.settings.rule
         return {"v": STATE_VERSION, "partitions": int(self.settings.partitions),
-                "source": self.settings.source.split("?", 1)[0],
+                "source": public_address(self.settings.source),
                 "prefix": self.settings.prefix,
                 # Not the pattern of the file names: a node that takes more names
                 # works on the same job, and a file is still ingested once.
@@ -910,7 +931,7 @@ class Claimer(object):
                     "not expect and %s left alone. Start the nodes of the job with "
                     "--all-files (TRAILGREP_INGEST_ALL_FILES=1) to ingest them too."
                     % (left, self.files_seen, "" if self.files_seen == 1 else "s",
-                       self.settings.source.split("?", 1)[0],
+                       public_address(self.settings.source),
                        "has" if left == 1 else "have", self.rule.source_type,
                        "is" if left == 1 else "are"))
 
@@ -1081,7 +1102,7 @@ class Claimer(object):
             self.notice("%d file%s under %s %s replaced or written to after the source "
                         "was listed, and %s left out: nothing is written down for %s. %s"
                         % (len(gone), "" if one else "s",
-                           self.settings.source.split("?", 1)[0],
+                           public_address(self.settings.source),
                            "was" if one else "were", "was" if one else "were",
                            "it" if one else "them",
                            "Start the node again to ingest what is there now."
@@ -1096,7 +1117,9 @@ class Claimer(object):
         busy_seconds, errors, and `ok`."""
         owned = self.engine is None
         try:
-            return self._run()
+            report = self._run()
+            report["errors"] = [diagnostic(self.settings, text) for text in report["errors"]]
+            return report
         finally:
             if owned and self.engine is not None:
                 close = getattr(self.engine, "close", None)
@@ -1618,5 +1641,12 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
 
 
 def settings_dict(settings: NodeSettings) -> Dict[str, Any]:
-    """The settings as plain values, for a report."""
-    return asdict(settings)
+    """Public job settings. Engine options and source rules may contain credentials."""
+    report = asdict(settings)
+    for key in ("source", "state", "engine_url"):
+        if isinstance(report[key], str):
+            report[key] = public_address(report[key])
+    report.pop("options", None)
+    report["rule"] = {key: report["rule"][key] for key in ("id", "index", "source_type")
+                      if key in report["rule"]}
+    return report

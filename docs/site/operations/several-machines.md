@@ -193,7 +193,7 @@ Set the following environment variables before starting the writer.
 
 | Variable | Default | Meaning |
 |---|---:|---|
-| `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest normal listing, batch, publication check or cleanup. Intentional idle and retry sleeps extend the deadline |
+| `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest normal listing, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
 | `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
 | `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve in bytes on each local index, state, cache and temporary volume. New claims require the reserve plus room for all workers' batch input. Zero disables the fixed reserve only |
 | `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |

@@ -1309,6 +1309,7 @@ def test_writer_watch_observes_progress_not_just_lease_renewal():
     watch = Watch(1, 30)
     progress = watch.workers[0]
     assert not watch.ready()
+    assert not Watch(1, 3).workers[0].stale(time.monotonic() + 10)
     progress.touch(wait=600)
     assert watch.ready() and not progress.stale(time.monotonic() + 610)
     progress.acquired()
@@ -1352,23 +1353,32 @@ def test_writer_export_matches_confirmed_batches_and_no_object_names(tmp_path, m
 
 @pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="requires POSIX process suspension")
 def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_path, monkeypatch):
-    from trailgrep.cluster import writerlimits
-    monkeypatch.setenv(writerlimits.STALL, "3")
+    import multiprocessing
+    from trailgrep.cluster import writerwatch
     monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, "2")
     wanted = fill(tmp_path, objects=2)
     settings = settings_of(tmp_path, workers=1, once=False, interval=0.1, lease_seconds=3.0)
+    context = multiprocessing.get_context("spawn")
+    # Normal startup and publishing have a generous timeout. Tighten the
+    # deadline only once we have actually frozen the successfully idle child.
+    watch = writerwatch.Watch(1, 60, context)
     stop = threading.Event()
     seen = []
 
     def freeze():
         try:
-            until = time.monotonic() + 35
+            until = time.monotonic() + 45
             while time.monotonic() < until:
                 for worker in _workers():
-                    if not seen and job_status(settings)["left"] == 0:
+                    if not watch.ready():
+                        continue
+                    if not seen and watch.stats()["writer_events_committed_total"] == len(wanted):
+                        if watch.stats()["writer_partitions_held"]:
+                            continue
                         os.kill(worker.pid, signal.SIGSTOP)
                         seen.append(worker.pid)
-                    elif seen and worker.pid != seen[0] and job_status(settings)["left"] == 0:
+                        watch.workers[0].set("deadline", time.monotonic() + 1)
+                    elif seen and worker.pid != seen[0]:
                         seen.append(worker.pid)
                         return
                 time.sleep(0.1)
@@ -1377,7 +1387,19 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
 
     killer = threading.Thread(target=freeze, daemon=True)
     killer.start()
-    report = run_node(settings, stop=stop)
+    report = ingestnode._supervise(settings, stop, watch, context)
     killer.join(5)
-    assert len(set(seen)) == 2 and report["restarted"] == 1
+    assert len(set(seen)) == 2 and watch.stalls == report["restarted"] == 1
     assert report["ok"] and sequences(tmp_path) == wanted
+
+
+def test_stored_job_and_diagnostics_exclude_url_credentials(tmp_path):
+    settings = settings_of(tmp_path, source="az://user:test-secret@logs/p?sig=x-secret",
+                           state="s3://jobs?external_id=second-secret",
+                           options={"authorization": "third-secret"})
+    claimer = Claimer(settings, threading.Event())
+    assert claimer._job()["source"] == "az://logs/p"
+    report = ingestnode.settings_dict(settings)
+    assert "secret" not in json.dumps(report)
+    assert "secret" not in ingestnode.diagnostic(
+        settings, ValueError("could not read %s or %s" % (settings.source, settings.state)))

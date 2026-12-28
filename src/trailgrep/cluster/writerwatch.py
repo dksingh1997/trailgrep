@@ -55,7 +55,9 @@ class Progress:
         for field in _GAUGES + ("ready", "since"):
             self.set(field, 0)
         self.set("alive", 1)
-        self.set("deadline", time.monotonic() + self.seconds)
+        # Startup includes interpreter import, opening the index and verifying
+        # the shared job. A short test timeout must not kill a booting child.
+        self.set("deadline", time.monotonic() + max(self.seconds, 30))
 
     def set(self, field: str, value: float) -> None:
         self.row[_FIELDS[field]] = value
