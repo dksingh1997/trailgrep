@@ -82,6 +82,24 @@ def test_the_answers_of_a_scan_come_back_as_they_were():
     assert type(back[2][1][1]) is bytes
 
 
+def test_weighed_answers_of_a_scan_come_back_as_they_were():
+    """A chunk whose documents were weighed has the weights as a fourth part; one that
+    was not has three parts, as a node that runs older code sends them."""
+    keys = [(None, None, (("GetObject",),)), (None, None, (("PutObject",),))]
+    results = [
+        (5, (keys, b"\x00\x00\x00\x00\x01\x00\x00\x00", [(17, 0)],
+             b"\x03\x00\x00\x00\x02\x00\x00\x00"), None),
+        (2, (keys, b"\x00\x00\x00\x00\x01\x00\x00\x00", [(17, 0)]), None),
+    ]
+    packed = wire.pack_scanned(results)
+    assert len(packed[0][1]) == 4 and len(packed[1][1]) == 3
+    back = wire.unpack_scanned(wire.loads(wire.dumps(packed)))
+    assert back == results
+    assert type(back[0][1][3]) is bytes
+    with pytest.raises(wire.WireError):
+        wire.unpack_scanned([[5, [[], "AAAA", [], "not base64 at all!"], None]])
+
+
 def test_a_request_is_signed_for_what_it_is():
     headers = signing.sign(KEY, "POST", "/v1/scan", b"body", moment=1000)
     stamp, signature = headers[signing.TIME_HEADER], headers[signing.SIGNATURE_HEADER]

@@ -103,14 +103,16 @@ class Fan(object):
         """Whether a search that reads this much is handed to the workers."""
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
 
-    def scan(self, body: Dict[str, Any], items: List[Item]) -> Optional[List[Any]]:
+    def scan(self, body: Dict[str, Any], items: List[Item],
+             weigh: bool = False) -> Optional[List[Any]]:
         """`search.scan_chunk` for every item, in order; None when the workers cannot
-        be used (they are then not tried again)."""
+        be used (they are then not tried again). With `weigh` the aggregation
+        documents of a chunk come with the number of events each stands for."""
         pool, job = self._begin()
         if pool is None:
             return None
         batches = [items[at:at + BATCH] for at in range(0, len(items), BATCH)]
-        return self._map(pool, scan, [(job, body, self.reference, batch)
+        return self._map(pool, scan, [(job, body, self.reference, batch, weigh)
                                       for batch in batches])
 
     def page(self, items: List[PageItem]) -> Optional[List[Any]]:
@@ -236,13 +238,16 @@ def _segment(locator: Any, formats: Any) -> Any:
     return segment
 
 
-def scan(task: Tuple[str, Dict[str, Any], bool, List[Item]]) -> List[Any]:
-    """Runs in a worker: the chunks of one batch of one search."""
+def scan(task: Tuple[Any, ...]) -> List[Any]:
+    """Runs in a worker: the chunks of one batch of one search, as `(name of the job,
+    body, reference, items)` and, when the aggregation documents are to be weighed
+    (`search.scan_chunk`), True after them."""
     from ..fake import plan_search
     from . import search
     from .store import Formats
 
-    job_id, body, reference, items = task
+    job_id, body, reference, items = task[:4]
+    weigh = len(task) > 4 and bool(task[4])
     if _JOB[0] != job_id:
         formats = Formats(True if reference else None)
         _JOB[0], _JOB[1] = job_id, (search.Job(plan_search(body), body, formats.decode,
@@ -251,7 +256,8 @@ def scan(task: Tuple[str, Dict[str, Any], bool, List[Item]]) -> List[Any]:
     out = []
     for path, ordinal, index, inside, within, paged in items:
         segment = _segment(path, formats)
-        out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged))
+        out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged,
+                                     weigh))
     return out
 
 

@@ -5,12 +5,16 @@ The nodes here are real ones (`cluster.searchnode`), listening on the loopback
 address in this process; the engine that plans the searches reaches them over HTTP.
 """
 
+import base64
 import http.client
 import json
 import os
+import socket
+import struct
 import sys
 import threading
 import time
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -150,6 +154,181 @@ def test_a_page_without_a_total_is_the_same_with_nodes(cluster):
     assert [hit["_source"]["_id"] for hit in want["hits"]["hits"]] == \
         [hit["_source"]["_id"] for hit in got["hits"]["hits"]]
     assert sum(node.chunks() for node in nodes) > before
+
+
+def _numbers(text):
+    out = array("I")
+    out.frombytes(base64.b64decode(text))
+    return list(out)
+
+
+def _listening_in(node, seen):
+    """Have `seen` hold what a node was asked to scan and what it answered."""
+    original = node.node.answer
+
+    def answer(path, payload):
+        reply = original(path, payload)
+        if path == SCAN_PATH:
+            seen.append((payload.get("weigh"), reply.get("results")))
+        return reply
+
+    node.node.answer = answer
+
+
+def test_nodes_weigh_what_the_planner_aggregates(cluster):
+    """Events counted by a field: a node answers with the documents of each chunk and
+    the number of events each stands for, a few numbers for a chunk and not one for
+    each of its events. A search without aggregations does not ask for that."""
+    alone, planner, _, nodes = cluster
+    seen = []
+    for node in nodes:
+        _listening_in(node, seen)
+    try:
+        body = {"query": {"match_all": {}}, "size": 0, "track_total_hits": True,
+                "aggs": {"weighed_names": {"terms": {"field": "eventName", "size": 20}}}}
+        assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+        assert seen and all(weigh is True for weigh, _ in seen)
+        events = 0
+        for _, results in seen:
+            for count, collected, _ in results:
+                assert len(collected) == 4
+                codes, weights = _numbers(collected[1]), _numbers(collected[3])
+                # Seven names, 200 events in a chunk.
+                assert len(codes) == len(weights) <= 7 and sum(weights) == count == 200
+                events += count
+        assert events == 2400
+        del seen[:]
+        plain = {"query": {"bool": {"must": [{"match_phrase": {"eventName": "GetObject"}}],
+                                    "must_not": [{"match_phrase": {"eventName": "weighed"}}]}},
+                 "size": 0, "track_total_hits": True}
+        assert _same(alone.search([INDEX], plain), planner.search([INDEX], plain))
+        assert seen and all(weigh is None for weigh, _ in seen)
+    finally:
+        for node in nodes:
+            del node.node.answer
+
+
+def test_a_node_that_runs_older_code_is_still_understood(tmp_path):
+    """A node that does not know of weighing answers with one number for each event.
+    The planner takes that as well, and weighs it itself."""
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    older, newer = Running(root), Running(root)
+    planner = planner_of(root, [older.url, newer.url])
+    seen = []
+    scan = older.node._scan
+    older.node._scan = lambda body, items, footers, weigh=False: scan(body, items, footers)
+    for node in (older, newer):
+        _listening_in(node, seen)
+    try:
+        for body in (BODIES[11], BODIES[12], BODIES[13]):
+            assert "aggs" in body
+            assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+        parts = set([len(collected) for _, results in seen for _, collected, _ in results
+                     if collected is not None])
+        assert parts == set([3, 4]) and all(weigh is True for weigh, _ in seen)
+        assert planner._fan.counts["moved_chunks"] == 0
+        assert len(planner._fan.nodes()) == 2
+    finally:
+        planner.close()
+        older.stop()
+        newer.stop()
+        alone.close()
+
+
+def test_what_makes_a_weighed_answer_complete():
+    body = {"size": 0, "aggs": {"names": {"terms": {"field": "eventName"}}}}
+    item = ("segment", 0, INDEX, False, False, False)
+    keys = [(None, None, (("a",),)), (None, None, (("b",),))]
+
+    def numbers(*values):
+        return struct.pack("<%dI" % len(values), *values)
+
+    def complete(collected, count=5, weigh=True):
+        return remotefan._complete_scan(body, item, (count, collected, None), weigh)
+
+    marks = [(1, 0)]
+    assert complete((keys, numbers(0, 1), marks, numbers(3, 2)))
+    assert complete((keys, numbers(0, 1, 0, 0, 1), marks))              # an older node
+    assert complete((keys, numbers(0, 1, 0, 0, 1), marks), weigh=False)
+    # Weights that were not asked for, that are not one for each document, that are
+    # not whole numbers of four bytes, that do not add up to the events, or are none.
+    assert not complete((keys, numbers(0, 1), marks, numbers(3, 2)), weigh=False)
+    assert not complete((keys, numbers(0, 1), marks, numbers(5)))
+    assert not complete((keys, numbers(0, 1)[:7], marks, numbers(3, 2)[:7]))
+    assert not complete((keys, numbers(0, 1), marks, numbers(3, 3)))
+    assert not complete((keys, numbers(0, 1), marks, numbers(5, 0)))
+    assert not complete(([], numbers(0, 1), marks, numbers(3, 2)))
+    assert not complete((keys, numbers(0, 1, 0), marks))
+
+
+def test_the_scans_a_node_keeps_tell_weighed_from_plain(tmp_path, monkeypatch):
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
+    node = SearchNode(engine, KEY)
+    asked = []
+
+    def scan(body, items, footers, weigh=False):
+        asked.append(weigh)
+        return [[1, ["weighed" if weigh else "plain"], None] for _ in items]
+
+    monkeypatch.setattr(node, "_scan", scan)
+    try:
+        weighed = dict(_scan_payload(0), weigh=True)
+        assert node.scan(_scan_payload(0)) == [[1, ["plain"], None]]
+        assert node.scan(weighed) == [[1, ["weighed"], None]]
+        assert node.scan(_scan_payload(0)) == [[1, ["plain"], None]]
+        assert node.scan(weighed) == [[1, ["weighed"], None]]
+        # Anything but `true` is not asked for.
+        assert node.scan(dict(_scan_payload(0), weigh=1)) == [[1, ["plain"], None]]
+        assert asked == [False, True]
+        assert node.stats()["scan_cache"]["entries"] == 2
+    finally:
+        node.close()
+
+
+def test_an_asker_that_hung_up_is_counted_and_not_printed(tmp_path, capfd):
+    """A planner that waits no longer for a node closes its connection. The answer
+    then has nowhere to go: the node counts that and prints nothing."""
+    node = Running(str(tmp_path))
+    waiting, go = threading.Event(), threading.Event()
+
+    def slow(path, body):
+        waiting.set()
+        assert go.wait(10)
+        return b"x" * (4 << 20)
+
+    node.node.encoded_answer = slow
+    try:
+        payload = wire.dumps(_scan_payload(1))
+        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, payload, time.time()))
+        headers["Content-Length"] = str(len(payload))
+        asker = socket.create_connection(("127.0.0.1", node.port), timeout=5)
+        head = "POST %s HTTP/1.1\r\nHost: node\r\n%s\r\n" % (
+            SCAN_PATH, "".join("%s: %s\r\n" % pair for pair in headers.items()))
+        asker.sendall(head.encode("ascii") + payload)
+        assert waiting.wait(5)
+        # Closed at once, with what the node sends from now on refused.
+        asker.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        asker.close()
+        time.sleep(0.2)
+        go.set()
+        deadline = time.monotonic() + 5
+        while node.node.stats()["hung_up"] < 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert node.node.stats()["hung_up"] == 1
+        assert "Traceback" not in capfd.readouterr().err
+        # Another fault under a request is still printed, and is not counted as that.
+        try:
+            raise ValueError("a fault of the node itself")
+        except ValueError:
+            node.server.handle_error(None, ("127.0.0.1", 1))
+        assert "a fault of the node itself" in capfd.readouterr().err
+        assert node.node.stats()["hung_up"] == 1
+        # The node goes on answering.
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        go.set()
+        node.stop()
 
 
 def test_a_node_says_what_it_did(cluster):
@@ -525,7 +704,7 @@ def test_overlapping_scans_share_work_and_release_waiters_on_error(tmp_path, mon
     first, second = threading.Event(), threading.Event()
     calls = []
 
-    def scan(body, items, footers):
+    def scan(body, items, footers, weigh=False):
         group = [item[1] for item in items]
         calls.append(group)
         if len(calls) == 1:
@@ -563,7 +742,7 @@ def test_scan_cache_identity_and_both_size_limits(tmp_path, monkeypatch):
     engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
     node = SearchNode(engine, KEY)
     monkeypatch.setattr(searchnode, "_SCAN_ENTRIES", 2)
-    monkeypatch.setattr(node, "_scan", lambda body, items, footers:
+    monkeypatch.setattr(node, "_scan", lambda body, items, footers, weigh=False:
                         [[1, None, None] for _ in items])
     try:
         node.scan(_scan_payload(0, 1))
@@ -585,14 +764,14 @@ def test_scan_cache_identity_and_both_size_limits(tmp_path, monkeypatch):
         node.close()
 
 
-@pytest.mark.parametrize("failure", ["page", "malformed", "keys", "aggregation"])
+@pytest.mark.parametrize("failure", ["page", "malformed", "keys", "aggregation", "weights"])
 def test_incomplete_signed_answers_are_reassigned(tmp_path, failure):
     root = str(tmp_path / "chunks")
     alone, _ = filled(root)
     broken, healthy = Running(root), Running(root)
     planner = planner_of(root, [broken.url, healthy.url])
     original = broken.node.answer
-    body = BODIES[11] if failure == "aggregation" else BODIES[2]
+    body = BODIES[11] if failure in ("aggregation", "weights") else BODIES[2]
     damaged = []
 
     def answer(path, payload):
@@ -608,6 +787,16 @@ def test_incomplete_signed_answers_are_reassigned(tmp_path, failure):
                 if result[0]:
                     damaged.append(path)
                     result[2 if failure == "keys" else 1] = None
+                    break
+        if path == SCAN_PATH and failure == "weights":
+            for result in reply["results"]:
+                if result[0]:
+                    # One event more than the chunk has.
+                    damaged.append(path)
+                    weights = _numbers(result[1][3])
+                    weights[0] += 1
+                    result[1][3] = base64.b64encode(
+                        array("I", weights).tobytes()).decode("ascii")
                     break
         return reply
 
@@ -697,7 +886,7 @@ def test_exact_reply_is_authenticated_and_signed_for_each_request(tmp_path, monk
     payload = wire.dumps(_scan_payload(1))
     calls = []
 
-    def scan(body, items, footers):
+    def scan(body, items, footers, weigh=False):
         calls.append(items)
         return [[1, None, None]]
 
@@ -1101,6 +1290,64 @@ def test_a_node_that_is_no_longer_there_is_not_waited_for(tmp_path):
         assert looks == ["a"] * remotefan.PROBE_MISSES
     finally:
         release.set()
+        fleet.fan.close()
+
+
+def test_silent_nodes_are_asked_side_by_side(tmp_path):
+    """Three of four nodes take a request and go silent. Asking whether they are
+    there takes as long as one of them takes to not say so, not three times that."""
+    fleet = Fleet(tmp_path, hosts=("a", "b", "c", "d"), probe=0.05)
+    release = threading.Event()
+    looks = []
+
+    def alive(node):
+        looks.append((node.host, time.monotonic()))
+        time.sleep(0.4)
+        return False
+
+    fleet.fan._alive = alive
+    for host in "abc":
+        fleet.told[host] = waits(release)
+    try:
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        # Two looks of 0.4 seconds; one node after the other would be six of them.
+        assert time.monotonic() - began < 1.9
+        assert fleet.fan.counts["given_up"] == 3
+        first = sorted(looks, key=lambda look: look[1])[:3]
+        assert sorted(host for host, _ in first) == ["a", "b", "c"]
+        assert first[-1][1] - first[0][1] < 0.3
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_could_not_be_asked_is_not_counted_against(tmp_path, monkeypatch):
+    """Every thread that asks is held by a look that does not come back (a name that
+    is not resolved): of the nodes that could not be asked nothing is known, and
+    they are not given up for it."""
+    monkeypatch.setattr(remotefan, "_LOOKERS", 1)
+    monkeypatch.setattr(remotefan, "_HEALTH_TIMEOUT", 0.1)
+    monkeypatch.setattr(remotefan, "_TICK", 0.05)
+    fleet = Fleet(tmp_path)
+    held = threading.Event()
+    fleet.fan._alive = lambda node: held.wait(20) and False
+    try:
+        nodes = fleet.nodes
+        # The first look holds the only thread: "a" has not said it is there, "b"
+        # could not be asked.
+        assert fleet.fan._there(nodes) == set([nodes[1].place])
+        assert fleet.fan._there(nodes) == set([node.place for node in nodes])
+        held.set()
+        assert _settled(lambda: fleet.fan._there(nodes) == set())
+        # A look that breaks is a miss. Threads that were stopped under a search
+        # (the engine is being closed) give no one up.
+        fleet.fan._alive = lambda node: 1 // 0
+        assert fleet.fan._there(nodes) == set()
+        fleet.fan._lookers.shutdown(wait=False)
+        assert fleet.fan._there(nodes) == set([node.place for node in nodes])
+    finally:
+        held.set()
         fleet.fan.close()
 
 

@@ -126,6 +126,17 @@ The signed `GET /v1/stats` response includes `scan_cache`. Its `hits` count
 reused answers, `shared` counts requests that joined a scan already running, and
 `misses` counts new scans, all measured in chunks. Check these alongside latency
 for first-time queries. A high hit rate can hide the cost of a cold scan.
+`hung_up` counts the answers a node had nowhere to send, because the server had
+closed the connection: it gave the node up, or took the answer of another node
+first. A number that keeps rising means the node is often the slow one.
+
+For an aggregation a node answers with the different values of each chunk and how
+many events have each, not with one entry for each event, so the server's memory
+does not grow with the number of events it counts. The exceptions are `percentiles`,
+and a sum or an average of numbers with fractions: those need every event in the
+order it came in, and the server then holds a number for each matching event while
+it answers. Its memory grows with the size of such a search, so give the server
+room for the largest one you expect to run.
 
 Each node keeps up to 64 MiB of per-chunk scan answers. An additional 8 MiB
 stores encoded replies for exact repeats of an entire scan or page request.

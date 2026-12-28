@@ -99,6 +99,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert fixed["node_health_timeout_seconds"] == remotefan._HEALTH_TIMEOUT
     assert fixed["fewest_chunks_before_a_search_is_spread"] == fanout.MIN_CHUNKS
     assert fixed["threads_that_talk_to_nodes"] == remotefan._MAX_THREADS
+    assert fixed["threads_that_ask_nodes_whether_they_are_there"] == remotefan._LOOKERS
+    assert fixed["aggregations_remembered_as_not_answered_by_counts"] == \
+        search._ONE_BY_ONE_KEPT
+    assert "side by side" in server["settings"][remotefan.PROBE_VARIABLE]["meaning"]
 
 
 def test_the_reader_settings_are_those_of_the_command():

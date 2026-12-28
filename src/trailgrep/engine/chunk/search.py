@@ -44,11 +44,13 @@ clause on `_all` the answer it has for the row.
 from __future__ import annotations
 
 import heapq
+import json
 import os
 import re
+import threading
 import time
 from array import array
-from collections import Counter
+from collections import Counter, OrderedDict
 from itertools import compress
 from typing import (Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set,
                     Tuple)
@@ -1361,9 +1363,14 @@ def _page_rows(view: _View, rows: Sequence[int], plan: SearchPlan, size: int,
 
 
 class _Thin(object):
-    """Builds the documents the aggregations run over."""
+    """Builds the documents the aggregations run over.
 
-    def __init__(self, body_aggs: Any) -> None:
+    With `weigh` it keeps, for the events of each chunk, the distinct documents and
+    how many events each stands for, and not one entry per event: what
+    `weighted.aggregate` reads, and all a search over many events has to hold or to
+    send. `docs` cannot be given then."""
+
+    def __init__(self, body_aggs: Any, weigh: bool = False) -> None:
         fields = agg_fields(body_aggs)
         #: The fields whose leaves the aggregations read.
         self.dynamic = [name for name in fields if _kind(name) != "datetime"]
@@ -1385,6 +1392,13 @@ class _Thin(object):
         self.keys: List[Any] = []
         self.codes: List[int] = []
         self._known: Dict[Any, int] = {}
+        #: With `weigh`, once `settle` ran: `codes` has every document once for each
+        #: stretch of `marks`, in the order its first event came in, and `weights`
+        #: has beside each the number of events of that stretch it stands for.
+        self.weigh = weigh
+        self.weights: List[int] = []
+        self._settled = 0           # the codes before this one are weighed
+        self._settled_marks = 0     # the marks before this one are of weighed codes
         #: Where in `codes` the events of each chunk they were first written in begin,
         #: as `((place of the index, uid of that chunk), position)`: what puts the
         #: events back in the order they came in, whatever order the chunks were read.
@@ -1398,21 +1412,53 @@ class _Thin(object):
         """One document per event that was added, in the order the events came into
         their index, the indexes in the order they were named: a sum of fractions and
         the spelling of a bucket's key depend on that order in their last digit."""
+        if self.weigh:
+            raise ValueError("the events were weighed: they cannot be given one by one")
         things = self.things
-        return [things[code] for code in self._ordered()]
+        return [things[code] for code in self._ordered(self.codes)]
 
-    def _ordered(self) -> List[int]:
-        """For every event that was added the position of its document, in the order
-        the events came into their index."""
-        codes, marks = self.codes, self.marks
+    def _ordered(self, values: List[int]) -> List[int]:
+        """`values` (`codes`, or the `weights` beside them) in the order the events
+        came into their index."""
+        marks = self.marks
         for at in range(len(marks) - 1):
             if marks[at][0] > marks[at + 1][0]:
-                ends = [start for _, start in marks[1:]] + [len(codes)]
+                ends = [start for _, start in marks[1:]] + [len(values)]
                 ordered: List[int] = []
                 for (_, start), end in sorted(zip(marks, ends), key=lambda item: item[0][0]):
-                    ordered.extend(codes[start:end])
+                    ordered.extend(values[start:end])
                 return ordered
-        return codes
+        return values
+
+    def settle(self) -> None:
+        """With `weigh`: turn the events added since the last call into their distinct
+        documents and the number of events of each. Called when a chunk was added, so
+        that no more than the events of one chunk are ever held one by one."""
+        codes, marks = self.codes, self.marks
+        start = self._settled
+        if not self.weigh or start == len(codes):
+            return
+        first = self._settled_marks
+        edges = [mark[1] for mark in marks[first:]]
+        edges.append(len(codes))
+        fresh: List[int] = []
+        weights = self.weights
+        begin = start
+        for number, end in enumerate(edges):
+            if end > begin:
+                # A `Counter` keeps its keys in the order they were first met. The
+                # events before the first new mark go on with the stretch before them:
+                # a document that is there already is then twice in `codes`, which
+                # `aggregated` adds up.
+                counts = Counter(codes[begin:end])
+                fresh.extend(counts)
+                weights.extend(counts.values())
+            if number < len(edges) - 1:
+                marks[first + number] = (marks[first + number][0], start + len(fresh))
+            begin = end
+        codes[start:] = fresh
+        self._settled = len(codes)
+        self._settled_marks = len(marks)
 
     def aggregated(self, spec: Any) -> Optional[Dict[str, Any]]:
         """The aggregations of `spec` over the events that were added, worked out from
@@ -1422,9 +1468,15 @@ class _Thin(object):
         runs = compile_aggs(spec)
         if runs is None:
             return None
-        codes = self._ordered()
-        counts = Counter(codes)
         things = self.things
+        if self.weigh:
+            self.settle()
+            weighed: Dict[int, int] = {}
+            for code, weight in zip(self._ordered(self.codes), self._ordered(self.weights)):
+                weighed[code] = weighed.get(code, 0) + weight
+            return aggregate(runs, [(things[code], weight) for code, weight in weighed.items()])
+        codes = self._ordered(self.codes)
+        counts = Counter(codes)
         # The documents in the order their first events came in, as `docs` has them.
         return aggregate(runs, [(things[code], counts[code]) for code in dict.fromkeys(codes)])
 
@@ -1444,15 +1496,24 @@ class _Thin(object):
         self.keys.append(key)
         return code
 
-    def export(self) -> Tuple[List[Any], bytes, List[Tuple[int, int]]]:
-        """What was added, for `absorb` in another process."""
-        return (self.keys, array("I", self.codes).tobytes(),
-                [(key[1], start) for key, start in self.marks])
+    def export(self) -> Tuple[Any, ...]:
+        """What was added, for `absorb` in another process: the keys, the codes, the
+        marks and, with `weigh`, the weights."""
+        self.settle()
+        out: Tuple[Any, ...] = (self.keys, array("I", self.codes).tobytes(),
+                                [(key[1], start) for key, start in self.marks])
+        if self.weigh:
+            out += (array("I", self.weights).tobytes(),)
+        return out
 
     def absorb(self, keys: List[Any], codes: bytes, marks: List[Tuple[int, int]],
-               position: int) -> None:
+               position: int, weights: Optional[bytes] = None) -> None:
         """Add what a `_Thin` in another process collected from one chunk of the index
-        at `position`."""
+        at `position`. With `weigh`, what comes without `weights` (a node that runs
+        older code) is weighed here."""
+        if weights is not None and not self.weigh:
+            raise ValueError("weighed events came to a search that reads them one by one")
+        self.settle()
         known = self._known
         local = []
         for key in keys:
@@ -1464,6 +1525,16 @@ class _Thin(object):
         self.codes.extend([local[code] for code in given])
         self.marks.extend([((position, uid), base + start) for uid, start in marks])
         self._origin = None
+        if weights is not None:
+            counted = array("I")
+            counted.frombytes(weights)
+            if len(counted) != len(given):
+                raise ValueError("the weights of a chunk do not go with its documents")
+            self.weights.extend(counted)
+            self._settled = len(self.codes)
+            self._settled_marks = len(self.marks)
+        else:
+            self.settle()
 
     def _uses(self, spec: Any) -> None:
         if not isinstance(spec, dict):
@@ -1625,15 +1696,18 @@ class Job(object):
 
 
 #: What `scan_chunk` returns: the number of matching rows, the aggregation documents
-#: (`_Thin.export`) or None, and the page keys (`_page_keys`) or None.
-Scanned = Tuple[int, Optional[Tuple[List[Any], bytes, List[Tuple[int, int]]]],
+#: (`_Thin.export`: keys, codes, marks and, when they were weighed, weights) or None,
+#: and the page keys (`_page_keys`) or None.
+Scanned = Tuple[int, Optional[Tuple[Any, ...]],
                 Optional[Tuple[List[int], List[Tuple[int, int]]]]]
 
 
 def scan_chunk(job: Job, segment: Segment, ordinal: int, index: str, inside: bool,
-               within: bool, paged: bool) -> Scanned:
+               within: bool, paged: bool, weigh: bool = False) -> Scanned:
     """Everything a search needs of one chunk except its rows: the count of matches,
-    what the aggregations read of them, and which rows can be on the page."""
+    what the aggregations read of them, and which rows can be on the page. With
+    `weigh` the aggregation documents come with the number of events each stands for,
+    and not once per event (`_Thin`)."""
     info = segment.chunks[ordinal]
     view = _View(job.decode(segment.chunk_bytes(ordinal)), info, index)
     rows: Optional[List[int]] = None
@@ -1644,7 +1718,7 @@ def scan_chunk(job: Job, segment: Segment, ordinal: int, index: str, inside: boo
         count = len(rows)
     collected = None
     if job.spec is not None and count:
-        thin = _Thin(job.spec)
+        thin = _Thin(job.spec, weigh)
         if not thin.add_rows(view, rows):
             if docs is None:
                 docs = view.docs(rows)
@@ -1721,7 +1795,8 @@ def _reads(plan: SearchPlan, found: List[Target], whole: bool, low: Optional[int
 
 
 def _scan_page(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan: Any,
-               items: List[Any], places: List[int]) -> Optional[List[Scanned]]:
+               items: List[Any], places: List[int],
+               weigh: bool = False) -> Optional[List[Scanned]]:
     """Count every match, but only ask for page keys where they can still win.
 
     A filtered query cannot know its page boundary from the footers alone. For a
@@ -1731,7 +1806,7 @@ def _scan_page(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan:
     """
     if not (plan.keys and plan.size and plan.counted and plan.after is None
             and not plan.aggs and len(items) >= 32):
-        return fan.scan(body, items)
+        return fan.scan(body, items, weigh) if weigh else fan.scan(body, items)
     first = max(1, fan.workers) * _BATCH_PER_WORKER
     if len(items) < 4 * first or not all(item[-1] for item in items):
         return fan.scan(body, items)
@@ -1783,7 +1858,8 @@ def _fanned(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan: An
     if not fan.worth(len(items), heavy):
         return None
     try:
-        results = _scan_page(plan, dict(body, query=plan.query), found, fan, items, places)
+        results = _scan_page(plan, dict(body, query=plan.query), found, fan, items, places,
+                             thin is not None and thin.weigh)
     except Vanished:
         # A worker opens a segment file by its path, and a merge removed one after the
         # folder was listed. This process has those files open, so it reads the chunks
@@ -1799,7 +1875,8 @@ def _fanned(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan: An
     for place, (count, collected, keys) in zip(places, results):
         total += count
         if collected is not None and thin is not None:
-            thin.absorb(collected[0], collected[1], collected[2], found[place][3])
+            thin.absorb(collected[0], collected[1], collected[2], found[place][3],
+                        collected[3] if len(collected) > 3 else None)
         if keys is None:
             continue
         if timed:
@@ -1924,12 +2001,62 @@ def page_rows(segment: Segment, ordinal: int, index: str, rows: Sequence[int],
     return [(doc.row, doc.seq) for doc in view.docs(rows)]
 
 
+#: The aggregations a search could not answer from the number of events of each
+#: document (a fraction turned up in a sum), by the indexes they were asked of: asked
+#: again, their events are read one by one at once, and not weighed first for nothing.
+_ONE_BY_ONE: "OrderedDict[str, None]" = OrderedDict()
+_ONE_BY_ONE_KEPT = 256
+_ONE_BY_ONE_LOCK = threading.Lock()
+
+
+def _asked(spec: Any, sources: Sequence[Source]) -> Optional[str]:
+    """A name for some aggregations over some indexes, for `_ONE_BY_ONE`."""
+    try:
+        return json.dumps([sorted(set([str(source[0]) for source in sources])), spec],
+                          sort_keys=True)
+    except (TypeError, ValueError):
+        return None
+
+
 def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
         decode: Callable[[Any], Any], token_hash: Callable[[str], int],
         fan: Any = None) -> Dict[str, Any]:
     """The answer to one planned search over `sources`. `fan` (`fanout.Fan`) reads the
-    chunks of a search that must look at all of them in worker processes."""
+    chunks of a search that must look at all of them in worker processes.
+
+    Aggregations that the number of events of each distinct document can answer
+    (`weighted.compile_aggs`) are collected that way, a few numbers for a chunk and
+    not one for each of its events. When a value then turns up that the counts cannot
+    answer for, the search is run once more with its events one by one."""
     started = time.time()
+    spec = body.get("aggs", body.get("aggregations", {})) if plan.aggs else None
+    weigh = spec is not None and compile_aggs(spec) is not None
+    name = _asked(spec, sources) if weigh else None
+    declined = False
+    if name is not None:
+        with _ONE_BY_ONE_LOCK:
+            if name in _ONE_BY_ONE:
+                _ONE_BY_ONE.move_to_end(name)
+                weigh, declined = False, True
+    answer = _run(plan, body, sources, decode, token_hash, fan, started, weigh, declined)
+    if answer is None:
+        if name is not None:
+            with _ONE_BY_ONE_LOCK:
+                _ONE_BY_ONE[name] = None
+                while len(_ONE_BY_ONE) > _ONE_BY_ONE_KEPT:
+                    _ONE_BY_ONE.popitem(last=False)
+        answer = _run(plan, body, sources, decode, token_hash, fan, started, False, True)
+    if answer is None:
+        raise EngineError("a search that reads its events one by one gave no answer")
+    return answer
+
+
+def _run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
+         decode: Callable[[Any], Any], token_hash: Callable[[str], int],
+         fan: Any, started: float, weigh: bool, declined: bool) -> Optional[Dict[str, Any]]:
+    """`run`. `weigh`: the aggregation documents are weighed; the answer is then None
+    when the counts cannot give it. `declined`: the counts are known not to give it,
+    and are not asked."""
     need = need_of(plan.query)
     low, high = time_bounds(plan.query)
     found = targets(sources, need, low, high, token_hash)
@@ -1941,7 +2068,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
         found.sort(key=lambda target: -target[1].chunks[target[2]].max_ns)
     else:
         found.sort(key=lambda target: target[1].chunks[target[2]].min_ns)
-    thin = _Thin(body.get("aggs", body.get("aggregations", {}))) if plan.aggs else None
+    thin = _Thin(body.get("aggs", body.get("aggregations", {})), weigh) if plan.aggs else None
     size = plan.size
     # The number of matches must be exact when the body asks for it, and when no hits
     # are asked for (a count is then all the answer there is).
@@ -2072,6 +2199,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
                     docs = view.docs(rows)
                 for doc in docs:
                     thin.add(doc)
+            thin.settle()
         if can_page and count:
             if docs is None:
                 wanted = _page_rows(view, range(view.count) if rows is None else rows,
@@ -2087,8 +2215,10 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
     if size:
         page = page_of(plan, page)[:size]
     aggregations = None
-    if thin is not None:
+    if thin is not None and not declined:
         aggregations = thin.aggregated(body.get("aggs", body.get("aggregations", {})))
+        if aggregations is None and thin.weigh:
+            return None
     response = respond(plan, [], total=total, page=page,
                        aggregated=thin.docs if thin is not None and aggregations is None
                        else None, aggregations=aggregations)

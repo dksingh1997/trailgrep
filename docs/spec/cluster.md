@@ -38,6 +38,23 @@ the server puts the answers together exactly as it does for its own workers. A s
 gives the same answer however it was spread; the tests compare the two for every kind
 of search.
 
+What a node sends back for an aggregation is small. The events of a chunk that agree
+in every field the aggregations read are one document, and the node answers with the
+distinct documents of the chunk and the number of events each stands for: counting
+19 million events by a field of a few hundred values sends a few numbers for each
+chunk, not one for each event. The server asks for that (`"weigh": true` in the
+request) when the aggregations are ones the counts answer exactly (`terms`,
+`date_histogram`, `cardinality`, `min`, `max`, and `sum`, `avg` and `stats` of whole
+numbers). A `percentiles`, and a sum or an average in which a fraction turns up, need
+the events one by one in the order they came in: the node then sends one number for
+each matching event, as it did for every aggregation before, and the server holds as
+many. When a fraction turns up in a search that was weighed, the server runs the
+search once more event by event, and remembers the aggregation (the last 256 of
+them, by the indexes they were asked of) so that the next search like it is not run
+twice. A node that runs older code ignores the request and answers event by event;
+the server takes that as well and weighs it itself, so the nodes and the server can be
+updated in any order.
+
 A search that reads fewer than four chunks or fewer than
 `TRAILGREP_CHUNK_SCAN_MIN_ROWS` events is read by the server itself, with or without
 nodes.
@@ -55,7 +72,7 @@ A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
 | Request | Signed | Answer |
 |---|---|---|
 | `GET /healthz` | no | `{"ok": true, "role": "search", "workers": N}` |
-| `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns |
+| `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns. With `"weigh": true` the aggregation documents of a chunk come with the number of events of each |
 | `POST /v1/page` | yes | For each chunk named in the request, the rows asked for |
 | `GET /v1/stats` | yes | Counters of the node, and of its bucket when it reads one |
 
@@ -125,13 +142,14 @@ names, which the planner asks for.
 | A node does not answer `/healthz` | It gets no chunks until it answers again (looked at every 10 seconds) |
 | A node fails, or does not answer within `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 s), in the middle of a search | It is dropped from the list, and its share is sent to the nodes that are left, in the same search. The search does not fail |
 | A node is gone without a word: its machine stopped, or the network between dropped | A connection that is not taken within `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` (3 s) is a failure like a refused one: the node is dropped and its share goes to the others |
-| A node took a request and then stops answering: the process is frozen, the machine hangs | Every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2 s) the search asks the nodes it still waits for whether they answer `/healthz`. A node that does not, twice in a row, is given up at once: it is dropped, its request is abandoned and its share goes to the others. With the defaults that is 6 to 8 seconds after it stopped, not 120 |
+| A node took a request and then stops answering: the process is frozen, the machine hangs | Every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2 s) the search asks the nodes it still waits for whether they answer `/healthz`. A node that does not, twice in a row, is given up at once: it is dropped, its request is abandoned and its share goes to the others. With the defaults that is 6 to 8 seconds after it stopped, not 120. The nodes are asked side by side, so that is as long when several of them stop at once |
 | A node is there and one request of it hangs or is slow: a worker process that is stuck, a slow disk, a processor that is taken | Once another node has answered and `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5 s) pass without a further answer, the chunks still owed are also asked of a node that answered. The first answer is used and the other request is abandoned. The slow node stays in the list, because it answers `/healthz`. A chunk is only read, so asking twice is safe; it costs the work of the slower request. With one node there is nobody to ask, and the timeout applies |
 | A worker process of a node ends under a search: it was killed, or the machine ran out of memory | The node notices within half a second that its worker processes are no longer the ones the search started with. It reads the chunks of that request in its own process and starts a new set of worker processes for the next one. A pool of processes never hands out again what was with a worker that ended, so before this the request waited until the planner's timeout |
 | Every node is gone | The worker processes of the server read the chunks (when `TRAILGREP_CHUNK_SCAN_WORKERS` is 2 or more), otherwise the search reads them itself. The search is slower and does not fail |
 | A node says a segment is gone (a merge replaced it) | An open local file can still serve the search. For a vanished bucket segment the planner refreshes the listing and retries within the same search, with a bounded retry count |
 | A reply omits a requested chunk, page row or required scan data | The planner redistributes the affected share and falls back to a local read if necessary |
 | A node answers with a wrong signature | It counts as failed |
+| The server no longer waits for a node (it gave it up, or the answer of another node came first) and closes the connection | The node finishes what it was reading and has nowhere to send it. It counts that as `hung_up` in `GET /v1/stats` and prints nothing: it is not a fault of the node |
 | Nodes are named and the cluster key is missing or shorter than 16 characters | Searches that would use the nodes fail with a message that names both variables |
 
 A node keeps nothing that has to survive it. A node that is started again is used

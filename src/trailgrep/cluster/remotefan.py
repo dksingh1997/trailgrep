@@ -26,7 +26,9 @@ What happens when a node fails:
 - It stops answering while a search waits for it (the process is frozen, the machine
   hangs): every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` the search asks the nodes
   it waits for whether they are there. One that does not say so `PROBE_MISSES` times
-  in a row is given up at once, not when the timeout is over.
+  in a row is given up at once, not when the timeout is over. The nodes are asked
+  side by side: a look takes as long as one node may take to say so, however many of
+  them are silent.
 - It is there and one request of it is stuck or slow (a worker process that hangs, a
   disk that does): when a node has answered and `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS`
   pass without another answer, what is still owed is also asked of a node that
@@ -47,7 +49,7 @@ import time
 from array import array
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_for
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 from ..engine import EngineError
@@ -83,19 +85,33 @@ _TICK = 0.5
 #: Seconds between two looks at which nodes there are and which of them answer.
 REFRESH_SECONDS = 10.0
 _HEALTH_TIMEOUT = 2.0
+#: The threads that ask the nodes a search waits for whether they are there.
+_LOOKERS = 8
 _MAX_THREADS = 64
 _CODE_BYTES = array("I").itemsize   # search._Thin.export
 
 
-def _complete_scan(body: Dict[str, Any], item: Any, result: Any) -> bool:
-    """Reject a chunk whose total arrived without the promised keys or aggregation."""
+def _complete_scan(body: Dict[str, Any], item: Any, result: Any, weigh: bool = False) -> bool:
+    """Reject a chunk whose total arrived without the promised keys or aggregation.
+    `weigh`: weighed aggregation documents were asked for; a node that runs older
+    code still answers with one per event, which is taken as well."""
     count, collected, keys = result
     if count < 0:
         return False
     aggregated = bool(body.get("aggs") or body.get("aggregations"))
     if (collected is not None) != (aggregated and count > 0):
         return False
-    if collected is not None and (not collected[0] or len(collected[1]) != count * _CODE_BYTES):
+    if collected is not None and len(collected) > 3:
+        # Every document once for a stretch of events, and the events it stands for.
+        if not weigh or not collected[0] or len(collected[3]) != len(collected[1]) \
+                or len(collected[3]) % _CODE_BYTES:
+            return False
+        weights = array("I")
+        weights.frombytes(collected[3])
+        if sum(weights) != count or 0 in weights:
+            return False
+    elif collected is not None and (not collected[0]
+                                    or len(collected[1]) != count * _CODE_BYTES):
         return False
     if (keys is not None) != (item[5] and count > 0):
         return False
@@ -264,6 +280,7 @@ class RemoteFan(object):
         self._first_look = threading.Lock()
         self._lock = threading.Lock()
         self._threads: Optional[ThreadPoolExecutor] = None
+        self._lookers: Optional[ThreadPoolExecutor] = None
         #: What was asked of the nodes: for the health page and the benchmarks.
         self.counts = {"requests": 0, "failed": 0, "moved_chunks": 0, "local_chunks": 0,
                        "given_up": 0, "hedged_chunks": 0}
@@ -376,20 +393,26 @@ class RemoteFan(object):
     def worth(self, chunks: int, rows: int) -> bool:
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
 
-    def scan(self, body: Dict[str, Any], items: List[Any]) -> Optional[List[Any]]:
+    def scan(self, body: Dict[str, Any], items: List[Any],
+             weigh: bool = False) -> Optional[List[Any]]:
         """`search.scan_chunk` for every item, in order (`fanout.Fan.scan`)."""
         try:
             packed = wire.pack(body)
         except wire.WireError:
-            return self.local.scan(body, items) if self.local is not None else None
+            return self.local.scan(body, items, weigh) if self.local is not None else None
+
+        def request(share: List[Any]) -> Dict[str, Any]:
+            asked = {"body": packed, "items": [self._named(item[0]) + list(item[1:])
+                                               for item in share]}
+            if weigh:
+                asked["weigh"] = True
+            return self._with_footers(asked, share)
+
         return self._spread(
-            SCAN_PATH, items,
-            lambda share: self._with_footers(
-                {"body": packed, "items": [self._named(item[0]) + list(item[1:])
-                                           for item in share]}, share),
-            wire.unpack_scanned,
-            lambda item, result: _complete_scan(body, item, result),
-            lambda share: self.local.scan(body, share) if self.local is not None else None)
+            SCAN_PATH, items, request, wire.unpack_scanned,
+            lambda item, result: _complete_scan(body, item, result, weigh),
+            lambda share: (self.local.scan(body, share, weigh)
+                           if self.local is not None else None))
 
     def page(self, items: List[Any]) -> Optional[List[Any]]:
         """Rows of some chunks as `(row, number of the event)` (`fanout.Fan.page`)."""
@@ -415,8 +438,10 @@ class RemoteFan(object):
     def close(self) -> None:
         with self._lock:
             threads, self._threads = self._threads, None
-        if threads is not None:
-            threads.shutdown(wait=False)
+            lookers, self._lookers = self._lookers, None
+        for pool in (threads, lookers):
+            if pool is not None:
+                pool.shutdown(wait=False)
         if self.local is not None:
             self.local.close()
 
@@ -520,6 +545,36 @@ class RemoteFan(object):
     def _alive(self, node: _Node) -> bool:
         return self._health((node.name, node.host, node.port, node.secure)) is not None
 
+    def _there(self, nodes: List[_Node]) -> Set[Tuple[str, int]]:
+        """The places of those of `nodes` that say they are there. They are asked side
+        by side and waited for as long as one look may take (a connection and an
+        answer): one that has not said so by then, because its name is still being
+        looked up, has not. A node that could not be asked at all (every thread that
+        asks is held by an earlier look) is not counted against: nothing is known of
+        it."""
+        try:
+            with self._lock:
+                if self._lookers is None:
+                    self._lookers = ThreadPoolExecutor(_LOOKERS,
+                                                       thread_name_prefix="trailgrep-looks")
+                lookers = self._lookers
+            asked = [(lookers.submit(self._alive, node), node) for node in nodes]
+        except RuntimeError:        # the threads were stopped: `close` was called
+            return set([node.place for node in nodes])
+        done, _ = wait_for([future for future, _ in asked],
+                           timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        there = set()
+        for future, node in asked:
+            if future in done:
+                try:
+                    if future.result():
+                        there.add(node.place)
+                except Exception:   # noqa: BLE001 - a look that failed is a miss
+                    pass
+            elif future.cancel():
+                there.add(node.place)
+        return there
+
     def _round(self, path: str, asked: List[Tuple[_Node, List[int]]], payloads: List[Any],
                items: List[Any], payload_of: Any, read: Any, valid: Any,
                results: List[Any], failed: set) -> List[int]:
@@ -585,8 +640,9 @@ class RemoteFan(object):
                     owing: Dict[Tuple[str, int], _Node] = {}
                     for node, _, _ in waiting.values():
                         owing.setdefault(node.place, node)
+                    there = self._there(list(owing.values()))
                     for place, node in owing.items():
-                        if self._alive(node):
+                        if place in there:
                             misses.pop(place, None)
                             continue
                         misses[place] = misses.get(place, 0) + 1

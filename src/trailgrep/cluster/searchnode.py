@@ -32,6 +32,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -139,7 +140,9 @@ class _Scans:
     def read(self, payload: Any, items: List[Any], run: Any) -> List[Any]:
         # Hash each item with the complete packed body, preserving key order.
         # Never retain the request, including a potentially very large query.
-        body = hashlib.sha256(wire.dumps(payload["body"])).digest()
+        # Weighed answers (`search.scan_chunk`) are other answers than plain ones.
+        body = hashlib.sha256(wire.dumps(payload["body"])
+                              + (b"\0weigh" if payload.get("weigh") is True else b"")).digest()
         keys = [hashlib.sha256(body + wire.dumps(item)).digest() for item in payload["items"]]
         flight: Future = Future()
         owned: List[bytes] = []
@@ -226,8 +229,10 @@ class SearchNode(object):
         from ..engine.chunk.remote import _size
 
         self._replies = _Replies(_size(reply_cache_bytes, REPLY_CACHE_VARIABLE, _REPLY_BYTES))
+        #: `hung_up`: the asker closed the connection before its answer was written
+        #: (a planner that gave up on this node, or asked another one as well).
         self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
-                        "busy_seconds": 0.0}
+                        "hung_up": 0, "busy_seconds": 0.0}
         self._count_lock = threading.Lock()
         self.started = time.time()
 
@@ -305,8 +310,12 @@ class SearchNode(object):
 
     def scan(self, payload: Any) -> Any:
         """`{"body": ..., "items": [[segment, size, chunk, index, inside, within,
-        paged], ...]}` to the packed answers, in the order of the items."""
+        paged], ...]}` to the packed answers, in the order of the items. With
+        `"weigh": true` the aggregation documents of a chunk come with the number of
+        events each stands for, and not once per event (`search.scan_chunk`): a
+        planner that can read that asks for it."""
         started = time.monotonic()
+        weigh = payload.get("weigh") is True
         body = wire.unpack(payload["body"])
         if not isinstance(body, dict):
             raise wire.WireError("the body of a search is an object")
@@ -315,22 +324,24 @@ class SearchNode(object):
                  for key, size, ordinal, index, inside, within, paged in payload["items"]]
         footers = payload.get("footers")
         self._check_footers(items, footers)
-        results = self._scans.read(payload, items, lambda todo: self._scan(body, todo, footers))
+        results = self._scans.read(payload, items,
+                                   lambda todo: self._scan(body, todo, footers, weigh))
         self._count("scans")
         self._count("chunks", len(items))
         self._count("busy_seconds", time.monotonic() - started)
         return results
 
-    def _scan(self, body: Dict[str, Any], items: List[Any], footers: Any) -> List[Any]:
+    def _scan(self, body: Dict[str, Any], items: List[Any], footers: Any,
+              weigh: bool = False) -> List[Any]:
         self._warm([(item[0], item[1]) for item in items], footers)
         results = None
         pool = self._pool()
         if pool is not None:
-            results = pool.scan(body, items)
+            results = pool.scan(body, items, weigh)
         if results is None:
             with _SERIAL:
                 results = fanout.scan(("node-%d-%d" % (os.getpid(), next(_JOBS)), body,
-                                       self.reference, items))
+                                       self.reference, items, weigh))
         return wire.pack_scanned(results)
 
     def page(self, payload: Any) -> Any:
@@ -507,6 +518,14 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
         ThreadingHTTPServer.__init__(self, address, _Handler)
         self.node = node
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A planner that waits no longer for this node hangs up, and the answer then
+        # has nowhere to go. That is counted; it is not a fault of the node to print.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionError, TimeoutError)):
+            self.node._count("hung_up")
+            return
+        ThreadingHTTPServer.handle_error(self, request, client_address)
 
 
 def make_server(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> Any:

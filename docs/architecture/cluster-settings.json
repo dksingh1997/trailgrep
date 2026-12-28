@@ -30,7 +30,7 @@
       "TRAILGREP_CHUNK_SEARCH_NODES": {"default": "", "meaning": "the reader fleet: http://host:port addresses separated by commas; a DNS name that resolves to several machines stands for all of them"},
       "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
       "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": {"default_seconds": 3, "meaning": "how long a node has to take a connection. A node whose machine is gone does not refuse, it is silent; this is how long that silence is waited for. Never longer than the timeout above"},
-      "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": {"default_seconds": 2, "misses": 2, "meaning": "how often a search asks the nodes it waits for whether they still answer /healthz. One that does not, twice in a row, is given up at once and its chunks go to the others. 0: a node is waited for until the timeout"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": {"default_seconds": 2, "misses": 2, "meaning": "how often a search asks the nodes it waits for whether they still answer /healthz. One that does not, twice in a row, is given up at once and its chunks go to the others. The nodes are asked side by side, so a look takes as long as one node may take to answer, however many are silent. 0: a node is waited for until the timeout"},
       "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": {"default_seconds": 5, "meaning": "once a node has answered: after this long without another answer, what the slower nodes still owe is also asked of a node that answered, and the first answer is used. 0: never"},
       "TRAILGREP_CHUNK_SCAN_WORKERS": {"default": "processors - 1, at most 8", "meaning": "worker processes of the server itself; they read when no search node answers. 0: none"},
       "TRAILGREP_CHUNK_SCAN_MIN_ROWS": {"default": 40000, "meaning": "a search that reads fewer events is not spread at all"},
@@ -44,7 +44,9 @@
       "node_health_check_every_seconds": 10,
       "node_health_timeout_seconds": 2,
       "fewest_chunks_before_a_search_is_spread": 4,
-      "threads_that_talk_to_nodes": 64
+      "threads_that_talk_to_nodes": 64,
+      "threads_that_ask_nodes_whether_they_are_there": 8,
+      "aggregations_remembered_as_not_answered_by_counts": 256
     }
   },
 

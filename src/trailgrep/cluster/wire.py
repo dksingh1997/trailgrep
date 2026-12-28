@@ -129,25 +129,33 @@ def pack_scanned(results: List[Any]) -> List[Any]:
     out = []
     for count, collected, keys in results:
         if collected is not None:
+            weights = collected[3:]
             collected = [[_pack_key(key) for key in collected[0]],
                          base64.b64encode(collected[1]).decode("ascii"),
                          [list(mark) for mark in collected[2]]]
+            if weights:
+                # The documents were weighed (`search._Thin`): how many events each
+                # of the codes stands for.
+                collected.append(base64.b64encode(weights[0]).decode("ascii"))
         if keys is not None:
             keys = [list(keys[0]), [list(pair) for pair in keys[1]]]
         out.append([count, collected, keys])
     return out
 
 
-def unpack_scanned(items: Any) -> List[Tuple[int, Optional[Tuple[List[Any], bytes, List[Any]]],
+def unpack_scanned(items: Any) -> List[Tuple[int, Optional[Tuple[Any, ...]],
                                              Optional[Tuple[List[int], List[Any]]]]]:
     """What `pack_scanned` was given."""
     out = []
     try:
         for count, collected, keys in items:
             if collected is not None:
+                weights = collected[3:]
                 collected = ([_unpack_key(key) for key in collected[0]],
                              base64.b64decode(collected[1]),
                              [(mark[0], mark[1]) for mark in collected[2]])
+                if weights:
+                    collected += (base64.b64decode(weights[0]),)
             if keys is not None:
                 keys = ([int(row) for row in keys[0]],
                         [(pair[0], pair[1]) for pair in keys[1]])
