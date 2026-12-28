@@ -44,6 +44,8 @@ def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypat
     telemetry.observe("storage_duration_seconds", 1, {"operation": "put"})
     telemetry.observe("search_queue_wait_seconds", 0.2)
     telemetry.observe("search_execution_seconds", 0.8)
+    telemetry.observe("lock_wait_seconds", 0.2, {"lock": "bucket"})
+    telemetry.observe("lock_held_seconds", 2.0, {"lock": "bucket"})
     telemetry.inc("writer_segments_created_total")
     telemetry.inc("writer_chunks_created_total")
     reader = {"pool": dict.fromkeys(node_samples._POOL, 1),
