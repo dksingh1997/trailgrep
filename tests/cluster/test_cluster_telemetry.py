@@ -115,3 +115,90 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
     gc.collect()
     assert set(telemetry._groups) == before
     check(3)
+
+
+def _scrape(monkeypatch, role, values):
+    monkeypatch.setenv(telemetry.TOKEN, "0123456789abcdef")
+    monitor = telemetry.NodeMetrics(role, lambda: values, lambda: True)
+    return monitor.response("/metrics", "Bearer 0123456789abcdef")[2].decode()
+
+
+def test_reader_cache_worker_and_pool_readings_are_bounded(monkeypatch):
+    text = _scrape(monkeypatch, "reader", {
+        "workers": 8, "workers_alive": 7, "worker_restarts_total": 2, "chunks": 109,
+        "pool": {"capacity": 8, "queued": 3, "secret": 555, "raw_query": "do-not-emit"},
+        "scan_cache": {"hits": 11, "shared": 34, "evictions": 1, "secret": 1337},
+        "reply_cache": {"bytes": 42, "hits": 8}, "bucket": {"gets": 1},
+    })
+    assert "do-not-emit" not in text and "secret" not in text
+    assert 'trailgrep_reader_cache_hits_total{cache="reply"} 8\n' in text
+    assert 'trailgrep_reader_cache_evictions_total{cache="scan"} 1\n' in text
+    assert "trailgrep_node_workers_alive 7\n" in text
+    assert "trailgrep_node_workers_configured 8\n" in text
+    assert "trailgrep_search_pool_queued 3\n" in text
+    assert "trailgrep_reader_chunks_total 109\n" in text
+    assert "trailgrep_node_cpu_usage_seconds_total " in text
+
+
+def test_writer_converts_cumulative_worker_histogram_and_ignores_unknown_fields(monkeypatch):
+    cumulative = [0, 1, 2] + [3] * (len(telemetry.BUCKETS) - 2)
+    text = _scrape(monkeypatch, "writer", {
+        "writer_workers_alive": 3, "writer_worker_stalls_total": 2,
+        "writer_batch_duration_seconds": (cumulative, 0.065), "writer_secret": 99,
+        "writer_last_commit_timestamp_seconds": 123,
+    })
+    assert "writer_secret" not in text
+    assert "trailgrep_node_workers_alive 3\n" in text
+    assert 'trailgrep_writer_batch_duration_seconds_bucket{le="0.025"} 2\n' in text
+    assert "trailgrep_writer_batch_duration_seconds_count 3\n" in text
+    assert "trailgrep_writer_batch_duration_seconds_sum 0.065\n" in text
+    assert "trailgrep_writer_last_commit_timestamp_seconds 123\n" in text
+    assert "trailgrep_writer_worker_stalls_total 2\n" in text
+
+
+def test_cgroup_readings_use_the_container_limit_and_include_children(tmp_path, monkeypatch):
+    from trailgrep.cluster import node_samples
+
+    group = tmp_path / "cg"
+    group.mkdir()
+    for filename, text in {"memory.current": "900", "memory.max": "1000",
+                           "memory.stat": "inactive_file 200\n", "memory.events": "oom_kill 1\n",
+                           "cpu.stat": "usage_usec 9010000\nthrottled_usec 200000\n",
+                           "cpu.max": "50000 100000"}.items():
+        (group / filename).write_text(text)
+    monkeypatch.setattr(telemetry, "_group", lambda: str(group))
+    text = _scrape(monkeypatch, "reader", {})
+    for name, value in [("memory_current_bytes", "900"), ("memory_limit_bytes", "1000"),
+                        ("memory_working_set_bytes", "700"), ("cpu_limit_cores", "0.5"),
+                        ("cpu_usage_seconds_total", "9.01"), ("cpu_throttled_seconds_total", "0.2"),
+                        ("memory_oom_kills_total", "1")]:
+        assert "trailgrep_node_%s %s\n" % (name, value) in text
+
+    proc = tmp_path / "proc"
+    monkeypatch.setattr(node_samples.os, "getpid", lambda: 41)
+    for pid, children in (("41", "42"), ("42", "")):
+        task = proc / pid / "task" / pid
+        task.mkdir(parents=True)
+        (task / "children").write_text(children)
+        (proc / pid / "status").write_text("VmRSS:\t40 kB\nThreads:\t3\n")
+        (proc / pid / "fd").mkdir()
+        (proc / pid / "fd" / "1").touch()
+    (proc / "self").symlink_to(proc / "41")
+    assert node_samples._processes(str(proc)) == {
+        "processes": 2, "threads": 6, "open_fds": 2,
+        "max_process_fds": 1, "memory_rss_bytes": 81920}
+
+
+def test_broken_collector_exposes_counter_but_no_exception_or_query(monkeypatch):
+    monkeypatch.setenv(telemetry.TOKEN, "0123456789abcdef")
+
+    def broken():
+        raise ValueError("customer-specific-data")
+
+    node = telemetry.NodeMetrics("writer", broken, broken)
+    assert node.response("/readyz")[0] == 503
+    for count in (1, 2):
+        text = node.response("/metrics", "Bearer 0123456789abcdef")[2].decode()
+        assert "customer-specific-data" not in text
+        assert 'trailgrep_node_ready{role="writer"} 0\n' in text
+        assert 'trailgrep_metrics_collector_errors_total{collector="application"} %d\n' % count in text
