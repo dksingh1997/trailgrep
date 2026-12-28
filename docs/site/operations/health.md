@@ -438,11 +438,12 @@ _index=_audit action=api_key.create | stats count() by actor.id
 - Slow rules are not detected today: the rule runs carry no duration, so the `slow`
   status is never reached. See [Rule health](../detections/rule-health.md).
 - The storage check sees the API server's disk only.
-- The search engine check does not report a damaged index of the built-in engine: an
-  index that lost a segment or its commit record. The engine still answers and lists
-  the index, so the check stays `ok`, and the events of that index are missing from
-  its total. Searches of the index fail and say so; see
-  [The chunk engine](chunk-engine.md).
+- The built-in engine can be reachable while its publication survey fails.
+  The health check now reports a failure for an index that cannot be verified
+  or has unresolved receipts. Check the survey time on the [metrics page](metrics.md).
+  A routine survey does not decode every chunk. Use the read-only
+  `trailgrep engine verify --deep` check described in
+  [The chunk engine](chunk-engine.md) to investigate possible data damage.
 - A used-up ingest budget and a deletion that does not finish are listed, not counted
   into the status. The top bar stays green; Home shows them.
 - A first-seen rule at its cap of 50,000 combinations is noted on its item and stays
