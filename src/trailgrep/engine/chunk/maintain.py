@@ -108,17 +108,25 @@ class SegmentWriter(object):
         self._low: Optional[int] = None
         self._high: Optional[int] = None
         self._size = 0
-        #: Every row so far holds nothing but what JSON has (`rows.Prepared.plain`).
-        self._plain = True
+        #: The JSON text of every row so far, as it was when its event was taken
+        #: (`rows.Prepared.text`): what the native writer writes the chunk from. None
+        #: once a row has no such text, and where chunks are not written natively:
+        #: the Python writer then writes the chunk from the rows.
+        self._texts: Optional[List[bytes]] = \
+            [] if getattr(self.formats, "writer", None) is not None else None
 
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
-        prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen)
+        prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen,
+                           self._texts is not None)
         if prepared is None:
             return False
         self._rows.append(prepared.row)
-        if not prepared.plain:
-            self._plain = False
+        if self._texts is not None:
+            if prepared.text is None:
+                self._texts = None
+            else:
+                self._texts.append(prepared.text)
         moment = prepared.time_ns
         if self._low is None or moment < self._low:
             self._low = moment
@@ -136,7 +144,7 @@ class SegmentWriter(object):
         if not rows:
             return
         blob = self.formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast",
-                                   plain=self._plain)
+                                   texts=self._texts)
         info = ChunkInfo(new_chunk_uid(), 0, 0, len(rows), self._low or 0, self._high or 0,
                          _types_of(self._types, len(rows)))
         token_hash = self.formats.token_hash

@@ -748,10 +748,26 @@ def test_the_claimers_of_a_node_share_its_processors_for_writing_chunks(monkeypa
     from trailgrep.engine.chunk import store
     assert ingestnode.WRITER_THREADS_VARIABLE == store.WRITE_THREADS_VARIABLE
     assert 1 <= ingestnode.WRITER_THREADS_MOST <= store.WRITE_THREADS_MOST
+    monkeypatch.delenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, raising=False)
     shares = [ingestnode.writer_threads(workers, 8) for workers in (1, 2, 3, 4, 5, 8, 9, 64)]
     assert shares == [4, 4, 2, 2, 1, 1, 1, 1]
     assert ingestnode.writer_threads(1, 2) == 2 and ingestnode.writer_threads(1, 1) == 1
     assert ingestnode.writer_threads(0, 16) == 4 and ingestnode.writer_threads(3) >= 1
+    # The most a claimer is given is the most a process on its own takes, which is a
+    # setting of the engine: the node reads the same one.
+    assert ingestnode.WRITER_THREADS_AUTO_VARIABLE == store.WRITE_AUTO_THREADS_VARIABLE
+    assert ingestnode.WRITER_THREADS_MOST == store.WRITE_AUTO_THREADS
+    assert ingestnode.writer_threads(2, 64, most=9) == 9
+    monkeypatch.setenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, "16")
+    assert [ingestnode.writer_threads(workers, 64) for workers in (1, 4, 8, 64)] == [16, 16, 8, 1]
+    for unread in ("0", "many", "\u00b2", "-3", "9999"):
+        monkeypatch.setenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, unread)
+        assert ingestnode.writer_threads(1, 64) == ingestnode.WRITER_THREADS_MOST
+    monkeypatch.delenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE)
+    # Without a number of processors, the node counts those it may use.
+    monkeypatch.setattr(ingestnode, "usable_processors", lambda: 6)
+    assert [ingestnode.writer_threads(workers) for workers in (1, 2, 3, 4, 6, 7)] \
+        == [4, 3, 2, 1, 1, 1]
 
     monkeypatch.setattr(signal, "signal", lambda number, handler: None)
     seen = []
@@ -775,6 +791,72 @@ def test_the_claimers_of_a_node_share_its_processors_for_writing_chunks(monkeypa
         monkeypatch.setenv(ingestnode.WRITER_THREADS_VARIABLE, before)
         ingestnode._claimer_main(None, None, Results(), False, share)
         assert seen.pop() == after, (before, share)
+
+
+def control_groups(folder, own, files):
+    """A stand-in for `/sys/fs/cgroup` and `/proc/self/cgroup`."""
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="ascii")
+    where = folder / "own-cgroup"
+    where.write_text(own, encoding="ascii")
+    return str(folder), str(where)
+
+
+@pytest.mark.parametrize("own, files, quota", [
+    # Version 2, as a container sees it: `docker run --cpus 4`.
+    ("0::/\n", {"cpu.max": "400000 100000\n"}, 4),
+    ("0::/\n", {"cpu.max": "max 100000\n"}, None),
+    ("0::/\n", {"cpu.max": "250000 100000\n"}, 2),
+    ("0::/\n", {"cpu.max": "50000 100000\n"}, 1),
+    # A group inside others: the smallest quota on the way up counts.
+    ("0::/a/b\n", {"a/b/cpu.max": "max 100000\n", "a/cpu.max": "200000 100000\n",
+                   "cpu.max": "max 100000\n"}, 2),
+    ("0::/a/b\n", {"a/b/cpu.max": "800000 100000\n", "a/cpu.max": "300000 100000\n"}, 3),
+    ("0::/a/b\n", {"a/b/cpu.max": "100000 100000\n", "a/cpu.max": "300000 100000\n"}, 1),
+    ("0::/../outside\n", {"cpu.max": "600000 100000\n"}, 6),
+    # Version 1.
+    ("12:cpu,cpuacct:/docker/abc\n3:memory:/docker/abc\n",
+     {"cpu,cpuacct/docker/abc/cpu.cfs_quota_us": "350000\n",
+      "cpu,cpuacct/docker/abc/cpu.cfs_period_us": "100000\n"}, 3),
+    ("4:cpu:/\n", {"cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n"}, None),
+    ("4:cpu:/x\n", {"cpu/cpu.cfs_quota_us": "200000\n", "cpu/cpu.cfs_period_us": "100000\n",
+                    "cpu/x/cpu.cfs_quota_us": "-1\n", "cpu/x/cpu.cfs_period_us": "100000\n"}, 2),
+    # Nothing that can be read is no quota.
+    ("", {}, None), ("0::/\n", {}, None), ("0::/\n", {"cpu.max": "four\n"}, None),
+    ("0::/\n", {"cpu.max": "400000 0\n"}, None),
+    ("garbage\n", {"cpu.max": "400000 100000\n"}, None),
+])
+def test_a_node_counts_the_processors_its_container_may_use(tmp_path, monkeypatch, own, files,
+                                                           quota):
+    """From the review: in a container that may use four of the machine's ten
+    processors, `os.cpu_count()` is ten, and four claimers were given two threads
+    each. The node now reads the quota of its control group, as the library does
+    when the number of threads is left to it."""
+    folder, where = control_groups(tmp_path, own, files)
+    assert ingestnode._cpu_quota(folder, where) == quota
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(10)), raising=False)
+    usable = ingestnode.usable_processors(folder, where)
+    assert usable == (10 if quota is None else quota)
+    shares = [ingestnode.writer_threads(workers, usable, most=4) for workers in (1, 2, 4, 10)]
+    if quota == 4:
+        assert shares == [4, 2, 1, 1]
+        assert 4 * shares[2] <= usable
+    # Bound to fewer processors than the quota: those count.
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    assert ingestnode.usable_processors(folder, where) == (2 if quota is None else min(2, quota))
+
+
+def test_a_node_without_control_groups_counts_the_machine(tmp_path, monkeypatch):
+    missing = str(tmp_path / "nothing-here")
+    assert ingestnode._cpu_quota(missing, missing) is None
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    assert ingestnode.usable_processors(missing, missing) == 12
+    monkeypatch.setattr(os, "cpu_count", lambda: None)
+    assert ingestnode.usable_processors(missing, missing) == 1
+    assert ingestnode.usable_processors() >= 1
 
 
 def test_unknown_request_survives_lease_handover_and_runner_timeout(tmp_path, monkeypatch):

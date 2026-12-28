@@ -97,11 +97,12 @@
       }
     },
     "what_writes_a_chunk": {
-      "TRAILGREP_CHUNK_NATIVE_WRITE": {"default": "auto", "choices": ["auto", "off"], "meaning": "which code writes chunks. auto: the library written in Rust, wherever that library reads chunks (TRAILGREP_CHUNK_NATIVE); off: the Python writer. Both write the same chunk, and where both are built with the same zlib the same bytes, so writers with either setting can write to one index. A row that holds a value JSON does not have is always written by the Python writer"},
-      "TRAILGREP_CHUNK_WRITE_THREADS": {"default": "auto", "range": [1, 64], "meaning": "threads of the library that write one chunk. auto: as many as the process may use, at most 4; a node with several worker processes gives each the processors of the machine divided by its workers, at most 4. A chunk with little to compress is written on one thread. The bytes of a chunk do not depend on the number"},
+      "TRAILGREP_CHUNK_NATIVE_WRITE": {"default": "auto", "choices": ["auto", "off"], "meaning": "which code writes chunks. auto: the library written in Rust, wherever that library reads chunks (TRAILGREP_CHUNK_NATIVE); off: the Python writer. Both write the same chunk, and where both are built with the same zlib the same bytes, so writers with either setting can write to one index. A row that holds a value JSON does not have is always written by the Python writer. The library writes an event as it was when the engine took it; the Python writer reads the lists and dicts inside an event when it writes the chunk, so it stores, or refuses, what a caller made of them in between"},
+      "TRAILGREP_CHUNK_WRITE_THREADS": {"default": "auto", "range": [1, 64], "meaning": "threads of the library that write one chunk. auto: as many as the process may use (the processors it is bound to, and no more than the CPU quota of its container), at most TRAILGREP_CHUNK_WRITE_THREADS_AUTO. A node with several worker processes that finds this unset gives each worker the processors the node may use divided by its workers, with the same most. A node on which it is set gives no shares, and that holds for the word auto as well: every worker then takes what a process on its own takes, which together is more threads than processors. The bytes of a chunk do not depend on the number"},
+      "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": {"default": 4, "range": [1, 64], "meaning": "the most threads that auto takes for one chunk, and the most a worker process of a node is given as its share"},
+      "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": {"default": 262144, "range": [0, 2147483648], "meaning": "a chunk with fewer bytes than this of text to pack, or of streams to compress, is written on one thread whatever the two settings above say: starting threads would cost more than they save. 0 takes the threads for every chunk"},
       "fixed_in_code": {
-        "threads_with_auto_at_most": 4,
-        "bytes_of_a_chunk_before_more_than_one_thread": "256 KiB of text to pack or of streams to compress"
+        "threads_at_most": 64
       }
     },
     "rewrite_what_is_there": {

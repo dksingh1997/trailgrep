@@ -183,35 +183,53 @@ def test_the_sizes_of_what_is_written_have_the_ranges_of_the_code():
 
 def test_what_writes_a_chunk_is_what_the_code_reads():
     chosen = DOC["writers"]["what_writes_a_chunk"]
-    assert list(chosen) == [native.WRITE_VARIABLE, store.WRITE_THREADS_VARIABLE, "fixed_in_code"]
+    assert list(chosen) == [native.WRITE_VARIABLE, store.WRITE_THREADS_VARIABLE,
+                            store.WRITE_AUTO_THREADS_VARIABLE, store.WRITE_THREAD_BYTES_VARIABLE,
+                            "fixed_in_code"]
     writer = chosen[native.WRITE_VARIABLE]
-    assert writer["choices"] == list(native._WRITE_MODES)
+    assert store.NATIVE_WRITE_VARIABLE == native.WRITE_VARIABLE
+    assert writer["choices"] == list(native._WRITE_MODES) == list(store.NATIVE_WRITE_MODES)
     assert writer["default"] == native._WRITE_MODES[0] == "auto"
     assert native.MODE_VARIABLE in writer["meaning"]
     threads = chosen[store.WRITE_THREADS_VARIABLE]
     assert threads["default"] == "auto"
     assert threads["range"] == [1, store.WRITE_THREADS_MOST]
-    # What a claimer of an ingest node is given, and what the library takes by itself.
-    fixed = chosen["fixed_in_code"]
-    assert fixed["threads_with_auto_at_most"] == ingestnode.WRITER_THREADS_MOST
-    assert "at most %d" % ingestnode.WRITER_THREADS_MOST in threads["meaning"]
+    assert store.WRITE_AUTO_THREADS_VARIABLE in threads["meaning"]
+    # What the library takes by itself, what a claimer of an ingest node is given, and
+    # from how much text on: settings, with the numbers the code has when they are unset.
+    most = chosen[store.WRITE_AUTO_THREADS_VARIABLE]
+    assert most["default"] == store.WRITE_AUTO_THREADS == native.AUTO_THREADS \
+        == ingestnode.WRITER_THREADS_MOST
+    assert most["range"] == [1, store.WRITE_THREADS_MOST]
+    assert ingestnode.WRITER_THREADS_AUTO_VARIABLE == store.WRITE_AUTO_THREADS_VARIABLE
+    size = chosen[store.WRITE_THREAD_BYTES_VARIABLE]
+    assert size["default"] == store.WRITE_THREAD_BYTES == native.THREAD_BYTES == 1 << 18
+    assert size["range"] == [0, store.WRITE_THREAD_BYTES_MOST]
+    # The one number that is no setting: the most threads the library ever takes.
+    assert chosen["fixed_in_code"] == {"threads_at_most": store.WRITE_THREADS_MOST}
     with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "write.rs"),
               encoding="utf-8") as handle:
         library = handle.read()
-    assert "const OWN_THREADS: usize = %d;" % fixed["threads_with_auto_at_most"] in library
     assert "const MOST_THREADS: usize = %d;" % store.WRITE_THREADS_MOST in library
+    # What the library has for the two when it is called with none (its own tests).
+    assert "const OWN_THREADS: usize = %d;" % most["default"] in library
     assert "const THREAD_BYTES: usize = 1 << 18;" in library
-    assert fixed["bytes_of_a_chunk_before_more_than_one_thread"].startswith("256 KiB")
-    # The setting is read when the engine opens, and one it does not know is refused.
-    code = ("from trailgrep.engine.chunk.store import Formats; "
-            "print(Formats(use_native=False).write_threads)")
-    assert started(code, {}) == [0]
-    assert started(code, {store.WRITE_THREADS_VARIABLE: "auto"}) == [0]
-    for value in threads["range"]:
-        assert started(code, {store.WRITE_THREADS_VARIABLE: str(value)}) == [value]
-    for value in (threads["range"][0] - 1, threads["range"][1] + 1):
-        with pytest.raises(subprocess.CalledProcessError):
-            started(code, {store.WRITE_THREADS_VARIABLE: str(value)})
+    # The settings are read when the engine opens, and a value out of range is refused.
+    code = ("from trailgrep.engine.chunk.store import Formats; made = Formats(use_native=False); "
+            "print(made.write_threads, made.write_auto_threads, made.write_thread_bytes)")
+    usual = [0, most["default"], size["default"]]
+    assert started(code, {}) == usual
+    assert started(code, {store.WRITE_THREADS_VARIABLE: "auto"}) == usual
+    for at, name, entry in ((0, store.WRITE_THREADS_VARIABLE, threads),
+                            (1, store.WRITE_AUTO_THREADS_VARIABLE, most),
+                            (2, store.WRITE_THREAD_BYTES_VARIABLE, size)):
+        for value in entry["range"]:
+            wanted = list(usual)
+            wanted[at] = value
+            assert started(code, {name: str(value)}) == wanted
+        for value in (entry["range"][0] - 1, entry["range"][1] + 1):
+            with pytest.raises(subprocess.CalledProcessError):
+                started(code, {name: str(value)})
 
 
 def test_the_command_that_writes_segments_again_is_a_command():

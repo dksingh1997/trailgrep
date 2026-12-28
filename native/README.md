@@ -55,14 +55,30 @@ with the Python writer; `trailgrep engine show` says which code does each.
 
 ## The writer
 
-`native.encode_chunk(rows, effort, deflate_only=, deflate_within=, threads=)` gives the
-bytes `codec.encode_chunk` gives for the same rows and arguments, or None when the
-rows are left to the Python writer. `store.Formats.encode` is the one caller.
+`native.encode_chunk(rows, effort, deflate_only=, deflate_within=, threads=, texts=)`
+gives the chunk `codec.encode_chunk` gives for the same rows and arguments, or None
+when the rows are left to the Python writer. `store.Formats.encode` is the one caller.
 
-Python hands the rows of a chunk over as one JSON text (`json.dumps` without spaces),
-and with it the constants of the Python writer (`codec._KIN`, `_INLINE`, `_BUNDLE`,
-`_FIXED_ROWS` and the others), so that `codec.py` stays the one place where they are
-set. The library takes the literals of the leaves and of the keys out of that text
+Python hands the rows of a chunk over as one JSON text without spaces, and with it
+the constants of the Python writer (`codec._KIN`, `_INLINE`, `_BUNDLE`, `_FIXED_ROWS`
+and the others), so that `codec.py` stays the one place where they are set.
+
+The text of a row is taken when the engine takes the event. `rows.prepare` makes it
+(`Prepared.text`) right after the walk that found nothing in the row that JSON does
+not have, the writer of a segment keeps the texts of its rows (`texts=`), and the text
+of a chunk is those, joined. So the library writes an event as it was when the engine
+took it, which is also what its words in the word index were taken from. The Python
+writer reads the rows when the chunk is cut. A caller that changes a list or a dict
+inside an event after handing it over, as a generator can between two events, has
+the later value stored by the Python writer, or gets its `TypeError` when the later
+value is no JSON; with the library the event is stored as it was handed over. Before
+the text was taken that early, the library read the later value too, and `json.dumps`
+could make two keys of a dict into one: `{"1": "keep"}` that was given a key `1`
+was stored as `{"1": "overwrite"}`. An event that is no JSON when it is handed over
+is refused by both writers. Rows that are written again (a merge, a deletion) were
+read from chunks, and their text is made when they are handed to the library.
+
+The library takes the literals of the leaves and of the keys out of that text
 as they stand, and then does what the Python writer does, step for step: the shape of
 each row and the tables, the groups of values, the form of each group (text, one
 value, a dictionary, numbers, strings of one shape, a group that follows from another
@@ -71,38 +87,72 @@ Python writer weighs two forms by what zlib makes of them, the library asks zlib
 same question, and where the Python writer reads a packed group back before it trusts
 it, the library reads it back with its own reader.
 
-What it writes is therefore the chunk the Python writer writes. With the same zlib on
-both sides the tests found the same bytes for every chunk; with another zlib (a
-library that bundles its own) the bytes were still the same in every case that was
-tried, and the tests then hold the two to the same rows only, since another zlib may
-weigh two forms differently.
+What it writes is meant to be the chunk the Python writer writes, and how far that
+holds was compared, not proven:
+
+* With the same zlib on both sides, the tests hold the two to the same chunk on the
+  events they have (the same bytes, or the same directory and the same bytes in every
+  stream once unpacked), and the benchmark harness holds every chunk of its ingests to
+  the same SHA-256. No chunk is known that the two write differently. Where the
+  library cannot do what the Python writer does, it declines the chunk (below) and
+  does not write it another way.
+* With another zlib (a library that bundles its own, as the one of the Docker image
+  does) the bytes were the same on the events that were tried. Nothing promises that:
+  another zlib may weigh two forms of a group differently. The tests then hold the
+  two to the same rows only, and the harness records whether the bytes were the same.
+* A chunk of either writer is read by both readers as the rows that went in. That is
+  what lets machines with and without the library write to one index, and it does
+  not depend on the bytes being the same.
 
 A large chunk is written on several threads: the form of each group is chosen on
 one of them, and each stream is compressed on one. The pieces are put together in
 their order, so the bytes do not depend on the number of threads.
-`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` (as many as the process may use, four at
-most) or a number from 1 to 64; a chunk with less than 256 KiB to pack or to compress
-is written on one. A worker process of an ingest node is given the processors of its
-machine divided by the workers of the node (`ingestnode.writer_threads`).
+`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` or a number from 1 to 64. `auto` is as many
+as the process may use and at most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` (4, from 1 to
+64). A chunk with fewer bytes than `TRAILGREP_CHUNK_WRITE_THREAD_BYTES` (262144, which
+is 256 KiB; 0 for every chunk) to pack or to compress is written on one thread. The
+64 is fixed in the code.
+
+A worker process of an ingest node is given the processors the node may use divided
+by the workers of the node, at most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO`
+(`ingestnode.writer_threads`). What the node may use is what it is bound to and no
+more than the CPU quota of its container (`ingestnode.usable_processors`, which reads
+`cpu.max` of control groups version 2 and `cpu.cfs_quota_us` of version 1): in a
+container that may use four of ten processors, `os.cpu_count()` says ten. The node
+gives shares only while `TRAILGREP_CHUNK_WRITE_THREADS` is not set. Set to a number,
+or to the word `auto`, it is what every worker takes, and with `auto` that is what a
+process on its own takes: together more threads than processors.
 
 The library leaves the rows to the Python writer when
 
 * the row of an event holds something JSON does not have: a tuple, a key that is no
-  `str`, a subclass of `str`, `int`, `list` or `dict`. `rows.prepare` says so for
-  every event (`Prepared.plain`) and the chunk such a row is in is not offered to the
-  library. The Python writer stores what it stored before, or raises what it raised;
-* `json.dumps` does not take the rows (on Python 3.9, rows nested deeper than about a
+  `str`, a subclass of `str`, `int`, `list` or `dict`, in the event or in an `_all` of
+  its own. `rows.prepare` says so for every event (`Prepared.plain`) and the chunk
+  such a row is in is not offered to the library. The Python writer stores what it
+  stored before, or raises what it raised;
+* the text of the rows cannot be made (on Python 3.9, rows nested deeper than about a
   thousand containers; the library itself writes rows of any depth up to the 100,000
   of the Python writer, without a stack as deep as the rows);
+* an object in the text has one key twice. Rows of Python dicts with keys of `str`
+  have none; the library looks all the same, once for each shape of row, because
+  both readers would keep the last of the two;
+* timestamps of a group are followed by text that holds a character outside ASCII
+  which is neither a letter nor a surrogate. A group of timestamps that all end in
+  the same short text (`2026-12-20 10:00:00 UTC`) is packed as numbers and that text.
+  The Python writer finds the text with a pattern whose `\d` means the digits of
+  every script; the library does not carry that table, so it does not judge such a
+  group at all. Letters and surrogates it reads as the pattern does;
+* the chunk would be longer than 2 GiB less one byte, which is the most the library
+  hands back in one answer (the binding refuses a longer one as well);
 * the text is 4 GiB or more, a row is nested deeper than 100,000, or a constant of
-  the Python writer is no number the library takes.
+  the Python writer or a number of threads is none the library takes;
+* the library says anything but that it wrote the chunk, or cannot be loaded any
+  more.
 
-One difference is known and kept. A group of timestamps that all end in the same
-short text (`2026-12-20 10:00:00 UTC`) is packed as numbers and that text. The Python
-writer finds the text with a pattern whose `\d` means the digits of every script; the
-library does not carry that table, and leaves a group as text when the text after
-the seconds holds a numeral outside ASCII (`... ٣`). Both chunks are read as the rows
-that went in; the library's is the larger one.
+Two differences were known and are gone. A numeral outside ASCII after the seconds
+of a timestamp made the library keep the group as text where the Python writer packed
+numbers, and so did a surrogate there, which a review found. The library now packs the
+second as the Python writer does and declines the first.
 
 ## Testing
 
@@ -198,13 +248,15 @@ them up by name and does without them in a library that lacks them. So were
 `tg_encode` and `tg_zlib_version`: with a library that lacks them chunks are written
 by the Python writer.
 
-`tg_encode` takes the JSON text of a list of rows and 18 numbers: whether the effort
+`tg_encode` takes the JSON text of a list of rows and 20 numbers: whether the effort
 is `dense`, whether only deflate is used, the share within which deflate is taken,
 the deflate level, then `_INLINE`, `_BUNDLE`, `_KIN`, `_KIN_BYTES`, `_KIN_LINES`,
 `_TABLE_ROWS`, `_LOOSE_DEPTH`, `_FIXED_ROWS`, `_FIXED_BITS`, `_FIXED_SHAPES`,
-`_RANDOM_SHARE`, `_SMALL_DICT` and `_PROBE` of `codec.py`, and the threads (0: the
-library chooses). The buffer is the chunk. Status 2 means the rows are left to the
-Python writer. It needs no handle and holds no lock: any number of chunks are written
+`_RANDOM_SHARE`, `_SMALL_DICT` and `_PROBE` of `codec.py`, the threads (0: the
+library chooses), the most threads it chooses and the bytes from which it takes more
+than one. The buffer is the chunk, of at most 2^31 - 1 bytes. Status 2 means the rows
+are left to the Python writer, and that is also the answer to a call with another
+count of numbers or with a length that is none, before anything is read. It needs no handle and holds no lock: any number of chunks are written
 side by side. `tg_zlib_version` gives the version of the zlib the library was built
 with, which the tests compare with Python's.
 

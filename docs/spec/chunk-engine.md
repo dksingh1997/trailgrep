@@ -354,11 +354,19 @@ events as before.
   `store.Formats.encode` is the one place that chooses between them. It takes the
   library where the library reads chunks, unless `TRAILGREP_CHUNK_NATIVE_WRITE` is
   `off`, and the Python writer for a chunk with a row that holds something JSON does
-  not have (a tuple, a key that is no text; `rows.Prepared.plain` says so for each
-  event) and for rows the library declines. A large chunk is written on up to four
-  threads (`TRAILGREP_CHUNK_WRITE_THREADS`), and its bytes do not depend on their
-  number. The row of an event, the token index and the segment file are made by the
-  same Python code with either.
+  not have (a tuple, a key that is no text, a subclass of `str`, in the event or in an
+  `_all` of its own; `rows.Prepared.plain` says so for each event) and for rows the
+  library declines: an object with one key twice, timestamps followed by a character
+  outside ASCII that is no letter, a chunk of 2 GiB or more, a library that does not
+  answer. The JSON text of a row is taken when the event is prepared
+  (`rows.Prepared.text`), so the library writes an event as it was when the engine
+  took it, whatever its giver does to it before the chunk is cut; the Python writer
+  reads the row at the cut, and stores or refuses what it finds then. A large chunk
+  is written on up to four threads (`TRAILGREP_CHUNK_WRITE_THREADS`, and
+  `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` for the four), a chunk with less than 256 KiB
+  to pack or to compress on one (`TRAILGREP_CHUNK_WRITE_THREAD_BYTES`), and its bytes
+  do not depend on their number. The row of an event, the token index and the
+  segment file are made by the same Python code with either.
 - **The identity of an index.** Every creation of an index has an identity (`uid` in
   `index.json`), and each segment names in its footer the index it was written for. A
   segment that names another index is not read: it is what a deleted index of the

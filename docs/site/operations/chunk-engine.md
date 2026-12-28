@@ -601,8 +601,10 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_MERGE_AT` | `8` | How many small segments of about one size gather before they are merged into one, from 2 to 64. Fewer means fewer segments to read and more bytes written again |
 | none | `TRAILGREP_CHUNK_SLICE_KEYS` | `32768` | The most entries in a slice of the word index, from 64 to 4,194,304; an entry is a word in a chunk. `0` cuts no word index into slices. Read when a process starts, by every process that ingests or merges. A search reads either kind |
 | none | `TRAILGREP_CHUNK_NATIVE` | `auto` | Which code reads chunks. `auto` uses the library written in Rust when it can be loaded and the Python reader when it cannot, `off` always uses the Python reader, and `require` refuses to start without the library. Both give the same answers; the section "The native reader and writer" below has what each costs |
-| none | `TRAILGREP_CHUNK_NATIVE_WRITE` | `auto` | Which code writes chunks. `auto` writes them with the library wherever the library reads them, and `off` always writes them with the Python writer. Both write the same chunks, so machines with either setting can write to one index. Read when a process starts, by every process that ingests or merges |
-| none | `TRAILGREP_CHUNK_WRITE_THREADS` | `auto` | The threads the library writes one chunk on: `auto`, or a number from 1 to 64. `auto` takes as many as the process may use, at most 4; a worker process of an ingest node takes the processors of its machine divided by the workers of the node, at most 4. The bytes of a chunk do not depend on it |
+| none | `TRAILGREP_CHUNK_NATIVE_WRITE` | `auto` | Which code writes chunks. `auto` writes them with the library wherever the library reads them, and `off` always writes them with the Python writer. A chunk of either is read by both readers as the events that went in, so machines with either setting can write to one index. Any other value is an error when the engine opens. Read when a process starts, by every process that ingests or merges |
+| none | `TRAILGREP_CHUNK_WRITE_THREADS` | `auto` | The threads the library writes one chunk on: `auto`, or a number from 1 to 64. `auto` takes as many as the process may use, at most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO`. Leave it unset on an ingest node with several worker processes: each worker then takes the processors the node may use, within the CPU limit of its container, divided by the workers. Set to a number or to `auto`, it is what every worker takes, which together can be more threads than processors. The bytes of a chunk do not depend on it |
+| none | `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` | `4` | The most threads that `auto` takes for one chunk, and the most a worker process of an ingest node is given, from 1 to 64 |
+| none | `TRAILGREP_CHUNK_WRITE_THREAD_BYTES` | `262144` | A chunk with fewer bytes than this to pack or to compress is written on one thread, because starting threads costs more than they save on a small chunk; from 0 to 2,147,483,648, and `0` takes the threads for every chunk. The default, 256 KiB, was set by judgment: other values were not measured |
 | none | `TRAILGREP_NATIVE_LIB` | not set | The path of the library (`libtrailgrep_core.so`, or `.dylib` on macOS). When it is not set, the library is looked for in the `_native` folder of the installed package, then in `native/target/release` of a source checkout |
 | none | `TRAILGREP_CHUNK_REFERENCE` | not set | `1` writes new chunks in a simple format (JSON lines and zlib) that is larger and slower to search. For checking a doubt about the compact format; both are always readable |
 | none | `TRAILGREP_CHUNK_CACHE_DIR` | A folder of this user under the system's temporary files | Bucket only. Where the engine keeps what it has read from the bucket. Each bucket address gets a folder of its own inside it |
@@ -643,8 +645,8 @@ them.
 
 The code that reads a chunk and the code that writes one exist twice: in Python, and
 as a library written in Rust that Python loads (`native/` in the repository). Both
-read the same bytes and give the same answers, and both write the same chunks.
-Everything else is the same Python code with either: events are prepared, the word
+read the same bytes and give the same answers, and each reads the chunks the other
+writes. Everything else is the same Python code with either: events are prepared, the word
 index is built and matches are checked by it.
 
 ```bash
@@ -718,16 +720,43 @@ sets for the single chunk.
 
 Python hands the rows of a chunk to the library as JSON text and the library writes
 the chunk the Python writer would have written: it makes the same choices in the same
-order. In every comparison that was made the two wrote the same bytes, so an index can
-be written by machines with the library and machines without. A chunk with a row that
-holds something JSON does not have (a tuple, a key that is no text) is written by the
-Python writer, which stores or refuses it as before.
+order. A chunk of either writer is read by both readers as the events that went in,
+so an index can be written by machines with the library and machines without.
+
+How alike the chunks of the two are was compared, not proven. Where both compress
+with the same zlib, every chunk that was compared had the same bytes from both: the
+chunks of the tests, and each chunk of the ingests measured below, by its SHA-256.
+The library of the Docker image brings a zlib of its own. There the bytes were the
+same on the same events as well, and nothing promises that they always are.
+
+The library does not write every chunk. The Python writer writes these, and stores
+or refuses them as it did before:
+
+- a chunk with a row that holds something JSON does not have: a tuple, a key that is
+  no text, a subclass of `str`;
+- a chunk in which timestamps are followed by text with a character outside ASCII
+  that is no letter, such as a numeral of another script;
+- a chunk of 2 GiB or more.
+
+One thing differs on purpose. The library writes an event as it was when the engine
+took it. The Python writer reads the lists and objects inside an event when the chunk
+is cut, which can be thousands of events later. This matters only to a program that
+hands events to the engine itself (`engine.ingest`) and goes on changing one it has
+handed over: the Python writer stores the changed event, or refuses it when the
+change is no JSON, and the library stores the event as it was handed over.
 
 A chunk with enough to compress is written on several threads:
-`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` (up to 4) or a number from 1 to 64. The
-bytes of a chunk do not depend on it. A worker process of an ingest node takes the
-processors of its machine divided by the workers of the node, so a node with one
-worker for each processor writes each chunk on one thread.
+`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` or a number from 1 to 64, `auto` takes at
+most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` (4), and a chunk with less than
+`TRAILGREP_CHUNK_WRITE_THREAD_BYTES` (256 KiB) to pack or to compress is written on
+one. The bytes of a chunk do not depend on any of the three.
+
+A worker process of an ingest node takes the processors the node may use divided by
+the workers of the node, so a node with one worker for each processor writes each
+chunk on one thread. The node counts the processors it is bound to and the CPU limit
+of its container, not those of the machine. It shares them out only while
+`TRAILGREP_CHUNK_WRITE_THREADS` is not set: set to a number or to `auto`, that is what
+every worker takes.
 
 Measured on 27 December 2026 on one laptop with nothing else running. One process
 ingested the events of a set into a new index in a local folder, in batches of 8,000;

@@ -3,15 +3,26 @@
 One process ingests the events of a file into a new index in a local folder, once with
 the Python writer (`TRAILGREP_CHUNK_NATIVE_WRITE=off`), once with the library on one
 thread and once with the library on as many threads as it takes by itself. The three
-take turns for `--rounds` rounds and the fastest ingest of each is kept. After every
-ingest the index is asked the same questions, and the run stops when an index answers
-or weighs differently from the others.
+take turns for `--rounds` rounds and the fastest ingest of each is kept.
+
+What a turn is held to, and the run stops where one fails:
+
+  * the writer that was asked for wrote every chunk of the ingest. A turn in which
+    the library left a chunk to the Python writer is no measurement of the library;
+  * the index answers the same questions as the indexes of the other turns;
+  * every event, read back from the chunks that were written, is the same event in
+    the same place as in the other turns;
+  * the chunks are the same bytes as in the other turns (their SHA-256, not their
+    sizes). Where the library compresses with another zlib than Python does, bytes
+    that differ are recorded and do not stop the run: see `native/README.md`.
 
     native/build.sh
     PYTHONPATH=src:. python3 -m bench.harness.chunk_writer out.json events.jsonl ...
 
 The files hold one event a line, as `python3 -m bench.harness.chunk_tradeoffs prepare`
-writes them. See bench/results/chunk-writer-native.md.
+writes them. Each ingest goes into a folder of its own that the run makes (in
+`--scratch`, or where temporary files go) and removes again; nothing else is touched
+there. See bench/results/chunk-writer-native.md.
 """
 
 from __future__ import annotations
@@ -76,26 +87,41 @@ def answers(engine: Any, events: Sequence[Dict[str, Any]]) -> List[Any]:
     return seen
 
 
-def ingest_once(events: Sequence[Dict[str, Any]], folder: str, settings: Dict[str, str],
+def ingest_once(events: Sequence[Dict[str, Any]], home: str, settings: Dict[str, str],
                 wanted: str, batch: int) -> Dict[str, Any]:
-    """One ingest into a new index under `settings`: its times, its sizes and what the
-    index answers."""
+    """One ingest into a new index under `settings`: its times, its sizes, what the
+    index answers and what its chunks hold. The index is in a new folder in `home`,
+    which is removed again. `wanted` is the writer that has to write every chunk."""
     from trailgrep.engine import open_engine
-    from trailgrep.engine.chunk import native, store
+    from trailgrep.engine.chunk import native, rows, store
 
-    spent = [0.0]
-    inner = store.Formats.encode
+    visible = rows.visible
+    spent = [0.0, 0.0]
+    blobs: List[bytes] = []
+    inner, as_json = store.Formats.encode, rows._AS_JSON
 
     def encode(self: Any, *args: Any, **kwargs: Any) -> Any:
         began = time.perf_counter()
         try:
-            return inner(self, *args, **kwargs)
+            blob = inner(self, *args, **kwargs)
         finally:
             spent[0] += time.perf_counter() - began
+        blobs.append(blob)
+        return blob
+
+    def text(row: Any) -> str:
+        # The JSON text of a row, which the engine takes as it prepares the event and
+        # only where the library writes: a part of what that writer costs.
+        began = time.perf_counter()
+        try:
+            return as_json(row)
+        finally:
+            spent[1] += time.perf_counter() - began
 
     kept = dict((name, os.environ.get(name)) for name in (WRITE, THREADS))
-    shutil.rmtree(folder, ignore_errors=True)
+    folder = tempfile.mkdtemp(prefix="index-", dir=home)
     store.Formats.encode = encode       # type: ignore[assignment]
+    rows._AS_JSON = text
     try:
         for name in kept:
             os.environ.pop(name, None)
@@ -116,65 +142,112 @@ def ingest_once(events: Sequence[Dict[str, Any]], folder: str, settings: Dict[st
                     raise RuntimeError("an ingest call took %r of %d events" % (result, len(part)))
             seconds = time.perf_counter() - began
             now = resource.getrusage(resource.RUSAGE_SELF)
+            after = native.written()
             storage = engine.storage(INDEX)
             if storage["events"] != len(events):
                 raise RuntimeError("the index holds %d of %d events"
                                    % (storage["events"], len(events)))
             said = answers(engine, events)
+            # Every event as the chunks give it back, in the order they hold them.
+            stored, count = hashlib.sha256(), 0
+            for blob in blobs:
+                for row in engine.formats.decode(blob).rows():
+                    stored.update(json.dumps(visible(row), sort_keys=True, ensure_ascii=False)
+                                  .encode("utf-8", "surrogatepass") + b"\n")
+                    count += 1
+            if count != len(events):
+                raise RuntimeError("the chunks hold %d of %d events" % (count, len(events)))
         finally:
             engine.close()
-        after = native.written()
     finally:
         store.Formats.encode = inner    # type: ignore[assignment]
+        rows._AS_JSON = as_json
         for name, value in kept.items():
             os.environ.pop(name, None)
             if value is not None:
                 os.environ[name] = value
+        shutil.rmtree(folder, ignore_errors=True)
+    by_library, left = after[0] - wrote[0], after[1] - wrote[1]
+    if wanted == "native" and (by_library != len(blobs) or left):
+        raise RuntimeError("the library wrote %d of the %d chunks of an ingest and left %d to "
+                           "the Python writer: that measures no native writer"
+                           % (by_library, len(blobs), left))
+    if wanted != "native" and by_library:
+        raise RuntimeError("the library wrote %d chunks of an ingest that the %s writer "
+                           "was asked for" % (by_library, wanted))
     return {"ingest_seconds": round(seconds, 3),
             "ingest_cpu_seconds": round(now.ru_utime + now.ru_stime
                                         - used.ru_utime - used.ru_stime, 3),
-            "writer_seconds": round(spent[0], 3),
-            "chunks_written_by_the_library": after[0] - wrote[0],
-            "chunks_left_to_python": after[1] - wrote[1],
+            "writer_seconds": round(spent[0] + spent[1], 3),
+            "row_text_seconds": round(spent[1], 3),
+            "chunks_written_by_the_library": by_library,
+            "chunks_left_to_python": left,
+            "chunks": [hashlib.sha256(blob).hexdigest() for blob in blobs],
             "chunk_bytes": storage["chunks"], "word_index_bytes": storage["token_index"],
-            "answers": said}
+            "stored_events": stored.hexdigest(), "answers": said}
+
+
+#: What is the same in every turn over a file whichever writer wrote, and what the
+#: record says of it. The chunks themselves are held to it where both sides compress
+#: with the same zlib.
+SAME = (("answers", "same_answers"), ("stored_events", "same_stored_events"),
+        ("word_index_bytes", "same_word_index_size"))
+#: What the record keeps of the fastest turn of a writer. `writer_seconds` is the time
+#: inside `store.Formats.encode` and, for the library, the time to take the JSON text of
+#: each row as the event is prepared (`row_text_seconds`, which is part of it).
+TIMES = ("ingest_seconds", "ingest_cpu_seconds", "writer_seconds", "row_text_seconds",
+         "chunks_written_by_the_library", "chunks_left_to_python")
 
 
 def compare(paths: Sequence[str], most: int = 40000, batch: int = 8000, rounds: int = 3,
             scratch: Optional[str] = None, say: Any = None) -> Dict[str, Any]:
-    """The record of a run over the files `paths`."""
+    """The record of a run over the files `paths`. The indexes are made in a folder of
+    the run's own, in `scratch` when one is named, and that folder is removed at the
+    end: nothing that was in `scratch` before is read, changed or removed."""
     from trailgrep.engine.chunk import native
 
     if not native.writes():
         raise RuntimeError("the native chunk writer is not in use: build the library with "
                            "native/build.sh, and leave TRAILGREP_CHUNK_NATIVE and %s unset"
                            % WRITE)
-    made = scratch is None
-    scratch = scratch or tempfile.mkdtemp(prefix="trailgrep-chunk-writer-")
+    one_zlib = native.zlib_version() == zlib.ZLIB_RUNTIME_VERSION
+    if scratch is not None:
+        os.makedirs(scratch, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="trailgrep-chunk-writer-", dir=scratch)
     rows = []
     try:
         for path in paths:
             events = events_of(path, most)
+            name_of = os.path.basename(path)
             raw = sum(len(json.dumps(event, separators=(",", ":"))) for event in events)
             best: Dict[str, Dict[str, Any]] = {}
+            first: Optional[Dict[str, Any]] = None
+            same_bytes = True
             for _ in range(max(1, rounds)):
                 for name, wanted, settings in MODES:
-                    got = ingest_once(events, os.path.join(scratch, "index"), settings, wanted,
-                                      batch)
-                    for other in best.values():
-                        for key in ("answers", "chunk_bytes", "word_index_bytes"):
-                            if other[key] != got[key]:
-                                raise RuntimeError("%s: %s differs between the writers"
-                                                   % (os.path.basename(path), key))
+                    got = ingest_once(events, home, settings, wanted, batch)
+                    first = first or got
+                    for key, _ in SAME:
+                        if first[key] != got[key]:
+                            raise RuntimeError("%s: %s differs between the writers"
+                                               % (name_of, key))
+                    if first["chunks"] != got["chunks"]:
+                        if one_zlib:
+                            raise RuntimeError("%s: the bytes of the chunks differ between the "
+                                               "writers" % name_of)
+                        same_bytes = False
                     if name not in best or got["ingest_seconds"] < best[name]["ingest_seconds"]:
                         best[name] = got
-            row = {"file": os.path.basename(path), "events": len(events), "event_bytes": raw,
-                   "chunk_bytes": best["python_writer"]["chunk_bytes"],
-                   "word_index_bytes": best["python_writer"]["word_index_bytes"],
-                   "same_answers": True, "same_chunk_and_word_index_bytes": True}
+            assert first is not None
+            row = {"file": name_of, "events": len(events), "event_bytes": raw,
+                   "chunks": len(first["chunks"]), "chunk_bytes": first["chunk_bytes"],
+                   "word_index_bytes": first["word_index_bytes"],
+                   "chunks_sha256": hashlib.sha256(
+                       "".join(first["chunks"]).encode("ascii")).hexdigest(),
+                   "same_chunk_bytes": same_bytes}
+            row.update((label, True) for _, label in SAME)
             for name, _, _ in MODES:
-                row[name] = dict((key, value) for key, value in best[name].items()
-                                 if key not in ("answers", "chunk_bytes", "word_index_bytes"))
+                row[name] = dict((key, best[name][key]) for key in TIMES)
             rows.append(row)
             if say is not None:
                 say("%s: %d events, %.1f MB" % (row["file"], len(events), raw / 1e6))
@@ -183,8 +256,7 @@ def compare(paths: Sequence[str], most: int = 40000, batch: int = 8000, rounds: 
                         name, row[name]["ingest_seconds"], row[name]["ingest_cpu_seconds"],
                         row[name]["writer_seconds"]))
     finally:
-        if made:
-            shutil.rmtree(scratch, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
     return {"settings": {"events_at_most": most, "batch_events": batch, "rounds": rounds,
                          "scan_workers": 0,
                          "modes": dict((name, settings) for name, _, settings in MODES)},
@@ -201,7 +273,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--events", type=int, default=40000, help="events read from each file")
     parser.add_argument("--batch", type=int, default=8000, help="events in an ingest call")
     parser.add_argument("--rounds", type=int, default=3, help="turns of each writer")
-    parser.add_argument("--scratch", default=None, help="a folder for the index of each turn")
+    parser.add_argument("--scratch", default=None,
+                        help="a folder in which the run makes a folder of its own for the "
+                             "indexes, and removes it again (default: where temporary files go)")
     args = parser.parse_args(argv)
     record = compare(args.files, args.events, args.batch, args.rounds, args.scratch,
                      say=lambda line: print(line, flush=True))

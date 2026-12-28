@@ -157,7 +157,9 @@ mod tests {
 
     #[test]
     fn a_size_does_not_depend_on_how_the_bytes_are_handed_over() {
-        let data: Vec<u8> = (0..200_000u32).map(|at| (at * at % 251) as u8).collect();
+        // In 64 bits: the square of 65,536 does not fit in 32, which stops a build
+        // that checks its arithmetic (the profile `cargo test` has by default).
+        let data: Vec<u8> = (0..200_000u64).map(|at| (at * at % 251) as u8).collect();
         let whole = zlib_size(&[&data]).unwrap();
         assert_eq!(zlib_size(&[&data[..7], &data[7..90_000], &data[90_000..]]).unwrap(), whole);
         assert_eq!(zlib_size(&[&data, &[]]).unwrap(), whole);

@@ -15,7 +15,10 @@ ones when `TRAILGREP_TEST_CORPUS` names a folder that holds them.
 
 Then what is not given to the library: rows that hold something JSON does not have
 (`rows.Prepared.plain` says which), rows `json.dumps` does not take, and everything
-when `TRAILGREP_CHUNK_NATIVE_WRITE` is `off`.
+when `TRAILGREP_CHUNK_NATIVE_WRITE` is `off`. And what the library is given and hands
+back: a row with a key twice, a chunk too large to hand over, a library that fails or
+is gone. Last, an event that its giver goes on changing: the chunk holds it as it was
+when the engine took it.
 
 The whole module is skipped when the library is not built (`native/build.sh`) or was
 built before it had a writer.
@@ -35,7 +38,8 @@ import zlib
 import pytest
 
 from trailgrep.engine import EngineError, open_engine
-from trailgrep.engine.chunk import codec, native
+from trailgrep.engine.chunk import codec, native, store
+from trailgrep.engine.chunk.maintain import SegmentWriter
 from trailgrep.engine.chunk.rows import prepare
 from trailgrep.engine.chunk.store import WRITE_THREADS_VARIABLE, Formats
 
@@ -160,25 +164,55 @@ def test_the_forms_the_dense_effort_writes_are_all_written():
     assert kinds >= {"t", "c", "d", "p", "h", "m", "e", ("n", 0), ("n", 1), ("n", 2)}
 
 
-def test_timestamps_with_text_after_them():
-    """A group of timestamps that end in one short text is packed as numbers and that
-    text, by both writers alike when the text is in another script. The one known
-    difference: text with a numeral outside ASCII in it, which the library leaves as
-    text. Both chunks are read as the rows that went in."""
-    def rows_with(tail):
-        return [{"t": "2026-12-20T10:%02d:%02d%s" % (number // 60, number % 60, tail),
-                 "n": number} for number in range(300)]
+def rows_with(tail, count=300):
+    return [{"t": "2026-12-20T10:%02d:%02d%s" % (number // 60, number % 60, tail),
+             "n": number} for number in range(count)]
 
-    for tail in ("Z", ".250Z", " UTC", "+05:30", " caf\u00e9", " \u6771\u4eac", "\u00b5s"):
-        check(rows_with(tail), "dense", OPTIONS[:1])
-        check(rows_with(tail), "fast", OPTIONS[:1])
-    for tail in (" \u0663", " n\u00b0\u0967\u0968", "\u00bd"):
-        rows = rows_with(tail)
-        for effort in EFFORTS:
-            for chunk in (native.encode_chunk(rows, effort), codec.encode_chunk(rows, effort)):
-                for read in (codec.decode_chunk, native.decode_chunk):
-                    assert reader.alike(read(chunk).rows(), rows)
-        assert native.encode_chunk(rows, "fast") == codec.encode_chunk(rows, "fast")
+
+@pytest.mark.parametrize("tail", [
+    "Z", ".250Z", " UTC", "+05:30", ".1234567890", " caf\u00e9", " \u6771\u4eac", "\u00b5s",
+    "\u2167", "\ud800", "\udc00", "\ud800\udc00", " \ud800 and nine", ".5\udfff",
+    "\ud83d\ude00"[:1] * 12, "\ud800" * 13])
+def test_timestamps_with_text_after_them(tail):
+    """A group of timestamps that end in one short text is packed as numbers and that
+    text, by both writers alike: text in ASCII, letters of any script, and what Python
+    keeps of text that is no Unicode (a surrogate, one character of the twelve a tail
+    may have, three bytes where the library reads it)."""
+    for effort in EFFORTS:
+        check(rows_with(tail), effort, OPTIONS[:1])
+    if len(tail) <= 12:
+        packed = taken_apart(native.encode_chunk(rows_with(tail), "dense"))[0][0]
+        assert '"t"' in json.dumps(packed), "the timestamps were not packed as numbers"
+
+
+def test_timestamps_from_the_review_with_a_surrogate_after_them():
+    """45 rows, 130 bytes from the Python writer and once 223 from the library, which
+    read a tail only when it was strict UTF-8."""
+    rows = [{"t": "2025-01-01T00:00:%02d\ud800" % number} for number in range(45)]
+    for effort in EFFORTS:
+        check(rows, effort)
+    assert len(native.encode_chunk(rows, "dense")) == len(codec.encode_chunk(rows, "dense"))
+
+
+@pytest.mark.parametrize("tail", [" \u0663", "\u0663", ".5\u0663", " n\u00b0\u0967\u0968",
+                                  "\u00bd", "\u00b2", "\u00a0UTC", "\u2192", "\uff08JST\uff09"])
+def test_timestamps_the_library_does_not_judge_are_left_to_python(tail):
+    """Python's pattern takes the digits of every script for digits, by the Unicode
+    tables of that Python. A numeral, a sign or a space outside ASCII after the seconds
+    is not judged by the library: where the timestamps would be read (the dense
+    effort), it hands the chunk back, and the Python writer writes it as it always
+    did. So no chunk is written in two ways."""
+    rows = rows_with(tail)
+    wrote, left = native.written()
+    assert native.encode_chunk(rows, "dense") is None
+    assert native.written() == (wrote, left + 1)
+    formats = Formats(use_native=True)
+    stored = formats.encode(rows, "dense", plain=True)
+    assert stored == codec.encode_chunk(rows, "dense")
+    for read in (codec.decode_chunk, native.decode_chunk):
+        assert reader.alike(read(stored).rows(), rows)
+    # The fast effort reads no timestamps.
+    check(rows, "fast", OPTIONS[:1])
 
 
 def test_rows_as_the_engine_stores_them():
@@ -274,7 +308,9 @@ def test_constants_the_library_does_not_take_leave_the_rows_to_python(monkeypatc
 
 
 def test_chunks_are_written_from_many_threads():
-    """The library holds no lock while it writes and keeps nothing between two chunks."""
+    """Eight threads that write at once get the chunks one thread gets: the library
+    keeps nothing between two chunks. That they were in the library at the same time
+    is not shown here; the next test shows it of this binding."""
     sets = [reader.tour(seed, 250) for seed in (1, 2, 3)] + [reader.random_events(111, 400)]
     wanted = [codec.encode_chunk(events, "dense") for events in sets]
     failures = []
@@ -296,7 +332,137 @@ def test_chunks_are_written_from_many_threads():
     assert not failures, failures[0]
 
 
+def test_two_threads_are_in_the_library_at_once(monkeypatch):
+    """This binding holds no lock across the call that writes a chunk: each of two
+    threads is let into the library only once the other is at its door too, and a lock
+    around the call would leave the second one outside for good. What the library does
+    inside is its own code (`tg_encode` takes no handle and waits on nothing); from here
+    that could only be timed."""
+    library = native._library()
+    inner = library.call
+    door = threading.Barrier(2, timeout=20)
+
+    def call(function, *arguments):
+        if function is library.encode:
+            door.wait()
+        return inner(function, *arguments)
+
+    monkeypatch.setattr(library, "call", call)
+    rows = reader.tour(2, 200)
+    wanted = codec.encode_chunk(rows, "dense")
+    found, failures = [], []
+
+    def work():
+        try:
+            found.append(native.encode_chunk(rows, "dense", threads=1))
+        except Exception as error:      # noqa: BLE001 - reported below
+            failures.append(error)
+
+    workers = [threading.Thread(target=work) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert not failures, failures[0]
+    assert len(found) == 2
+    for blob in found:
+        same(blob, wanted, rows)
+
+
 # --------------------------------------------------------------------------- what is left to Python
+
+
+def test_the_text_of_each_row_is_what_the_library_is_given():
+    """`texts`: the JSON text of every row. The chunk is written from it, whatever the
+    rows hold by then."""
+    events = reader.tour(1, 300)
+    as_json = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
+    texts = [as_json(event).encode("utf-8", "surrogatepass") for event in events]
+    wanted = native.encode_chunk(events, "dense")
+    assert native.encode_chunk(events, "dense", texts=texts) == wanted
+    assert native.encode_chunk([{"other": 1}] * len(events), "dense", texts=texts) == wanted
+    wrote, left = native.written()
+    assert native.encode_chunk(events, "dense", texts=texts[:-1]) is None
+    assert native.encode_chunk(events[:-1], "dense", texts=texts) is None
+    assert native.written() == (wrote, left + 2)
+    # `prepare` takes that text of a plain row when it is asked to, and of no other.
+    made = prepare({"_time": TIME, "a": {"b": [1, "x\ud800"]}}, set(), {}, snapshot=True)
+    assert made.plain and made.text == as_json(made.row).encode("utf-8", "surrogatepass")
+    assert prepare({"_time": TIME, "a": 1}, set(), {}).text is None
+    assert prepare({"_time": TIME, "a": (1,)}, set(), {}, snapshot=True).text is None
+
+
+def test_a_row_with_a_key_twice_is_left_to_the_python_writer():
+    """`json.dumps` writes the keys 1 and "1" of a dict as one text, and a row read
+    back from that would have one of the two values. The library hands such rows
+    back, and the Python writer refuses the dict."""
+    rows = [{"a": {"1": "keep", 1: "overwrite"}}]
+    assert '"1":"keep","1":"overwrite"' in json.dumps(rows, separators=(",", ":"))
+    wrote, left = native.written()
+    for effort in EFFORTS:
+        assert native.encode_chunk(rows, effort) is None
+        assert native.encode_chunk([{"n": 1}] * 40 + rows, effort) is None
+    assert native.written() == (wrote, left + 4)
+    with pytest.raises(TypeError, match="keys of an event must be str"):
+        Formats(use_native=True).encode(rows, "dense", plain=True)
+
+
+def test_a_chunk_too_large_to_hand_over_is_left_to_the_python_writer(monkeypatch):
+    """An answer of the library has `MAX_OUTPUT` bytes at most, and no more are copied
+    out of one: `ctypes.string_at` takes a C `int`, so a longer answer would be cut.
+    The library declines such a chunk (its own tests write one against a small limit);
+    this side refuses to copy one, whatever the library says."""
+    assert native.MAX_OUTPUT == 2 ** 31 - 1
+    rows = reader.tour(2, 200)
+    formats = Formats(use_native=True)
+    usual = formats.encode(rows, "dense", plain=True)
+    monkeypatch.setattr(native, "MAX_OUTPUT", len(usual) - 1)
+    wrote, left = native.written()
+    assert native.encode_chunk(rows, "dense") is None
+    assert formats.encode(rows, "dense", plain=True) == codec.encode_chunk(rows, "dense")
+    assert native.written() == (wrote, left + 2)
+    monkeypatch.setattr(native, "MAX_OUTPUT", len(usual))
+    assert native.encode_chunk(rows, "dense") == usual
+    assert native.written() == (wrote + 1, left + 2)
+
+
+@pytest.mark.parametrize("status", [1, 2, 3, 77, -1])
+def test_a_library_that_does_not_say_ok_leaves_the_rows_to_python(monkeypatch, status):
+    """Whatever the library says that is not 0 (a damaged answer, a decline, a failure
+    inside it, a number this code does not know), the Python writer writes the chunk."""
+    library = native._library()
+    inner = library.call
+
+    def call(function, *arguments):
+        if function is library.encode:
+            return status, b"what went wrong"
+        return inner(function, *arguments)
+
+    monkeypatch.setattr(library, "call", call)
+    rows = reader.tour(3, 120)
+    wrote, left = native.written()
+    assert native.encode_chunk(rows, "dense") is None
+    assert Formats(use_native=True).encode(rows, "dense", plain=True) \
+        == codec.encode_chunk(rows, "dense")
+    assert native.written() == (wrote, left + 2)
+
+
+def test_a_library_that_is_gone_leaves_the_rows_to_python(monkeypatch, tmp_path):
+    """The engine chose the native writer when the library was there. With
+    `TRAILGREP_NATIVE_LIB` naming a file that is not, the next chunk is written by the
+    Python writer and not refused."""
+    formats = Formats()
+    assert formats.writer is native
+    rows = reader.tour(1, 150)
+    usual = formats.encode(rows, "dense", plain=True)
+    monkeypatch.setenv(native.LIBRARY_VARIABLE, str(tmp_path / "no-such-library.dylib"))
+    wrote, left = native.written()
+    assert native.encode_chunk(rows, "dense") is None
+    assert formats.encode(rows, "dense", plain=True) == codec.encode_chunk(rows, "dense")
+    assert native.written() == (wrote, left + 2)
+    monkeypatch.delenv(native.LIBRARY_VARIABLE)
+    monkeypatch.setenv(native.LIBRARY_VARIABLE, LIBRARY)
+    assert formats.encode(rows, "dense", plain=True) == usual
 
 
 def test_rows_json_dumps_does_not_take_are_left_to_the_python_writer():
@@ -346,6 +512,13 @@ class Level(enum.IntEnum):
     LOW = 1
 
 
+class Spoken(object):
+    """Something whose text is a string of a class of its own."""
+
+    def __str__(self):
+        return Text("spoken")
+
+
 #: Events, and whether their row holds nothing but what JSON has.
 EVENTS = [
     ({"_time": TIME, "a": 1, "b": [1, "x", None, 2.5, True], "c": {"d": {}, "e": []}}, True),
@@ -374,6 +547,13 @@ EVENTS = [
     ({"_time": TIME, "_id": {"k": (1,)}}, False),
     ({"_time": TIME, "_long": [Text("p")]}, False),
     ({"_time": datetime.datetime(2026, 12, 20, tzinfo=datetime.timezone.utc), "a": 1}, False),
+    # What goes into the row from an `_all` that came with the event.
+    ({"_time": TIME, "_all": Text("extra")}, False),
+    ({"_time": TIME, "a": "b", "_all": Text("b")}, True),      # says what the row says
+    ({"_time": TIME, "a": "b", "_all": ["b", "more", "and more"]}, True),
+    ({"_time": TIME, "a": "b", "_all": ["b", Text("more")]}, True),
+    ({"_time": TIME, "a": "b", "_all": ["b", Spoken()]}, False),
+    ({"_time": TIME, "a": "b", "_all": [Spoken()]}, False),
 ]
 
 
@@ -433,6 +613,7 @@ def test_rows_that_are_not_said_to_be_plain_go_to_the_python_writer():
 @pytest.fixture
 def fresh(monkeypatch):
     for name in (native.MODE_VARIABLE, native.WRITE_VARIABLE, WRITE_THREADS_VARIABLE,
+                 store.WRITE_AUTO_THREADS_VARIABLE, store.WRITE_THREAD_BYTES_VARIABLE,
                  "TRAILGREP_CHUNK_COMPRESSION", "TRAILGREP_CHUNK_DEFLATE_WITHIN",
                  "TRAILGREP_CHUNK_REFERENCE"):
         monkeypatch.delenv(name, raising=False)
@@ -473,17 +654,65 @@ def test_without_the_reader_there_is_no_writer(fresh):
     assert formats.writer is None and formats.chunk_writer == "reference"
 
 
-def test_a_setting_that_is_none_is_an_error(fresh):
-    fresh.setenv(native.WRITE_VARIABLE, "on")
-    with pytest.raises(ValueError, match=native.WRITE_VARIABLE):
-        native.write_mode()
-    with pytest.raises(EngineError, match=native.WRITE_VARIABLE):
-        Formats()
-    fresh.delenv(native.WRITE_VARIABLE)
-    for bad in ("0", "65", "-1", "two", "1.5"):
-        fresh.setenv(WRITE_THREADS_VARIABLE, bad)
-        with pytest.raises(EngineError, match=WRITE_THREADS_VARIABLE):
-            Formats()
+#: Every way a process is set up to read and write chunks: a wrong value of what says
+#: how chunks are written is refused in all of them, with the same error.
+SETUPS = [("the library", {}, {}), ("no library", {native.MODE_VARIABLE: "off"}, {}),
+          ("the Python reader", {}, {"use_native": False}),
+          ("the reference format", {"TRAILGREP_CHUNK_REFERENCE": "1"}, {}),
+          ("the Python writer", {native.WRITE_VARIABLE: "off"}, {})]
+WRONG = [(native.WRITE_VARIABLE, ("on", "1", "native", "require")),
+         (WRITE_THREADS_VARIABLE, ("0", "65", "-1", "two", "1.5", "\u00b2", "\u0663", "9" * 5000)),
+         (store.WRITE_AUTO_THREADS_VARIABLE, ("0", "65", "auto", "-4", "\u00b2", "4.0")),
+         (store.WRITE_THREAD_BYTES_VARIABLE, ("-1", "many", str(2 ** 31 + 1), "\u00b9", "1e6"))]
+
+
+@pytest.mark.parametrize("setup", SETUPS, ids=[setup[0] for setup in SETUPS])
+@pytest.mark.parametrize("name, values", WRONG, ids=[name for name, _ in WRONG])
+def test_a_setting_that_is_none_is_an_error(fresh, setup, name, values):
+    _, environment, arguments = setup
+    for key, value in environment.items():
+        if key != name:
+            fresh.setenv(key, value)
+    for bad in values:
+        fresh.setenv(name, bad)
+        with pytest.raises(EngineError, match=name) as refused:
+            Formats(**arguments)
+        assert "chunk engine: " + name in str(refused.value)
+        with pytest.raises(EngineError, match=name):
+            open_engine("chunk", os.devnull + "-never-opened", **arguments).formats
+    if name == native.WRITE_VARIABLE:
+        with pytest.raises(ValueError, match=name):
+            native.write_mode()
+        assert store.NATIVE_WRITE_VARIABLE == name
+        assert store.NATIVE_WRITE_MODES == native._WRITE_MODES
+
+
+@pytest.mark.parametrize("name, value, field, wanted", [
+    (store.WRITE_AUTO_THREADS_VARIABLE, "", "write_auto_threads", store.WRITE_AUTO_THREADS),
+    (store.WRITE_AUTO_THREADS_VARIABLE, "1", "write_auto_threads", 1),
+    (store.WRITE_AUTO_THREADS_VARIABLE, " 64 ", "write_auto_threads", 64),
+    (store.WRITE_THREAD_BYTES_VARIABLE, "", "write_thread_bytes", store.WRITE_THREAD_BYTES),
+    (store.WRITE_THREAD_BYTES_VARIABLE, "0", "write_thread_bytes", 0),
+    (store.WRITE_THREAD_BYTES_VARIABLE, str(2 ** 31), "write_thread_bytes", 2 ** 31)])
+def test_how_the_writer_takes_threads_is_two_settings_that_change_no_byte(fresh, name, value,
+                                                                         field, wanted):
+    """How many threads the writer takes by itself, and from how much text on: what
+    was fixed in the library is read from the environment and handed over."""
+    fresh.setenv(name, value)
+    formats = Formats()
+    assert getattr(formats, field) == wanted
+    rows = reader.tour(3, 500)
+    assert formats.encode(rows, "dense", plain=True) == native.encode_chunk(rows, "dense",
+                                                                             threads=1)
+    assert (store.WRITE_AUTO_THREADS, store.WRITE_THREAD_BYTES) \
+        == (native.AUTO_THREADS, native.THREAD_BYTES)
+
+
+@pytest.mark.parametrize("options", [{"auto_threads": 0}, {"auto_threads": 2.5},
+                                     {"auto_threads": "4"}, {"thread_bytes": -1},
+                                     {"thread_bytes": None, "auto_threads": float("nan")}])
+def test_thread_numbers_the_library_does_not_take_leave_the_rows_to_python(options):
+    assert native.encode_chunk([{"a": 1}, {"a": 2}], "dense", **options) is None
 
 
 @pytest.mark.parametrize("value, threads", [("", 0), ("auto", 0), (" Auto ", 0), ("1", 1),
@@ -580,3 +809,113 @@ def test_events_with_values_json_does_not_have_are_stored_as_before(fresh, tmp_p
         engine.close()
         assert native.written() == (wrote, left)
     assert answers["auto"] == answers["off"]
+
+
+# --------------------------------------------------------------------------- events that change
+
+
+def yielded_then(change):
+    """A generator of one event, which changes what the event holds after it gave it:
+    the engine has taken the event by then and has not written its chunk."""
+    def events():
+        inner = {"1": "keep", "list": [1, 2]}
+        yield {"_time": TIME, "a": inner, "b": "kept"}
+        change(inner)
+    return events
+
+
+def a_number_for_a_key(inner):
+    inner[1] = "overwrite"
+
+
+def a_tuple(inner):
+    inner["list"] = (3, 4)
+
+
+def a_string_of_its_own_class(inner):
+    inner["1"] = Text("changed")
+
+
+def another_value(inner):
+    inner["1"] = "changed"
+    inner["list"].append(3)
+
+
+CHANGES = [a_number_for_a_key, a_tuple, a_string_of_its_own_class, another_value]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=[change.__name__ for change in CHANGES])
+def test_an_event_that_is_changed_after_it_was_taken_is_stored_as_it_was(fresh, tmp_path, change):
+    """From the review: a generator gives an event and then adds the key 1 to a dict in
+    it that has the key "1". `json.dumps` wrote both as "1", the index said one event
+    was stored, and a search gave it back with the value of the wrong key.
+
+    The native writer now writes the text the row had when the engine took the event:
+    the chunk holds the event as it was given, whatever is done to it afterwards. The
+    Python writer reads the event's lists and dicts when it writes the chunk, as it
+    always did: it stores a later value, or refuses what is no JSON by then."""
+    taken = {"_time": TIME, "a": {"1": "keep", "list": [1, 2]}, "b": "kept"}
+    engine = open_engine("chunk", str(tmp_path / "native"), scan_workers=0)
+    assert engine.writer == "native"
+    engine.create_index("t")
+    wrote, left = native.written()
+    assert engine.ingest("t", yielded_then(change)())["ingested"] == 1
+    assert native.written() == (wrote + 1, left)
+    count, found = stored(engine)
+    engine.close()
+    assert count == 1
+    event = json.loads(found[0])
+    event.pop("_id", None)
+    assert event == taken
+    # The Python writer, as before there was another one.
+    fresh.setenv(native.WRITE_VARIABLE, "off")
+    engine = open_engine("chunk", str(tmp_path / "python"), scan_workers=0)
+    engine.create_index("t")
+    before = outcome(lambda: engine.ingest("t", yielded_then(change)())["ingested"])
+    engine.close()
+    assert before == (("gives", 1) if change is another_value else ("raises", "TypeError"))
+
+
+def test_an_event_that_is_no_json_when_it_is_taken_is_refused_by_both(fresh, tmp_path):
+    """What the Python writer refused it still refuses, with the native writer in use:
+    a key that is a number next to its text, an `_all` that is a string of a class of
+    its own. Nothing of such a call is stored."""
+    refused = [[{"_time": TIME, "a": {"1": "keep", 1: "overwrite"}}],
+               [{"_time": TIME, "n": 1}, {"_time": TIME, "a": {2: "a number for a key"}}],
+               [{"_time": TIME, "_all": Text("extra")}],
+               [{"_time": TIME, "a": "b", "_all": ["b", Spoken()]}]]
+    for value in ("auto", "off"):
+        fresh.setenv(native.WRITE_VARIABLE, value)
+        engine = open_engine("chunk", str(tmp_path / value), scan_workers=0)
+        engine.create_index("t")
+        wrote, left = native.written()
+        for events in refused:
+            with pytest.raises(TypeError):
+                engine.ingest("t", events)
+        assert stored(engine) == (0, [])
+        engine.close()
+        assert native.written() == (wrote, left)
+
+
+def test_the_writer_of_a_segment_keeps_the_text_of_each_row(fresh, tmp_path):
+    """`SegmentWriter` asks `prepare` for the text of every row while the native
+    writer may write the chunk, and for none from the first row on that has none:
+    that chunk is the Python writer's."""
+    engine = open_engine("chunk", str(tmp_path / "t"), scan_workers=0)
+    engine.create_index("t")
+    writer = SegmentWriter(engine._folder("t"))
+    assert writer._texts == []
+    writer.add({"_time": TIME, "n": 1})
+    writer.add({"_time": TIME, "n": 2})
+    assert writer._texts is not None and len(writer._texts) == 2
+    writer.add({"_time": TIME, "n": (3,)})
+    assert writer._texts is None
+    writer.add({"_time": TIME, "n": 4})
+    assert writer._texts is None and len(writer._rows) == 4
+    writer.abort()
+    assert writer._texts == []
+    engine.close()
+    fresh.setenv(native.WRITE_VARIABLE, "off")
+    engine = open_engine("chunk", str(tmp_path / "t"), scan_workers=0)
+    assert SegmentWriter(engine._folder("t"))._texts is None
+    engine.close()

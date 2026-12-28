@@ -88,7 +88,8 @@ from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_
 
 __all__ = ["NodeSettings", "Claimer", "StaleJob", "run_node", "job_status", "forget_job",
            "partition_of", "writer_threads", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
-           "DEFAULT_BATCH_BYTES", "JOB_NAME", "WRITER_THREADS_VARIABLE", "WRITER_THREADS_MOST"]
+           "DEFAULT_BATCH_BYTES", "JOB_NAME", "WRITER_THREADS_VARIABLE", "WRITER_THREADS_MOST",
+           "WRITER_THREADS_AUTO_VARIABLE", "usable_processors"]
 
 #: Parts the objects of a source are spread over. More parts than claimers, so that
 #: the last ones are not left to a few; few enough that looking at all of them is cheap.
@@ -104,8 +105,14 @@ DEFAULT_LIST_SECONDS = 30.0
 #: engine package: a node works with any engine.
 WRITER_THREADS_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS"
 #: The most of those threads a claimer of a node with several is given when the
-#: variable is not set: what a process on its own takes.
+#: variable is not set: what a process on its own takes. The engine reads another
+#: number for it from the second variable
+#: (`engine.chunk.store.WRITE_AUTO_THREADS_VARIABLE`), and so does the node.
 WRITER_THREADS_MOST = 4
+WRITER_THREADS_AUTO_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS_AUTO"
+#: Where Linux says what a process may use of the machine's processors.
+CGROUP_FOLDER = "/sys/fs/cgroup"
+OWN_CGROUP = "/proc/self/cgroup"
 MAX_ATTEMPTS = 3
 #: Seconds a part that someone else holds is left alone before it is looked at again.
 #: It is looked at sooner when its lease changes: the holder let go of it, or wrote it again.
@@ -1001,13 +1008,90 @@ class Claimer(object):
         return report
 
 
-def writer_threads(workers: int, processors: Optional[int] = None) -> int:
+def _first_line(path: str) -> str:
+    try:
+        with open(path, encoding="ascii", errors="replace") as lines:
+            return lines.readline().strip()
+    except OSError:
+        return ""
+
+
+def _cpu_quota(folder: str = CGROUP_FOLDER, own: str = OWN_CGROUP) -> Optional[int]:
+    """The CPU quota of this process's control group in whole processors, rounded
+    down and one at least; None where there is none (not Linux, or no limit).
+
+    `own` names the group. Control groups version 2 keep `<quota> <period>` in the
+    file `cpu.max` of the group and of every group above it, with `max` for no
+    quota; version 1 keeps the two numbers in `cpu.cfs_quota_us` (-1 for none) and
+    `cpu.cfs_period_us`. The smallest quota on the way counts, as it does for the
+    kernel."""
+    try:
+        with open(own, encoding="ascii", errors="replace") as lines:
+            groups = [line.rstrip("\n").split(":", 2) for line in lines]
+    except OSError:
+        return None
+    shares: List[float] = []
+
+    def take(quota: str, period: str) -> None:
+        if quota.isdigit() and period.isdigit() and int(quota) > 0 and int(period) > 0:
+            shares.append(int(quota) / int(period))
+
+    for group in groups:
+        if len(group) != 3:
+            continue
+        names = [name for name in group[2].split("/") if name]
+        if ".." in names:
+            names = []              # a group outside what this process can see
+        if group[1] == "":
+            for depth in range(len(names), -1, -1):
+                parts = _first_line(os.path.join(folder, *(names[:depth] + ["cpu.max"]))).split()
+                if len(parts) == 2:
+                    take(parts[0], parts[1])
+        elif "cpu" in group[1].split(","):
+            for mount in ("cpu", "cpu,cpuacct"):
+                for depth in range(len(names), -1, -1):
+                    where = os.path.join(folder, mount, *names[:depth])
+                    take(_first_line(os.path.join(where, "cpu.cfs_quota_us")),
+                         _first_line(os.path.join(where, "cpu.cfs_period_us")))
+    return max(1, int(min(shares))) if shares else None
+
+
+def usable_processors(folder: str = CGROUP_FOLDER, own: str = OWN_CGROUP) -> int:
+    """The processors this process may use: those it is bound to, and no more than
+    the CPU quota of its container. `os.cpu_count()` gives those of the machine: ten
+    in a container that may use four of ten."""
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    quota = _cpu_quota(folder, own)
+    return max(1, count if quota is None else min(count, quota))
+
+
+def _auto_threads() -> int:
+    """`WRITER_THREADS_MOST`, or the number `WRITER_THREADS_AUTO_VARIABLE` holds. A
+    value the engine does not take is left to the engine to refuse."""
+    text = os.environ.get(WRITER_THREADS_AUTO_VARIABLE, "").strip()
+    if text.isascii() and text.isdigit() and len(text) <= 3 and int(text) >= 1:
+        return int(text)
+    return WRITER_THREADS_MOST
+
+
+def writer_threads(workers: int, processors: Optional[int] = None,
+                   most: Optional[int] = None) -> int:
     """The threads each of `workers` claimers of a node writes a chunk on when nothing
-    sets it: the processors of the machine shared between them, `WRITER_THREADS_MOST`
-    at most and one at least. A node with as many claimers as processors, which is
-    the default, then writes each chunk on one thread."""
-    processors = processors or os.cpu_count() or 1
-    return max(1, min(WRITER_THREADS_MOST, processors // max(1, int(workers))))
+    sets it: the processors the node may use (`usable_processors`) shared between
+    them, `most` at most (`WRITER_THREADS_MOST`, or what
+    `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` says) and one at least. A node with as many
+    claimers as processors then writes each chunk on one thread.
+
+    A node whose operator sets `TRAILGREP_CHUNK_WRITE_THREADS` is given no share,
+    and that holds for the word `auto` too: every claimer then takes by itself what
+    a process on its own takes, which on a node with several claimers is more
+    threads than processors."""
+    processors = processors or usable_processors()
+    most = most or _auto_threads()
+    return max(1, min(most, processors // max(1, int(workers))))
 
 
 def _claimer_main(settings: NodeSettings, stop: Any, results: Any,

@@ -46,10 +46,21 @@ compressing the streams); the bytes are the same on any number of them.
 with the library when `TRAILGREP_CHUNK_NATIVE` lets it be loaded, `off` writes with
 `codec.encode_chunk`. `encode_chunk` answers None for rows it leaves to the Python
 writer: rows that `json.dumps` does not take, an event nested deeper than the
-interpreter's stack, a failure of the library. The caller then encodes them with
-`codec`; nothing is lost and nothing is written twice. Rows with values that JSON
-does not have must not be given to it: `json.dumps` would write a tuple as a list
-and a key that is a number as text, where `codec.encode_chunk` raises `TypeError`.
+interpreter's stack, a row with a key twice, timestamps followed by more than
+letters outside ASCII, a chunk of more than `MAX_OUTPUT` bytes, a library that is
+gone or fails. The caller then encodes them with `codec`; nothing is lost and
+nothing is written twice. Rows with values that JSON does not have must not be given
+to it: `json.dumps` would write a tuple as a list and a key that is a number as
+text, where `codec.encode_chunk` raises `TypeError`.
+
+Rows that are not the caller's alone are given as `texts`: the JSON text of each
+row, taken when the row was found to hold nothing but what JSON has
+(`rows.prepare(..., snapshot=True)`). Ingest does that. The lists and dicts inside an
+event still belong to whoever handed it over, and one that is changed between then
+and the writing of the chunk would be written as it is by then, by `json.dumps` that
+asks no questions: a key `1` added next to a key `"1"` would become one key, and one
+of the two values would be gone. With `texts` the chunk holds every event as it was
+when the engine took it.
 
 Which bytes: the writer chooses between the forms of a group by what zlib makes of
 them, as the Python writer does. With the same zlib the two give the same form for
@@ -128,6 +139,15 @@ _MODES = ("auto", "off", "require")
 _WRITE_MODES = ("auto", "off")
 #: What `tg_abi_version()` of a library this module can use returns.
 _ABI = 1
+#: The most bytes one answer of the library has (`MAX_OUTPUT` in its `error.rs`), and
+#: the most that are copied out of one: `ctypes.string_at` takes a C `int`.
+MAX_OUTPUT = (1 << 31) - 1
+#: The most threads the writer takes when the number is left to it, and the bytes of
+#: text in the groups of a chunk from which it is written on more than one: what
+#: `encode_chunk` passes when its caller names none (`store.Formats` passes those of
+#: `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` and `TRAILGREP_CHUNK_WRITE_THREAD_BYTES`).
+AUTO_THREADS = 4
+THREAD_BYTES = 1 << 18
 _NAMES = ("libtrailgrep_core.dylib", "libtrailgrep_core.so")
 #: What a call into the library returns: an answer, a message about a damaged chunk,
 #: a chunk it leaves to the Python reader, a failure of the library itself.
@@ -216,7 +236,11 @@ class _Library(object):
         buffer = _Buffer()
         status = function(*(arguments + (ctypes.byref(buffer),)))
         try:
-            data = ctypes.string_at(buffer.ptr, buffer.len) if buffer.ptr and buffer.len else b""
+            size = buffer.len
+            if size > MAX_OUTPUT:
+                raise NativeError("the library handed back %d bytes; %d is the most that "
+                                  "are taken from it" % (size, MAX_OUTPUT))
+            data = ctypes.string_at(buffer.ptr, size) if buffer.ptr and size else b""
         finally:
             self.free(ctypes.byref(buffer))
         return status, data
@@ -350,13 +374,24 @@ def _left() -> None:
 
 def encode_chunk(rows: Sequence[Dict[str, Any]], effort: str = "dense", *,
                  deflate_only: bool = False, deflate_within: Optional[float] = None,
-                 threads: int = 0) -> Optional[bytes]:
+                 threads: int = 0, texts: Optional[Sequence[bytes]] = None,
+                 auto_threads: Optional[int] = None,
+                 thread_bytes: Optional[int] = None) -> Optional[bytes]:
     """The bytes `codec.encode_chunk` gives for these rows and arguments, written by
     the library; None when the rows are left to the Python writer (see the module's
-    text). The rows must hold nothing but what JSON has. `threads` is on how many
-    threads a large chunk is written (0: as many as the process may use, four at
-    most); the bytes do not depend on it."""
-    library = _library()
+    text). The rows must hold nothing but what JSON has, and must be the caller's
+    alone; of rows that are not, `texts` is the JSON text of each as it was when it
+    was found to be so, and the chunk is written from that text.
+
+    `threads` is on how many threads a large chunk is written (0: as many as the
+    process may use, `auto_threads` at most), and `thread_bytes` how much text its
+    groups have before it is written on more than one. The bytes do not depend on
+    any of the three."""
+    try:
+        library = _library()
+    except NativeError:
+        # The library was there when the caller chose this writer and is gone now.
+        return _left()
     if library.encode is None or effort not in codec._EFFORTS:
         return None
     given = (effort == "dense", bool(deflate_only),
@@ -364,19 +399,29 @@ def encode_chunk(rows: Sequence[Dict[str, Any]], effort: str = "dense", *,
              codec._DEFLATE_LEVEL, codec._INLINE, codec._BUNDLE, codec._KIN, codec._KIN_BYTES,
              codec._KIN_LINES, codec._TABLE_ROWS, codec._LOOSE_DEPTH, codec._FIXED_ROWS,
              codec._FIXED_BITS, codec._FIXED_SHAPES, codec._RANDOM_SHARE, codec._SMALL_DICT,
-             codec._PROBE, threads)
+             codec._PROBE, threads,
+             AUTO_THREADS if auto_threads is None else auto_threads,
+             THREAD_BYTES if thread_bytes is None else thread_bytes)
     # Numbers only: `float` would also take the text of one, which the Python writer
     # does not.
     if not all(isinstance(value, (int, float)) for value in given):
         return _left()
     try:
         values = [float(value) for value in given]
-        text = json.dumps(rows, ensure_ascii=False,
-                          separators=(",", ":")).encode("utf-8", "surrogatepass")
+        if texts is None:
+            text = json.dumps(rows, ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8", "surrogatepass")
+        elif len(texts) != len(rows):
+            return _left()
+        else:
+            text = b"[" + b",".join(texts) + b"]"
     except (TypeError, ValueError, OverflowError, RecursionError):
         return _left()
     options = (ctypes.c_double * len(values))(*values)
-    status, data = library.call(library.encode, text, len(text), options, len(values))
+    try:
+        status, data = library.call(library.encode, text, len(text), options, len(values))
+    except NativeError:
+        return _left()
     if status != _OK:
         return _left()
     with _LOCK:

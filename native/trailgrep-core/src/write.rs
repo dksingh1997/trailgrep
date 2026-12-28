@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use memchr::memchr;
 
 use crate::deflate::raw_deflate;
-use crate::error::{declined, Result};
+use crate::error::{declined, Result, MAX_OUTPUT};
 use crate::json::{check_utf8, parse, Token, Walker};
 use crate::layout::{layout, Cells, Paths, Shape, Table};
 use crate::lzma::raw_lzma2_encode;
@@ -48,13 +48,13 @@ const ITEMS: u8 = 4;
 const DEPTH_LIMIT: usize = 100_000;
 
 /// How many numbers `Options::read` takes.
-pub const OPTIONS: usize = 18;
-/// The most threads one chunk is written on, and how many it is written on when
-/// the caller leaves the number to the writer and the machine has more.
+pub const OPTIONS: usize = 20;
+/// The most threads one chunk is written on, whatever the caller asks for.
 const MOST_THREADS: usize = 64;
+/// What `Options::default` has for `auto_threads` and `thread_bytes`; the caller
+/// hands over its own (`TRAILGREP_CHUNK_WRITE_THREADS_AUTO`,
+/// `TRAILGREP_CHUNK_WRITE_THREAD_BYTES`).
 const OWN_THREADS: usize = 4;
-/// A chunk with less text than this in its groups is written on one thread:
-/// starting threads would cost more than they save.
 const THREAD_BYTES: usize = 1 << 18;
 
 /// What the Python writer takes from its arguments and from the constants of
@@ -89,8 +89,13 @@ pub struct Options {
     pub small_dict: usize,
     pub probe: usize,
     /// On how many threads a large chunk is written; 0 leaves it to the writer (as
-    /// many as the process may use, four at most).
+    /// many as the process may use, `auto_threads` at most).
     pub threads: usize,
+    /// The most threads the writer takes when the number is left to it.
+    pub auto_threads: usize,
+    /// A chunk with less text than this in its groups is written on one thread:
+    /// starting threads would cost more than they save.
+    pub thread_bytes: usize,
 }
 
 impl Default for Options {
@@ -115,6 +120,8 @@ impl Default for Options {
             small_dict: 256,
             probe: 512,
             threads: 1,
+            auto_threads: OWN_THREADS,
+            thread_bytes: THREAD_BYTES,
         }
     }
 }
@@ -155,19 +162,24 @@ impl Options {
             small_dict: whole(15)?,
             probe: whole(16)?,
             threads: whole(17)?,
+            auto_threads: whole(18)?,
+            thread_bytes: whole(19)?,
         };
-        if options.deflate_level > 9 || options.kin_lines == 0 {
+        if options.deflate_level > 9 || options.kin_lines == 0 || options.auto_threads == 0 {
             return Err(declined("a writer option that zlib or the writer does not take"));
         }
         Ok(options)
     }
 
-    /// On how many threads a piece of work of so many bytes is done.
+    /// On how many threads a piece of work of so many bytes is done. Left to the
+    /// writer, it is as many as the process may use (the processors it is bound to,
+    /// and no more than the CPU quota of its container), `auto_threads` at most.
     fn threads_for(&self, bytes: usize) -> usize {
-        if bytes < THREAD_BYTES {
+        if bytes < self.thread_bytes {
             1
         } else if self.threads == 0 {
-            std::thread::available_parallelism().map_or(1, |found| found.get()).min(OWN_THREADS)
+            std::thread::available_parallelism().map_or(1, |found| found.get())
+                .min(self.auto_threads).min(MOST_THREADS)
         } else {
             self.threads.min(MOST_THREADS)
         }
@@ -360,6 +372,9 @@ impl Split {
                     if open.is_empty() {
                         let skeleton = skeletons.number(&signature);
                         if skeleton as usize == out.filed.len() {
+                            if key_twice(&signature) {
+                                return Err(declined("an object that has a key twice"));
+                            }
                             out.filed.push(Vec::new());
                         }
                         out.filed[skeleton as usize].push(out.rows.len() as u32);
@@ -388,6 +403,39 @@ fn key_end(signature: &[u8], at: usize) -> usize {
         end += if signature[end] == b'\\' { 2 } else { 1 };
     }
     (end + 1).min(signature.len())
+}
+
+/// Does an object of a skeleton have a key twice? `json.dumps` writes the keys `1`
+/// and `"1"` of one dict as the same text, and such a row would read back with one
+/// of the two values. It is left to the Python writer, which refuses the dict.
+fn key_twice(signature: &[u8]) -> bool {
+    // The keys of everything that is open; a list has none.
+    let mut open: Vec<Vec<&[u8]>> = vec![Vec::new()];
+    let mut at = 0usize;
+    while at < signature.len() {
+        match signature[at] {
+            b'"' => {
+                let end = key_end(signature, at);
+                if let Some(keys) = open.last_mut() {
+                    keys.push(&signature[at..end]);
+                }
+                at = end;
+                continue;
+            }
+            DICT | LIST => open.push(Vec::new()),
+            END => {
+                if let Some(mut keys) = open.pop() {
+                    keys.sort_unstable();
+                    if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    false
 }
 
 /// How many containers of a skeleton are open inside each other at its deepest.
@@ -807,8 +855,9 @@ fn narrow(size: usize) -> Result<u32> {
     u32::try_from(size).map_err(|_| declined("a stream of more than 4 GiB"))
 }
 
-/// The bytes of a version 2 chunk: the head, the streams and the side area.
-fn write_two(plan: &Plan, o: &Options) -> Result<Vec<u8>> {
+/// The bytes of a version 2 chunk: the head, the streams and the side area. A chunk
+/// of more than `most` bytes is declined.
+fn write_two(plan: &Plan, o: &Options, most: usize) -> Result<Vec<u8>> {
     // Stream 0 is the head, stream 1 the skeletons.
     let mut parts: Vec<Part> = vec![
         Part { aux: plan.rowmap.as_ref().map_or_else(Vec::new, |(_, aux)| aux.clone()),
@@ -983,7 +1032,11 @@ fn write_two(plan: &Plan, o: &Options) -> Result<Vec<u8>> {
         return Err(declined("a head that was not compressed"));
     };
     let rest: usize = packed.iter().map(Vec::len).sum::<usize>() + side.len();
-    let mut out: Vec<u8> = Vec::with_capacity(HEAD + STREAM + stored.len() + rest);
+    let size = HEAD + STREAM + stored.len() + rest;
+    if size > most {
+        return Err(declined("a chunk of more bytes than the library hands back"));
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(size);
     out.extend_from_slice(b"TGCK\x02\0\0\0\0");
     out.extend_from_slice(&[method, parameter]);
     out.extend_from_slice(&raw.to_le_bytes());
@@ -1001,7 +1054,14 @@ fn write_two(plan: &Plan, o: &Options) -> Result<Vec<u8>> {
 /// The bytes of one chunk for the rows in `rows`: the text of one JSON list of
 /// objects, written as `json.dumps` writes it without spaces and with every
 /// character outside ASCII as it is. What `codec.encode_chunk` gives for them.
+///
+/// A chunk of more than `MAX_OUTPUT` bytes is declined, as every answer of this
+/// library is: that is the most its callers copy out of a buffer.
 pub fn encode(rows: &[u8], o: &Options) -> Result<Vec<u8>> {
+    encode_within(rows, o, MAX_OUTPUT)
+}
+
+fn encode_within(rows: &[u8], o: &Options, most: usize) -> Result<Vec<u8>> {
     if rows.len() > u32::MAX as usize {
         return Err(declined("more than 4 GiB of rows"));
     }
@@ -1010,7 +1070,7 @@ pub fn encode(rows: &[u8], o: &Options) -> Result<Vec<u8>> {
     }
     let split = Split::read(rows)?;
     let plan = Plan::make(rows, &split, o)?;
-    write_two(&plan, o)
+    write_two(&plan, o, most)
 }
 
 #[cfg(test)]
@@ -1120,7 +1180,7 @@ mod tests {
         assert_eq!(chunk, encode(rows.as_bytes(), &Options::default()).unwrap());
         for threads in [0, 2, 7] {
             let options = Options { threads, ..Options::default() };
-            assert_eq!(options.threads_for(THREAD_BYTES) >= 1, true);
+            assert_eq!(options.threads_for(options.thread_bytes) >= 1, true);
             assert_eq!(chunk, encode(rows.as_bytes(), &options).unwrap(), "{} threads", threads);
         }
         // The time is given twice: the second leans on the first.
@@ -1147,8 +1207,9 @@ mod tests {
     fn rows_nested_deep_are_written_on_a_small_stack() {
         // Nothing in the writer calls itself once for every level: a thread with a
         // quarter of a megabyte of stack writes rows that are 60,000 containers deep.
+        let written = std::sync::Mutex::new(Vec::new());
         let work = || {
-            for depth in [2_000usize, 60_000] {
+            for depth in [150usize, 2_000, 60_000] {
                 let mut rows = String::from("[");
                 for row in 0..3 {
                     if row > 0 {
@@ -1164,6 +1225,7 @@ mod tests {
                 for options in [Options::default(), fast()] {
                     let chunk = encode(rows.as_bytes(), &options).unwrap();
                     assert!(chunk.starts_with(b"TGCK"));
+                    written.lock().unwrap().push((depth, rows.clone(), chunk));
                 }
             }
             let mut deeper = String::from("[{\"top\":");
@@ -1173,7 +1235,27 @@ mod tests {
             assert!(matches!(encode(deeper.as_bytes(), &Options::default()),
                              Err(crate::error::Fail::Declined(_))));
         };
-        std::thread::Builder::new().stack_size(1 << 18).spawn(work).unwrap().join().unwrap();
+        std::thread::scope(|scope| {
+            std::thread::Builder::new().stack_size(1 << 18).spawn_scoped(scope, work).unwrap()
+                .join().unwrap();
+        });
+        // What was written holds the rows. Every chunk opens; the reader gives back
+        // the rows that are not nested deeper than `DEEP`, and declines the others,
+        // which the Python reader then builds.
+        let written = written.into_inner().unwrap();
+        assert_eq!(written.len(), 6);
+        for (depth, rows, chunk) in written.iter() {
+            let opened = Chunk::open(chunk).unwrap();
+            assert_eq!(opened.count, 3);
+            let mut out = Out::new();
+            match opened.rows(&[0, 1, 2], &mut out) {
+                Ok(()) => assert_eq!(std::str::from_utf8(&out.bytes).unwrap(), rows),
+                Err(crate::error::Fail::Declined(_)) => {
+                    assert!(*depth > crate::error::DEEP, "{} deep was declined", depth);
+                }
+                Err(other) => panic!("{:?}", other),
+            }
+        }
     }
 
     #[test]
@@ -1194,17 +1276,59 @@ mod tests {
         assert_eq!(Options { threads: 9, ..Options::default() }.threads_for(THREAD_BYTES), 9);
         assert_eq!(Options { threads: 900, ..Options::default() }.threads_for(usize::MAX),
                    MOST_THREADS);
-        assert!((1..=OWN_THREADS).contains(
-            &Options { threads: 0, ..Options::default() }.threads_for(THREAD_BYTES)));
+        let own = Options { threads: 0, ..Options::default() };
+        assert!((1..=OWN_THREADS).contains(&own.threads_for(THREAD_BYTES)));
+        // The two numbers the caller sets: the most threads the writer takes by
+        // itself, and the bytes below which a chunk is written on one.
+        assert_eq!(Options { auto_threads: 1, ..own.clone() }.threads_for(usize::MAX), 1);
+        assert!(Options { auto_threads: 900, ..own.clone() }.threads_for(usize::MAX)
+                <= MOST_THREADS);
+        let late = Options { threads: 9, thread_bytes: 1 << 20, ..Options::default() };
+        assert_eq!((late.threads_for((1 << 20) - 1), late.threads_for(1 << 20)), (1, 9));
+        assert_eq!(Options { threads: 9, thread_bytes: 0, ..Options::default() }.threads_for(0), 9);
+    }
+
+    #[test]
+    fn a_row_with_a_key_twice_is_left_to_python() {
+        // `json.dumps` writes the keys 1 and "1" of a dict as one text.
+        for rows in [r#"[{"a":{"1":"keep","1":"overwrite"}}]"#, r#"[{"a":1,"b":2,"a":3}]"#,
+                     r#"[{"ok":1},{"list":[{"x":1},{"y":{"k":[1],"k":[2]}}]}]"#,
+                     r#"[{"a":[{"b":1,"c":{"b":1}},{"b":2,"b":3}]}]"#] {
+            for options in [Options::default(), fast()] {
+                match encode(rows.as_bytes(), &options) {
+                    Err(crate::error::Fail::Declined(text)) => assert!(text.contains("twice")),
+                    _ => panic!("{} was written", rows),
+                }
+            }
+        }
+        // The same key in two objects is no key twice.
+        both(r#"[{"a":{"k":1},"b":{"k":2},"c":[{"k":3},{"k":4}],"k":5},{"k":6}]"#);
+        assert!(!key_twice(b"\"a\"\"b\"\x01\"a\"\x00\x00"));
+        assert!(key_twice(b"\"a\"\"b\"\x01\"a\"\"a\"\x00\x00"));
+    }
+
+    #[test]
+    fn a_chunk_larger_than_an_answer_may_be_is_left_to_python() {
+        let rows = r#"[{"a":"one","n":1},{"a":"two","n":2},{"a":"three","n":3}]"#;
+        for options in [Options::default(), fast()] {
+            let chunk = encode(rows.as_bytes(), &options).unwrap();
+            assert_eq!(encode_within(rows.as_bytes(), &options, chunk.len()).unwrap(), chunk);
+            match encode_within(rows.as_bytes(), &options, chunk.len() - 1) {
+                Err(crate::error::Fail::Declined(text)) => assert!(text.contains("more bytes")),
+                _ => panic!("a chunk over the limit was handed back"),
+            }
+        }
     }
 
     #[test]
     fn options_are_read_in_the_order_of_the_fields() {
         let values = [1.0, 0.0, 0.30, 6.0, 64.0, 65536.0, 0.5, 512.0, 256.0, 2.0, 64.0, 32.0, 32.0,
-                      16.0, 0.75, 256.0, 512.0, 1.0];
+                      16.0, 0.75, 256.0, 512.0, 1.0, 4.0, 262144.0];
         assert_eq!(Options::read(&values).unwrap(), Options::default());
         assert!(Options::read(&values[1..]).is_err());
-        for (at, bad) in [(3, 10.0), (4, -1.0), (5, 0.5), (8, 0.0), (9, f64::NAN), (16, 1e16)] {
+        assert!(Options::read(&values[..18]).is_err());
+        for (at, bad) in [(3, 10.0), (4, -1.0), (5, 0.5), (8, 0.0), (9, f64::NAN), (16, 1e16),
+                          (18, 0.0), (18, 2.5), (19, -1.0)] {
             let mut values = values;
             values[at] = bad;
             assert!(Options::read(&values).is_err(), "{} {}", at, bad);

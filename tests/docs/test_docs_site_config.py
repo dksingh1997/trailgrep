@@ -34,6 +34,8 @@ READ_ELSEWHERE = {
     # Whether that library writes chunks as well, and on how many threads.
     "TRAILGREP_CHUNK_NATIVE_WRITE": "trailgrep/engine/chunk/native.py",
     "TRAILGREP_CHUNK_WRITE_THREADS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": "trailgrep/engine/chunk/store.py",
     # The two sizes of the chunk engine: events in a chunk, chunks in a merged segment.
     "TRAILGREP_CHUNK_ROWS": "trailgrep/engine/chunk/maintain.py",
     "TRAILGREP_CHUNK_COMPRESSION": "trailgrep/engine/chunk/store.py",

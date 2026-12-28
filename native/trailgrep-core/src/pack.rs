@@ -263,40 +263,91 @@ fn digits_at(line: &[u8], start: usize, count: usize) -> Option<i128> {
 /// of at most twelve characters that starts with no digit and holds no quote and no
 /// backslash. Gives (digits, mark, tail).
 ///
-/// Python reads this with a pattern whose `\d` takes the digits of every script. A
-/// literal with a numeral outside ASCII after its seconds is therefore not read
-/// here: its group stays text, where the Python writer may have made numbers of it.
-fn stamp_form(first: &[u8]) -> Option<(usize, u8, &[u8])> {
+/// Python reads this with a pattern whose `\d` takes the digits of every script, in
+/// the Unicode tables of that Python. Which characters those are is not decided
+/// here. Of the characters outside ASCII, a tail may hold letters and what Python
+/// keeps of text that is no Unicode (a surrogate), which are digits in no table. A
+/// literal with any other character outside ASCII after its seconds is declined:
+/// the Python writer then writes the chunk, and reads the literal as it always did.
+fn stamp_form(first: &[u8]) -> Result<Option<(usize, u8, &[u8])>> {
     if first.len() < 21 || first[0] != b'"' || first[5] != b'-' || first[8] != b'-'
         || first[14] != b':' || first[17] != b':'
         || !matches!(first[11], b'T' | b't' | b' ') || first[first.len() - 1] != b'"'
     {
-        return None;
+        return Ok(None);
     }
     for (start, count) in [(1, 4), (6, 2), (9, 2), (12, 2), (15, 2), (18, 2)] {
-        digits_at(first, start, count)?;
+        if digits_at(first, start, count).is_none() {
+            return Ok(None);
+        }
     }
-    let rest = std::str::from_utf8(&first[20..first.len() - 1]).ok()?;
-    if rest.chars().any(|one| one == '"' || one == '\\' || (!one.is_ascii() && one.is_numeric())) {
-        return None;
+    let rest = &first[20..first.len() - 1];
+    if rest.iter().any(|&byte| byte == b'"' || byte == b'\\') {
+        return Ok(None);
     }
-    let fits = |tail: &str| tail.chars().count() <= 12;
-    let run = match rest.as_bytes().first() {
-        None => return Some((0, first[11], b"")),
-        Some(b'.') => rest.bytes().skip(1).take_while(u8::is_ascii_digit).count(),
-        Some(byte) if byte.is_ascii_digit() => return None,
+    if !rest.is_ascii() && !letters_outside_ascii(rest) {
+        return Err(declined("a timestamp that is followed by more than letters outside ASCII"));
+    }
+    // Characters, as Python counts them: a surrogate is one, as it is three bytes here.
+    let fits = |tail: &[u8]| tail.iter().filter(|&&byte| byte & 0xc0 != 0x80).count() <= 12;
+    let run = match rest.first() {
+        None => return Ok(Some((0, first[11], b""))),
+        Some(b'.') => rest.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count(),
+        Some(byte) if byte.is_ascii_digit() => return Ok(None),
         Some(_) => 0,
     };
     if (1..=9).contains(&run) && fits(&rest[1 + run..]) {
-        return Some((run, first[11], rest[1 + run..].as_bytes()));
+        return Ok(Some((run, first[11], &rest[1 + run..])));
     }
     // No fraction that is read as one: the point and what follows are the tail.
-    if fits(rest) { Some((0, first[11], rest.as_bytes())) } else { None }
+    Ok(if fits(rest) { Some((0, first[11], rest)) } else { None })
 }
 
-fn stamps(lines: &[&[u8]]) -> Option<Numbers> {
+/// Is every character outside ASCII in this text a letter or a surrogate? The text
+/// is UTF-8 that may hold surrogates, each as three bytes (`json::check_utf8`).
+fn letters_outside_ascii(text: &[u8]) -> bool {
+    let mut at = 0usize;
+    while at < text.len() {
+        let first = text[at];
+        if first < 0x80 {
+            at += 1;
+            continue;
+        }
+        let (more, mut point) = match first {
+            0xc2..=0xdf => (1, (first & 0x1f) as u32),
+            0xe0..=0xef => (2, (first & 0x0f) as u32),
+            0xf0..=0xf4 => (3, (first & 0x07) as u32),
+            _ => return false,
+        };
+        let Some(rest) = text.get(at + 1..at + 1 + more) else {
+            return false;
+        };
+        for &byte in rest {
+            if byte & 0xc0 != 0x80 {
+                return false;
+            }
+            point = point << 6 | (byte & 0x3f) as u32;
+        }
+        let surrogate = (0xd800..=0xdfff).contains(&point);
+        if !surrogate && !char::from_u32(point).is_some_and(char::is_alphabetic) {
+            return false;
+        }
+        at += 1 + more;
+    }
+    true
+}
+
+fn stamps(lines: &[&[u8]]) -> Result<Option<Numbers>> {
     let first = lines[0];
-    let (digits, mark, tail) = stamp_form(first)?;
+    let Some((digits, mark, tail)) = stamp_form(first)? else {
+        return Ok(None);
+    };
+    Ok(stamps_as(lines, digits, mark, tail))
+}
+
+/// The integers of timestamps that are all spelled as the first one is.
+fn stamps_as(lines: &[&[u8]], digits: usize, mark: u8, tail: &[u8]) -> Option<Numbers> {
+    let first = lines[0];
     let scale = 10i128.pow(digits as u32);
     let tail_at = if digits > 0 { 21 + digits } else { 20 };
     let mut values = Vec::with_capacity(lines.len());
@@ -414,14 +465,18 @@ fn wholes(lines: &[&[u8]]) -> Option<Numbers> {
 /// checks that the integers spell the same literals. This reads less than Python's
 /// `int` does (no spaces, no signs after the first, ASCII digits only): what it
 /// leaves out are literals that the integers would not spell.
-fn read_numbers(lines: &[&[u8]]) -> Option<Numbers> {
-    let first = *lines.first()?;
+///
+/// Declined: timestamps that Python may read in another way (`stamp_form`).
+fn read_numbers(lines: &[&[u8]]) -> Result<Option<Numbers>> {
+    let Some(&first) = lines.first() else {
+        return Ok(None);
+    };
     if first.first() == Some(&b'"') {
         stamps(lines)
     } else if first.contains(&b'.') {
-        decimals(lines)
+        Ok(decimals(lines))
     } else {
-        wholes(lines)
+        Ok(wholes(lines))
     }
 }
 
@@ -753,7 +808,7 @@ fn pack_plain(lines: &[&[u8]], text: &[u8], guess: Guess, o: &Options) -> Result
     };
     let other = match guess {
         Guess::Known(pack) => pack,
-        Guess::Open => match read_numbers(lines) {
+        Guess::Open => match read_numbers(lines)? {
             Some(numbers) => Some(pack_seq(&numbers)?),
             None => None,
         },
@@ -816,7 +871,7 @@ pub fn pack_group(text: &[u8], count: usize, o: &Options) -> Result<(Pack, Optio
         pack.group_distinct = Some(1);
         return Ok((pack, None));
     }
-    let mut numbers = read_numbers(&lines);
+    let mut numbers = read_numbers(&lines)?;
     let mut seq = None;
     if let Some(found) = &numbers {
         let mut pack = pack_seq(found)?;
@@ -1130,6 +1185,7 @@ mod tests {
 
     #[test]
     fn numbers_are_read_in_their_three_spellings() {
+        let read_numbers = |lines: &[&[u8]]| read_numbers(lines).unwrap();
         let whole = read_numbers(&[b"12", b"-7", b"0"]).unwrap();
         assert_eq!((whole.entry, whole.values), (b"[\"i\"]".to_vec(), vec![12, -7, 0]));
         let decimal = read_numbers(&[b"1.5", b"-0.25", b"10.0"]).unwrap();
@@ -1143,18 +1199,50 @@ mod tests {
         // More than nine digits after the point are no fraction: a tail, like any other.
         let long = read_numbers(&[b"\"2026-12-20T10:00:00.1234567890\""]).unwrap();
         assert_eq!(long.entry, b"[\"t\",0,\"T\",\".1234567890\"]".to_vec());
-        // A tail may hold any character that is no quote, no backslash and no numeral.
+        // A tail may hold letters outside ASCII, and surrogates: three bytes each
+        // here, one character each where Python counts the twelve of a tail.
         let tail = read_numbers(&["\"2026-12-20T10:00:00.5\u{e9}t\u{e9}\"".as_bytes()]).unwrap();
         assert_eq!(tail.entry, "[\"t\",1,\"T\",\"\u{e9}t\u{e9}\"]".as_bytes().to_vec());
+        let lone = read_numbers(&[b"\"2025-01-01T00:00:07\xed\xa0\x80\"",
+                                  b"\"2025-01-01T00:00:09\xed\xa0\x80\""]).unwrap();
+        assert_eq!(lone.entry, b"[\"t\",0,\"T\",\"\xed\xa0\x80\"]".to_vec());
+        assert_eq!(lone.values, vec![1_735_689_607, 1_735_689_609]);
+        let twelve = b"\"2025-01-01T00:00:07\xed\xa0\x80\xed\xb0\x80abcdefghij\"";
+        assert!(read_numbers(&[twelve]).is_some());
+        let thirteen = b"\"2025-01-01T00:00:07\xed\xa0\x80\xed\xb0\x80abcdefghijk\"";
+        assert!(read_numbers(&[thirteen]).is_none());
         let point = read_numbers(&[b"\"2026-12-20T10:00:00.Z\""]).unwrap();
         assert_eq!(point.entry, b"[\"t\",0,\"T\",\".Z\"]".to_vec());
         for bad in [&[&b"1"[..], b"x"][..], &[b"1.5", b"2"], &[b"1e5"], &[b"true"], &[b"\"text\""],
                     &[b"\"2026-12-20T10:00:00Z\"", b"\"2026-12-20T10:00:00+\""],
                     &[b"4611686018427387904"], &[b"9007199254740992.5"], &[b"1.0123456789"],
-                    &[b"\"2026-12-20T10:00:00\xd9\xa3\""], &[b"-"], &[b"1.", b"2.5"],
+                    &[b"-"], &[b"1.", b"2.5"],
                     &[b"\"2026-12-20T10:00:00.5 and thirteen\""], &[b"\"2026-12-20T10:00:007\""],
                     &[b"\"2026-12-20T10:00:00\\n\""]] {
             assert!(read_numbers(bad).is_none(), "{:?}", bad);
+        }
+    }
+
+    #[test]
+    fn a_timestamp_followed_by_more_than_letters_outside_ascii_is_left_to_python() {
+        // Which characters are digits for Python's pattern is in the tables of that
+        // Python: a numeral, a sign or a space outside ASCII is not judged here.
+        for tail in ["\u{663}", " \u{663}", ".5\u{663}", "\u{b2}", "\u{a0}UTC", "\u{2192}",
+                     "\u{ff08}JST\u{ff09}", "\u{1d7ce}"] {
+            let line = format!("\"2026-12-20T10:00:05{}\"", tail);
+            match super::read_numbers(&[line.as_bytes(), line.as_bytes()]) {
+                Err(crate::error::Fail::Declined(text)) => assert!(text.contains("outside ASCII")),
+                _ => panic!("{} was read", line),
+            }
+            let lines = format!("{}\n{}\n\"2026-12-20T10:00:06{}\"", line, line, tail);
+            assert!(pack_group(lines.as_bytes(), 3, &Options::default()).is_err(), "{}", line);
+        }
+        // Letters are, and so is whatever is no timestamp to begin with.
+        for line in ["\"2026-12-20T10:00:05 \u{5348}\u{524d}\"", "\"2026-12-20T10:00:05\u{2167}\""] {
+            assert!(super::read_numbers(&[line.as_bytes()]).unwrap().is_some(), "{}", line);
+        }
+        for line in ["\"\u{663} 2026-12-20T10:00:05\"", "\"2026-12-20 \u{663}\"", "\"\u{2192}\""] {
+            assert!(super::read_numbers(&[line.as_bytes()]).unwrap().is_none(), "{}", line);
         }
     }
 

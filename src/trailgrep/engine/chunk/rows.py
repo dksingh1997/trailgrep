@@ -37,6 +37,7 @@ every field.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -165,17 +166,37 @@ class Prepared(object):
     """One event, ready for a chunk. `plain` says that the row holds nothing but what
     JSON has: dicts with `str` keys, lists, `str`, `int`, `float`, `bool` and None,
     each of exactly that type. Only such rows may be given to the native writer; of
-    the others the Python writer says what is wrong with them."""
+    the others the Python writer says what is wrong with them.
 
-    __slots__ = ("row", "time_ns", "types", "size", "plain")
+    `text` is the JSON text of a plain row, taken while the event was read
+    (`prepare(..., snapshot=True)`), or None. The row itself still holds the lists
+    and dicts of the event, which belong to whoever handed the event over and may be
+    changed before the chunk is written: an event that a generator gives and then
+    goes on filling, say. The text is what the row was when it was found to be plain,
+    so it is the text, not the row, that the native writer is given."""
+
+    __slots__ = ("row", "time_ns", "types", "size", "plain", "text")
 
     def __init__(self, row: Dict[str, Any], time_ns: int, types: List[str], size: int,
-                 plain: bool = False) -> None:
+                 plain: bool = False, text: Optional[bytes] = None) -> None:
         self.row = row
         self.time_ns = time_ns
         self.types = types
         self.size = size
         self.plain = plain
+        self.text = text
+
+
+#: A row as the native writer reads it: what `json.dumps` writes with these settings.
+_AS_JSON = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
+
+
+def _only_str(entries: List[Any]) -> bool:
+    """Is every entry a `str` and of no class of its own?"""
+    for entry in entries:
+        if type(entry) is not str:
+            return False
+    return True
 
 
 def _entries(given: Any) -> List[str]:
@@ -418,12 +439,13 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
 
 def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
             places: Optional[Dict[str, List[int]]] = None,
-            seen: Optional[Set[str]] = None) -> Optional[Prepared]:
+            seen: Optional[Set[str]] = None, snapshot: bool = False) -> Optional[Prepared]:
     """The row of an event, or None for an event the engine cannot store (no valid
     `_time`). The event's tokens are added to `tokens`, the kinds of its fields to
     `kinds` (`{path: bits of KIND_BITS}`). With `places` (kept by the caller from one
     event to the next) an `_id` that follows from the event's object and its place in
-    it is not stored (`ID_PLACE`)."""
+    it is not stored (`ID_PLACE`). With `snapshot`, a plain row comes with its JSON
+    text (`Prepared.text`)."""
     if not isinstance(event, dict):
         return None
     time_ns = _moment(event.get("_time"))[0]
@@ -450,10 +472,16 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
                 row = dict(row) if row is stored else row
                 row[EXTRA_ALL] = extra
                 texts = derived + extra
+                # An `_all` that came with the event goes into the row as it came: a
+                # string of a class of its own is no plain value there either.
+                if given is not None and not _only_str(extra):
+                    notes.odd = True
         else:
             row = dict(row) if row is stored else row
             row[FULL_ALL] = entries
             texts = derived + [entry for entry in wanted if entry not in have]
+            if given is not None and not _only_str(entries):
+                notes.odd = True
     copies = _add_all_tokens(texts, tokens, seen) + notes.folded
     tokens.update(notes.keys)
     # `_long`: what the search engine of the tests reads from the event as it came.
@@ -481,7 +509,16 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
     size = 0
     for text in texts:
         size += len(text)
-    return Prepared(row, time_ns, notes.types, size, not notes.odd)
+    plain = not notes.odd
+    taken = None
+    if plain and snapshot:
+        # Now, and not when the chunk is written: nothing but the engine's own code
+        # ran on this row since it was walked, and it holds only what JSON has.
+        try:
+            taken = _AS_JSON(row).encode("utf-8", "surrogatepass")
+        except (TypeError, ValueError, OverflowError, RecursionError, RuntimeError):
+            taken = None        # nested too deep, or changing under this very call
+    return Prepared(row, time_ns, notes.types, size, plain, taken)
 
 
 # --------------------------------------------------------------------------- reading
