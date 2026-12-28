@@ -360,17 +360,29 @@ def access_fields(ip: Optional[str], method: Optional[str], path: Optional[str],
 def _disconnected(sock: socket.socket) -> bool:
     """Poll without consuming the next pipelined request or changing socket timeouts."""
     try:
-        if isinstance(sock, ssl.SSLSocket):
-            # Peeking decrypted TLS data is unsupported. Check socket hangup and errors.
-            if hasattr(select, "poll"):
-                poll = select.poll()
-                poll.register(sock, select.POLLHUP | select.POLLERR)
-                return bool(poll.poll(0))
+        if sock.fileno() < 0:
+            return True
+        tls = isinstance(sock, ssl.SSLSocket)
+        if hasattr(select, "poll"):
+            # poll also handles descriptors above FD_SETSIZE. A TLS socket cannot
+            # be peeked, so only check its transport for hangup and errors.
+            poll = select.poll()
+            errors = select.POLLHUP | select.POLLERR | getattr(select, "POLLRDHUP", 0)
+            poll.register(sock, errors if tls else errors | select.POLLIN)
+            events = poll.poll(0)
+            if not events:
+                return False
+            if events[0][1] & (errors | select.POLLNVAL):
+                return True
+        elif tls or not select.select([sock], [], [], 0)[0]:
             return False
-        return bool(select.select([sock], [], [], 0)[0]) and not sock.recv(1, socket.MSG_PEEK)
+        return not sock.recv(1, socket.MSG_PEEK)
     except (BlockingIOError, InterruptedError):
         return False
-    except (OSError, ValueError):
+    except ValueError:
+        # select() may have a smaller descriptor table than the process.
+        return sock.fileno() < 0
+    except OSError:
         return True
 
 
