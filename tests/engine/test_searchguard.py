@@ -51,3 +51,26 @@ def test_unsafe_budget_refused(duration):
     with pytest.raises(ValueError):
         with searchguard.budget(duration):
             pytest.fail("invalid request budget")
+
+
+def test_distinct_aggregation_documents_and_codes_are_charged_once():
+    from array import array
+
+    from trailgrep import searchlimits
+    from trailgrep.engine.chunk.search import _Thin
+
+    keys = [(None, None, (("key",),))]
+    with searchlimits.budget(1500, 1):
+        thin = _Thin({"by": {"terms": {"field": "eventName"}}})
+        thin.absorb(keys, array("I", [0]).tobytes(), [(0, 0)], 0)
+        for _ in range(20):
+            thin.settle()
+        thin.absorb(keys, array("I", [0]).tobytes(), [(0, 0)], 1)
+        with pytest.raises(searchlimits.LimitExceeded, match="memory"):
+            thin.absorb(keys, array("I", [0] * 100).tobytes(), [(0, 0)], 2)
+        assert len(thin.codes) == 2
+    with searchlimits.budget(4096, 1):
+        thin = _Thin({"by": {"terms": {"field": "eventName"}}})
+        with pytest.raises(searchlimits.LimitExceeded, match="memory"):
+            thin.absorb([(None, None, (("x" * 4096,),))], b"", [], 0)
+        assert thin.keys == []
