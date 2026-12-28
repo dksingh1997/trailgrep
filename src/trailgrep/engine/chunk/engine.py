@@ -470,6 +470,10 @@ class ChunkEngine(object):
             return False
         return os.access(self.root, os.R_OK | os.W_OK | os.X_OK)
 
+    def explicit_index_exists(self, name: str) -> bool:
+        """Probe a literal directly. Its listing is reused inside the query snapshot."""
+        return bool(INDEX_NAME.fullmatch(name)) and self.index_exists(name)
+
     def index_exists(self, name: str) -> bool:
         return self._folder(name, must_exist=False).exists()
 

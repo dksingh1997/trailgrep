@@ -525,7 +525,7 @@ def test_a_query_looks_at_the_bucket_once(lake):
     assert run(engine) == expected
     rows, cost = spent(engine, lambda: run(engine))
     assert rows == expected
-    assert (cost["lists"], cost["gets"]) == (2, 0), "the index names, and the index"
+    assert (cost["lists"], cost["gets"]) == (1, 0), "only the requested index"
     # The same calls outside a view ask every time.
     with_view = cost["requests"]
     engine.list_indexes(), engine.index_caps("t")
@@ -536,15 +536,36 @@ def test_a_query_looks_at_the_bucket_once(lake):
     other = lake.engine()
     assert other.set_retention("t", 30) == 30
     _, cost = spent(engine, lambda: run(engine))
-    assert (cost["lists"], cost["gets"]) == (2, 1)
+    assert (cost["lists"], cost["gets"]) == (1, 1)
     assert engine.retention("t") == 30
     _, cost = spent(engine, lambda: run(engine))
-    assert (cost["lists"], cost["gets"]) == (2, 0)
+    assert (cost["lists"], cost["gets"]) == (1, 0)
     # Events another machine wrote are in the next query.
     more = events_of(7, start=60)
     fake.ingest("t", more)
     load(other, "t", more)
     assert run(engine) == run(fake) == [["user3", 10]]
+
+
+def test_literal_index_checks_access_before_io_and_patterns_still_list(lake):
+    from trailgrep.query import QueryError, execute, parse
+    _, engine = filled(lake, events_of(3))
+
+    def run(pattern, allowed=None):
+        return execute(parse("_index=" + pattern + " | stats count() as n"),
+                       engine, None, None, allowed_indexes=allowed).rows
+
+    def denied():
+        with pytest.raises(QueryError, match="may not read"):
+            run("t", ["elsewhere"])
+
+    _, cost = spent(engine, denied)
+    assert cost["requests"] == 0
+    with pytest.raises(QueryError, match="unknown index"):
+        run("missing")
+    result, cost = spent(engine, lambda: run("t*", ["t"]))
+    assert result == [[3]]
+    assert cost["lists"] == 2
 
 
 def test_a_view_is_one_listing_for_the_thread_that_opened_it(lake):

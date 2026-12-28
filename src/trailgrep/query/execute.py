@@ -344,10 +344,21 @@ class _Context(object):
         """The indexes a query (or subquery) reads. Asking by name for an index that does
         not exist or that the caller may not read is an error; a pattern selects among the
         readable ones."""
+        patterns = list(patterns or ())
         if self._available is None:
+            # A chunk bucket can pin a named index directly in this query's view.
+            # Check permissions before probing storage, even for a missing name.
+            direct = getattr(self.engine, "explicit_index_exists", None)
+            if (callable(direct) and len(patterns) == 1 and isinstance(patterns[0], str)
+                    and patterns[0] and "*" not in patterns[0]):
+                name = patterns[0]
+                if not self._readable(name):
+                    raise QueryError("you may not read the index %r" % (name,))
+                if not direct(name):
+                    raise QueryError("unknown index %r" % (name,))
+                return [name]
             self._available = sorted(self.engine.list_indexes())
         readable = [name for name in self._available if self._readable(name)]
-        patterns = [pattern for pattern in (patterns or ())]
         if not patterns:
             return readable
         chosen: List[str] = []
