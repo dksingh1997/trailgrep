@@ -846,6 +846,27 @@ class Fleet(object):
         self.start(name, words, cpus=WRITER_CPUS, memory=WRITER_MEMORY, restart=True, env=env)
         return name
 
+    def wait_index(self, seconds: float = 15.0) -> None:
+        """Gate initial traffic on index publication, keeping the ingest timer running."""
+        command = ("import sys; from trailgrep.engine import open_engine; "
+                   "e=open_engine('chunk',sys.argv[1],scan_workers=0,search_nodes=()); "
+                   "present=sys.argv[2] in e.list_indexes(); e.close(); sys.exit(0 if present else 3)")
+        started = time.monotonic()
+        while time.monotonic() - started < seconds:
+            left = seconds - (time.monotonic() - started)
+            try:
+                rc, _ = self.tool("python", "-c", command, INDEX_URL, self.args.index,
+                                  timeout=max(0.1, left))
+            except subprocess.TimeoutExpired:
+                break
+            if rc == 0:
+                self.mark("index_ready", seconds=round(time.monotonic() - started, 3))
+                return
+            if rc != 3:
+                raise DrillError("index discovery failed before starting benchmark clients")
+            time.sleep(0.2)
+        raise DrillError("index was not published before the first fault window")
+
     def start_client(self) -> str:
         number = len(self.clients) + 1
         name = "client%d" % (number,)
@@ -1069,6 +1090,7 @@ class Fleet(object):
         if getattr(self.args, "monitor", False):
             self._monitor = threading.Thread(target=self.monitor_nodes, daemon=True)
             self._monitor.start()
+            self.wait_index()
         for _ in range(2):
             self.start_client()
         threads: List[threading.Thread] = []

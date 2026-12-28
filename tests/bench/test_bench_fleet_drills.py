@@ -895,3 +895,17 @@ def test_auto_proof_fails_closed_even_when_every_node_is_running(missing):
     hard = []
     drills._check_pairs(plan, events, records, 100, hard)
     assert hard
+
+
+def test_monitor_waits_for_publication_but_does_not_swallow_storage_errors(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, monitor=True)
+    codes = iter([3, 0, 2])
+    calls = []
+    monkeypatch.setattr(fleet, "tool", lambda *args, **kw: (next(codes), ""))
+    monkeypatch.setattr(fleet, "mark", lambda event, **values: calls.append(event))
+    fleet.wait_index()
+    assert calls == ["index_ready"]
+    with pytest.raises(drills.DrillError, match="discovery failed"):
+        fleet.wait_index()
+    with pytest.raises(drills.DrillError, match="not published"):
+        fleet.wait_index(0)
