@@ -67,10 +67,16 @@
       "--workers": {"default": "TRAILGREP_CHUNK_SCAN_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [0, 64], "meaning": "processes of this node that read chunks; the server gives a node work in proportion to this number"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
       "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_READER_MAX_INFLIGHT": {"default": 8, "range": [1, 256], "meaning": "Maximum active scan or page RPCs on one reader"},
+      "TRAILGREP_READER_QUEUE_SIZE": {"default": 32, "range": [0, 1024], "meaning": "Maximum additional RPCs waiting, zero rejects immediately"},
+      "TRAILGREP_READER_QUEUE_TIMEOUT_MS": {"default": 1000, "range": [1, 60000], "meaning": "Maximum queue wait in milliseconds"},
+      "TRAILGREP_READER_MAX_INFLIGHT_BYTES": {"default": 134217728, "range": [1, 17179869184], "meaning": "Active and queued request body bytes combined"},
+      "TRAILGREP_READER_TASK_TIMEOUT_SECONDS": {"default": 120, "range": [1, 3600], "meaning": "Local cooperative limit including queue wait, shortened by the planner's remaining budget"},
+      "TRAILGREP_METRICS_TOKEN": {"default": null, "meaning": "Dedicated read-only bearer token. Missing disables metrics access. Never use the cluster key."},
       "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": {"default": "8MiB", "meaning": "bytes of whole replies a node keeps in memory and gives again to an exact repeat of a scan or page request, each signed for its own request. 0 keeps none. A reply is about segments, which never change: a deletion, a merge and new events write segments under new names, and the planner asks for those"}
     },
     "fixed_in_code": {
-      "requests_served_at_once": 1,
+      "in_process_scans_at_once": 1,
       "largest_request_bytes": 67108864,
       "signature_valid_for_seconds": 300,
       "replies_kept_at_most": 512,

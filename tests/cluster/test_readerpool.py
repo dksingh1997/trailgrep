@@ -96,6 +96,7 @@ def test_sustained_pressure_reduces_admission_without_evicting_active_work(admis
     admission.capacity = 2
     monkeypatch.setattr(telemetry, "pressure", lambda: True)
     with admission.request(1):
+        assert not admission.ready()
         with pytest.raises(Busy):
             with admission.request(1):
                 pytest.fail("limited capacity under pressure")

@@ -116,7 +116,7 @@ def test_the_reader_settings_are_those_of_the_command():
     fixed = readers["fixed_in_code"]
     assert fixed["largest_request_bytes"] == searchnode.MAX_REQUEST_BYTES
     assert fixed["signature_valid_for_seconds"] == signing.WINDOW_SECONDS
-    assert fixed["requests_served_at_once"] == 1
+    assert fixed["in_process_scans_at_once"] == 1
     # What a node keeps in memory of its answers: the size of the replies is a setting,
     # the other numbers are in the code.
     kept = readers["settings"][searchnode.REPLY_CACHE_VARIABLE]
@@ -624,3 +624,29 @@ def test_the_variables_it_names_are_read_by_the_code():
     for name in sorted(set(re.findall(r"TRAILGREP_[A-Z0-9_]+", text))):
         short = name[len("TRAILGREP_S3_"):] if name.startswith("TRAILGREP_S3_") else None
         assert name in code or (short and '"%s"' % short in code), name
+
+
+
+def test_reader_admission_limits_match_the_published_defaults_and_ranges(monkeypatch):
+    from trailgrep.cluster.readerpool import ReaderPool
+
+    settings = DOC["readers"]["settings"]
+    fields = {"MAX_INFLIGHT": "capacity", "QUEUE_SIZE": "queue_capacity",
+              "QUEUE_TIMEOUT_MS": "queue_seconds", "MAX_INFLIGHT_BYTES": "byte_capacity",
+              "TASK_TIMEOUT_SECONDS": "timeout"}
+    for short in fields:
+        monkeypatch.delenv("TRAILGREP_READER_" + short, raising=False)
+    defaults = ReaderPool()
+    for short, field in fields.items():
+        variable = "TRAILGREP_READER_" + short
+        low, high = settings[variable]["range"]
+        scale = 1000 if short == "QUEUE_TIMEOUT_MS" else 1
+        assert getattr(defaults, field) == settings[variable]["default"] / scale
+        for bound in (low, high):
+            monkeypatch.setenv(variable, str(bound))
+            assert getattr(ReaderPool(), field) == bound / scale
+        for invalid in (low - 1, high + 1):
+            monkeypatch.setenv(variable, str(invalid))
+            with pytest.raises(ValueError, match=variable):
+                ReaderPool()
+        monkeypatch.delenv(variable)

@@ -1991,3 +1991,63 @@ def test_waiting_for_a_shared_scan_respects_own_deadline(tmp_path, monkeypatch):
             assert node.node.stats()["scan_cache"]["pending"] == 0
     finally:
         node.stop()
+
+
+def test_busy_reader_keeps_its_membership_for_the_next_query(tmp_path):
+    fleet = Fleet(tmp_path)
+
+    def busy(chunks):
+        raise remotefan._Busy("saturated")
+
+    fleet.told["a"] = busy
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.fan.counts["failed"] == 0
+        assert fleet.fan.counts["moved_chunks"] == 2
+        fleet.told.clear()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.of("a") == [[10, 20], [10, 20]]
+    finally:
+        fleet.fan.close()
+
+
+def test_cancelled_owner_of_shared_scan_does_not_cancel_another_planner():
+    from trailgrep import searchguard
+
+    cache = searchnode._Scans()
+    started, release = threading.Event(), threading.Event()
+
+    def owner(items):
+        started.set()
+        assert release.wait(3)
+        raise searchguard.SearchCancelled("a faster reader answered")
+
+    def second(items):
+        assert items == [1]
+        return [[42, None, None]]
+
+    with ThreadPoolExecutor(2) as executor:
+        first = executor.submit(cache.read, _scan_payload(1), [1], owner)
+        assert started.wait(1)
+        other = executor.submit(cache.read, _scan_payload(1), [1], second)
+        try:
+            assert _settled(lambda: cache.stats()["shared"] == 1, seconds=1)
+        finally:
+            release.set()
+        with pytest.raises(searchguard.SearchCancelled):
+            first.result(1)
+        assert other.result(1) == [[42, None, None]]
+    assert cache.stats()["pending"] == 0
+
+
+def test_reader_with_metrics_disabled_keeps_probes_but_never_serves_counters(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRAILGREP_METRICS_TOKEN", raising=False)
+    node = Running(str(tmp_path))
+    try:
+        for token in ("", "Bearer ", "Bearer " + KEY.decode()):
+            status, _, body = _request(node, "GET", "/metrics", headers={"Authorization": token})
+            assert status == 401 and b"trailgrep_" not in body
+        assert _request(node, "GET", "/readyz")[0] == 200
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        node.stop()

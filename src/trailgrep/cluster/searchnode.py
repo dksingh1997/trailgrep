@@ -223,8 +223,23 @@ class _Scans:
                 with self.lock:
                     for key in owned:
                         del self.pending[key]
-        return [json.loads(answer) if isinstance(answer, bytes) else _shared(answer[0])[answer[1]]
-                for answer in answers]
+        retry = []
+        for at, answer in enumerate(answers):
+            try:
+                answers[at] = (json.loads(answer) if isinstance(answer, bytes)
+                               else _shared(answer[0])[answer[1]])
+            except (searchguard.SearchCancelled, searchguard.SearchTimeout):
+                # A shared scan's owner might have lost a hedge race. Only
+                # abandon our own client if our own budget has expired.
+                searchguard.check()
+                retry.append(at)
+        if retry:
+            recovered = run([items[at] for at in retry])
+            if len(recovered) != len(retry):
+                raise wire.WireError("incomplete retry of shared scan")
+            for at, answer in zip(retry, recovered):
+                answers[at] = answer
+        return answers
 
     def stats(self) -> Dict[str, int]:
         with self.lock:
@@ -287,6 +302,8 @@ class SearchNode(object):
         if self.workers < 2:
             return None
         with self._fan_lock:
+            if self.admission.closing.is_set():
+                raise searchguard.SearchCancelled("reader is stopping", status=499)
             if self._fan is None or self._fan.workers < 2:
                 # The first use, or a pool that broke and gave up: a new one.
                 self._fan = fanout.Fan(self.workers, self.reference, 0)

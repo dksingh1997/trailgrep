@@ -43,13 +43,20 @@ class ReaderPool:
         self._totals = dict.fromkeys(("completed_total", "failed_total", "rejected_total",
                                      "timed_out_total", "cancelled_total"), 0)
 
+    def _available(self, size: int, pressure: bool) -> bool:
+        if self.closing.is_set() or self._bytes + self._queued_bytes + size > self.byte_capacity:
+            return False
+        if self._active and time.monotonic() - min(self._active.values()) >= self.timeout:
+            return False
+        if pressure and len(self._active) >= max(1, self.capacity // 2):
+            return False
+        return ((not self._queue and len(self._active) < self.capacity)
+                or len(self._queue) < self.queue_capacity)
+
     def ready(self) -> bool:
+        pressure = telemetry.pressure()
         with self._cv:
-            if self.closing.is_set() or self._bytes + self._queued_bytes >= self.byte_capacity:
-                return False
-            if self._active and time.monotonic() - min(self._active.values()) >= self.timeout:
-                return False
-            return (len(self._active) < self.capacity or len(self._queue) < self.queue_capacity)
+            return self._available(1, pressure)
 
     def stats(self) -> dict:
         with self._cv:
@@ -63,12 +70,9 @@ class ReaderPool:
 
     def _admit(self, ticket: object, size: int, started: float, pressure: bool) -> float:
         with self._cv:
-            if (self.closing.is_set() or self._bytes + self._queued_bytes + size > self.byte_capacity
-                    or (pressure and len(self._active) >= max(1, self.capacity // 2))):
+            if not self._available(size, pressure):
                 raise Busy
             if self._queue or len(self._active) >= self.capacity:
-                if len(self._queue) >= self.queue_capacity:
-                    raise Busy
                 waiting = (ticket, started)
                 self._queue.append(waiting)
                 self._queued_bytes += size

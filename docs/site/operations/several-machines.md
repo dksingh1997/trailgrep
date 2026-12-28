@@ -110,6 +110,12 @@ is the same as without nodes.
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
 | `--workers` | Search node | `TRAILGREP_CHUNK_SCAN_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Processes of the node that read chunks, from 0 to 64 |
 | `TRAILGREP_CHUNK_CACHE_DIR`, `TRAILGREP_CHUNK_CACHE_BYTES` | Search node | A temporary folder, `8GiB` | Where a node keeps what it read from the bucket, and how much |
+| `TRAILGREP_READER_MAX_INFLIGHT` | Search node | `8` | Active scan and page requests per reader, 1–256 |
+| `TRAILGREP_READER_QUEUE_SIZE` | Search node | `32` | Additional requests that may wait, 0–1,024. Zero disables waiting |
+| `TRAILGREP_READER_QUEUE_TIMEOUT_MS` | Search node | `1000` | Maximum queue wait in milliseconds, 1–60,000 |
+| `TRAILGREP_READER_MAX_INFLIGHT_BYTES` | Search node | `134217728` | Total declared bytes of all active and queued requests. Enter decimal bytes, from 1 byte to 16 GiB |
+| `TRAILGREP_READER_TASK_TIMEOUT_SECONDS` | Search node | `120` | Cooperative deadline for one request, including time in the queue, 1–3,600 seconds |
+| `TRAILGREP_METRICS_TOKEN` | Search node | unset | Separate read-only bearer credential for `GET /metrics`, at least 16 printable ASCII characters |
 | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
 
 To add a search node, start it and add its address to `TRAILGREP_CHUNK_SEARCH_NODES`.
@@ -117,8 +123,25 @@ When the list holds one host name for all nodes, such as the name of a service i
 container platform, a new node is used within 10 seconds and the server is not
 restarted. To take a node away, stop it.
 
-`GET /healthz` on a node answers without a signature, for a load balancer. Every other
-request has to be signed with the cluster key.
+Use `GET /healthz` for liveness and `GET /readyz` to decide whether to send
+new work. Both probes are public on the internal listener. An unavailable
+reader returns 503 on the readiness probe while it can still finish accepted
+requests. Keep the listener private. Every `/v1/` request requires the
+cluster signature. `GET /metrics` returns 401 unless you configure and send
+its separate bearer credential. Never give the scraper the cluster key.
+
+The reader reserves a slot and accounts for body bytes before reading a scan
+or page request. A full queue, excess bytes, queue timeout or sustained
+resource pressure can produce a 429. The planner can reassign that share in the
+same search. Readiness returns when there is capacity. A busy reader retains
+the work it has already accepted. The byte setting limits wire input. Leave
+memory for expanded payloads, scan workers, aggregation state and caches.
+
+The planner can shorten the task deadline. When it disconnects or the deadline
+expires, a reader stops at the next cancellation check. A synchronous storage
+call or native operation can take longer to return. Abandoned work in a
+multiprocessing pool retires that pool. Another search sharing a scan has its
+own deadline and can retry its outstanding work.
 
 When many clients run the same search, a node shares work on identical immutable
 chunks. Each search still checks which segments belong to the current index.
@@ -126,9 +149,11 @@ The signed `GET /v1/stats` response includes `scan_cache`. Its `hits` count
 reused answers, `shared` counts requests that joined a scan already running, and
 `misses` counts new scans, all measured in chunks. Check these alongside latency
 for first-time queries. A high hit rate can hide the cost of a cold scan.
-`hung_up` counts the answers a node had nowhere to send, because the server had
-closed the connection: it gave the node up, or took the answer of another node
-first. A number that keeps rising means the node is often the slow one.
+`hung_up` counts disconnected callers, including requests abandoned after
+another node answered first. Compare this with queue wait, timeouts and
+`worker_restarts_total`. The worker pool starts lazily, so zero live children
+before the first scan is normal. Inspect `pool` for queued and active counts,
+bytes, oldest ages and outcomes. Both caches report evictions and byte limits.
 
 For an aggregation a node answers with the different values of each chunk and how
 many events have each, not with one entry for each event, so the server's memory
