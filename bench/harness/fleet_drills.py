@@ -40,8 +40,12 @@ What is checked:
   the replaced segments were deleted): every event of every file exactly once, with
   the four fields it has in the file.
 
-Answers that failed or took long are counted for every drill, so the report says what
-a failure costs in availability and not only that nothing was lost. `report` writes
+- that no search failed: a node, a client or the store that goes down may make a
+  search slow, and may not make it fail. Only a search before the first writer has
+  made the index is allowed to say that there is none.
+
+Answers that took long are counted for every drill, so the report says what a failure
+costs in availability and not only that nothing was lost. `report` writes
 `report.json` again from what a run left in `--out`.
 
 The nodes run the code of this checkout (mounted read-only) in the image
@@ -1258,6 +1262,16 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     if wrong:
         first = {key: wrong[0].get(key) for key in ("at", "client", "query", "n", "groups")}
         hard.append("%d answers were wrong, the first: %s" % (len(wrong), json.dumps(first)))
+    # No drill of a plan takes away what a search needs for longer than it waits: the
+    # chunks of a node that is gone are read by another, a read of the store that broke
+    # is asked for again. Until the ninth round on 24 GB a search that failed was
+    # counted and did not fail the run, and two searches that failed when the store
+    # was restarted in the middle of a chunk went by in a round that passed.
+    failed = [record for record in records if record["verdict"] == "error"]
+    if failed:
+        first = {key: failed[0].get(key) for key in ("at", "client", "query")}
+        first["error"] = str(failed[0].get("error"))[:300]
+        hard.append("%d searches failed, the first: %s" % (len(failed), json.dumps(first)))
     for event in by_action["audit"]:
         if event.get("rc") != 0 or event.get("missing") or event.get("extra") \
                 or event.get("changed") or event.get("events") != manifest["rows"]:

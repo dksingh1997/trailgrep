@@ -285,7 +285,7 @@ def a_run():
         {"at": 205, "query": "count", "n": 90, "seconds": 0.2},
         {"at": 215, "query": "count", "n": 100, "seconds": 0.2},
         {"at": 255, "query": "denied", "n": 7, "seconds": 0.1},
-        {"at": 272, "query": "count", "error": "ScanError: node gone", "seconds": 3.0},
+        {"at": 272, "query": "count", "n": 100, "seconds": 3.0},
         {"at": 276, "query": "count", "n": 100, "seconds": 0.5,
          "fan": {"failed": 1, "moved_chunks": 12}},
         {"at": 290, "query": "group", "groups": [["A", 60], ["B", 40]], "seconds": 0.4},
@@ -316,7 +316,7 @@ def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tm
     summary = report["summary"]
     assert summary["ingest_seconds"] == 100.0
     assert summary["seconds_until_every_client_saw_every_event"] == 15.0
-    assert summary["answers"]["answers"] == 9 and summary["answers"]["errors"] == 1
+    assert summary["answers"]["answers"] == 9 and summary["answers"]["errors"] == 0
     assert summary["answers"]["stale"] == 1 and summary["answers"]["wrong"] == 0
     assert summary["while_ingesting"]["answers"] == 2
     assert summary["search_quiet"]["answers"] == 1 and summary["search_quiet"]["errors"] == 0
@@ -327,9 +327,39 @@ def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tm
     (drill,) = report["drills"]
     assert (drill["kind"], drill["target"], drill["seconds"]) == ("kill", "reader1", 10.0)
     # What was asked from the start of the drill until a little after its end.
-    assert (drill["answers"], drill["errors"], drill["ok"]) == (3, 1, 2)
+    assert (drill["answers"], drill["errors"], drill["ok"]) == (3, 0, 3)
     assert drill["slowest_seconds"] == 3.0 and drill["moved_chunks"] == 12
-    assert drill["error_texts"] == {"ScanError: node gone": 1}
+    assert drill["error_texts"] == {}
+
+
+def test_a_search_that_failed_fails_the_run_and_is_counted_for_its_drill(tmp_path):
+    events, answers = a_run()
+    answers = [dict(record, error="EngineError: cannot read s3://b/x.tgs: object body "
+                                  "ended after 147696 of 262144 bytes")
+               if record["at"] == 272 else record for record in answers]
+    for record in answers:
+        if record["at"] == 272:
+            del record["n"]
+    report = judged(tmp_path, events, answers)
+    assert report["passed"] is False
+    (said,) = report["hard_failures"]
+    assert said.startswith("1 searches failed, the first: ")
+    first = json.loads(said.split(": ", 1)[1])
+    assert first["at"] == 272 and first["client"] == "client1" and first["query"] == "count"
+    assert first["error"].startswith("EngineError: cannot read s3://b/x.tgs")
+    (drill,) = report["drills"]
+    assert (drill["answers"], drill["errors"], drill["ok"]) == (3, 1, 2)
+    assert list(drill["error_texts"]) == [answers[5]["error"]]
+    assert report["summary"]["answers"]["errors"] == 1
+
+
+def test_before_there_is_an_index_a_search_may_say_that_there_is_none(tmp_path):
+    events, answers = a_run()
+    early = {"at": 101, "client": "client1", "query": "count", "seconds": 0.1,
+             "error": "QueryError: unknown index trailgrep-flaws"}
+    report = judged(tmp_path, events, [early] + answers)
+    assert report["passed"] is True and report["hard_failures"] == []
+    assert report["summary"]["answers"]["errors"] == 0
 
 
 def test_the_most_memory_a_node_held_is_in_the_report(tmp_path):
