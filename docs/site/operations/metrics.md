@@ -164,21 +164,6 @@ The first five also raise an alert inside Trailgrep, with thresholds of its own;
 [Health and self-monitoring](health.md). An outside monitor is still needed for the
 last one.
 
-## Limits
-
-- Counters start at zero when the server starts. The counts of alerts and deliveries
-  are read from the database, so they survive a restart; the others do not.
-- The readings from the database and the engine check are cached for 15 seconds, so a
-  scrape never costs more than one check in that time.
-- At most 5,000 series are kept for one metric. Further label values are counted
-  together in one series labelled `overflow="true"`. A normal deployment does not reach
-  that, because routes are counted by pattern.
-- One server process, one page. There is no aggregation across processes.
-- No OpenTelemetry export, no push gateway, and no per-rule or per-source metrics on
-  this page. Use the [health API](health.md) for those.
-- The metrics token cannot be limited to an address. Restrict who can reach the page
-  at the network or the proxy if the token is not enough.
-
 ## Fleet monitoring
 
 The search listener on port 8291 and the optional ingest listener both support
@@ -294,3 +279,19 @@ monitor and the writer must see the same files.
    marker succeeds. Apply a short retention policy to this index and to
    the input objects, allowing enough time for the longest expected outage.
    Keep this separate writer out of business volume and throughput totals.
+
+## Limits
+
+- Counters start at zero when the server starts. The counts of alerts and deliveries
+  are read from the database, so they survive a restart; the others do not.
+- The readings from the database and the engine check are cached for 15 seconds, so a
+  scrape never costs more than one check in that time.
+- At most 5,000 series are kept for one metric. Further label values are counted
+  together in one series labelled `overflow="true"`. A normal deployment does not reach
+  that, because routes are counted by pattern.
+- Each endpoint reports one node, including its instrumented workers.
+  Use your monitoring system to aggregate across nodes.
+- No OpenTelemetry export, no push gateway, and no per-rule or per-source metrics on
+  this page. Use the [health API](health.md) for those.
+- The metrics token cannot be limited to an address. Restrict who can reach the page
+  at the network or the proxy if the token is not enough.
