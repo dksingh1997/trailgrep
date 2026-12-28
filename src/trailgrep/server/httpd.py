@@ -27,6 +27,7 @@ import contextlib
 import gzip
 import http
 import http.server
+import select
 import signal
 import socket
 import ssl
@@ -35,7 +36,7 @@ import time
 import urllib.parse
 import zlib
 from email.utils import formatdate
-from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 from trailgrep.api import ApiError, Request, Response
 
@@ -356,6 +357,23 @@ def access_fields(ip: Optional[str], method: Optional[str], path: Optional[str],
 # --------------------------------------------------------------------------- gateway
 
 
+def _disconnected(sock: socket.socket) -> bool:
+    """Poll without consuming the next pipelined request or changing socket timeouts."""
+    try:
+        if isinstance(sock, ssl.SSLSocket):
+            # Peeking decrypted TLS data is unsupported. Check socket hangup and errors.
+            if hasattr(select, "poll"):
+                poll = select.poll()
+                poll.register(sock, select.POLLHUP | select.POLLERR)
+                return bool(poll.poll(0))
+            return False
+        return bool(select.select([sock], [], [], 0)[0]) and not sock.recv(1, socket.MSG_PEEK)
+    except (BlockingIOError, InterruptedError):
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 class Gateway(object):
     """Everything between the socket and the app, with no socket in it."""
 
@@ -392,7 +410,8 @@ class Gateway(object):
         return response
 
     def respond(self, method: str, target: str, headers: Mapping[str, str],
-                rfile: Optional[BinaryIO] = None, peer: Optional[str] = None) -> Response:
+                rfile: Optional[BinaryIO] = None, peer: Optional[str] = None,
+                cancelled: Optional[Callable[[], bool]] = None) -> Response:
         """The response for one request. Never raises."""
         lowered = {str(key).lower(): value for key, value in headers.items()}
         try:
@@ -421,6 +440,7 @@ class Gateway(object):
                 return self._refuse(err)
             request = Request(method, path, query, lowered, body,
                               client_ip(peer, lowered, self.trust_proxy))
+            request.cancelled = cancelled
             response = self.app.handle(request)
             principal = request.principal
             response.log_user = getattr(principal, "username", None)  # type: ignore[attr-defined]
@@ -475,7 +495,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         response = None
         try:
             response = gateway.respond(self.command, self.path, _collect_headers(self.headers),
-                                       self.rfile, peer)
+                                       self.rfile, peer, lambda: _disconnected(self.connection))
             status = response.status
             if (self.headers.get("Connection") or "").strip().lower() == "close":
                 response.headers.append(("Connection", "close"))  # the caller asked for it

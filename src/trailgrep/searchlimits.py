@@ -51,3 +51,7 @@ def group(key: object) -> None:
             raise LimitExceeded("Aggregation group limit exceeded. Narrow the search.")
         # The group mapping, key, accumulator and display entry all retain memory.
         charge(384 + 4 * len(str(key)))
+
+
+def active() -> bool:
+    return _current.get() is not None
