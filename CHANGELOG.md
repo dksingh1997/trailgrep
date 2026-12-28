@@ -352,7 +352,10 @@ First public version. Everything below is new.
   write is not, and goes back to the client as a failure on a new connection does.
   On Linux a request on a kept connection asks for acknowledgements at once
   (`TCP_QUICKACK`): without that, an answer of some hundreds of bytes from a store
-  that sends head and body apart took 45 ms. From a laptop far from its bucket a read
+  that sends head and body apart took 45 ms. Every request asks once more when the
+  head of its answer has arrived: on one Linux (a runner of GitHub Actions with Ubuntu
+  24.04) the first question alone left every such answer at 36 ms, on a new connection
+  too. From a laptop far from its bucket a read
   of 64 KiB from Amazon S3 took 1.2 to 1.7 seconds and takes 0.33
   (`bench/results/bucket-connections.md`). A search on empty caches and the ingest of
   24 GB against the stand-in on the same laptop take what they took.
@@ -366,11 +369,24 @@ First public version. Everything below is new.
   attempts the waits of a call add up to 3.75 to 7.5 seconds, and a store that is away
   for longer fails the searches and ingest calls under way; with eight they add up to
   25.75 to 51.5 seconds. `docs/site/operations/chunk-engine.md` has the table under
-  "When the store does not answer".
+  "When the store does not answer". In replays against the stand-in a store that was
+  away for 5 seconds made the client as it comes give up 11 of 18,116 reads and 9 of
+  8,635 writes, and none with six attempts; away for 20 seconds, 57 of 61,054 reads and
+  36 of 28,507 writes, and none of 56,384 and 28,095 with eight. A store that went
+  away again 10 seconds after it was back made 2 of 13,013 reads give up with eight
+  attempts: the last attempt of a call can fall into the next absence. In 36 replays
+  no read was wrong and no write that was acknowledged was lost. A fleet on 24 GB with
+  eight attempts had its store killed for 20 seconds four times, and frozen and
+  restarted: none of 2,386 answers was an error, and each of three audits found every
+  event once. A search that met the store away took 21 to 26 seconds, and one took 71.
+  The same round with the settings as they come: 29 of 2,384 answers were errors, all
+  of them while the store was killed, and no event was missing or doubled either
+  (`bench/results/bucket-retries.md`).
 - `bench/harness/fleet_drills.py run` takes `--set NAME=VALUE`, a setting for every
   node and client of the fleet, and has a plan `store-away`: the store is killed and
   stays away for 20 seconds and for 5, is frozen and is restarted, while the files go
-  in and again when they are in.
+  in and again when they are in. `bench/results/bucket-retries.md` has two rounds of
+  it on 24 GB, one with eight attempts and one with the settings as they come.
 - `bench/results/chunk-engine-24gb-branches.md` has the 24 GB run of a fleet in
   containers for six builds, nine runs: this change before and after what the drills
   changed, the reliability changes alone, the base of this change and an older `main`.
@@ -752,6 +768,19 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   connection, and Google Cloud Storage and Azure Blob Storage were not contacted.
   Through a proxy from the environment no connection is kept. The connections a
   process has in use at one time are not bounded, as they were not before.
+- The retries of a request to the bucket were played against the stand-in for S3 on
+  one laptop only. As it comes, a store that is away for longer than 3.75 to 7.5
+  seconds fails the calls under way, as before. More attempts cover a longer absence
+  and make a call that cannot succeed say so later. A request that the store had
+  taken and not answered when it vanished waits `TRAILGREP_BUCKET_REQUEST_SECONDS`
+  (60) before it is sent again, which the attempts do not shorten: one search of the
+  fleet round took 71 seconds. How long a real store is away when it fails over was
+  not looked at. Requests to STS, SQS and Kinesis keep the numbers they had.
+- On one Linux (a runner of GitHub Actions with Ubuntu 24.04) a short answer whose
+  head and body are written apart took 36 ms over a kept connection and over a new
+  one, where it takes 0.3 ms in a Linux container on a laptop. Why was not found, and
+  whether asking for the acknowledgement once more when the head has arrived removes
+  it there was not measured on that system.
 - `trailgrep serve --failover` covers a server process that dies on a host that
   stays up. It does not cover the loss of the host or of its disk: that needs a
   recovery copy restored by hand, and what changed since the copy is lost. A process

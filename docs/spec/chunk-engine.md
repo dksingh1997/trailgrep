@@ -534,7 +534,9 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   kept connection, to acknowledge what arrives next at once (`TCP_QUICKACK`): a
   connection that has gone back and forth holds its acknowledgements back, and a store
   that writes the head of an answer and a short body apart then waits 40 ms for one
-  (`bench/results/bucket-connections.md`).
+  (`bench/results/bucket-connections.md`). It is asked once more when the head of the
+  answer has arrived, on a new connection too, which sends an acknowledgement that is
+  held back all the same.
 - **Retries of a request to the store.** The attempts of the clients of a bucket and
   the waits between them were constants until 28 Dec 2026: five attempts, with waits of
   at most 0.5, 1, 2 and 4 seconds. They are read from the environment when a client is

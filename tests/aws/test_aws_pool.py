@@ -576,14 +576,31 @@ def watched_pool(events, option):
 def test_acknowledgements_at_once_are_asked_for_after_a_request_on_a_kept_connection(
         store, monkeypatch):
     # After, not before: writing the request is what makes the system hold them back.
+    # And once more when the head of the answer is here, on a new connection too.
     monkeypatch.setattr(pooling, "_QUICKACK", 4711)
     events = []
     pool = watched_pool(events, 4711)
     served = store()
     for _ in range(3):
         assert get(pool, served).read() == b"ok"
-    assert events == ["sent", "sent", "at once", "sent", "at once"]
+    assert events == ["sent", "at once",
+                      "sent", "at once", "at once",
+                      "sent", "at once", "at once"]
     assert served.accepted == 1
+    pool.close()
+
+
+def test_an_answer_that_closes_its_connection_is_asked_for_as_any_other(store, monkeypatch):
+    # http.client has let go of the socket by then; the answer still reads from it.
+    monkeypatch.setattr(pooling, "_QUICKACK", 4711)
+    events = []
+    pool = watched_pool(events, 4711)
+    served = store(lambda connection, number, request:
+                   [answer(b"last", headers=("Connection: close",)), CLOSE])
+    for _ in range(2):
+        assert get(pool, served).read() == b"last"
+    assert events == ["sent", "at once", "sent", "at once"]
+    assert served.accepted == 2
     pool.close()
 
 
@@ -598,21 +615,32 @@ def test_where_the_system_has_no_such_option_nothing_is_asked_for(store, monkeyp
     pool.close()
 
 
-@pytest.mark.skipif(not hasattr(socket, "TCP_QUICKACK"), reason="Linux only")
-def test_a_short_answer_whose_head_and_body_come_apart_does_not_wait_on_a_kept_connection(
-        store, pool):
-    # A store that writes the head and then the body, with the two sends that
-    # http.server makes. Without the acknowledgement at once, each answer after the
-    # first few waits about 40 ms for one that is held back.
-    served = store(lambda connection, number, request:
-                   [answer(b"x" * 200)[:-200], b"x" * 200])
+def middle_of_forty(pool, served):
     times = []
     for _ in range(40):
         began = time.monotonic()
         assert get(pool, served).read() == b"x" * 200
         times.append(time.monotonic() - began)
-    assert served.accepted == 1
-    assert sorted(times)[len(times) // 2] < 0.02, sorted(times)
+    return sorted(times)[len(times) // 2]
+
+
+@pytest.mark.skipif(not hasattr(socket, "TCP_QUICKACK"), reason="Linux only")
+def test_a_short_answer_whose_head_and_body_come_apart_does_not_wait_on_a_kept_connection(
+        store, pool):
+    # A store that writes the head and then the body, with the two sends that
+    # http.server makes. Without the acknowledgement at once, each answer after the
+    # first few waits about 40 ms for one that is held back. The measure is a new
+    # connection for each request, on this machine: 0.3 ms where a new connection is
+    # acknowledged at once, and what it is where the system holds that one back too.
+    served = store(lambda connection, number, request:
+                   [answer(b"x" * 200)[:-200], b"x" * 200])
+    apart = Pool(connections=0, seconds=30.0)
+    new = middle_of_forty(apart, served)
+    apart.close()
+    assert served.accepted == 40
+    kept = middle_of_forty(pool, served)
+    assert served.accepted == 41
+    assert kept < max(0.02, 2 * new), (kept, new)
 
 
 # -- answers that are dropped --------------------------------------------------------------

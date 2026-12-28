@@ -340,18 +340,32 @@ second number fails every search and every ingest call that was under way. In be
 it is chance, and so it is when the store goes away a second time before the last
 attempt of a call.
 
+This was played against the stand-in for S3, with a store that is killed and started
+again later (`bench/results/bucket-retries.md`). Away for 5 seconds, the client as it
+comes gave up 11 of 18,116 reads and 9 of 8,635 writes, and none with six attempts.
+Away for 20 seconds, it gave up 57 reads and 36 writes as it comes, and none of 56,384
+reads and 28,095 writes with eight attempts. When the store came back for 10 seconds
+only and went away again, 2 of 13,013 reads gave up with eight attempts. With any of
+the settings, no read returned other bytes than its object holds and no write that was
+acknowledged was lost. Six ingest nodes and three search nodes on 24 GB, each with
+`TRAILGREP_BUCKET_ATTEMPTS=8`, had their store killed for 20 seconds four times while
+they ingested and were searched: none of 2,386 answers was an error, and every event
+was in the index once. A search that met the store away took 21 to 26 seconds.
+
 More attempts have a price. A call that cannot succeed says so later: after 25.75 to
 51.5 seconds of waits with 8 attempts, where it said so after 3.75 to 7.5. Keep what
-the waits add up to below `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 seconds), after
-which a server gives the chunks of a search node to the others.
+the waits add up to, with the time of one attempt on top, below
+`TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 seconds), after which a server gives the
+chunks of a search node to the others.
 
 `TRAILGREP_BUCKET_REQUEST_SECONDS` is how long one attempt waits for the store, 60
 seconds. A store that is frozen answers nothing and refuses nothing: every request
 waits for it, and none fails while the store is back within that time. A request that
 the store had taken and not answered when it vanished waits that long before it is
-sent again. A smaller number makes such a request come back sooner. Do not make it
-smaller than the largest object takes to upload: an object that is written from
-memory has to leave within it as a whole.
+sent again: in a replay the slowest read of such a store took 60 seconds, and 33 with
+`TRAILGREP_BUCKET_REQUEST_SECONDS=10`, and one search of the fleet above took 71
+seconds. Do not make the number smaller than the largest object takes to upload: an
+object that is written from memory has to leave within it as a whole.
 
 ### More than one machine
 

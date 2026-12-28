@@ -1,0 +1,2298 @@
+{
+ "what": "a client in a container reads (8 threads, parts of 256 KiB, compared with what the object holds) or writes (4 threads, objects of 64 KiB, every third with If-None-Match, all read back at the end) with 20 ms between the requests of a thread, over kept connections, while the store is killed and stays away, goes without a word, or is frozen; `set` is what the client was given on top of the defaults, `retries` the five numbers it then had (attempts, first wait, longest wait, seconds of one attempt, body resumes), `span` what its waits add up to at least and at most, `away_seconds` how long the store was away each time, until the command that starts it returned",
+ "faults": {
+  "down5": "Away for 5 s, four times, 8 s apart",
+  "down20": "Away for 20 s, three times, 10 s apart",
+  "down20far": "Away for 20 s, three times, 60 s apart",
+  "down40": "Away for 40 s, twice, 15 s apart",
+  "down40far": "Away for 40 s, twice, 100 s apart",
+  "vanish20": "Gone without a word for 20 s, twice, 70 s apart",
+  "pause8": "Frozen for 8 s, four times"
+ },
+ "replays": [
+  {
+   "fault": "down5",
+   "what": "reads",
+   "set": {},
+   "away_seconds": [
+    5.16,
+    5.11,
+    5.09,
+    5.09
+   ],
+   "requests": 18116,
+   "ok": 18105,
+   "failed": 11,
+   "wrong": 0,
+   "slowest_seconds": 7.23,
+   "over_5_seconds": 26,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -2] Name or service not known": 2,
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno 111] Connection refused": 2,
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2] Name or service not known": 2,
+    "TransportError: GET http://store:9000/lab/objects/file-3.bin failed: [Errno -2] Name or service not known": 2,
+    "TransportError: GET http://store:9000/lab/objects/file-0.bin failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 198,
+    "used_again": 18072,
+    "sent_again": 1,
+    "failed_on_kept": 0,
+    "found_closed": 24,
+    "closed_with_it": 7,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 7
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down5",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "6"
+   },
+   "away_seconds": [
+    5.15,
+    5.14,
+    5.1,
+    5.11
+   ],
+   "requests": 16172,
+   "ok": 16172,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 12.3,
+   "over_5_seconds": 32,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    6,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    7.75,
+    15.5
+   ],
+   "pool": {
+    "opened": 144,
+    "used_again": 16143,
+    "sent_again": 3,
+    "failed_on_kept": 0,
+    "found_closed": 21,
+    "closed_with_it": 4,
+    "expired": 5,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 1,
+    "idle": 7
+   },
+   "label": "attempts6"
+  },
+  {
+   "fault": "down5",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_RETRY_SECONDS": "2"
+   },
+   "away_seconds": [
+    5.16,
+    5.12,
+    5.11,
+    5.12
+   ],
+   "requests": 14546,
+   "ok": 14546,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 12.75,
+   "over_5_seconds": 32,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    2.0,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.0,
+    30.0
+   ],
+   "pool": {
+    "opened": 81,
+    "used_again": 14514,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 32,
+    "closed_with_it": 0,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 7
+   },
+   "label": "wait2"
+  },
+  {
+   "fault": "down5",
+   "what": "writes",
+   "set": {},
+   "away_seconds": [
+    5.16,
+    5.1,
+    5.11,
+    5.09
+   ],
+   "requests": 8635,
+   "ok": 8626,
+   "failed": 9,
+   "wrong": 0,
+   "acknowledged": 8626,
+   "lost": 0,
+   "slowest_seconds": 6.65,
+   "over_5_seconds": 10,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t3/k000347 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t1/k000669 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000669 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t2/k000653 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t0/k000969 failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 107,
+    "used_again": 17236,
+    "sent_again": 0,
+    "failed_on_kept": 2,
+    "found_closed": 8,
+    "closed_with_it": 6,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down5",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "6"
+   },
+   "away_seconds": [
+    5.2,
+    5.11,
+    5.14,
+    5.11
+   ],
+   "requests": 7694,
+   "ok": 7694,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 7694,
+   "lost": 0,
+   "slowest_seconds": 11.58,
+   "over_5_seconds": 16,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    6,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    7.75,
+    15.5
+   ],
+   "pool": {
+    "opened": 77,
+    "used_again": 15373,
+    "sent_again": 0,
+    "failed_on_kept": 4,
+    "found_closed": 12,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts6"
+  },
+  {
+   "fault": "down5",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_RETRY_SECONDS": "2"
+   },
+   "away_seconds": [
+    5.15,
+    5.13,
+    5.13,
+    5.17
+   ],
+   "requests": 6470,
+   "ok": 6470,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 6470,
+   "lost": 0,
+   "slowest_seconds": 12.26,
+   "over_5_seconds": 16,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    2.0,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.0,
+    30.0
+   ],
+   "pool": {
+    "opened": 50,
+    "used_again": 12923,
+    "sent_again": 0,
+    "failed_on_kept": 2,
+    "found_closed": 12,
+    "closed_with_it": 2,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "wait2"
+  },
+  {
+   "fault": "down20",
+   "what": "reads",
+   "set": {},
+   "away_seconds": [
+    20.12,
+    20.12,
+    20.1
+   ],
+   "requests": 18037,
+   "ok": 17964,
+   "failed": 73,
+   "wrong": 0,
+   "slowest_seconds": 6.96,
+   "over_5_seconds": 70,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -2] Name or service not known": 14,
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno -2] Name or service not known": 12,
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -2] Name or service not known": 11,
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2] Name or service not known": 10,
+    "TransportError: GET http://store:9000/lab/objects/file-4.bin failed: [Errno -2] Name or service not known": 10
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 479,
+    "used_again": 17944,
+    "sent_again": 7,
+    "failed_on_kept": 0,
+    "found_closed": 16,
+    "closed_with_it": 1,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down20",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "7"
+   },
+   "away_seconds": [
+    20.14,
+    20.16,
+    20.11
+   ],
+   "requests": 13777,
+   "ok": 13772,
+   "failed": 5,
+   "wrong": 0,
+   "slowest_seconds": 35.88,
+   "over_5_seconds": 24,
+   "over_30_seconds": 4,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno 111] Connection refused": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno -2] Name or service not known": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -2] Name or service not known": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -2] Name or service not known": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    7,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.75,
+    31.5
+   ],
+   "pool": {
+    "opened": 171,
+    "used_again": 13745,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 24,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts7"
+  },
+  {
+   "fault": "down20",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.12,
+    20.1,
+    20.14
+   ],
+   "requests": 13013,
+   "ok": 13011,
+   "failed": 2,
+   "wrong": 0,
+   "slowest_seconds": 36.86,
+   "over_5_seconds": 24,
+   "over_30_seconds": 5,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2] Name or service not known": 2
+   },
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 181,
+    "used_again": 12989,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 22,
+    "closed_with_it": 0,
+    "expired": 0,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down20",
+   "what": "writes",
+   "set": {},
+   "away_seconds": [
+    20.1,
+    20.11,
+    20.1
+   ],
+   "requests": 6298,
+   "ok": 6280,
+   "failed": 18,
+   "wrong": 0,
+   "acknowledged": 6280,
+   "lost": 0,
+   "slowest_seconds": 65.54,
+   "over_5_seconds": 21,
+   "over_30_seconds": 3,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t1/k000355 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000356 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t1/k000356 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000357 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000358 failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 120,
+    "used_again": 12554,
+    "sent_again": 0,
+    "failed_on_kept": 4,
+    "found_closed": 0,
+    "closed_with_it": 3,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down20",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "7"
+   },
+   "away_seconds": [
+    20.11,
+    20.14,
+    20.11
+   ],
+   "requests": 5117,
+   "ok": 5117,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 5117,
+   "lost": 0,
+   "slowest_seconds": 60.5,
+   "over_5_seconds": 8,
+   "over_30_seconds": 4,
+   "errors": {},
+   "retries": [
+    7,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.75,
+    31.5
+   ],
+   "pool": {
+    "opened": 40,
+    "used_again": 10223,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 8,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts7"
+  },
+  {
+   "fault": "down20",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.1,
+    20.1,
+    20.14
+   ],
+   "requests": 6516,
+   "ok": 6516,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 6516,
+   "lost": 0,
+   "slowest_seconds": 60.41,
+   "over_5_seconds": 11,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 75,
+    "used_again": 13019,
+    "sent_again": 0,
+    "failed_on_kept": 1,
+    "found_closed": 7,
+    "closed_with_it": 3,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down20far",
+   "what": "reads",
+   "set": {},
+   "away_seconds": [
+    20.14,
+    20.1,
+    20.13
+   ],
+   "requests": 61054,
+   "ok": 60997,
+   "failed": 57,
+   "wrong": 0,
+   "slowest_seconds": 35.74,
+   "over_5_seconds": 62,
+   "over_30_seconds": 5,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-3.bin failed: [Errno -2] Name or service not known": 9,
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2] Name or service not known": 8,
+    "TransportError: GET http://store:9000/lab/objects/file-4.bin failed: [Errno -2] Name or service not known": 8,
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -2] Name or service not known": 7,
+    "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -2] Name or service not known": 6
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 386,
+    "used_again": 60979,
+    "sent_again": 1,
+    "failed_on_kept": 0,
+    "found_closed": 17,
+    "closed_with_it": 0,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 6,
+    "idle": 8
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down20far",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "7"
+   },
+   "away_seconds": [
+    20.12,
+    20.12,
+    20.13
+   ],
+   "requests": 59693,
+   "ok": 59692,
+   "failed": 1,
+   "wrong": 0,
+   "slowest_seconds": 35.85,
+   "over_5_seconds": 24,
+   "over_30_seconds": 3,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    7,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.75,
+    31.5
+   ],
+   "pool": {
+    "opened": 165,
+    "used_again": 59666,
+    "sent_again": 3,
+    "failed_on_kept": 0,
+    "found_closed": 16,
+    "closed_with_it": 5,
+    "expired": 5,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts7"
+  },
+  {
+   "fault": "down20far",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.11,
+    20.11,
+    20.11
+   ],
+   "requests": 56384,
+   "ok": 56384,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 39.73,
+   "over_5_seconds": 24,
+   "over_30_seconds": 13,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 112,
+    "used_again": 56359,
+    "sent_again": 5,
+    "failed_on_kept": 0,
+    "found_closed": 16,
+    "closed_with_it": 0,
+    "expired": 9,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 1,
+    "idle": 8
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down20far",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "10"
+   },
+   "away_seconds": [
+    20.12,
+    20.11,
+    20.14
+   ],
+   "requests": 63206,
+   "ok": 63206,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 38.71,
+   "over_5_seconds": 24,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    10.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 172,
+    "used_again": 63177,
+    "sent_again": 1,
+    "failed_on_kept": 0,
+    "found_closed": 19,
+    "closed_with_it": 0,
+    "expired": 10,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 4,
+    "idle": 8
+   },
+   "label": "attempts8request10"
+  },
+  {
+   "fault": "down20far",
+   "what": "writes",
+   "set": {},
+   "away_seconds": [
+    20.09,
+    20.16,
+    20.15
+   ],
+   "requests": 28507,
+   "ok": 28471,
+   "failed": 36,
+   "wrong": 0,
+   "acknowledged": 28471,
+   "lost": 0,
+   "slowest_seconds": 7.02,
+   "over_5_seconds": 42,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t0/k000351 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000350 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t2/k000351 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t1/k000352 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t0/k000352 failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 237,
+    "used_again": 56932,
+    "sent_again": 0,
+    "failed_on_kept": 5,
+    "found_closed": 4,
+    "closed_with_it": 3,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "default"
+  },
+  {
+   "fault": "down20far",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "7"
+   },
+   "away_seconds": [
+    20.12,
+    20.14,
+    20.1
+   ],
+   "requests": 27900,
+   "ok": 27899,
+   "failed": 1,
+   "wrong": 0,
+   "acknowledged": 27899,
+   "lost": 0,
+   "slowest_seconds": 27.69,
+   "over_5_seconds": 12,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t0/k004701 failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    7,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    15.75,
+    31.5
+   ],
+   "pool": {
+    "opened": 90,
+    "used_again": 55784,
+    "sent_again": 0,
+    "failed_on_kept": 1,
+    "found_closed": 8,
+    "closed_with_it": 3,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts7"
+  },
+  {
+   "fault": "down20far",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.11,
+    20.11,
+    20.12
+   ],
+   "requests": 28095,
+   "ok": 28095,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 28095,
+   "lost": 0,
+   "slowest_seconds": 35.75,
+   "over_5_seconds": 12,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 79,
+    "used_again": 56178,
+    "sent_again": 0,
+    "failed_on_kept": 3,
+    "found_closed": 4,
+    "closed_with_it": 5,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down20far",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "10"
+   },
+   "away_seconds": [
+    20.12,
+    20.12,
+    20.11
+   ],
+   "requests": 27766,
+   "ok": 27766,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 27766,
+   "lost": 0,
+   "slowest_seconds": 36.84,
+   "over_5_seconds": 12,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    10.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 88,
+    "used_again": 55517,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 12,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8request10"
+  },
+  {
+   "fault": "down40",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    40.15,
+    40.11
+   ],
+   "requests": 14541,
+   "ok": 14533,
+   "failed": 8,
+   "wrong": 0,
+   "slowest_seconds": 96.21,
+   "over_5_seconds": 20,
+   "over_30_seconds": 15,
+   "errors": {
+    "IncompleteBody: object body ended after 0 of 262144 bytes and could not be resumed: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2": 3,
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno -2] Name or service not known": 2,
+    "IncompleteBody: object body ended after 0 of 262144 bytes and could not be resumed: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -2": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -2] Name or service not known": 1,
+    "IncompleteBody: object body ended after 0 of 262144 bytes and could not be resumed: GET http://store:9000/lab/objects/file-7.bin failed: [Errno 11": 1
+   },
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 148,
+    "used_again": 14525,
+    "sent_again": 2,
+    "failed_on_kept": 0,
+    "found_closed": 1,
+    "closed_with_it": 6,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 6,
+    "idle": 8
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down40",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "10"
+   },
+   "away_seconds": [
+    40.14,
+    40.11
+   ],
+   "requests": 14486,
+   "ok": 14484,
+   "failed": 2,
+   "wrong": 0,
+   "slowest_seconds": 79.0,
+   "over_5_seconds": 16,
+   "over_30_seconds": 14,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -2] Name or service not known": 1,
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    10,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    45.75,
+    91.5
+   ],
+   "pool": {
+    "opened": 143,
+    "used_again": 14471,
+    "sent_again": 2,
+    "failed_on_kept": 0,
+    "found_closed": 6,
+    "closed_with_it": 6,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts10"
+  },
+  {
+   "fault": "down40",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    40.15,
+    40.11
+   ],
+   "requests": 8428,
+   "ok": 8423,
+   "failed": 5,
+   "wrong": 0,
+   "acknowledged": 8423,
+   "lost": 0,
+   "slowest_seconds": 48.81,
+   "over_5_seconds": 11,
+   "over_30_seconds": 8,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t2/k000356 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000356 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t3/k000947 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t2/k000965 failed: [Errno -2] Name or service not known": 1,
+    "TransportError: PUT http://store:9000/lab/written/t0/k000632 failed: [Errno -2] Name or service not known": 1
+   },
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 87,
+    "used_again": 16837,
+    "sent_again": 0,
+    "failed_on_kept": 2,
+    "found_closed": 4,
+    "closed_with_it": 2,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "down40",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "10"
+   },
+   "away_seconds": [
+    40.14,
+    40.15
+   ],
+   "requests": 7212,
+   "ok": 7212,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 7212,
+   "lost": 0,
+   "slowest_seconds": 55.67,
+   "over_5_seconds": 8,
+   "over_30_seconds": 8,
+   "errors": {},
+   "retries": [
+    10,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    45.75,
+    91.5
+   ],
+   "pool": {
+    "opened": 53,
+    "used_again": 14414,
+    "sent_again": 0,
+    "failed_on_kept": 1,
+    "found_closed": 4,
+    "closed_with_it": 3,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 3
+   },
+   "label": "attempts10"
+  },
+  {
+   "fault": "down40far",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "10"
+   },
+   "away_seconds": [
+    40.1,
+    40.12
+   ],
+   "requests": 68018,
+   "ok": 68018,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 60.5,
+   "over_5_seconds": 16,
+   "over_30_seconds": 16,
+   "errors": {},
+   "retries": [
+    10,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    45.75,
+    91.5
+   ],
+   "pool": {
+    "opened": 148,
+    "used_again": 67987,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 16,
+    "closed_with_it": 0,
+    "expired": 15,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts10"
+  },
+  {
+   "fault": "down40far",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "10"
+   },
+   "away_seconds": [
+    40.09,
+    40.2
+   ],
+   "requests": 32081,
+   "ok": 32081,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 32081,
+   "lost": 0,
+   "slowest_seconds": 54.72,
+   "over_5_seconds": 8,
+   "over_30_seconds": 8,
+   "errors": {},
+   "retries": [
+    10,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    45.75,
+    91.5
+   ],
+   "pool": {
+    "opened": 68,
+    "used_again": 64155,
+    "sent_again": 0,
+    "failed_on_kept": 3,
+    "found_closed": 4,
+    "closed_with_it": 1,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts10"
+  },
+  {
+   "fault": "vanish20",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.21,
+    20.23
+   ],
+   "requests": 47839,
+   "ok": 47839,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 60.06,
+   "over_5_seconds": 16,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 26,
+    "used_again": 47837,
+    "sent_again": 15,
+    "failed_on_kept": 0,
+    "found_closed": 0,
+    "closed_with_it": 1,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 1,
+    "idle": 8
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "vanish20",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "10"
+   },
+   "away_seconds": [
+    20.22,
+    20.2
+   ],
+   "requests": 51383,
+   "ok": 51383,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 33.06,
+   "over_5_seconds": 16,
+   "over_30_seconds": 1,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    10.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 92,
+    "used_again": 51382,
+    "sent_again": 0,
+    "failed_on_kept": 16,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "attempts8request10"
+  },
+  {
+   "fault": "vanish20",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8"
+   },
+   "away_seconds": [
+    20.23,
+    20.21
+   ],
+   "requests": 22109,
+   "ok": 22109,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 22109,
+   "lost": 0,
+   "slowest_seconds": 27.06,
+   "over_5_seconds": 8,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 13,
+    "used_again": 44214,
+    "sent_again": 0,
+    "failed_on_kept": 8,
+    "found_closed": 0,
+    "closed_with_it": 1,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8"
+  },
+  {
+   "fault": "vanish20",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_ATTEMPTS": "8",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "10"
+   },
+   "away_seconds": [
+    20.19,
+    20.25
+   ],
+   "requests": 22618,
+   "ok": 22618,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 22618,
+   "lost": 0,
+   "slowest_seconds": 34.65,
+   "over_5_seconds": 8,
+   "over_30_seconds": 2,
+   "errors": {},
+   "retries": [
+    8,
+    0.5,
+    20.0,
+    10.0,
+    3
+   ],
+   "span": [
+    25.75,
+    51.5
+   ],
+   "pool": {
+    "opened": 46,
+    "used_again": 45233,
+    "sent_again": 0,
+    "failed_on_kept": 8,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "attempts8request10"
+  },
+  {
+   "fault": "pause8",
+   "what": "reads",
+   "set": {},
+   "away_seconds": [],
+   "requests": 16751,
+   "ok": 16751,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 8.06,
+   "over_5_seconds": 32,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 9,
+    "used_again": 16750,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 8
+   },
+   "label": "default"
+  },
+  {
+   "fault": "pause8",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "2"
+   },
+   "away_seconds": [],
+   "requests": 15913,
+   "ok": 15913,
+   "failed": 0,
+   "wrong": 0,
+   "slowest_seconds": 9.32,
+   "over_5_seconds": 32,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    2.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 107,
+    "used_again": 15910,
+    "sent_again": 0,
+    "failed_on_kept": 28,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 3,
+    "idle": 8
+   },
+   "label": "request2"
+  },
+  {
+   "fault": "pause8",
+   "what": "reads",
+   "set": {
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "1",
+    "TRAILGREP_BUCKET_ATTEMPTS": "3"
+   },
+   "away_seconds": [],
+   "requests": 16621,
+   "ok": 16582,
+   "failed": 39,
+   "wrong": 0,
+   "slowest_seconds": 5.18,
+   "over_5_seconds": 1,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: timed out": 8,
+    "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: timed out": 8,
+    "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: timed out": 6,
+    "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: timed out": 4,
+    "TransportError: GET http://store:9000/lab/objects/file-0.bin failed: timed out": 4
+   },
+   "retries": [
+    3,
+    0.5,
+    20.0,
+    1.0,
+    3
+   ],
+   "span": [
+    0.75,
+    1.5
+   ],
+   "pool": {
+    "opened": 176,
+    "used_again": 16582,
+    "sent_again": 0,
+    "failed_on_kept": 31,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 1,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 1,
+    "idle": 7
+   },
+   "label": "request1x3"
+  },
+  {
+   "fault": "pause8",
+   "what": "writes",
+   "set": {},
+   "away_seconds": [],
+   "requests": 7923,
+   "ok": 7923,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 7923,
+   "lost": 0,
+   "slowest_seconds": 8.07,
+   "over_5_seconds": 16,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    60.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 4,
+    "used_again": 15843,
+    "sent_again": 0,
+    "failed_on_kept": 0,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "default"
+  },
+  {
+   "fault": "pause8",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "2"
+   },
+   "away_seconds": [],
+   "requests": 7331,
+   "ok": 7331,
+   "failed": 0,
+   "wrong": 0,
+   "acknowledged": 7331,
+   "lost": 0,
+   "slowest_seconds": 9.07,
+   "over_5_seconds": 16,
+   "over_30_seconds": 0,
+   "errors": {},
+   "retries": [
+    5,
+    0.5,
+    20.0,
+    2.0,
+    3
+   ],
+   "span": [
+    3.75,
+    7.5
+   ],
+   "pool": {
+    "opened": 52,
+    "used_again": 14664,
+    "sent_again": 0,
+    "failed_on_kept": 16,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "request2"
+  },
+  {
+   "fault": "pause8",
+   "what": "writes",
+   "set": {
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "1",
+    "TRAILGREP_BUCKET_ATTEMPTS": "3"
+   },
+   "away_seconds": [],
+   "requests": 7644,
+   "ok": 7625,
+   "failed": 19,
+   "wrong": 0,
+   "acknowledged": 7625,
+   "lost": 0,
+   "slowest_seconds": 4.35,
+   "over_5_seconds": 0,
+   "over_30_seconds": 0,
+   "errors": {
+    "TransportError: PUT http://store:9000/lab/written/t3/k000357 failed: timed out": 1,
+    "TransportError: PUT http://store:9000/lab/written/t2/k000357 failed: timed out": 1,
+    "TransportError: PUT http://store:9000/lab/written/t1/k000357 failed: timed out": 1,
+    "TransportError: PUT http://store:9000/lab/written/t0/k000356 failed: timed out": 1,
+    "TransportError: PUT http://store:9000/lab/written/t2/k000700 failed: timed out": 1
+   },
+   "retries": [
+    3,
+    0.5,
+    20.0,
+    1.0,
+    3
+   ],
+   "span": [
+    0.75,
+    1.5
+   ],
+   "pool": {
+    "opened": 87,
+    "used_again": 15252,
+    "sent_again": 0,
+    "failed_on_kept": 16,
+    "found_closed": 0,
+    "closed_with_it": 0,
+    "expired": 3,
+    "too_old": 0,
+    "over_the_limit": 0,
+    "closed_unread": 0,
+    "idle": 1
+   },
+   "label": "request1x3"
+  }
+ ],
+ "fleet_on_24_gb": {
+  "what": "bench/harness/fleet_drills.py run --plan store-away, six ingest nodes, three search nodes and three clients in containers, 200 files of 24 GB, the image built from commit 1310e87",
+  "rounds": {
+   "attempts8": {
+    "plan": "store-away",
+    "set": {
+     "TRAILGREP_BUCKET_ATTEMPTS": "8"
+    },
+    "code": "image",
+    "writers": 6,
+    "readers": 3,
+    "passed": true,
+    "hard_failures": [],
+    "notes": [],
+    "ingest_seconds": 525.9,
+    "answers": {
+     "answers": 2386,
+     "ok": 2386,
+     "errors": 0,
+     "partial": 0,
+     "wrong": 0,
+     "stale": 0,
+     "p50_seconds": 0.031,
+     "p95_seconds": 1.351,
+     "slowest_seconds": 71.257,
+     "moved_chunks": 0,
+     "local_chunks": 0,
+     "error_texts": {}
+    },
+    "audits": [
+     {
+      "label": "after_ingest",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 29,
+      "seconds": 68.6
+     },
+     {
+      "label": "after_merge",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 13,
+      "seconds": 68.4
+     },
+     {
+      "label": "after_sweep",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 13,
+      "seconds": 65.0
+     }
+    ],
+    "writers_at_the_stop": {
+     "writer1": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer2": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer3": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer4": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer5": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer6": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     }
+    },
+    "restarts": {},
+    "tracebacks_in_logs": {},
+    "drills": [
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 21.1,
+      "answers": 34,
+      "ok": 34,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.033,
+      "p95_seconds": 21.272,
+      "slowest_seconds": 25.74,
+      "error_texts": {}
+     },
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 5
+      },
+      "seconds": 6.7,
+      "answers": 31,
+      "ok": 31,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.091,
+      "p95_seconds": 6.461,
+      "slowest_seconds": 11.453,
+      "error_texts": {}
+     },
+     {
+      "phase": "ingest",
+      "kind": "pause",
+      "target": "store",
+      "options": {
+       "hold": 15
+      },
+      "seconds": 15.3,
+      "answers": 33,
+      "ok": 33,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.13,
+      "p95_seconds": 14.798,
+      "slowest_seconds": 15.233,
+      "error_texts": {}
+     },
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 21.9,
+      "answers": 33,
+      "ok": 33,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.049,
+      "p95_seconds": 21.327,
+      "slowest_seconds": 25.195,
+      "error_texts": {}
+     },
+     {
+      "phase": "ingest",
+      "kind": "restart",
+      "target": "store",
+      "options": {},
+      "seconds": 10.7,
+      "answers": 49,
+      "ok": 49,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.151,
+      "p95_seconds": 1.16,
+      "slowest_seconds": 2.248,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 20.3,
+      "answers": 28,
+      "ok": 28,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.025,
+      "p95_seconds": 25.448,
+      "slowest_seconds": 71.257,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 5
+      },
+      "seconds": 5.3,
+      "answers": 37,
+      "ok": 37,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.024,
+      "p95_seconds": 6.237,
+      "slowest_seconds": 71.257,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "pause",
+      "target": "store",
+      "options": {
+       "hold": 15
+      },
+      "seconds": 15.2,
+      "answers": 52,
+      "ok": 52,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.027,
+      "p95_seconds": 14.773,
+      "slowest_seconds": 71.257,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "restart",
+      "target": "store",
+      "options": {},
+      "seconds": 10.3,
+      "answers": 79,
+      "ok": 79,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.032,
+      "p95_seconds": 1.575,
+      "slowest_seconds": 2.122,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 20.4,
+      "answers": 42,
+      "ok": 42,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.024,
+      "p95_seconds": 24.417,
+      "slowest_seconds": 26.313,
+      "error_texts": {}
+     }
+    ]
+   },
+   "default": {
+    "plan": "store-away",
+    "set": {},
+    "code": "image",
+    "writers": 6,
+    "readers": 3,
+    "passed": false,
+    "hard_failures": [
+     "29 searches failed, the first: {\"at\": 1798471930.5193157, \"client\": \"client1\", \"query\": \"name:AssumeRole\", \"error\": \"EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution\"}"
+    ],
+    "notes": [],
+    "ingest_seconds": 549.0,
+    "answers": {
+     "answers": 2384,
+     "ok": 2355,
+     "errors": 29,
+     "partial": 0,
+     "wrong": 0,
+     "stale": 0,
+     "p50_seconds": 0.032,
+     "p95_seconds": 1.847,
+     "slowest_seconds": 71.319,
+     "moved_chunks": 0,
+     "local_chunks": 0,
+     "error_texts": {
+      "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 29
+     }
+    },
+    "audits": [
+     {
+      "label": "after_ingest",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 29,
+      "seconds": 70.3
+     },
+     {
+      "label": "after_merge",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 13,
+      "seconds": 72.7
+     },
+     {
+      "label": "after_sweep",
+      "rc": 0,
+      "events": 19392070,
+      "missing": 0,
+      "extra": 0,
+      "changed": 0,
+      "segments": 13,
+      "seconds": 67.2
+     }
+    ],
+    "writers_at_the_stop": {
+     "writer1": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer2": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer3": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer4": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer5": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     },
+     "writer6": {
+      "running": false,
+      "exit": 0,
+      "restarts": 0,
+      "oom_killed": false
+     }
+    },
+    "restarts": {},
+    "tracebacks_in_logs": {},
+    "drills": [
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 21.5,
+      "answers": 36,
+      "ok": 30,
+      "errors": 6,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.151,
+      "p95_seconds": 5.831,
+      "slowest_seconds": 5.887,
+      "error_texts": {
+       "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 6
+      }
+     },
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 5
+      },
+      "seconds": 7.8,
+      "answers": 36,
+      "ok": 34,
+      "errors": 2,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.213,
+      "p95_seconds": 5.722,
+      "slowest_seconds": 6.01,
+      "error_texts": {
+       "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 2
+      }
+     },
+     {
+      "phase": "ingest",
+      "kind": "pause",
+      "target": "store",
+      "options": {
+       "hold": 15
+      },
+      "seconds": 15.6,
+      "answers": 28,
+      "ok": 28,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.287,
+      "p95_seconds": 14.746,
+      "slowest_seconds": 14.765,
+      "error_texts": {}
+     },
+     {
+      "phase": "ingest",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 22.4,
+      "answers": 37,
+      "ok": 31,
+      "errors": 6,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.219,
+      "p95_seconds": 6.104,
+      "slowest_seconds": 6.362,
+      "error_texts": {
+       "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 6
+      }
+     },
+     {
+      "phase": "ingest",
+      "kind": "restart",
+      "target": "store",
+      "options": {},
+      "seconds": 10.9,
+      "answers": 48,
+      "ok": 48,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.179,
+      "p95_seconds": 1.087,
+      "slowest_seconds": 3.398,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 20.4,
+      "answers": 39,
+      "ok": 33,
+      "errors": 6,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.031,
+      "p95_seconds": 6.354,
+      "slowest_seconds": 71.319,
+      "error_texts": {
+       "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 6
+      }
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 5
+      },
+      "seconds": 5.3,
+      "answers": 33,
+      "ok": 33,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.025,
+      "p95_seconds": 7.299,
+      "slowest_seconds": 71.319,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "pause",
+      "target": "store",
+      "options": {
+       "hold": 15
+      },
+      "seconds": 15.2,
+      "answers": 51,
+      "ok": 51,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.022,
+      "p95_seconds": 14.979,
+      "slowest_seconds": 71.319,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "restart",
+      "target": "store",
+      "options": {},
+      "seconds": 10.4,
+      "answers": 87,
+      "ok": 87,
+      "errors": 0,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.023,
+      "p95_seconds": 0.825,
+      "slowest_seconds": 1.678,
+      "error_texts": {}
+     },
+     {
+      "phase": "search",
+      "kind": "kill",
+      "target": "store",
+      "options": {
+       "back_after": 20
+      },
+      "seconds": 20.4,
+      "answers": 60,
+      "ok": 51,
+      "errors": 9,
+      "partial": 0,
+      "wrong": 0,
+      "stale": 0,
+      "p50_seconds": 0.029,
+      "p95_seconds": 6.234,
+      "slowest_seconds": 6.707,
+      "error_texts": {
+       "EngineError: chunk engine: cannot list s3://fleet/index/trailgrep-flaws/: GET http://store:9444/fleet/ failed: [Errno -3] Temporary failure in name resolution": 9
+      }
+     }
+    ]
+   }
+  }
+ }
+}

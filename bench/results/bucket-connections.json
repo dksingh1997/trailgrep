@@ -1530,6 +1530,46 @@
      }
     ]
    }
+  },
+  "asked_a_second_time": {
+   "what": "one thread, 60 reads of an object of 200 bytes whose head and body are written apart, http.client against a server of some lines over the loopback of a Linux container (kernel 6.10), two turns each with Python 3.9 and with 3.12; the middle of the times of a turn, in ms",
+   "a_new_connection_for_each": [
+    0.33,
+    0.3,
+    0.22,
+    0.21
+   ],
+   "a_new_connection_for_each_asked_after_the_head": [
+    0.21,
+    0.25,
+    0.22,
+    0.25
+   ],
+   "kept_nothing_asked": [
+    41.0,
+    41.0,
+    41.0,
+    41.0
+   ],
+   "kept_asked_after_the_request": [
+    0.07,
+    0.07,
+    0.04,
+    0.04
+   ],
+   "kept_asked_after_the_head": [
+    0.05,
+    0.07,
+    0.04,
+    0.04
+   ],
+   "kept_asked_after_both": [
+    0.07,
+    0.07,
+    0.07,
+    0.06
+   ],
+   "on_a_runner_of_github_actions": "Ubuntu 24.04, Python 3.9, the question asked after the request only: each of the 40 reads of the test took 36 ms or more over one kept connection, the first of them on the new connection; the middle was 37 ms. The same test passed on the runner with Python 3.12"
   }
  },
  "a_store_that_takes_15_ms": {

@@ -152,6 +152,34 @@ def test_open_store_reads_s3_options_from_the_environment(monkeypatch):
     assert store.client.url("my-bucket", "k") == "https://my-bucket.s3.wasabi.example.com/k"
 
 
+def test_a_store_that_makes_its_client_gives_it_the_retry_settings(monkeypatch):
+    """`TRAILGREP_BUCKET_ATTEMPTS` and the settings beside it are read from the
+    environment when a store makes its client. A worker process makes its own."""
+    from trailgrep.aws import retries
+
+    names = (retries.ATTEMPTS_VARIABLE, retries.RETRY_SECONDS_VARIABLE,
+             retries.RETRY_MAX_SECONDS_VARIABLE, retries.REQUEST_SECONDS_VARIABLE,
+             retries.BODY_RESUMES_VARIABLE)
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    plain = open_store("s3://my-bucket/p").client
+    assert plain.retries == retries.Retries() == (5, 0.5, 20.0, 60.0, 3)
+    assert (plain.max_attempts, plain.timeout) == (5, 60.0)
+    for name, value in zip(names, ("8", "1", "30", "15", "1")):
+        monkeypatch.setenv(name, value)
+    store = open_store("s3://my-bucket/p")
+    client = store.client
+    assert client.retries == (8, 1.0, 30.0, 15.0, 1)
+    assert (client.max_attempts, client.timeout) == (8, 15.0)
+    again = pickle.loads(pickle.dumps(store)).client
+    assert again is not client and again.retries == client.retries
+    monkeypatch.setenv("TRAILGREP_GCS_HMAC_ACCESS_ID", "GOOG1EXAMPLEACCESSID")
+    monkeypatch.setenv("TRAILGREP_GCS_HMAC_SECRET", "gcs-hmac-secret")
+    cloud = open_store("gs://my-bucket/logs").client
+    assert cloud.retries == (8, 1.0, 30.0, 15.0, 1)
+    assert (cloud.max_attempts, cloud.timeout) == (8, 15.0)
+
+
 @pytest.mark.parametrize("url, message", [
     ("s3://b/p?addressing_style=sideways", "addressing style"),
     ("s3://b/p?regoin=us-east-1", "unknown option 'regoin'"),

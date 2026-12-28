@@ -45,7 +45,9 @@ acknowledge what arrives next at once (`TCP_QUICKACK`), as it does on a new conn
 A connection that has gone back and forth holds its acknowledgements back to send them
 with the next request, and a store that writes the head of an answer and a short body
 apart waits for one before the body leaves: reading an object of 200 bytes took 45 ms
-that way where it takes 0.3 ms (`bench/results/bucket-connections.md`).
+that way where it takes 0.3 ms (`bench/results/bucket-connections.md`). It is asked a
+second time when the head of the answer has arrived, on a new connection too: that
+sends an acknowledgement that is held back all the same, as one Linux was seen to do.
 
 A connection is given back only when the body of its answer was read to its end. One
 that is closed before that, or whose body broke, is closed. A connection is used by one
@@ -156,10 +158,11 @@ def _gone(connection: Any) -> bool:
 
 
 def _prompt(sock: Any) -> None:
-    """Have what arrives next on a kept connection acknowledged at once, as it is on a
-    new one. It is asked for after the request was written: writing puts the connection
-    back into holding acknowledgements. Linux only; elsewhere nothing is done."""
-    if _QUICKACK is not None:
+    """Have what arrives next on a connection acknowledged at once, and what has arrived
+    and is not acknowledged yet. It is asked for after the request was written, not
+    before: writing puts the connection back into holding acknowledgements. Linux only;
+    elsewhere, and for a connection that is closed already, nothing is done."""
+    if _QUICKACK is not None and sock is not None:
         try:
             sock.setsockopt(socket.IPPROTO_TCP, _QUICKACK, 1)
         except OSError:
@@ -416,9 +419,13 @@ class Pool(object):
                     connection = self._connect(scheme, host, key[2], request.timeout)
                     connection._trailgrep_made = self._clock()
                 connection.request(method, target, body=body, headers=headers)
+                sock = connection.sock
                 if kept:
-                    _prompt(connection.sock)
+                    _prompt(sock)
                 reply = connection.getresponse()
+                # The head is here. Where its acknowledgement is held back, a body
+                # that the store wrote apart waits for it: have it sent now.
+                _prompt(sock)
             except (OSError, http.client.HTTPException) as err:
                 if connection is not None:
                     _shut(connection)

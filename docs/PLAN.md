@@ -715,4 +715,30 @@ first design-partner conversations.
   and Google Cloud Storage and Azure were not contacted; nothing was run through a
   proxy, where no connection is kept; the connections in use are not bounded; a store
   that is away for longer than the five attempts of the S3 client last (3.75 to 7.5
-  seconds) still fails the calls under way, as before.
+  seconds) still fails the calls under way, as before (the attempts are a setting
+  since the next entry).
+- 28 Dec: how often a request to the bucket is sent again, and how long a process
+  waits between, are settings (`trailgrep.aws.retries`, for the S3 client and the Azure
+  client): `TRAILGREP_BUCKET_ATTEMPTS` (5), `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5),
+  `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20), `TRAILGREP_BUCKET_REQUEST_SECONDS` (60)
+  and `TRAILGREP_BUCKET_BODY_RESUMES` (3). The defaults are the numbers that were
+  fixed. 36 replays of a store that is killed and stays away, goes without a word or
+  is frozen made 579,550 reads and 268,344 writes: no read was wrong and no write that
+  was acknowledged was lost. Away for 20 seconds, 57 reads and 36 writes gave up with
+  five attempts and none with eight. Two things the replays found: the last attempt of
+  a call can fall into the next absence of a store that came back for some seconds
+  only (2 of 13,013 reads with eight attempts), and a request that the store had taken
+  and not answered when it vanished waits the 60 seconds of one attempt before it is
+  sent again. The drill harness has a plan `store-away` and takes `--set NAME=VALUE`.
+  A round on 24 GB with eight attempts has no failure: the store killed for 20 seconds
+  four times, 2,386 answers, three audits, one search of 71 seconds. The same round
+  with five attempts: 29 of 2,384 answers were errors, all while the store was killed,
+  and the three audits found every event once (`bench/results/bucket-retries.md`). The
+  Python 3.9 job of the pull request failed on the test of the acknowledgements at
+  once: on its runner (Ubuntu 24.04) every short answer whose head and body come apart
+  took 36 ms, on a new connection too. The pool asks once more when the head of an
+  answer has arrived, and the test compares a kept connection with new ones on the
+  machine it runs on. Not done: no cloud store was away; against Azure Blob Storage
+  and Google Cloud Storage the settings are covered by unit tests only; whether the
+  second question removes the wait on that runner was not measured there; nothing
+  notices a store that vanished sooner than the time of one attempt.

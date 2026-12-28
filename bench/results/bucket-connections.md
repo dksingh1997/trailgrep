@@ -148,6 +148,21 @@ against 0.55 to 0.56 ms over a new connection. A store that sends its small piec
 not need it, and with one that does not, a client cannot know. The stand-in was left as
 it is, so that the tests and the drills keep running against a store of this kind.
 
+The code asks a second time since: when the head of an answer has arrived, on a
+new connection as on a kept one. On a runner of GitHub Actions (Ubuntu 24.04, Python
+3.9) the test of this finding failed with the question asked after the request only:
+each of its 40 reads took 36 ms or more, the first of them, on a new connection,
+too. Why that system holds the acknowledgement back was not found: Python 3.9 and 3.12
+in a Linux container on the laptop (kernel 6.10) do not show it. Asking when the head
+is here has the system send an acknowledgement that it holds, whatever made it hold
+it. In the container either question alone is enough. With `http.client` against a
+server of some lines that writes head and body apart, the middle of 60 reads over a
+kept connection took 41 ms with nothing asked, 0.04 to 0.07 ms asked after the request, 0.04 to 0.07 ms
+asked after the head and 0.06 to 0.07 ms with both, against 0.21 to 0.33 ms over a new connection for
+each. Whether the second question removes the wait on that runner was not measured
+there, and the test no longer needs it to: it compares a kept connection with new ones
+on the machine it runs on.
+
 macOS has no such option and did not need one here: against the stand-in on the
 same machine, over the loopback interface, a read of 200 bytes took 0.35 ms over a kept
 connection and 0.49 to 0.5 ms over a new one. Over another kind of network a Mac may wait; that
@@ -300,7 +315,9 @@ attempts, and its waits between them add up to between 3.75 and 7.5 seconds. A c
 whose attempts all fall into the time the store is away gives up, and which calls those
 are is chance: in a play of the same before the last changes to the code it was 7 and
 4 with kept connections against 15 and 5. Kept connections change nothing in it:
-while the store is away there is nothing to keep a connection to.
+while the store is away there is nothing to keep a connection to. The number of
+attempts and the waits are settings now (`bucket-retries.md`): with six attempts no
+call gave up when the store was away for 5 seconds.
 
 **Frozen for 8 seconds.** Every request waited for the store, both ways, for 8.08
 seconds at most. None failed.
