@@ -145,8 +145,10 @@ def _search_nodes(given: Any) -> List[str]:
 def _renamed(err: EngineError) -> EngineError:
     """An error of the shared query planner, under this engine's name."""
     message = str(err)
-    if message.startswith("fake engine: "):
-        message = "chunk engine: " + message[len("fake engine: "):]
+    if not message.startswith("fake engine: "):
+        # Preserve typed cancellation/deadline errors for the caller.
+        return err
+    message = "chunk engine: " + message[len("fake engine: "):]
     return EngineError(message, status=err.status, body=err.body)
 
 

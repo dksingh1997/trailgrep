@@ -74,3 +74,22 @@ def test_distinct_aggregation_documents_and_codes_are_charged_once():
         with pytest.raises(searchlimits.LimitExceeded, match="memory"):
             thin.absorb([(None, None, (("x" * 4096,),))], b"", [], 0)
         assert thin.keys == []
+
+
+@pytest.mark.parametrize("failure", [searchguard.SearchCancelled, searchguard.SearchTimeout])
+def test_chunk_search_preserves_deadline_and_cancel_outcomes(tmp_path, monkeypatch, failure):
+    from trailgrep.engine import open_engine
+    from trailgrep.engine.chunk import search
+
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
+
+    def interrupt(*args):
+        raise failure("query interrupted")
+
+    monkeypatch.setattr(search, "run", interrupt)
+    try:
+        engine.create_index("timeouts")
+        with pytest.raises(failure, match="query interrupted"):
+            engine.search(["timeouts"], {"query": {"match_all": {}}, "size": 0})
+    finally:
+        engine.close()
