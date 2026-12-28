@@ -84,7 +84,7 @@ from urllib.parse import urlsplit
 from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
                       compile_rule)
 from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
-from . import telemetry, writerlimits
+from . import telemetry, writerlimits, writerwatch
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
@@ -300,6 +300,17 @@ def _further(one: FileRecord, other: FileRecord) -> FileRecord:
     return one if rank(one) >= rank(other) else other
 
 
+def _receipt_count(tokens: Iterable[Any]) -> int:
+    # A segment can span many files. Never trust diagnostic fields to be
+    # well-formed or hashable on a corrupted checkpoint.
+    unique = set()
+    for token in tokens:
+        request = token.get("request") if isinstance(token, dict) else None
+        if isinstance(request, dict):
+            unique.add((str(request.get("segment")), str(request.get("written"))))
+    return len(unique)
+
+
 class _PartState(object):
     """Which objects of one part are done: the `ingest.FileState` of its holder.
 
@@ -328,6 +339,9 @@ class _PartState(object):
         #: False once the lease is lost: nothing is written any more.
         self.writable: Callable[[], bool] = lambda: True
         self._dirty = False
+        self.monitor: Optional[writerwatch.Progress] = None
+        self._staged_bytes = 0
+        self._todo: Dict[str, int] = {}
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -415,6 +429,8 @@ class _PartState(object):
         # Written with the next `progress`: once for each request, not for each object.
         record.updated_at = self.clock()
         self.files[record.key] = record
+        if record.status == DONE:
+            self._todo.pop(record.key, None)
         self._dirty = True
 
     def checkpoint(self, records: List[FileRecord]) -> None:
@@ -426,6 +442,13 @@ class _PartState(object):
             self.put(record)
         if pending:
             self.flush()
+            # One checkpoint can cover many objects of the same segment.
+            if self.monitor:
+                request = next((r.pending.get("request") for r in records
+                                if isinstance(r.pending, dict)), None)
+                if isinstance(request, dict) and request.get("kind") == "receipt" \
+                        and isinstance(request.get("size"), int):
+                    self._staged_bytes += request["size"]
             if not self.writable():
                 raise _Halted("the lease ended while saving the publication checkpoint")
         # After a verdict, progress or the end of this pass flushes the resolved
@@ -447,6 +470,9 @@ class _PartState(object):
                 rejected=before.rejected if before else 0, updated_at=self.clock())
             self._dirty = True
         self.flush()
+        if self.monitor and self._staged_bytes:
+            self.monitor.inc("index_bytes_total", self._staged_bytes)
+            self._staged_bytes = 0
 
     def flush(self) -> None:
         """Write what this holder knows into its own object, and then remove the
@@ -466,8 +492,18 @@ class _PartState(object):
         pending = {key: r.pending for key, r in self.files.items() if r.pending is not None}
         if pending:
             data["pending"] = pending
-        self.store.put(self.own, json.dumps(
-            data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        try:
+            self.store.put(self.own, json.dumps(
+                data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        except Exception:
+            if self.monitor:
+                self.monitor.inc("checkpoint_failures_total")
+            raise
+        if self.monitor:
+            self.monitor.set("pending_objects", len(self._todo))
+            self.monitor.set("pending_bytes", sum(self._todo.values()))
+            self.monitor.set("pending_receipts", _receipt_count(pending.values()))
+            self.monitor.touch()
         self._dirty = False
         others, self._others = self._others, []
         for name in others:
@@ -531,12 +567,28 @@ class _Guarded(object):
         self.engine = engine
         self.go = go
         self.halted = False
+        self.monitor: Optional[writerwatch.Progress] = None
 
     def ingest(self, index: str, events: Any) -> Any:
         if not self.go():
             self.halted = True
             raise _Halted("stopped before the request was sent")
-        return self.engine.ingest(index, events)
+        monitor = self.monitor
+        if monitor is None:
+            return self.engine.ingest(index, events)
+        monitor.set("busy_workers", 1)
+        started = time.monotonic()
+        confirmed = None
+        try:
+            reply = self.engine.ingest(index, events)
+            if isinstance(reply, dict):
+                accepted, rejected = reply.get("ingested", 0), reply.get("rejected", 0)
+                if type(accepted) is int and type(rejected) is int and min(
+                        accepted, rejected) >= 0 and accepted + rejected == len(events):
+                    confirmed = accepted
+            return reply
+        finally:
+            monitor.batch(started, confirmed)
 
     def resolve(self, index: str, pending: Any) -> Any:
         """What became of a request the engine could not tell of: asked only while
@@ -606,8 +658,10 @@ class Claimer(object):
                  source: Any = None, state: Any = None,
                  clock: Callable[[], float] = time.time, owner: Optional[str] = None,
                  lease_options: Optional[Dict[str, Any]] = None,
-                 notice: Optional[Callable[[str], None]] = None) -> None:
+                 notice: Optional[Callable[[str], None]] = None,
+                 monitor: Optional[writerwatch.Progress] = None) -> None:
         settings.check()
+        self.monitor = monitor or writerwatch.Progress(writerlimits.stall_seconds())
         self.settings = settings
         self.batch_bytes = writerlimits.batch_limit(settings.workers, settings.batch_bytes)
         self.stop = stop
@@ -914,19 +968,27 @@ class Claimer(object):
             lease = Lease(self.state_store, self._part(number), self.owner,
                           seconds=self.settings.lease_seconds, clock=self.clock,
                           **self.lease_options)
-            if not lease.take():
+            try:
+                acquired = lease.take()
+            except Exception:
+                self.monitor.inc("lease_failures_total")
+                raise
+            if not acquired:
+                self.monitor.inc("lease_contentions_total")
                 self._busy[number] = (self.clock() + min(BUSY_SECONDS,
                                                          self.settings.lease_seconds / 4.0),
                                       held)
                 busy = True
                 continue
+            self.monitor.acquired()
             try:
                 return self._work(number, parts[number], lease, report)
             finally:
                 try:
                     lease.release()
                 except Exception:  # noqa: BLE001 - it runs out by itself
-                    pass
+                    self.monitor.inc("lease_failures_total")
+                self.monitor.released()
         return _BUSY if busy else _IDLE
 
     # -- working ---------------------------------------------------------------------
@@ -939,12 +1001,18 @@ class Claimer(object):
         # The number of the lease, which names the state object this holder writes.
         # Taken before the lease is renewed: one that is lost has no number any more.
         generation = lease.generation
-        with Renewer(lease) as kept:
+        with Renewer(lease, self.monitor.inc) as kept:
             # Read again with the lease held: what was looked at before may be old.
             state = _PartState(self.state_store, self._part(number) + _STATE,
                                self.rule.id, self.clock, generation=generation,
                                epoch=self.epoch).load()
             todo = state.pending(infos)
+            state.monitor = self.monitor
+            state._todo = {item.key: int(item.size or 0) for item in todo}
+            self.monitor.set("pending_objects", len(todo))
+            self.monitor.set("pending_bytes", sum(state._todo.values()))
+            self.monitor.set("pending_receipts", _receipt_count(
+                r.pending for r in state.files.values() if r.pending is not None))
             if not todo:
                 return _WORKED
             self._check_job()
@@ -965,6 +1033,7 @@ class Claimer(object):
             guarded = _Guarded(self.engine,
                                lambda: bool(held() and not self.stop.is_set()
                                             and not self._full()))
+            guarded.monitor = self.monitor
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
                                   batch_bytes=self.batch_bytes,
@@ -983,8 +1052,11 @@ class Claimer(object):
                 state.flush()
             lost = bool(ended) or not kept.held
             if lost:
+                self.monitor.inc("lease_lost_total")
                 failure = failure or "the lease of part %d was lost" % (number,)
         if totals is not None:
+            self.monitor.inc("raw_bytes_total", totals.raw_bytes)
+            self.monitor.inc("events_rejected_total", totals.rejected)
             for name in ("objects", "events", "raw_bytes", "failed", "bad_records",
                          "rejected", "changed"):
                 report[name] += getattr(totals, name)
@@ -1039,6 +1111,7 @@ class Claimer(object):
         gave_up = False
         try:
             self.open()
+            self.monitor.touch()
         except Exception as err:  # noqa: BLE001 - said in the report, as every failure
             report["errors"].append("%s: %s" % (type(err).__name__, err))
             report["ok"] = False
@@ -1048,6 +1121,7 @@ class Claimer(object):
                 # Bound retained failure messages even on a long-lived watch.
                 del report["errors"][20:]
                 outcome = self._pass(report)
+                self.monitor.touch(ready=outcome not in (_FAILED, "paused"))
             except StaleJob as err:
                 # Not a failure that passes: trying again would find the same.
                 report["errors"].append("%s: %s" % (type(err).__name__, err))
@@ -1062,22 +1136,32 @@ class Claimer(object):
                 failures += 1
                 if outcome == _FAILED:
                     unsettled += 1
-                if failures >= MAX_FAILURES:
+                if failures >= MAX_FAILURES and self.settings.once:
                     gave_up = True
                     break
-                self.stop.wait(RETRY_SECONDS)
+                # A watched source can outlive a transient store outage.
+                # Persist uncertainty, stop reporting readiness, and retry
+                # with backoff independent of the reserved renewal thread.
+                wait = (RETRY_SECONDS if self.settings.once else random.uniform(
+                    RETRY_SECONDS, min(60, RETRY_SECONDS * (2 ** min(4, failures)))))
+                self.monitor.touch(wait, ready=False)
+                self.stop.wait(wait)
             elif outcome == "paused":
+                self.monitor.inc("pressure_pauses_total")
+                self.monitor.touch(RETRY_SECONDS, ready=False)
                 if self.settings.once:
                     report["errors"].append("writer under resource pressure, retry this job")
                     gave_up = True
                     break
                 self.stop.wait(RETRY_SECONDS)
             elif outcome == _BUSY:
+                self.monitor.touch(WAIT_SECONDS)
                 self.stop.wait(WAIT_SECONDS)
             elif self.settings.once:
                 break
             else:
                 failures = unsettled = 0
+                self.monitor.touch(self.settings.interval)
                 self.stop.wait(self.settings.interval)
         del report["errors"][20:]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
@@ -1176,11 +1260,14 @@ def writer_threads(workers: int, processors: Optional[int] = None,
 
 
 def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
-                  speaks: bool = False, threads: int = 0) -> None:
+                  speaks: bool = False, threads: int = 0,
+                  monitor: Optional[writerwatch.Progress] = None,
+                  slots: Any = None, number: int = 0) -> None:
     """Runs in a process of its own: one claimer. One claimer of a node `speaks`: it
     says on the standard error which files are left alone because of their names.
     `threads` is its share of the processors for writing a chunk (`writer_threads`),
     taken where the operator set none; 0 leaves it to the engine."""
+    telemetry.attach_worker(slots, number)
     if threads and not os.environ.get(WRITER_THREADS_VARIABLE, "").strip():
         os.environ[WRITER_THREADS_VARIABLE] = str(int(threads))
     # The node tells it to stop. A signal that went to the whole process group (Ctrl-C
@@ -1192,13 +1279,15 @@ def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
             pass
     try:
         report = Claimer(settings, _Halt(stop, os.getppid()),
-                         notice=_to_stderr if speaks else None).run()
+                         notice=_to_stderr if speaks else None, monitor=monitor).run()
     except Exception as err:  # noqa: BLE001
         report = _new_report()
         report["errors"].append("%s: %s" % (type(err).__name__, err))
         report["ok"] = False
     usage = resource.getrusage(resource.RUSAGE_SELF)
     report["cpu_seconds"] = round(usage.ru_utime + usage.ru_stime, 3)
+    if monitor:
+        monitor.set("ready", 0)
     results.put(report)
 
 
@@ -1249,7 +1338,7 @@ def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int,
     return out
 
 
-def _run_here(settings: NodeSettings, stop: Any, engine: Any,
+def _run_here(settings: NodeSettings, stop: Any, engine: Any, watch: writerwatch.Watch,
               notice: Optional[Callable[[str], None]] = _to_stderr) -> Dict[str, Any]:
     """One claimer in a thread of this process. Ctrl-C tells it to stop, and it is
     waited for: it sends no further request and writes down how far it got."""
@@ -1261,7 +1350,7 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any,
     def work() -> None:
         try:
             reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
-                                   notice=notice).run())
+                                   notice=notice, monitor=watch.workers[0]).run())
         finally:
             ended.set()
 
@@ -1275,6 +1364,7 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any,
         while not ended.wait(0.5):
             pass
     except KeyboardInterrupt:
+        watch.stopping = True
         halt.set()
         deadline = time.monotonic() + STOP_SECONDS
         while not ended.is_set() and time.monotonic() < deadline:
@@ -1290,8 +1380,9 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any,
 
 def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
              notice: Optional[Callable[[str], None]] = _to_stderr) -> Dict[str, Any]:
-    """Run a node: `settings.workers` claimers, each a process (one claimer runs in
-    this process). `stop` (anything with `is_set`) ends it early; so does Ctrl-C.
+    """Run a node: `settings.workers` claimers. A watched job always supervises
+    its child processes. A single one-shot claimer can run in this process.
+    `stop` (anything with `is_set`) ends it early; so does Ctrl-C.
     Returns the sum of what the claimers did, with `seconds`, `cpu_seconds`,
     `workers`, `restarted`, `ok`, and `files_seen` and `files_matching`: the files of
     the source and those of them whose names the source type takes.
@@ -1305,22 +1396,34 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     notice: told once which files are left alone because of their names. A node with
     several processes says it on its standard error, whatever is given here."""
     settings.check()
-    started = time.monotonic()
-    if settings.workers <= 1 or engine is not None:
-        return _run_here(settings, stop, engine, notice)
+    here = (settings.workers == 1 and settings.once) or engine is not None
     context = multiprocessing.get_context("spawn")
-    halt = context.Event()
+    watch = writerwatch.Watch(1 if here else settings.workers, writerlimits.stall_seconds(),
+                              None if here else context)
+    with telemetry.NodeMetrics("writer", watch.stats, watch.ready).serve():
+        if here:
+            return _run_here(settings, stop, engine, watch, notice)
+        return _supervise(settings, stop, watch, context)
+
+
+def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
+               context: Any) -> Dict[str, Any]:
+    started = time.monotonic()
+    slots = telemetry.worker_slots(settings.workers)
+    halt = writerwatch.StopFlag(context)
     results = context.Queue()
 
     def member(number: int) -> Any:
+        watch.workers[number].reset()
         process = context.Process(target=_claimer_main,
                                   args=(settings, halt, results, number == 0,
-                                        writer_threads(settings.workers)),
+                                        writer_threads(settings.workers), watch.workers[number],
+                                        slots, number),
                                   name="trailgrep-ingest-%d" % (number,))
         process.start()
         return process
 
-    crew = [member(number) for number in range(settings.workers)]
+    crew: List[Any] = []
     reports: List[Dict[str, Any]] = []
     deadline: Optional[float] = None
     allowed = worker_restarts()
@@ -1335,34 +1438,52 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
                 return
 
     try:
+        for number in range(settings.workers):
+            crew.append(member(number))
         while True:
             # A claimer that ends as it should leaves with status 0, whatever it has
             # to report (`_claimer_main`): any other status is a process that was
             # killed or crashed. None is started again once the node is stopping.
-            owed = [place for place, process in enumerate(crew)
-                    if process.exitcode not in (None, 0)] \
+            if deadline is None and stop is not None and stop.is_set():
+                watch.stopping = True
+                halt.set()
+                deadline = time.monotonic() + STOP_SECONDS
+            for place, process in enumerate(crew):
+                progress = watch.workers[place]
+                if process.exitcode is not None:
+                    progress.set("alive", 0)
+                elif deadline is None and progress.stale(time.monotonic()):
+                    watch.stalls += 1
+                    _to_stderr("worker process %d stopped making progress, "
+                               "ending it for lease recovery" % (place + 1,))
+                    process.kill()
+                    progress.set("alive", 0)
+                    process.join(0.1)
+            finished = [process.exitcode for process in crew]
+            owed = [place for place, code in enumerate(finished)
+                    if code not in (None, 0)] \
                 if deadline is None and restarted < allowed else []
             if owed and time.monotonic() >= again_at:
                 place = owed.pop(0)
                 restarted += 1
+                watch.restarts = restarted
                 again_at = time.monotonic() + RESTART_SECONDS
                 _to_stderr("worker process %d of this node ended on its own (%s); "
                            "another was started in its place (%d of at most %d times)"
                            % (place + 1, _how_ended(crew[place].exitcode), restarted,
                               allowed))
                 crew[place] = member(place)
-            if not owed and not any(process.is_alive() for process in crew):
+                finished[place] = None
+            if not owed and None not in finished:
                 break
             try:
                 reports.append(results.get(timeout=0.5))
             except Exception:  # noqa: BLE001 - nothing yet
                 pass
-            if deadline is None and stop is not None and stop.is_set():
-                halt.set()
-                deadline = time.monotonic() + STOP_SECONDS
             if deadline is not None and time.monotonic() > deadline:
                 break
     except KeyboardInterrupt:
+        watch.stopping = True
         halt.set()
         deadline = time.monotonic() + STOP_SECONDS
         while any(process.is_alive() for process in crew) and time.monotonic() < deadline:
@@ -1380,6 +1501,8 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
         for process in crew:
             process.join(5.0)
         drain()
+        results.close()
+        results.join_thread()
     return _summed(reports, time.monotonic() - started, settings.workers, restarted)
 
 

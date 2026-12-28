@@ -324,6 +324,10 @@ def node_ingest(ctx: Context) -> None:
     with stop_on_terminate():
         try:
             report = ingestnode.run_node(settings, notice=ctx.note, **stand_ins)
+        except ValueError as err:
+            raise UsageError(output.one_line(err)) from err
+        except OSError as err:
+            raise CliError("Cannot start ingest node: %s" % output.one_line(err)) from err
         except KeyboardInterrupt:
             raise CliError("Stopped before the node could say what it did. Run the command "
                            "again to go on.")

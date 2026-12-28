@@ -1302,3 +1302,82 @@ def test_monitor_all_writer_volumes_and_defer_background_merge(tmp_path, monkeyp
     assert not writerlimits.defer_merge(folder, 64)
     monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: True)
     assert writerlimits.defer_merge(folder, 64)
+
+
+def test_writer_watch_observes_progress_not_just_lease_renewal():
+    from trailgrep.cluster.writerwatch import Watch
+    watch = Watch(1, 30)
+    progress = watch.workers[0]
+    assert not watch.ready()
+    progress.touch(wait=600)
+    assert watch.ready() and not progress.stale(time.monotonic() + 610)
+    progress.acquired()
+    assert watch.ready() and watch.stats()["writer_partitions_held"] == 1
+    progress.set("deadline", time.monotonic() - 0.1)
+    progress.inc("lease_renewals_total")
+    assert not watch.ready()
+    assert watch.stats()["writer_workers_stalled"] == 1
+    progress.set("alive", 0)
+    assert watch.stats()["writer_workers_alive"] == 0
+    assert watch.stats()["writer_partitions_held"] == 0
+    progress.reset()
+    progress.touch()
+    assert watch.ready() and watch.stats()["writer_lease_renewals_total"] == 1
+    watch.stopping = True
+    assert not watch.ready()
+
+
+def test_writer_export_matches_confirmed_batches_and_no_object_names(tmp_path, monkeypatch):
+    from trailgrep.cluster import telemetry, writerwatch
+    wanted = fill(tmp_path, objects=3)
+    watch = writerwatch.Watch(1, 30)
+    report = Claimer(settings_of(tmp_path), threading.Event(), monitor=watch.workers[0]).run()
+    stats = watch.stats()
+    assert report["events"] == stats["writer_events_committed_total"] == len(wanted)
+    assert stats["writer_index_bytes_total"] > 0
+    assert stats["writer_raw_bytes_total"] > 0
+    assert stats["writer_pending_receipts"] == stats["writer_pending_objects"] == 0
+    assert stats["writer_pending_bytes"] == stats["writer_partitions_held"] == 0
+    counts, total = stats["writer_batch_duration_seconds"]
+    assert sorted(counts) == counts and counts[-1] == stats["writer_batch_count_total"] > 0
+    assert total > 0
+    token = "private-test-token"
+    monkeypatch.setenv(telemetry.TOKEN, token)
+    monitor = telemetry.NodeMetrics("writer", watch.stats, watch.ready)
+    status, _, text = monitor.response("/metrics", "Bearer " + token)
+    assert status == 200 and b"trailgrep_writer_batch_duration_seconds_bucket" in text
+    assert b"trailgrep_writer_events_committed_total " in text
+    assert token.encode() not in text and b".json.gz" not in text
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="requires POSIX process suspension")
+def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_path, monkeypatch):
+    from trailgrep.cluster import writerlimits
+    monkeypatch.setenv(writerlimits.STALL, "3")
+    monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, "2")
+    wanted = fill(tmp_path, objects=2)
+    settings = settings_of(tmp_path, workers=1, once=False, interval=0.1, lease_seconds=3.0)
+    stop = threading.Event()
+    seen = []
+
+    def freeze():
+        try:
+            until = time.monotonic() + 35
+            while time.monotonic() < until:
+                for worker in _workers():
+                    if not seen and job_status(settings)["left"] == 0:
+                        os.kill(worker.pid, signal.SIGSTOP)
+                        seen.append(worker.pid)
+                    elif seen and worker.pid != seen[0] and job_status(settings)["left"] == 0:
+                        seen.append(worker.pid)
+                        return
+                time.sleep(0.1)
+        finally:
+            stop.set()
+
+    killer = threading.Thread(target=freeze, daemon=True)
+    killer.start()
+    report = run_node(settings, stop=stop)
+    killer.join(5)
+    assert len(set(seen)) == 2 and report["restarted"] == 1
+    assert report["ok"] and sequences(tmp_path) == wanted

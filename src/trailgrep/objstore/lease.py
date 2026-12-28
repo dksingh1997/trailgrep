@@ -287,8 +287,9 @@ class Renewer(object):
     its time has run out without a renewal.
     """
 
-    def __init__(self, lease: Lease) -> None:
+    def __init__(self, lease: Lease, observe: Optional[Callable[[str], None]] = None) -> None:
         self.lease = lease
+        self._observe = observe
         self.lost = False
         self._done = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -317,10 +318,16 @@ class Renewer(object):
         while not self._done.wait(max(0.05, lease.seconds / 3.0)):
             try:
                 if not lease.renew():
+                    if self._observe:
+                        self._observe("lease_failures_total")
                     self.lost = True
                     return
                 self._good_until = lease.valid_until or lease.clock() + lease.seconds
+                if self._observe:
+                    self._observe("lease_renewals_total")
             except Exception:  # noqa: BLE001 - the store did not answer: try again
+                if self._observe:
+                    self._observe("lease_failures_total")
                 if lease.clock() >= self._good_until:
                     self.lost = True
                     return
