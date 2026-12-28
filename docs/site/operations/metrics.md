@@ -235,3 +235,62 @@ Disk space is collected for local configured index, cache, temporary and API
 metadata paths that can be inspected. Several paths can share a filesystem.
 A missing reading means unknown. Hosts without cgroup v2 have fewer readings,
 and the fallback CPU counter covers the parent only.
+
+## Optional end-to-end freshness probe
+
+The planner's `trailgrep_index_integrity_ok` can be zero even when the process
+answers. Check `trailgrep_index_unverified` and
+`trailgrep_index_unresolved_receipts`. A missing or stale
+`trailgrep_index_last_check_timestamp_seconds` means the verification job
+has not provided timely evidence. Investigate failed dependencies before repair.
+
+A synthetic probe exercises the entire path from object publication through
+indexing to a real API query, independently of the application health check.
+It creates a **new object** on each attempt. Never point it at a customer
+source, a shared index prefix, or an existing job. Reserve a dedicated,
+empty source prefix such as `s3://example-bucket/monitoring/input`. The
+equivalent schemes are `file:///srv/canary`, `az://container/monitoring/input`
+and `gs://example-bucket/monitoring/input`. With a local folder both the
+monitor and the writer must see the same files.
+
+1. Start a dedicated writer with the same chunk engine and index location as
+   the planner. Keep its source prefix and job separate from benchmark data.
+
+   ```bash
+   trailgrep node ingest "$PROBE_SOURCE" --source custom:json \
+     --index trailgrep-canary --job freshness-probe --all-files \
+     --workers 1 --partitions 1 --watch --interval 5
+   ```
+
+2. Create a query API key with **only** `query:run` on `trailgrep-canary`.
+   Save it in a private file owned by the monitor, mode 0600. The separate
+   storage credential only needs to create objects under the probe prefix.
+   The probe needs no permissions on the index store and no cluster signing
+   key. Configure cloud credentials through the environment or identity of
+   this process. Never embed credentials in URLs.
+3. From the repository root, with Trailgrep installed in that environment,
+   run the following from an independent monitor. Use a verified TLS origin
+   or a loopback HTTP endpoint. Set the output to a dedicated file in the
+   node_exporter textfile directory, writable by the monitor. Never reuse
+   another application's output file.
+
+   ```bash
+   python3 deploy/monitoring/canary.py --source "$PROBE_SOURCE" \
+     --api https://trailgrep.example.com --token-file /etc/trailgrep/probe.key \
+     --output /var/lib/node_exporter/textfile_collector/trailgrep-canary.prom \
+     --timeout 120
+   ```
+
+4. Exit 0 requires one exact result. Exit 1 means the probe failed or timed
+   out. Exit 2 means invalid arguments or output failure. Schedule every five
+   minutes with a supervisor's hard timeout of three minutes to bound even
+   a blocked upload. Do not overlap attempts. Scrape node_exporter and add
+   `canary.rules.yml` to `rule_files` for failed, missing and slow probes.
+   The emitted gauge measures wall time from starting the upload until the
+   query first reports exactly one match, including polling at up to one
+   second intervals. It cannot rule out later redelivery.
+5. In a test deployment pause the dedicated writer, confirm the next probe
+   reports zero success and alerts, then resume it and check that a new
+   marker succeeds. Apply a short retention policy to this index and to
+   the input objects, allowing enough time for the longest expected outage.
+   Keep this separate writer out of business volume and throughput totals.

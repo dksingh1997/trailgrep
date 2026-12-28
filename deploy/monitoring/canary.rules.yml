@@ -1,0 +1,20 @@
+# Optional. Load only after scheduling the canary every five minutes.
+groups:
+  - name: trailgrep-canary
+    rules:
+      - alert: TrailgrepCanaryFailed
+        expr: trailgrep_canary_ok == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The synthetic object did not return exactly one complete search result."
+      - alert: TrailgrepCanaryMissing
+        expr: time() - trailgrep_canary_last_attempt_timestamp_seconds > 900 or absent(trailgrep_canary_last_attempt_timestamp_seconds)
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Verify the independent canary timer, textfile collector and scrape."
+      - alert: TrailgrepCanarySlow
+        expr: trailgrep_canary_time_to_search_seconds > 60
+        labels: {severity: warning}
+        annotations:
+          summary: "Synthetic ingestion took over a minute to become searchable."

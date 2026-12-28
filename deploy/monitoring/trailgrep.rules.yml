@@ -97,3 +97,16 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "A collector failed on {{ $labels.instance }}. Treat missing readings as unknown."
+      - alert: TrailgrepIndexIntegrity
+        expr: trailgrep_index_integrity_ok == 0 or trailgrep_index_unverified > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "One or more indexes failed verification on {{ $labels.instance }}. Preserve the objects and check receipts before repair."
+      - alert: TrailgrepIntegritySurveyStale
+        expr: |
+          time() - trailgrep_index_last_check_timestamp_seconds > 300
+          or (up{job="trailgrep-planner"} == 1 unless on(job, instance) trailgrep_index_last_check_timestamp_seconds)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Integrity survey missing or stale on {{ $labels.instance }}. Check the planner health scheduler."
