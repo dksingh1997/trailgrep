@@ -78,3 +78,40 @@ def test_pressure_excludes_reclaimable_file_cache_and_requires_sustained_cpu(mon
     assert not pressure()  # cached
     now[0] += 2
     assert pressure()
+
+
+def _worker_stats(slots, number, n):
+    telemetry.attach_worker(slots, number)
+    telemetry.inc("storage_requests_total", n, {"operation": "head", "outcome": "ok"})
+    telemetry.observe("storage_duration_seconds", 0.02, {"operation": "head"})
+    telemetry.gauge("storage_inflight", 1)
+
+
+def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monkeypatch):
+    import gc
+    import multiprocessing
+
+    monkeypatch.setenv(telemetry.TOKEN, "0123456789abcdef")
+    node = telemetry.NodeMetrics("writer", dict, lambda: True)
+
+    def check(expected):
+        text = node.response("/metrics", "Bearer 0123456789abcdef")[2].decode()
+        assert 'trailgrep_storage_requests_total{operation="head",outcome="ok"} %d\n' % expected in text
+        assert 'trailgrep_storage_duration_seconds_count{operation="head"} 2\n' in text
+        assert 'trailgrep_storage_inflight 1' not in text
+
+    before = set(telemetry._groups)
+    slots = telemetry.worker_slots(1)
+    assert slots is not None
+    for number, n in ((None, 1), (0, 2)):
+        proc = multiprocessing.get_context("spawn").Process(
+            target=_worker_stats, args=(slots, number, n))
+        proc.start()
+        proc.join(10)
+        assert proc.exitcode == 0
+        proc.close()
+    check(3)
+    del slots
+    gc.collect()
+    assert set(telemetry._groups) == before
+    check(3)
