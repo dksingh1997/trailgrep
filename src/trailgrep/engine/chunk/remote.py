@@ -107,7 +107,7 @@ import tempfile
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
@@ -678,6 +678,7 @@ class Bucket(object):
         #: this machine that never goes back.
         self._footers_written: Dict[str, float] = {}
         self._threads: Any = None
+        self._warm_slots = threading.BoundedSemaphore(FETCH_THREADS)
         self._views = threading.local()
 
     # -- one view for the calls of one query ----------------------------------------
@@ -983,24 +984,64 @@ class Bucket(object):
 
     # -- many requests at once --------------------------------------------------------
 
-    def run_all(self, jobs: Sequence[Callable[[], None]]) -> None:
+    def run_all(self, jobs: Sequence[Callable[[], None]], *, warmup: bool = False) -> None:
         """Run jobs side by side. One that fails is left alone: the read that needs
-        what it would have fetched asks again and reports the failure."""
+        what it would have fetched asks again and reports the failure. Only search
+        cache fills may outlive a request. Metadata and publish work must finish."""
+        from ... import searchguard
+
         def quiet(job: Callable[[], None]) -> None:
             try:
                 job()
             except Exception:  # noqa: BLE001
                 pass
 
-        if len(jobs) < 2:
-            for job in jobs:
-                quiet(job)
+        if not jobs:
+            return
+        guarded = warmup and searchguard.remaining() is not None
+        if len(jobs) == 1 and not guarded:
+            quiet(jobs[0])
             return
         with self._store_lock:
             if self._threads is None:
                 self._threads = ThreadPoolExecutor(FETCH_THREADS, "trailgrep-fetch")
             threads = self._threads
-        list(threads.map(quiet, jobs))
+        if not guarded:
+            list(threads.map(quiet, jobs))
+            return
+
+        # A running storage call cannot be interrupted. Bound submitted work
+        # across all searches, including calls whose clients have gone away.
+        # Releasing on Future.cancel() would leave cancelled items (and their
+        # references to segments) in the executor's unbounded work queue.
+        abandoned = threading.Event()
+
+        def fetch(job: Callable[[], None]) -> None:
+            try:
+                if not abandoned.is_set():
+                    quiet(job)
+            finally:
+                self._warm_slots.release()
+
+        pending = set()
+        try:
+            for job in jobs:
+                while not self._warm_slots.acquire(timeout=searchguard.wait_time(None)):
+                    searchguard.check()
+                try:
+                    searchguard.check()
+                    task = threads.submit(fetch, job)
+                except BaseException:
+                    self._warm_slots.release()
+                    raise
+                pending.add(task)
+            while pending:
+                done, pending = wait(pending, timeout=searchguard.wait_time(None))
+                for task in done:
+                    task.result()
+            searchguard.check()
+        finally:
+            abandoned.set()
 
     def fetch_all(self, jobs: Sequence[Tuple[int, Callable[[], None]]],
                   budget: Optional[int] = None) -> None:
@@ -1017,7 +1058,7 @@ class Bucket(object):
                 break
             picked.append(job)
             total += size
-        self.run_all(picked)
+        self.run_all(picked, warmup=True)
 
     def close(self) -> None:
         with self._store_lock:
@@ -1472,7 +1513,7 @@ def _side_by_side(found: Iterable[Tuple[Segment, Sequence[Callable[[], None]]]])
             bucket = segment.remote.bucket
             by_bucket.setdefault(id(bucket), (bucket, []))[1].extend(jobs)
     for bucket, jobs in by_bucket.values():
-        bucket.run_all(jobs)
+        bucket.run_all(jobs, warmup=True)
 
 
 def warm_token_indexes(segments: Iterable[Segment],
