@@ -1402,7 +1402,7 @@ def classify(record: Dict[str, Any], facts: Dict[str, Any], complete: Optional[f
         # Before the first writer has made the index there is nothing to ask.
         early = "unknown index" in record["error"] and not last_count.get(record["client"])
         return "early" if early else "error"
-    if record.get("partial"):
+    if record.get("partial") or ("exact" in record and record["exact"] is not True):
         return "partial"
     label, who = record["query"], record["client"]
     if label.startswith("fresh:"):
@@ -1601,6 +1601,18 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     if os.path.isfile(plan_path):
         with open(plan_path) as source:
             plan = json.load(source)
+    # An index lookup failure is never a startup exception after publication.
+    # Older unmonitored runs may lack exactness metadata and an index-ready event.
+    if plan.get("monitor") or by_action["index_ready"]:
+        for record in records:
+            if record["verdict"] == "early":
+                record["verdict"] = "error"
+            elif not record.get("error") and (record.get("exact") is not True or
+                                               record.get("partial") is not False):
+                record["verdict"] = "partial"
+    partial = sum(record["verdict"] == "partial" for record in records)
+    if partial:
+        hard.append("%d partial or unverified answers" % partial)
     samples = by_action["node_sample"]
     if plan.get("monitor"):
         expected = {"%s%d" % (kind, i + 1) for kind, key in
@@ -1717,7 +1729,11 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     whole = _window(records, records[0]["at"], end) if records else None
     converged = None
     if complete is not None:
-        firsts = [min((record["at"] for record in own if record["query"] == "count"
+        # Measure the reply, not the start of a request. The status poll may
+        # observe completion later than an earlier full-count query.
+        firsts = [min((record["at"] + record["seconds"] for record in own
+                       if record["at"] >= complete and record["query"] == "count"
+                       and record["verdict"] == "ok"
                        and record.get("n") == facts["count"]), default=None)
                   for own in by_client.values() if own[0]["at"] < complete]
         if firsts and all(first is not None for first in firsts):

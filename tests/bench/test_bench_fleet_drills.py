@@ -376,7 +376,7 @@ def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tm
     assert report["passed"] is True and report["hard_failures"] == [] and not report["notes"]
     summary = report["summary"]
     assert summary["ingest_seconds"] == 100.0
-    assert summary["seconds_until_every_client_saw_every_event"] == 15.0
+    assert summary["seconds_until_every_client_saw_every_event"] == 15.2
     assert summary["answers"]["answers"] == 9 and summary["answers"]["errors"] == 0
     assert summary["answers"]["stale"] == 1 and summary["answers"]["wrong"] == 0
     assert summary["while_ingesting"]["answers"] == 2
@@ -909,3 +909,23 @@ def test_monitor_waits_for_publication_but_does_not_swallow_storage_errors(tmp_p
         fleet.wait_index()
     with pytest.raises(drills.DrillError, match="not published"):
         fleet.wait_index(0)
+
+
+def test_full_count_before_completion_poll_cannot_prove_convergence(tmp_path):
+    events, answers = a_run()
+    answers[1]["n"] = answers[2]["n"] = 100
+    report = judged(tmp_path, events, answers)
+    assert report["summary"]["seconds_until_every_client_saw_every_event"] == 5.2
+
+
+@pytest.mark.parametrize("defect", [dict(partial=True), dict(exact=False),
+                                    dict(error="unknown index after readiness"), dict(exact=None)])
+def test_published_index_requires_complete_verified_answers(tmp_path, defect):
+    events, answers = a_run()
+    events.insert(1, dict(t=101, action="index_ready"))
+    answers = [dict(answer, partial=False, exact=True) for answer in answers]
+    answers[0].update(defect)
+    report = judged(tmp_path, events, answers)
+    assert not report["passed"]
+    totals = report["summary"]["answers"]
+    assert totals["partial"] + totals["errors"] == 1
