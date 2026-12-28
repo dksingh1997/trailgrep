@@ -66,6 +66,7 @@ that engine, and `--state` says where the job is kept.
 from __future__ import annotations
 
 import json
+import math
 import multiprocessing
 import os
 import random
@@ -352,24 +353,36 @@ class _PartState(object):
                 if str(found.get("epoch") or "") != self.epoch:
                     continue        # of a job that was forgotten since
                 pending = found.get("pending", {})
-                if not isinstance(pending, dict):
+                if not isinstance(pending, dict) or any(
+                        key not in found["files"] or not isinstance(token, dict)
+                        for key, token in pending.items()):
                     raise ValueError("cannot read pending ingest receipts in %s" % name)
                 for key, item in found["files"].items():
                     try:
                         etag, status, events, raw, bad, rejected, error, attempts, updated = item
+                        if not isinstance(item, list) or not isinstance(etag, str) \
+                                or status not in (DONE, PARTIAL, FAILED) \
+                                or (key in pending and status != PARTIAL) \
+                                or any(type(value) is not int or value < 0 for value in
+                                       (events, raw, bad, rejected, attempts)) \
+                                or not math.isfinite(float(updated)):
+                            raise ValueError("invalid progress")
                         record = FileRecord(
-                            rule_id=self.rule_id, key=key, etag=str(etag), status=str(status),
+                            rule_id=self.rule_id, key=key, etag=etag, status=status,
                             events=int(events), raw_bytes=int(raw), bad_records=int(bad),
                             rejected=int(rejected), error=error, attempts=int(attempts),
                             updated_at=float(updated), pending=pending.get(key))
-                    except (TypeError, ValueError):
-                        if key in pending:
-                            raise ValueError("cannot read pending ingest receipt in %s" % name)
-                        continue    # an entry that cannot be read: the object is read again
+                    except (TypeError, ValueError, OverflowError) as err:
+                        # Starting at offset zero here would duplicate the accepted
+                        # prefix. An invalid status can also silently skip an object.
+                        raise ValueError("cannot read ingest progress in %s" % name) from err
                     before = self.files.get(key)
                     self.files[key] = record if before is None else _further(before, record)
             if not gone or names is not None:
                 break
+        else:
+            # With a lease, never proceed using an incomplete set of offsets.
+            raise ValueError("ingest progress changed during every read of %s" % self.key)
         return self
 
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
