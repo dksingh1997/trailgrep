@@ -302,7 +302,7 @@ class _Context(object):
 
     def search(self, indexes: List[str], body: Dict[str, Any], start: Optional[int],
                end: Optional[int]) -> Dict[str, Any]:
-        began = time.time()
+        began = time.monotonic()
         self.engine_queries += 1
         try:
             response = self.engine.search(indexes, body, start, end)
@@ -310,7 +310,7 @@ class _Context(object):
                 self.unacknowledged = True
             return response
         finally:
-            self.engine_ms += (time.time() - began) * 1000.0
+            self.engine_ms += (time.monotonic() - began) * 1000.0
 
     def field_kinds(self, indexes: List[str], fields: Iterable[str], start: Optional[int],
                     end: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -322,7 +322,7 @@ class _Context(object):
         wanted = sorted(set(fields))
         if not wanted:
             return {}
-        began = time.time()
+        began = time.monotonic()
         self.engine_queries += 1
         try:
             found = reader(indexes, wanted, start, end)
@@ -331,7 +331,7 @@ class _Context(object):
                 raise  # the engine is unreachable; the search would fail too
             return None
         finally:
-            self.engine_ms += (time.time() - began) * 1000.0
+            self.engine_ms += (time.monotonic() - began) * 1000.0
         return found if isinstance(found, dict) else None
 
     def _readable(self, name: str) -> bool:
@@ -1488,7 +1488,7 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
         already put index names in their place in the query. Only used in the note for a
         search that has no index to read.
     """
-    began = time.time()
+    began = time.monotonic()
     context = _Context(engine, start, end, max_scan, lookups, now, restrict, allowed_indexes,
                        asked_indexes)
     with one_view(engine):
@@ -1510,7 +1510,7 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
             result.meta["notes"] = ["a read of the engine stopped early; the result is incomplete"]
     result.meta["engine_queries"] = context.engine_queries
     result.meta["engine_ms"] = int(round(context.engine_ms))
-    result.meta["total_ms"] = int(round((time.time() - began) * 1000.0))
+    result.meta["total_ms"] = int(round((time.monotonic() - began) * 1000.0))
     return result
 
 
