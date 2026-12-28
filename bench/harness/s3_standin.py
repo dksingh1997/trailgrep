@@ -55,7 +55,7 @@ PIECE = 1 << 20
 _AUTH = re.compile(r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/([^/]+)/aws4_request, ?"
                    r"SignedHeaders=([^,]+), ?Signature=([0-9a-f]+)\Z")
 _COUNTS = ("list", "get", "head", "put", "delete", "missing", "refused", "bytes_out",
-           "bytes_in", "connections")
+           "bytes_in", "connections", "disconnects")
 
 
 class Standin(ThreadingHTTPServer):
@@ -72,6 +72,13 @@ class Standin(ThreadingHTTPServer):
         self.counts = dict((name, 0) for name in _COUNTS)
         self.lock = threading.Lock()
         self.swap = threading.Lock()    # scans and changes to visible object names
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Killing a client interrupts a keepalive socket in the stand-in.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            self.count("disconnects")
+            return
+        super().handle_error(request, client_address)
 
     def count(self, name: str, amount: int = 1) -> None:
         with self.lock:

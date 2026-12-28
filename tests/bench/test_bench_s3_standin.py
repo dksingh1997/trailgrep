@@ -339,3 +339,19 @@ def test_listing_and_publishing_share_a_snapshot_lock(standin, monkeypatch):
     assert [info.key for info in store.list()] == ["index.json"]
     assert observed == [True]
     assert sorted(os.listdir(server.root)) == ["standin"]
+
+
+def test_client_disconnects_are_counted_and_server_faults_still_reported(monkeypatch):
+    server = object.__new__(s3_standin.Standin)
+    server.lock = threading.Lock()
+    server.counts = dict.fromkeys(s3_standin._COUNTS, 0)
+    failures = []
+    monkeypatch.setattr(s3_standin.ThreadingHTTPServer, "handle_error",
+                        lambda *a: failures.append(1))
+    for exc in (ConnectionResetError(), BrokenPipeError(), OSError("disk")):
+        try:
+            raise exc
+        except OSError:
+            server.handle_error(None, None)
+    assert failures == [1]
+    assert server.counts["disconnects"] == 2
