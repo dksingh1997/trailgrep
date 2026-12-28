@@ -17,9 +17,10 @@ errors the caller should see; store, auth and query errors are translated by `di
 from __future__ import annotations
 
 import re
-import traceback
 import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+
+from trailgrep.core.diagnostics import failure_trace
 
 from .http import ApiError, Request, Response
 
@@ -175,7 +176,7 @@ def error_response(err: BaseException, log: Optional[Callable[[str], None]] = No
 
     `ApiError`, and the store, auth, query and engine errors (which carry `status` and
     `to_dict()` or are recognised by name), keep their message. Anything else is a 500
-    with a generic message; the traceback goes to `log`, never to the caller.
+    with a generic message. The log receives the exception type and frame positions.
     """
     if isinstance(err, ApiError):
         return Response.error(err)
@@ -191,7 +192,7 @@ def error_response(err: BaseException, log: Optional[Callable[[str], None]] = No
     if isinstance(status, int) and callable(to_dict):
         return Response.error(err)
     if log is not None:
-        log("unhandled %s: %s\n%s" % (name, err, traceback.format_exc()))
+        log("unhandled %s" % failure_trace(err))
     return Response.error(ApiError(500, "internal_error",
                                    "Something went wrong on the server. The error was logged."))
 

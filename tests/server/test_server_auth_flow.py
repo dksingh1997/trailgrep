@@ -298,7 +298,8 @@ def test_a_crashing_handler_is_a_500_without_a_traceback(app, admin, logs):
     assert error_code(broken) == "internal_error"
     text = broken.data().decode("utf-8")
     assert "Traceback" not in text and "4711" not in text
-    assert any("secret detail 4711" in line and "Traceback" in line for line in logs)
+    assert all("secret detail 4711" not in line for line in logs)
+    assert any("RuntimeError" in line and "Traceback" in line and "boom:" in line for line in logs)
     assert header(broken, "x-request-id")
 
 

@@ -296,7 +296,8 @@ def test_the_line_about_a_failed_job_carries_the_id_of_that_run(tmp_path):
         app.scheduler.run_due()
         job = app.scheduler.job("reports")
         assert (job.failures, job.runs) == (1, 1)
-        assert job.last_error == "RuntimeError: the engine did not answer"
+        assert job.last_error.startswith("RuntimeError. Traceback:")
+        assert "the engine did not answer" not in job.last_error
     finally:
         app.close()
     found = parsed(lines)
@@ -305,3 +306,38 @@ def test_the_line_about_a_failed_job_carries_the_id_of_that_run(tmp_path):
     assert failed["level"] == "error" and failed["source"] == "system"
     assert failed["request_id"] == began["request_id"]        # one id for the whole run
     assert failed["request_id"].startswith("job_")
+
+
+@pytest.mark.parametrize("secret", [
+    'password="marker secret with spaces"',
+    r"""body {"client_secret": "value \"with quotes\" marker"}""",
+    """token='this includes a marker at the end'""",
+    'session_token="a truncated marker',
+    'AccountKey=marker-value;EndpointSuffix=example.org',
+    'Authorization: SharedKey testaccount:marker0123+/==',
+    'https://example.org/object?sv=1&sig=marker%2Bexample%3D&sp=r',
+    'AWS_ACCESS_KEY_ID=marker-123',
+    'trailgrep_push_marker_and_more',
+])
+def test_cloud_and_quoted_secrets_are_hidden_in_all_operational_fields(secret):
+    for kind in logs.FORMATS:
+        line = logs.render(kind, secret, 12345, {"query": secret, "actor": secret}, queries=True)
+        assert "marker" not in line and logs.HIDDEN in line
+
+
+def test_exception_rendering_omits_source_local_variables_and_chained_messages():
+    from trailgrep.core.diagnostics import failure_trace
+
+    def broken():
+        try:
+            raise ValueError("source-marker")
+        except ValueError as cause:
+            raise RuntimeError("chained-marker") from cause
+
+    try:
+        broken()
+    except RuntimeError as error:
+        rendered = failure_trace(error)
+    assert "marker" not in rendered and "broken:" in rendered
+    assert "RuntimeError" in rendered and "test_server_platform_logs.py" not in rendered
+    assert "\n" not in logs.render("text", "line one\r\nforged", 12345)

@@ -20,8 +20,9 @@ scheduler is; the platform monitor raises an alert when it stalls.
 """
 
 import threading
-import traceback
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from trailgrep.core.diagnostics import failure_trace
 
 from . import context
 
@@ -133,9 +134,8 @@ class Scheduler(object):
         """Run one job. Returns False when it failed. Never raises."""
         def failed(err: Exception) -> bool:
             job.failures += 1
-            job.last_error = "%s: %s" % (type(err).__name__, err)
-            self.app.log("scheduled job %s failed: %s\n%s"
-                         % (job.name, job.last_error, traceback.format_exc()))
+            job.last_error = failure_trace(err)
+            self.app.log("scheduled job %s failed: %s" % (job.name, job.last_error))
             return False
 
         try:
@@ -183,8 +183,8 @@ class Scheduler(object):
         try:
             first = bool(claim(job.name, slot, now))
         except Exception as err:  # noqa: BLE001
-            self.app.log("scheduler: the run key of %s could not be recorded: %s: %s"
-                         % (job.name, type(err).__name__, err))
+            self.app.log("scheduler: the run key of %s could not be recorded: %s"
+                         % (job.name, failure_trace(err)))
             return True
         if not first:
             job.already_run += 1
@@ -227,7 +227,7 @@ class Scheduler(object):
             try:
                 self._dispatch_due()
             except Exception as err:  # noqa: BLE001
-                self.app.log("scheduler loop error: %s: %s" % (type(err).__name__, err))
+                self.app.log("scheduler loop error: %s" % failure_trace(err))
             self._stop.wait(POLL_SECONDS)
 
     @property
