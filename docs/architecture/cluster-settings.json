@@ -40,6 +40,9 @@
       "TRAILGREP_CHUNK_LIST_SECONDS": {"default_seconds": 0, "meaning": "how long a listing of the index is used again. Each search then asks, with two small requests, whether the commit record of that listing is still the newest: a deletion or a merge on another machine, and an index that was deleted and created again, are seen at once, and only new events are seen later"},
       "TRAILGREP_CHUNK_GRACE_SECONDS": {"default_seconds": 300, "meaning": "how long a segment that a merge replaced stays readable"}
     },
+    "process": {
+      "MALLOC_ARENA_MAX": {"set_by": "the image (deploy/docker/Dockerfile) and the unit files (deploy/systemd), for every role", "value": 4, "meaning": "how many heaps the C library keeps for the threads of a process. By itself it makes up to eight for each processor and keeps with each what its thread freed; a server that reads the answers of search nodes on many threads then held about twice the memory under eight searches at once. Not read by Trailgrep: it is a setting of the C library (glibc), set in the environment. 0: the C library's own choice"}
+    },
     "fixed_in_code": {
       "node_health_check_every_seconds": 10,
       "node_health_timeout_seconds": 2,

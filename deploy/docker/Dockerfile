@@ -84,9 +84,16 @@ COPY --from=native /opt/trailgrep/native/target/release/libtrailgrep_core.so \
      /opt/trailgrep/app/src/trailgrep/_native/libtrailgrep_core.so
 COPY deploy/docker/healthcheck.py /opt/trailgrep/healthcheck.py
 
+# MALLOC_ARENA_MAX: the C library gives every thread a heap of its own, up to eight for
+# each processor, and keeps with a heap what its thread has freed. A server reads the
+# answers of its search nodes on many threads, and with a heap for each it held about
+# twice the memory under eight searches at once
+# (bench/results/failure-drills-24gb.md). With this, four heaps are shared by all the
+# threads of a process. Set another number with -e, or 0 for the C library's own choice.
 ENV PATH="/opt/trailgrep/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=4 \
     TRAILGREP_DATA_DIR=/var/lib/trailgrep \
     TRAILGREP_LISTEN=0.0.0.0:8280
 

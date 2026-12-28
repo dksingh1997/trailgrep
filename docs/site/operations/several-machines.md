@@ -138,6 +138,15 @@ order it came in, and the server then holds a number for each matching event whi
 it answers. Its memory grows with the size of such a search, so give the server
 room for the largest one you expect to run.
 
+The image and the unit files set `MALLOC_ARENA_MAX=4`. It is a setting of the C
+library, not of Trailgrep: by itself the C library keeps a heap for each thread, up to
+eight for every processor, and what a thread has freed stays with its heap. The server
+reads the answers of the nodes on up to 64 threads. With eight searches at once on a
+24 GB index and three nodes it held 840 to 930 MB with a heap for each thread and 450
+to 580 MB with four heaps, and answered as many searches. Set another number in the
+environment when you measure that it suits your machine better; `0` is the C library's
+own choice.
+
 Each node keeps up to 64 MiB of per-chunk scan answers. An additional 8 MiB
 stores encoded replies for exact repeats of an entire scan or page request.
 `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` sets that size, and `0` turns this second

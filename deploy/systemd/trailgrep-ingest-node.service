@@ -21,6 +21,10 @@ Environment=TRAILGREP_ENGINE=chunk
 Environment=TRAILGREP_DATA_DIR=/var/lib/trailgrep
 Environment=TRAILGREP_CHUNK_CACHE_DIR=/var/lib/trailgrep/cache
 Environment=PYTHONUNBUFFERED=1
+# Four heaps of the C library for all threads, not one for each: a process that reads on
+# many threads then keeps less memory it does not use. The image sets the same. Another
+# number in the file above takes its place; 0 is the C library's own choice.
+Environment=MALLOC_ARENA_MAX=4
 
 StateDirectory=trailgrep
 StateDirectoryMode=0700
