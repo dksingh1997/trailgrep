@@ -203,3 +203,55 @@ def test_broken_collector_exposes_counter_but_no_exception_or_query(monkeypatch)
         assert "customer-specific-data" not in text
         assert 'trailgrep_node_ready{role="writer"} 0\n' in text
         assert 'trailgrep_metrics_collector_errors_total{collector="application"} %d\n' % count in text
+
+
+def _lock_counts(kind):
+    key = (("lock", kind),)
+    return (measurements._events["lock_wait_seconds"][key][-2],
+            measurements._events["lock_held_seconds"][key][-2],
+            measurements._events["lock_refusals_total"][key])
+
+
+def test_outer_transaction_wait_refusal_and_rollback_are_counted_once(tmp_path, monkeypatch):
+    from trailgrep.store import BusyError, Store
+
+    database = str(tmp_path / "metadata.sqlite")
+    with Store(database) as first, Store(database) as second:
+        monkeypatch.setattr(measurements, "_events", {})
+        with pytest.raises(RuntimeError, match="rollback"):
+            with first.transaction():
+                with first.transaction():
+                    pass
+                with pytest.raises(BusyError), second.transaction(wait=False):
+                    pytest.fail("contending writer entered the transaction")
+                raise RuntimeError("rollback")
+        with second.transaction(wait=False):
+            pass
+        assert _lock_counts("metadata") == (3, 2, 1)
+
+
+@pytest.mark.parametrize("kind", ["bucket", "folder"])
+def test_distinct_index_lock_wait_counts_across_process_caches(tmp_path, kind, monkeypatch):
+    from trailgrep.engine.chunk import store
+    from trailgrep.engine.chunk.engine import ChunkEngine
+
+    if store.fcntl is None and kind == "folder":
+        pytest.skip("no local advisory locks")
+    engines = [ChunkEngine(str(tmp_path / "store"), as_bucket=kind == "bucket",
+                           cache_dir=str(tmp_path / cache), lease_settle=0, scan_workers=0)
+               for cache in ("one", "two")]
+    try:
+        engines[0].create_index("private-index")
+        first, second = (engine._folder("private-index") for engine in engines)
+        monkeypatch.setattr(measurements, "_events", {})
+        with first.locked() as held:
+            assert held
+            with second.locked(wait=False) as other:
+                assert not other
+        with second.locked(wait=False) as other:
+            assert other
+        assert _lock_counts(kind) == (3, 2, 1)
+        assert "private-index" not in str(measurements._events)
+    finally:
+        for engine in engines:
+            engine.close()

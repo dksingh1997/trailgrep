@@ -19,7 +19,11 @@ BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 _OPS = {"get", "put", "list", "head", "delete", "other"}
 _SEARCH = {"success", "partial", "limited", "approximate", "integrity", "cancelled",
            "timeout", "denied", "error", "rejected"}
+_LOCK_TYPES = {"metadata", "folder", "bucket"}
 _LABELS = {
+    "lock_wait_seconds": {"lock": _LOCK_TYPES},
+    "lock_held_seconds": {"lock": _LOCK_TYPES},
+    "lock_refusals_total": {"lock": _LOCK_TYPES},
     "storage_requests_total": {"operation": _OPS, "outcome": {"ok", "error"}},
     "storage_retries_total": {"operation": _OPS},
     "storage_wait_seconds": {"operation": _OPS},
@@ -27,6 +31,7 @@ _LABELS = {
     "search_outcomes_total": {"outcome": _SEARCH},
 }
 _COUNTERS = {
+    "lock_refusals_total",
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
     "node_metric_worker_errors_total", "writer_merges_deferred_total",
     "writer_chunks_created_total", "writer_segments_created_total",
@@ -35,7 +40,8 @@ _COUNTERS = {
     "search_remote_failures_total", "search_abandoned_total",
 }
 _GAUGES = {"search_active", "search_queued", "storage_inflight"}
-_TIMINGS = {"search_execution_seconds", "search_queue_wait_seconds",
+_TIMINGS = {"lock_wait_seconds", "lock_held_seconds",
+            "search_execution_seconds", "search_queue_wait_seconds",
             "storage_duration_seconds", "storage_wait_seconds"}
 _LOCK = threading.RLock()
 _events: dict[str, dict] = {}
@@ -217,6 +223,24 @@ def observe(name: str, value: float, labels: Optional[Mapping[str, str]] = None)
             cells[-1] += value
 
 
+class LockTiming:
+    """One acquisition. Report waiting separately from work while holding the lock."""
+
+    def __init__(self, kind: str):
+        self.labels = {"lock": kind}
+        self.start = time.monotonic()
+
+    def acquired(self, held: bool = True) -> None:
+        now = time.monotonic()
+        observe("lock_wait_seconds", now - self.start, self.labels)
+        if not held:
+            inc("lock_refusals_total", labels=self.labels)
+        self.start = now
+
+    def released(self) -> None:
+        observe("lock_held_seconds", time.monotonic() - self.start, self.labels)
+
+
 def snapshot(role: str) -> list:
     """Copy the cumulative event rows, including the node's spawned workers."""
     with _LOCK:
@@ -229,6 +253,8 @@ def snapshot(role: str) -> list:
     if role == "planner":
         for outcome in sorted(_SEARCH):
             events.setdefault("search_outcomes_total", {}).setdefault((("outcome", outcome),), 0)
+    for kind in sorted(_LOCK_TYPES):
+        events.setdefault("lock_refusals_total", {}).setdefault((("lock", kind),), 0)
     for op in sorted(_OPS):
         events.setdefault("storage_retries_total", {}).setdefault((("operation", op),), 0)
 
