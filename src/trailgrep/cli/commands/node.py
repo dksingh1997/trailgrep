@@ -32,7 +32,7 @@ PROFILES = ("full", "lean", "compact", "slim")
 
 
 def register(commands: Any, common: Any) -> None:
-    from trailgrep.cluster.ingestnode import DEFAULT_BATCH_EVENTS
+    from trailgrep.cluster.ingestnode import DEFAULT_BATCH_BYTES, DEFAULT_BATCH_EVENTS
     from trailgrep.objstore.lease import LEASE_SECONDS
 
     node = group(commands, common, "node",
@@ -72,6 +72,9 @@ def register(commands: Any, common: Any) -> None:
     ingest.add_argument("--batch-events", type=int, default=DEFAULT_BATCH_EVENTS, metavar="N",
                         help="events in one request to the engine (default %d)"
                              % DEFAULT_BATCH_EVENTS)
+    ingest.add_argument("--batch-bytes", type=int, default=DEFAULT_BATCH_BYTES, metavar="N",
+                        help="input bytes per worker batch before flushing, subject to the "
+                             "node's input allowance (default %d)" % DEFAULT_BATCH_BYTES)
     ingest.add_argument("--lease-seconds", type=float, default=LEASE_SECONDS,
                         metavar="SECONDS",
                         help="how long after a node died its work is taken over "
@@ -280,7 +283,7 @@ def _settings(ctx: Context) -> Any:
     settings = NodeSettings(source=source, rule=rule, job=job, engine=ctx.engine,
                             engine_url=ctx.engine_url, state=state,
                             partitions=int(args.partitions))
-    for name in ("profile", "workers", "batch_events", "lease_seconds", "interval"):
+    for name in ("profile", "workers", "batch_events", "batch_bytes", "lease_seconds", "interval"):
         if hasattr(args, name):
             setattr(settings, name, getattr(args, name))
     settings.once = not getattr(args, "watch", False)

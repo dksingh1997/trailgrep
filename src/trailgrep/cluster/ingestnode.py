@@ -84,6 +84,7 @@ from urllib.parse import urlsplit
 from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
                       compile_rule)
 from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
+from . import telemetry, writerlimits
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
@@ -190,12 +191,17 @@ class NodeSettings:
                              "characters: %r" % (self.job,))
         if not 1 <= int(self.partitions) <= 4096:
             raise ValueError("partitions must be between 1 and 4096")
-        if int(self.workers) < 1:
-            raise ValueError("workers must be 1 or more")
+        if not 1 <= int(self.workers) <= 64:
+            raise ValueError("workers must be between 1 and 64")
         if int(self.batch_events) < 1 or int(self.batch_bytes) < 1:
             raise ValueError("a batch holds at least one event and one byte")
-        if float(self.lease_seconds) < 3:
-            raise ValueError("a lease lasts 3 seconds or more")
+        if not math.isfinite(self.lease_seconds) or float(self.lease_seconds) < 3:
+            raise ValueError("a lease must be finite and last 3 seconds or more")
+        if not math.isfinite(self.interval) or self.interval <= 0:
+            raise ValueError("interval must be finite and positive")
+        writerlimits.batch_limit(self.workers, self.batch_bytes)
+        writerlimits.reserve()
+        writerlimits.stall_seconds()
 
 
 def partition_of(key: str, partitions: int) -> int:
@@ -603,6 +609,7 @@ class Claimer(object):
                  notice: Optional[Callable[[str], None]] = None) -> None:
         settings.check()
         self.settings = settings
+        self.batch_bytes = writerlimits.batch_limit(settings.workers, settings.batch_bytes)
         self.stop = stop
         self.clock = clock
         self.owner = owner or new_owner()
@@ -853,8 +860,16 @@ class Claimer(object):
                        "has" if left == 1 else "have", self.rule.source_type,
                        "is" if left == 1 else "are"))
 
+    def _full(self) -> bool:
+        return writerlimits.disk_full(self.engine, self.state_store,
+                                      self.batch_bytes * self.settings.workers)
+
     def _pass(self, report: Dict[str, Any]) -> str:
         """Look at every part once and work on the first that can be taken."""
+        # Never hold a part while waiting for capacity. Unstarted objects
+        # stay at their replayable source and a different node may claim them.
+        if telemetry.pressure() or self._full():
+            return "paused"
         parts, marks = self._parts()
         listing = dict((info.key, info.etag) for info in
                        self.state_store.list(self.prefix + "parts/"))
@@ -948,10 +963,11 @@ class Claimer(object):
             subset = _Subset(self.source, todo,
                              lambda: bool(not held() or self.stop.is_set()))
             guarded = _Guarded(self.engine,
-                               lambda: bool(held() and not self.stop.is_set()))
+                               lambda: bool(held() and not self.stop.is_set()
+                                            and not self._full()))
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
-                                  batch_bytes=int(settings.batch_bytes),
+                                  batch_bytes=self.batch_bytes,
                                   max_attempts=MAX_ATTEMPTS)
             runner.on_progress = state.progress
             changed: List[Tuple[str, str]] = []
@@ -1029,6 +1045,8 @@ class Claimer(object):
             return report
         while not self.stop.is_set():
             try:
+                # Bound retained failure messages even on a long-lived watch.
+                del report["errors"][20:]
                 outcome = self._pass(report)
             except StaleJob as err:
                 # Not a failure that passes: trying again would find the same.
@@ -1045,6 +1063,12 @@ class Claimer(object):
                 if outcome == _FAILED:
                     unsettled += 1
                 if failures >= MAX_FAILURES:
+                    gave_up = True
+                    break
+                self.stop.wait(RETRY_SECONDS)
+            elif outcome == "paused":
+                if self.settings.once:
+                    report["errors"].append("writer under resource pressure, retry this job")
                     gave_up = True
                     break
                 self.stop.wait(RETRY_SECONDS)

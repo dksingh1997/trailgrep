@@ -545,9 +545,15 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
             read += len(segment.chunks)
         if current:
             groups.append(current)
+    from ...cluster.writerlimits import defer_merge
+
     done = 0
     for group in groups:
         if len(group) > 1 or (force and _untidy(group[0])):
+            # Finish each atomic replacement before yielding. The caller
+            # still seals and sweeps the index when an automatic merge waits.
+            if not force and defer_merge(folder, sum(segment.size for segment in group)):
+                break
             _merge(folder, group)
             done += 1
         elif force and _recut(folder, group[0]):

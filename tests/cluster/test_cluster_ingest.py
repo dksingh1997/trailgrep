@@ -1241,3 +1241,64 @@ def test_a_node_tidies_on_a_thread_of_its_own_unless_it_is_told_not_to(tmp_path,
     engine = engine_of(tmp_path)
     assert engine._maintenance is None
     engine.close()
+
+
+@pytest.mark.parametrize("setting,value", [("workers", 65), ("lease_seconds", float("nan")),
+                                           ("lease_seconds", float("inf")), ("interval", 0),
+                                           ("interval", float("inf"))])
+def test_unsafe_worker_limits_are_rejected(tmp_path, setting, value):
+    with pytest.raises(ValueError):
+        settings_of(tmp_path, **{setting: value}).check()
+
+
+def test_a_node_shares_its_batch_allowance_among_workers(tmp_path, monkeypatch):
+    from trailgrep.cluster import writerlimits
+    settings = settings_of(tmp_path, workers=8)
+    monkeypatch.setenv(writerlimits.MAX_INPUT, str(80 << 20))
+    assert Claimer(settings, threading.Event()).batch_bytes == 10 << 20
+    for key in (writerlimits.STALL, writerlimits.MAX_INPUT, writerlimits.MIN_FREE):
+        with monkeypatch.context() as isolated:
+            isolated.setenv(key, "invalid")
+            with pytest.raises(ValueError, match=key):
+                settings.check()
+
+
+@pytest.mark.parametrize("pressure", ["memory", "storage"])
+def test_a_pressured_writer_yields_without_holding_a_part(tmp_path, monkeypatch, pressure):
+    from trailgrep.cluster import telemetry, writerlimits
+    wanted = fill(tmp_path, objects=3)
+    settings = settings_of(tmp_path)
+    with monkeypatch.context() as pressured:
+        if pressure == "memory":
+            pressured.setattr(telemetry, "pressure", lambda: True)
+        else:
+            pressured.setenv(writerlimits.MIN_FREE, str(1 << 50))
+        report = Claimer(settings, threading.Event()).run()
+        assert report["events"] == 0 and not report["ok"]
+        assert job_status(settings)["held"] == 0
+    report = Claimer(settings, threading.Event()).run()
+    assert report["ok"] and sequences(tmp_path) == wanted
+
+
+def test_monitor_all_writer_volumes_and_defer_background_merge(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from trailgrep.cluster import writerlimits
+    volumes = set()
+    low = set()
+
+    def usage(path):
+        volumes.add(path)
+        return SimpleNamespace(free=1 if path in low else 1 << 40)
+
+    monkeypatch.setattr(writerlimits.shutil, "disk_usage", usage)
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: False)
+    folder = SimpleNamespace(path=str(tmp_path / "index"))
+    state = SimpleNamespace(root=str(tmp_path / "state"))
+    assert not writerlimits.disk_full(folder, state, 64)
+    assert {folder.path, state.root, writerlimits.tempfile.gettempdir()} <= volumes
+    low.add(folder.path)
+    assert writerlimits.defer_merge(folder, 64)
+    low.clear()
+    assert not writerlimits.defer_merge(folder, 64)
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: True)
+    assert writerlimits.defer_merge(folder, 64)
