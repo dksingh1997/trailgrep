@@ -1,3 +1,4 @@
+import select
 import socket
 import threading
 import time
@@ -107,3 +108,13 @@ def test_invalid_limits_block_startup():
         load_config({"TRAILGREP_SEARCH_TIMEOUT_SECONDS": "0"})
     with pytest.raises(ConfigError):
         load_config({"TRAILGREP_SEARCH_MAX_CONCURRENT": "0"})
+
+def test_select_descriptor_limit_does_not_cancel_live_clients(monkeypatch):
+    def too_high(*args):
+        raise ValueError("filedescriptor out of range in select()")
+
+    monkeypatch.delattr(select, "poll", raising=False)
+    monkeypatch.setattr(select, "select", too_high)
+    with socket.socket() as client:
+        assert not _disconnected(client)
+    assert _disconnected(client)

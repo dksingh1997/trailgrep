@@ -619,6 +619,23 @@ With `--force` the restore goes ahead, and what it replaces is kept in a
 > **Note** The three commands were run on a small test data directory, without a stand-in
 > engine. `--force` was not run.
 
+## trailgrep engine verify
+
+Run `trailgrep engine verify` on the built-in engine to inventory each live
+index and check for unresolved publication receipts. Add `--deep` to read
+the token index and decode every live chunk. This may read the entire stored
+index from the bucket. Run the deep check outside a timed benchmark.
+
+```bash
+trailgrep engine verify --index main --deep --json
+```
+
+The command returns status 1 if an index fails validation, any receipt is
+unresolved or there are no indexes to check. It reports segment bytes, which
+exclude obsolete objects, sidecars and checkpoints. The check does not alter
+the data. Compare against an independent source manifest to detect a missing
+source file that was never indexed.
+
 ## trailgrep engine show
 
 `engine show` says which search engine the deployment uses, where it is, whether it

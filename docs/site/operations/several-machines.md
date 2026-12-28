@@ -200,6 +200,7 @@ started later goes on where the job stands.
 | `--workers` | `TRAILGREP_INGEST_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Worker processes of this node, from 1 to 64. Each ingests one part at a time |
 | `--partitions` | `64` | Parts of the job. At most this many worker processes work at once, over all nodes |
 | `--batch-events` | `16000` | Maximum events in a request. Engines without receipt checkpoints can repeat up to this many per interrupted worker |
+| `--batch-bytes` | `67108864` | Input bytes before flushing a batch, limited by the worker's share of the node allowance. A record can cross the threshold |
 | `--lease-seconds` | `60` | How long the parts of a node that went away stay held |
 | `--watch`, `--interval` | off, `30` | Keep looking for new files, every so many seconds |
 | `--job` | From the index, the path and the source type | The name of the job |
@@ -207,6 +208,45 @@ started later goes on where the job stands.
 | `--profile` | `lean` | The profile of an index the job creates |
 | `--all-files` | `TRAILGREP_INGEST_ALL_FILES` in the environment of the node (`1` or `0`), else off | Take every file under the path. Without it a node takes the files whose names look like the source type, which for `aws:cloudtrail` is a key such as `AWSLogs/111122223333/CloudTrail/us-east-1/...` |
 | `--forget` | off | Ingest nothing. Forget what the job has written down as done, so that the nodes started next read every file again. For an index that was deleted. Stop every node of the job first |
+
+### Writer readiness and resource limits
+
+A watched writer supervises each worker, even with `--workers 1`. Only a single
+one-shot worker can run inside the parent. The supervisor tracks each worker
+independently. A successful lease renewal alone cannot hide a stuck batch.
+Set the following environment variables before starting the writer.
+
+| Variable | Default | Meaning |
+|---|---:|---|
+| `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest normal listing, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
+| `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
+| `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve in bytes on each local index, state, cache and temporary volume. New claims require the reserve plus room for all workers' batch input. Zero disables the fixed reserve only |
+| `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |
+| `TRAILGREP_METRICS_TOKEN` | Unset | A dedicated bearer token of at least 16 printable ASCII characters. When unset, the writer refuses metrics requests |
+
+The parent serves `GET /healthz` for liveness. `GET /readyz` returns 503 during
+startup, shutdown, a stale worker, capacity pauses and unsuccessful passes.
+An idle writer between successful polls is ready. For monitoring use the
+[authenticated metrics endpoint](metrics.md). The pending-object, pending-byte
+and pending-receipt gauges cover currently owned partitions. The pending bytes
+count the listed sizes of unfinished objects, including any prefixes already
+read. Check the whole job with `trailgrep node status` before declaring it done.
+A process crash can interrupt metric updates. The persisted receipts and
+checkpoints are the authoritative record for recovery.
+
+Under sustained memory pressure or CPU throttling the node stops claiming more
+work. Automatic compaction checks pressure and estimated disk requirements between
+merge groups. Explicit compaction still runs when requested. A one-shot writer
+returns an error if capacity prevents it from finishing. A watched writer polls
+for recovery without claiming more partitions. Volumes can still fill during an
+operation, so monitor free space separately.
+
+A stalled child is killed and replaced within the job's restart allowance.
+Its successor waits for lease expiry and resolves outstanding publication
+receipts before replay. When the restart allowance is exhausted the readiness
+probe stays unhealthy. An external supervisor must replace a frozen parent or
+VM. Docker Compose's health check alone reports failures without restarting
+a running container. Allow more than 120 seconds for graceful stops.
 
 A node says on its standard error how many files it leaves alone because of their
 names, once, and again when the number changes:
@@ -292,7 +332,7 @@ so stop every node of a job before you upgrade them.
 | An index is deleted and created again while a search node keeps its listing of it | The node asks for the commit record of its listing by name, finds it gone, and lists the new index |
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
-| The bucket cannot be reached by an ingest node | The request is tried again every 5 seconds. After five failures in a row the worker process ends, and the node ends with status 1 |
+| The bucket cannot be reached by an ingest node | A one-shot worker retries every 5 seconds and gives up after five consecutive failures. A running watch backs off between 5 and 60 seconds with jitter. Startup and incompatible job errors still stop the worker |
 | A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
 | A file cannot be read | It is tried three times, marked failed and left. `trailgrep node status` counts it, and the node ends with status 1 |
 | The server stops | Searches and detections stop until it runs again. Ingest nodes go on |

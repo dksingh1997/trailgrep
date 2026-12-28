@@ -180,6 +180,31 @@ a browser and look at the cookie `trailgrep_session`: it must be marked `Secure`
 Set-Cookie: trailgrep_session=...; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax; Secure
 ```
 
+## Encrypt reader and writer connections
+
+For a cluster spanning hosts, issue a certificate for each node. Put its private DNS
+name or IP address in the subject alternative names. On each reader and each writer
+that serves monitoring traffic, set these variables and restart the process.
+
+```bash
+export TRAILGREP_CLUSTER_TLS_CERT=/run/secrets/node.crt
+export TRAILGREP_CLUSTER_TLS_KEY=/run/secrets/node.key
+export TRAILGREP_CLUSTER_REQUIRE_TLS=1
+```
+
+The reader uses HTTPS for search and monitoring on its existing port. The writer
+uses HTTPS on its optional monitoring port. A missing certificate or key stops
+startup in strict mode. Without strict mode, setting both files also enables TLS.
+Update health checks and scrapers to use HTTPS and verify the certificate name.
+
+Set `TRAILGREP_CLUSTER_REQUIRE_TLS=1` on every planner to reject plaintext reader
+addresses. Use `https://` in `TRAILGREP_CHUNK_SEARCH_NODES`. For a private CA,
+set `SSL_CERT_FILE` on the planner to a bundle containing the private CA and the
+usual public trust roots for cloud storage. Trust that CA in the scraper too.
+Keep the cluster signing key and monitoring bearer token separate. TLS protects
+these connections in transit. Each endpoint still enforces its usual authentication.
+These settings are independent of the public API certificate.
+
 ## Limits
 
 - No automatic certificates. The server does not speak ACME and does not reload a

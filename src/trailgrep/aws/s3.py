@@ -287,6 +287,9 @@ class S3Client(object):
         self._credentials = (as_source(credentials) if credentials is not None
                              else default_credentials(region=self.region, environ=environ))
         # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        if transport is None:
+            from trailgrep.aws.capacity import limits
+            limits()
         self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
@@ -395,7 +398,8 @@ class S3Client(object):
             delay = self._backoff(attempt - 1, response)
             log.info("S3 %s failed (%s), retry %d in %.1fs", method,
                      getattr(failure, "code", type(failure).__name__), attempt, delay)
-            self._sleep(delay)
+            from trailgrep.aws.capacity import operation, retry
+            retry(operation(method, url), self._sleep, delay)
 
     def _redirect(self, bucket: str, failure: S3Error) -> bool:
         """Learn the bucket's real region from an error. True when the call should repeat."""

@@ -306,6 +306,46 @@ connections whose credentials are stored in `trailgrep.db`. Enter those secrets 
 Secrets given as references to an outside secret store are unaffected. See
 [Secrets](../admin/secrets.md).
 
+## Rehearse a stopped local deployment
+
+From a checkout with Python 3.9 or later and the project dependencies installed, run
+this command from the repository root. No server, native build, credentials or cloud
+account are needed.
+
+```bash
+PYTHONPATH=src python3 -m bench.harness.restore_drill
+```
+
+The command accepts no data paths. It clears inherited `TRAILGREP_*` settings in
+its own process, uses the Python chunk codec and creates a fresh temporary directory.
+It removes that directory on exit. A successful run exits zero and prints one JSON
+object with `ok` set to `true`. Any failed check stops the rehearsal with a nonzero
+exit code. Save the output and the Git revision when recording a rehearsal.
+
+| Check | Expected evidence |
+|---|---|
+| A real partition writer stops after three batches of 32 events. It finishes one source file and checkpoints partway through the next. | `snapshot_events` is 96 |
+| All handles are closed. The backup, verify and restore functions used by the CLI copy a SQLite database containing a saved query. The drill separately copies the entire chunk index, receipts and writer state into clean directories and checks every file against a SHA-256 inventory. | `databases` is 1 and `index_files` is positive |
+| Three disposable copies have a changed database byte, a changed segment byte of the same length, or a missing checkpoint. | `damaged_copies_rejected` lists `metadata`, `segment` and `checkpoint`. The CLI's backup code rejects damaged metadata. The drill's independent inventory check rejects index damage. |
+| A new engine opens the restored index. Each event's source fields and internal ID match. The restored saved query returns the exact counts by event name and a filtered query counts only GetUser events. | All 96 original events are present with no partial, approximate or timed-out results. |
+| One more source file arrives. A fresh writer resumes from the copied checkpoint. The drill checks each event and repeats both queries. | `resumed_events` is 58, comprising 47 pending events and 11 new ones. `verified_events` is 154. |
+| Another restart reads no completed objects. The original stopped index and pristine snapshot still match their inventories. | `replayed_on_restart` is 0 |
+
+To rehearse with your own **isolated test deployment**, stop collectors, servers,
+writers, readers and maintenance jobs before taking a coordinated copy. Preserve
+the index root, including hidden files and the entire `_ingest/` tree, and any
+separate checkpoint store at the same point in time. Record the source URI, job,
+partition count, rule, index prefix and exact query answers. Keep the immutable
+inputs available under their original identities. Retain the checksums in separate
+trusted storage. Restore into empty, isolated destinations and compare inventories
+before starting any process. Recheck event identities and queries before allowing
+writers to resume, then compare new and old IDs again after a second restart.
+
+This rehearsal covers a consistent local snapshot of the partition writer and the
+built-in chunk engine. It does not exercise a live copy, an older database against a
+newer index, restoration of a remote bucket, or recovery of a lost secret key.
+`trailgrep restore --check` alone only verifies the database archive.
+
 ## What was rehearsed
 
 On 24 December 2026, the two commands were exercised by the project's tests on scratch

@@ -201,6 +201,9 @@ class SegmentWriter(object):
             index_uid=self.index_uid, receipt=self.receipts, **options))
         self.ids.append(segment_id)
         self._chunks, self._hashes, self._kinds = [], [], {}
+        from ... import measurements
+        measurements.inc("writer_chunks_created_total", len(chunks))
+        measurements.inc("writer_segments_created_total")
 
     def close(self) -> List[str]:
         """Write everything that was taken and return the paths of the segments."""
@@ -545,9 +548,15 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
             read += len(segment.chunks)
         if current:
             groups.append(current)
+    from ...cluster.writerlimits import defer_merge
+
     done = 0
     for group in groups:
         if len(group) > 1 or (force and _untidy(group[0])):
+            # Finish each atomic replacement before yielding. The caller
+            # still seals and sweeps the index when an automatic merge waits.
+            if not force and defer_merge(folder, sum(segment.size for segment in group)):
+                break
             _merge(folder, group)
             done += 1
         elif force and _recut(folder, group[0]):

@@ -1,0 +1,26 @@
+# Static per-process inventory. Keep the address of a failed VM in this file.
+# Each target is a private TLS proxy in front of the API or a single worker.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+rule_files: [trailgrep.rules.yml]
+scrape_configs:
+  - job_name: trailgrep-planner
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/trailgrep.token
+    static_configs:
+      - targets: [vm1.example.com:18280]
+  - job_name: trailgrep-reader
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/trailgrep.token
+    static_configs:
+      - targets: [vm1.example.com:18291, vm2.example.com:18291, vm3.example.com:18291]
+  - job_name: trailgrep-writer
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/trailgrep.token
+    static_configs:
+      - targets: [vm1.example.com:18292, vm2.example.com:18292, vm3.example.com:18292]

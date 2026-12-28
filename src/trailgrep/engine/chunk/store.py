@@ -57,6 +57,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from ... import measurements
 from .. import EngineError, engine_index_id
 from . import reference
 from .commit import Commit, name_of, number_of, parts_of, tag_of
@@ -691,7 +692,9 @@ class IndexFolder(object):
             with self._holding():
                 yield True
             return
+        timing = measurements.LockTiming("folder")
         handle = self._lock_file(wait)
+        timing.acquired(handle is not None)
         if handle is None:
             yield False
             return
@@ -703,6 +706,7 @@ class IndexFolder(object):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             finally:
                 handle.close()
+                timing.released()
 
     @contextlib.contextmanager
     def _holding(self) -> Iterator[None]:

@@ -32,7 +32,7 @@ PROFILES = ("full", "lean", "compact", "slim")
 
 
 def register(commands: Any, common: Any) -> None:
-    from trailgrep.cluster.ingestnode import DEFAULT_BATCH_EVENTS
+    from trailgrep.cluster.ingestnode import DEFAULT_BATCH_BYTES, DEFAULT_BATCH_EVENTS
     from trailgrep.objstore.lease import LEASE_SECONDS
 
     node = group(commands, common, "node",
@@ -72,6 +72,9 @@ def register(commands: Any, common: Any) -> None:
     ingest.add_argument("--batch-events", type=int, default=DEFAULT_BATCH_EVENTS, metavar="N",
                         help="events in one request to the engine (default %d)"
                              % DEFAULT_BATCH_EVENTS)
+    ingest.add_argument("--batch-bytes", type=int, default=DEFAULT_BATCH_BYTES, metavar="N",
+                        help="input bytes per worker batch before flushing, subject to the "
+                             "node's input allowance (default %d)" % DEFAULT_BATCH_BYTES)
     ingest.add_argument("--lease-seconds", type=float, default=LEASE_SECONDS,
                         metavar="SECONDS",
                         help="how long after a node died its work is taken over "
@@ -244,7 +247,7 @@ def _job_name(index: str, identity: str) -> str:
 
 def _settings(ctx: Context) -> Any:
     """The `NodeSettings` of the job this command line names."""
-    from trailgrep.cluster.ingestnode import JOB_NAME, NodeSettings
+    from trailgrep.cluster.ingestnode import JOB_NAME, NodeSettings, public_address
     from trailgrep.sources import get_source
 
     args = ctx.args
@@ -253,7 +256,7 @@ def _settings(ctx: Context) -> Any:
                          "see them all." % args.source)
     path = str(args.path)
     if _URL.match(path):
-        source, where = path, path.split("?", 1)[0]
+        source, where = path, public_address(path)
     else:
         full = os.path.abspath(os.path.expanduser(path))
         if not os.path.isdir(full):
@@ -280,7 +283,7 @@ def _settings(ctx: Context) -> Any:
     settings = NodeSettings(source=source, rule=rule, job=job, engine=ctx.engine,
                             engine_url=ctx.engine_url, state=state,
                             partitions=int(args.partitions))
-    for name in ("profile", "workers", "batch_events", "lease_seconds", "interval"):
+    for name in ("profile", "workers", "batch_events", "batch_bytes", "lease_seconds", "interval"):
         if hasattr(args, name):
             setattr(settings, name, getattr(args, name))
     settings.once = not getattr(args, "watch", False)
@@ -311,6 +314,8 @@ def node_ingest(ctx: Context) -> None:
         raise UsageError("--interval must be more than zero.")
     if args.batch_events < 1:
         raise UsageError("--batch-events must be 1 or more.")
+    if args.batch_bytes < 1:
+        raise UsageError("--batch-bytes must be 1 or more.")
     if args.lease_seconds < 3:
         raise UsageError("--lease-seconds must be 3 or more.")
     settings = _settings(ctx)
@@ -321,11 +326,15 @@ def node_ingest(ctx: Context) -> None:
     with stop_on_terminate():
         try:
             report = ingestnode.run_node(settings, notice=ctx.note, **stand_ins)
+        except ValueError as err:
+            raise UsageError(output.one_line(err)) from err
+        except OSError as err:
+            raise CliError("Cannot start ingest node: %s" % output.one_line(err)) from err
         except KeyboardInterrupt:
             raise CliError("Stopped before the node could say what it did. Run the command "
                            "again to go on.")
     summary = dict(report, job=settings.job, index=settings.rule["index"],
-                   path=settings.source)
+                   path=ingestnode.public_address(settings.source))
     ctx.emit(summary, _ingest_text(summary))
     if not report.get("ok"):
         errors = report.get("errors") or ["a worker process ended without a report"]
@@ -350,9 +359,10 @@ def _forget(ctx: Context, settings: Any, stand_ins: Dict[str, Any]) -> None:
     try:
         found = ingestnode.forget_job(settings, **stand_ins)
     except (ValueError, EngineError, ObjectStoreError, OSError) as err:
-        raise CliError("The job %s was not forgotten: %s." % (settings.job,
-                                                              output.one_line(err)))
-    summary = dict(found, index=settings.rule["index"], path=settings.source)
+        raise CliError("The job %s was not forgotten: %s." % (
+            settings.job, output.one_line(ingestnode.diagnostic(settings, err))))
+    summary = dict(found, index=settings.rule["index"],
+                   path=ingestnode.public_address(settings.source))
     ctx.emit(summary, "Forgot what the job %s had written down (%d part%s). Nothing was "
                       "ingested and the index %s was not touched. Start the nodes again "
                       "to ingest every file under %s."
@@ -410,7 +420,8 @@ def node_status(ctx: Context) -> None:
     try:
         status = ingestnode.job_status(settings, **_stores(ctx))
     except (ValueError, EngineError, ObjectStoreError, OSError) as err:
-        raise CliError("The job %s cannot be read: %s" % (settings.job, output.one_line(err)))
+        raise CliError("The job %s cannot be read: %s" % (
+            settings.job, output.one_line(ingestnode.diagnostic(settings, err))))
     holders = ", ".join("%s (%d part%s)" % (item["owner"], item["parts"],
                                               "" if item["parts"] == 1 else "s")
                         for item in status["holders"]) or "nobody"

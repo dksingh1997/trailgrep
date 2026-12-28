@@ -60,6 +60,12 @@ _ACTIONS = {"copy": "copy", "skip": "compare, already there",
 
 def register(commands: Any, common: Any) -> None:
     engine = group(commands, common, "engine", "Show the search engine, or move to another")
+    verify = leaf(engine, common, "verify", engine_verify,
+                  "Verify committed segments and receipts without changing the index")
+    verify.add_argument("--index", action="append", metavar="NAME",
+                        help="indexes to verify, defaults to all listed indexes")
+    verify.add_argument("--deep", action="store_true",
+                        help="also read and validate every live token index and chunk")
     leaf(engine, common, "show", engine_show,
          "Show which search engine this deployment uses and what is in it",
          epilog="Prints the provider, the address, whether the engine answers, and every "
@@ -378,6 +384,30 @@ def _shape(engine: Any, name: str) -> Dict[str, Any]:
     found = storage(name)
     return {"segments": found.get("segments"), "bytes": found.get("total"),
             "events": found.get("events")}
+
+
+def engine_verify(ctx: Context) -> int:
+    _local(ctx, "`trailgrep engine verify`")
+    engine = ctx.open_engine()
+    verify = getattr(engine, "verify_index", None)
+    if not callable(verify):
+        raise UsageError("This engine does not provide segment verification.")
+    rows = []
+    names = _names(ctx) or list(engine.list_indexes())
+    for name in names:
+        try:
+            result = verify(name, deep=ctx.args.deep)
+            rows.append(dict(result, index=name, ok=not result["unresolved"]))
+        except (_package().EngineError, OSError, ValueError) as err:
+            # Storage failures may include sensitive object identifiers or URLs.
+            rows.append({"index": name, "ok": False, "error": type(err).__name__})
+    ok = bool(rows) and all(row["ok"] for row in rows)
+    columns = [("index", "index"), ("events", "events"), ("segments", "segments"),
+               ("chunks", "chunks"), ("unresolved", "unresolved"),
+               ("status", lambda r: "ok" if r["ok"] else "FAILED")]
+    ctx.emit({"ok": ok, "deep": ctx.args.deep, "indexes": rows},
+             output.table(rows, columns) if rows else "No indexes to verify.")
+    return 0 if ok else 1
 
 
 def engine_compact(ctx: Context) -> int:

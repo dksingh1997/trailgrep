@@ -1,0 +1,82 @@
+"""Node TLS policy, actual handshakes, and rejection of insecure reader addresses."""
+
+import contextlib
+import http.client
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+
+import pytest
+
+from trailgrep.cluster import remotefan, telemetry, transport
+from trailgrep.cluster.searchnode import SearchNode, make_server
+from trailgrep.engine import open_engine
+
+
+def test_strict_planner_rejects_plaintext_and_credentials(monkeypatch):
+    monkeypatch.setenv(transport.REQUIRE, "1")
+    assert remotefan.parse_nodes("https://one") == ["https://one"]
+    for url in ["http://one", "https://one http://two", "https://user:secret@one",
+                "https://one?token=secret", "https://one#secret"]:
+        with pytest.raises(ValueError) as error:
+            remotefan.parse_nodes(url)
+        assert "secret" not in str(error.value)
+    monkeypatch.setenv(transport.REQUIRE, "sometimes")
+    with pytest.raises(ValueError, match=transport.REQUIRE):
+        remotefan.parse_nodes("https://one")
+
+
+@pytest.mark.parametrize("key", [transport.REQUIRE, transport.CERT, transport.KEY])
+def test_incomplete_configuration_fails_before_bind(monkeypatch, key):
+    monkeypatch.setenv(key, "1")
+    with pytest.raises(ValueError, match=transport.CERT):
+        transport.NodeServer(("127.0.0.1", 0), object)
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="requires openssl")
+def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
+    cert, key, settings = (tmp_path / name for name in ("temp.crt", "temp-private", "tls.cnf"))
+    settings.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n"
+                        "[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\n")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", str(key), "-out", str(cert), "-days", "1", "-config",
+                    str(settings)], check=True, capture_output=True, timeout=30)
+    monkeypatch.setenv(transport.CERT, str(cert))
+    monkeypatch.setenv(transport.KEY, str(key))
+    monkeypatch.setenv(transport.REQUIRE, "1")
+    monkeypatch.setenv(telemetry.TOKEN, "local-token-for-tests")
+    trust = ssl.create_default_context(cafile=str(cert))
+    with contextlib.ExitStack() as stack:
+        engine = open_engine("chunk", str(tmp_path / "data"), scan_workers=0, search_nodes=())
+        stack.callback(engine.close)
+        node = SearchNode(engine, b"key-only-for-this-test", workers=0)
+        stack.callback(node.close)
+        try:
+            reader = stack.enter_context(make_server(node, "127.0.0.1", 0))
+        except PermissionError:
+            pytest.skip("requires a loopback socket")
+        thread = threading.Thread(target=reader.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        stack.callback(thread.join, 2)
+        stack.callback(reader.shutdown)
+        with socket.socket() as pick:
+            pick.bind(("127.0.0.1", 0))
+            monkeypatch.setenv(telemetry.LISTEN, "127.0.0.1:%d" % pick.getsockname()[1])
+        metrics = telemetry.NodeMetrics("writer", lambda: {}, lambda: True)
+        writer = stack.enter_context(metrics.serve())
+        for server in (reader, writer):
+            host, port = server.server_address
+            # A client that withholds the TLS handshake must not block accept().
+            with socket.create_connection((host, port), timeout=2):
+                for auth, status in [("", 401), ("Bearer local-token-for-tests", 200)]:
+                    conn = http.client.HTTPSConnection(host, port, context=trust, timeout=2)
+                    with contextlib.closing(conn):
+                        conn.request("GET", "/metrics", headers={"Authorization": auth})
+                        response = conn.getresponse()
+                        assert response.status == status
+                        assert (b"trailgrep_node_ready" in response.read()) == (status == 200)
+            with contextlib.closing(http.client.HTTPSConnection(host, port, timeout=2)) as conn:
+                with pytest.raises(ssl.SSLCertVerificationError):
+                    conn.request("GET", "/healthz")

@@ -46,6 +46,7 @@ services:
     command: ["serve"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_DATA_DIR: /var/lib/trailgrep
       TRAILGREP_LISTEN: 0.0.0.0:8280
       TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see cluster.env.example}
@@ -73,6 +74,7 @@ services:
     command: ["node", "search", "--listen", "0.0.0.0:8291"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
       # Processes of one node that read chunks. Give a node about as many as it has
       # processors.
@@ -109,6 +111,9 @@ services:
       - --watch
     environment:
       <<: *index
+      # Kept on the private network. A missing token disables /metrics.
+      TRAILGREP_NODE_METRICS_LISTEN: 0.0.0.0:8292
+      TRAILGREP_METRICS_TOKEN:
       # 1: take every file under the path. 0: only files whose names look like the
       # source type (an AWSLogs/.../CloudTrail/... key for aws:cloudtrail); the others
       # are named in the log of the node and left alone.
@@ -116,8 +121,23 @@ services:
     volumes:
       - index-data:/srv/trailgrep-index
       - ${LOGS_DIR:-./logs}:/srv/logs:ro
+    expose:
+      - "8292"
+    stop_grace_period: 130s
     healthcheck:
-      disable: true
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import http.client;
+          c = http.client.HTTPConnection("127.0.0.1", 8292, timeout=3);
+          c.request("GET", "/readyz");
+          raise SystemExit(int(c.getresponse().status != 200))
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     deploy:
       replicas: ${INGEST_NODES:-2}
 

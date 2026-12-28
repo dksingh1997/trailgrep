@@ -542,6 +542,8 @@ class Fleet(object):
         with open(os.path.join(self.oracle, "manifest.json")) as stream:
             self.manifest = json.load(stream)
         self.key = os.urandom(24).hex()         # the cluster key of this run only
+        self._monitor = None
+        self._metrics_token = os.urandom(24).hex()
         self.made: List[str] = []
         self.writers: List[str] = []
         self.readers = ["reader%d" % (n + 1,) for n in range(args.readers)]
@@ -603,6 +605,8 @@ class Fleet(object):
         from . import s3_standin
 
         env = self._own_environment(s3_standin)
+        if getattr(self.args, "monitor", False):
+            env["TRAILGREP_METRICS_TOKEN"] = self._metrics_token
         given = settings_of(getattr(self.args, "set", None))
         taken = sorted(set(given) & set(env))
         if taken:
@@ -761,7 +765,9 @@ class Fleet(object):
         words = ["-m", "trailgrep", "node", "ingest"] + self.job_words() + [
             "--workers", str(workers), "--batch-events", "16000", "--lease-seconds",
             str(LEASE_SECONDS), "--watch", "--interval", "10"]
-        self.start(name, words, cpus=WRITER_CPUS, memory=WRITER_MEMORY, restart=True)
+        env = {"TRAILGREP_NODE_METRICS_LISTEN": "0.0.0.0:8292"} if getattr(
+            self.args, "monitor", False) else {}
+        self.start(name, words, cpus=WRITER_CPUS, memory=WRITER_MEMORY, restart=True, env=env)
         return name
 
     def start_client(self) -> str:
@@ -940,6 +946,9 @@ class Fleet(object):
             self.start_writer(2 if number == self.args.writers - 1 else 1)
         began = time.monotonic()
         self.mark("ingest_start")
+        if getattr(self.args, "monitor", False):
+            self._monitor = threading.Thread(target=self.monitor_nodes, daemon=True)
+            self._monitor.start()
         for _ in range(2):
             self.start_client()
         threads: List[threading.Thread] = []
@@ -971,6 +980,20 @@ class Fleet(object):
         for thread in threads:
             thread.join()
         return done
+
+    def monitor_nodes(self) -> None:
+        while not self._watched.is_set():
+            targets = {name: "%s%s:%s" % (self.prefix, name, READER_PORT + number)
+                       for number, name in enumerate(self.readers, 1)}
+            targets.update({name: self.prefix + name + ":8292" for name in list(self.writers)})
+            try:
+                rc, body = self.tool("python", "-m", "bench.harness.node_probe",
+                                     json.dumps(targets), timeout=10)
+                self.mark("node_sample", nodes=json.loads(body) if not rc else {}, rc=rc)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as err:
+                self.mark("node_sample", nodes={}, error=type(err).__name__)
+            if self._watched.wait(5):
+                break
 
     def stop_writers(self) -> None:
         names = list(self.writers)
@@ -1056,6 +1079,8 @@ class Fleet(object):
 
     def teardown(self) -> None:
         self._watched.set()
+        if self._monitor:
+            self._monitor.join(15)
         if self._watcher is not None:
             self._watcher.join(90)
         if self.clients:
@@ -1164,12 +1189,19 @@ def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
 def run(args: Any) -> int:
     ingest_plan, search_plan = only_kinds(*plan_of(args.plan, args.seed), kinds=args.only)
     given = settings_of(getattr(args, "set", None))
+    if getattr(args, "paired", False):
+        if args.writers < 2 or args.readers < 2:
+            raise DrillError("paired loss requires spare readers and writers")
+        ingest_plan = [(20, "kill", "writer1,reader1", {"back_after": 35}),
+                       (145, "kill", "writer2,reader2", {"back_after": 35})]
+        search_plan = []
     os.makedirs(args.out)
     fleet = Fleet(args)
     fleet.environment()         # refuses a setting of the harness before anything starts
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": args.plan, "seed": args.seed, "only": args.only, "set": given,
+        json.dump({"plan": "paired" if getattr(args, "paired", False) else args.plan,
+                   "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only, "set": given,
                    "ingest": ingest_plan,
                    "search": search_plan, "phases": phases, "code": args.code,
                    "image": args.image, "writers": args.writers, "readers": args.readers},
@@ -1311,6 +1343,30 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
 
     if complete is None:
         hard.append("the ingest did not finish in the time given")
+    plan = {}
+    plan_path = os.path.join(out, "plan.json")
+    if os.path.isfile(plan_path):
+        with open(plan_path) as source:
+            plan = json.load(source)
+    samples = by_action["node_sample"]
+    if plan.get("monitor"):
+        expected = {"%s%d" % (kind, i + 1) for kind, key in
+                    (("writer", "writers"), ("reader", "readers")) for i in range(plan[key])}
+        observed = {name for point in samples for name, state in point["nodes"].items()
+                    if state.get("up")}
+        if expected - observed:
+            hard.append("missing metric endpoints " + ", ".join(sorted(expected - observed)))
+        if plan.get("plan") == "paired":
+            pairs = [ev for ev in by_action["drill_start"] if ev["kind"] == "kill"]
+            if len(pairs) != 2:
+                hard.append("both paired drills must run")
+            for pair in pairs:
+                for target in pair["target"].split(","):
+                    history = [(x["t"], x["nodes"][target]["up"]) for x in samples
+                               if target in x["nodes"]]
+                    lost = [t for t, up in history if not up and pair["t"] <= t < pair["t"] + 35]
+                    if not lost or not any(up and t > lost[0] for t, up in history):
+                        hard.append("no observed loss and recovery for " + target)
     for event in by_action["ingest_complete"][:1]:
         for kind, target in event.get("skipped") or []:
             notes.append("the drill %s on %s was not run: every file was in before its "
@@ -1427,6 +1483,7 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             if count:
                 traces[name] = count
     summary = {
+        "node_samples": len(samples),
         "ingest_seconds": by_action["ingest_complete"][0]["seconds"] if complete else None,
         "drills_skipped": (by_action["ingest_complete"] or by_action["ingest_incomplete"]
                            or [{}])[0].get("skipped"),
@@ -1465,6 +1522,10 @@ def _parser() -> argparse.ArgumentParser:
     fleet.add_argument("--raw", required=True)
     fleet.add_argument("--oracle", required=True)
     fleet.add_argument("--out", required=True, help="a folder that does not exist yet")
+    fleet.add_argument("--paired", action="store_true",
+                       help="replace the drill plan with two simultaneous reader/writer kills")
+    fleet.add_argument("--monitor", action="store_true",
+                       help="scrape every expected node on the isolated Docker network")
     fleet.add_argument("--tag", default=None, help="in the names of the containers")
     fleet.add_argument("--image", default="trailgrep:local")
     fleet.add_argument("--code", choices=("tree", "image"), default="tree",

@@ -695,3 +695,15 @@ def test_the_command_line_names_what_a_run_needs():
     assert args.plan == "store-away"
     assert drills.settings_of(args.set) == {"TRAILGREP_BUCKET_ATTEMPTS": "8",
                                             "TRAILGREP_BUCKET_RETRY_SECONDS": "1"}
+
+
+def test_monitoring_gate_fails_on_missing_endpoints_and_unobserved_fault(tmp_path):
+    events, answers = a_run()
+    judged(tmp_path, events, answers)
+    out = tmp_path / "run"
+    (out / "plan.json").write_text(json.dumps({"plan": "paired", "monitor": True,
+                                               "writers": 2, "readers": 2}))
+    verdict = drills.judge(str(out), MANIFEST)
+    assert not verdict["passed"]
+    assert any("missing metric endpoints" in fail for fail in verdict["hard_failures"])
+    assert any("paired drills" in fail for fail in verdict["hard_failures"])

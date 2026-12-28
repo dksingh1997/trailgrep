@@ -27,7 +27,7 @@ from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 
 from ... import searchguard
-from ...cluster import telemetry
+from ... import measurements
 from .. import EngineError
 
 __all__ = ["Fan", "default_workers", "scan", "page", "WORKERS_VARIABLE",
@@ -153,8 +153,8 @@ class Fan(object):
             if self._pool is None and self.workers > 1:
                 try:
                     self._pool = multiprocessing.get_context("spawn").Pool(
-                        self.workers, initializer=telemetry.attach_worker,
-                        initargs=(telemetry.worker_slots(self.workers),))
+                        self.workers, initializer=measurements.attach_worker,
+                        initargs=(measurements.worker_slots(self.workers),))
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0

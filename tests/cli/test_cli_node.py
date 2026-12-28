@@ -234,6 +234,7 @@ def test_a_file_that_cannot_be_read_is_an_exit_status(tmp_path):
     (INGEST + ("--partitions", "5000"), "--partitions"),
     (INGEST + ("--workers", "0"), "--workers"),
     (INGEST + ("--batch-events", "0"), "--batch-events"),
+    (INGEST + ("--batch-bytes", "0"), "--batch-bytes"),
     (INGEST + ("--lease-seconds", "1"), "--lease-seconds"),
     (INGEST + ("--interval", "0"), "--interval"),
 ])
@@ -335,3 +336,17 @@ def test_a_node_says_when_it_started_a_worker_again():
     once = node._ingest_text(dict(summary, restarted=1))
     assert "A worker process of this node ended on its own once and was started again" in once
     assert "ended on its own 3 times" in node._ingest_text(dict(summary, restarted=3))
+
+
+def test_ingest_node_reports_a_source_without_its_private_url_options(tmp_path):
+    from pathlib import Path
+    folder, events = fill(tmp_path)
+    path = Path(folder).as_uri()
+    cli = real(tmp_path)
+    result = cli.ok("node", "ingest", path + "?sig=private-sas-value#private-fragment",
+                    *INGEST, "--json")
+    assert "private-" not in result.out and "private-" not in result.err
+    assert result.json()["events"] == events and result.json()["path"] == path
+    repeated = cli.ok("node", "ingest", path + "?sig=another-value", *INGEST, "--json")
+    assert repeated.json()["events"] == 0
+    assert repeated.json()["job"] == result.json()["job"]

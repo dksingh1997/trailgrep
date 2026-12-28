@@ -79,7 +79,8 @@ def test_errors_are_translated_and_tracebacks_stay_out_of_the_body():
     logged = []
     response = dispatch(_App(), router, Request.build("GET", "/boom"), logged.append)
     assert response.status == 500 and "secret detail" not in response.data().decode()
-    assert logged and "secret detail" in logged[0]
+    assert logged and "secret detail" not in logged[0]
+    assert "RuntimeError" in logged[0] and "boom:" in logged[0]
     body = dispatch(_App(), router, Request.build("GET", "/bad")).json_body()
     assert body == {"error": {"code": "invalid_request", "message": "Give a title.", "field": "title"}}
 

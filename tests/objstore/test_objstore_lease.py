@@ -297,3 +297,53 @@ def test_a_store_that_does_not_answer_loses_the_lease_only_after_its_time(store)
 def test_an_owner_is_a_name_of_its_own():
     one, two = new_owner(), new_owner()
     assert one != two and len(one) < 80
+
+
+def test_a_slow_take_does_not_extend_the_deadline(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock, atomic=True)
+    original = lease_module.put_if_absent
+
+    def delayed(*args):
+        answer = original(*args)
+        clock.now += 50
+        return answer
+
+    monkeypatch.setattr(lease_module, "put_if_absent", delayed)
+    assert lease.take()
+    kept = Renewer(lease)
+    clock.now += 11
+    assert not kept.held
+    assert not lease.renew() and not lease.generation
+
+
+def test_a_reply_after_takeover_cannot_reauthorize_the_first_holder(store, monkeypatch):
+    clock = Clock()
+    first, second = lease_of(store, "a", clock), lease_of(store, "b", clock)
+    assert first.take()
+    real_put = store.put
+
+    def delayed(key, value):
+        clock.now += 66
+        assert second.take()
+        real_put(key, value)  # late generation one is recreated after generation two
+
+    monkeypatch.setattr(store, "put", delayed)
+    assert not first.renew()
+    assert first.generation == 0
+    assert second.holder()["owner"] == "b"
+
+
+def test_a_take_that_returns_after_its_own_expiry_is_refused(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock, atomic=True)
+    original = lease_module.put_if_absent
+
+    def expired(*args):
+        answer = original(*args)
+        clock.now += 61
+        return answer
+
+    monkeypatch.setattr(lease_module, "put_if_absent", expired)
+    assert not lease.take()
+    assert lease.generation == 0
