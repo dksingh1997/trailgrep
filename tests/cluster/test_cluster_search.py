@@ -1254,6 +1254,90 @@ def test_a_second_request_that_fails_does_not_end_the_first(tmp_path):
         fleet.fan.close()
 
 
+def test_what_two_silent_nodes_owe_is_asked_of_a_third(tmp_path):
+    """The node that is asked as well can be one that hangs too: it answered its own
+    chunks from what it had kept, and reads nothing new. The chunks were then asked for
+    twice and no more, and the search waited for the slower of two nodes that hang."""
+    fleet = Fleet(tmp_path, hosts=("a", "b", "c"), hedge=0.15)
+    release = threading.Event()
+    seen = []
+
+    def second(chunks):
+        seen.append(chunks)
+        if len(seen) == 2:          # asked for the chunks of `a`: it hangs as well
+            assert release.wait(20)
+
+    def third(chunks):
+        if chunks == [20]:
+            time.sleep(0.05)        # it answers after `b`: `b` is asked before it
+
+    fleet.told.update(a=waits(release), b=second, c=third)
+    try:
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert time.monotonic() - began < 5
+        assert fleet.of("a") == [[10, 21]]
+        assert fleet.of("b") == [[11], [10, 21]] and fleet.of("c") == [[20], [10, 21]]
+        counts = fleet.fan.counts
+        assert counts["hedged_chunks"] == 4, "asked of a second node and of a third"
+        assert (counts["failed"], counts["given_up"], counts["moved_chunks"]) == (0, 0, 0)
+        # Both requests that were not answered are given up, the one that was is not.
+        assert fleet.calls["a"][0].given_up and fleet.calls["b"][1].given_up
+        assert fleet.calls["c"][1].given_up is False
+        # No node is asked for the same chunks twice.
+        assert len(fleet.asked) == 5
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_was_waited_for_is_the_last_to_be_asked_for_what_another_owes(tmp_path):
+    fleet = Fleet(tmp_path, hosts=("a", "b", "c"), hedge=0.15)
+    release, later = threading.Event(), threading.Event()
+    try:
+        # `a` hangs: its chunks are asked of another, and it is remembered as slow.
+        fleet.told["a"] = waits(release)
+        assert fleet.scan() == [10, 11, 20, 21]
+        release.set()
+        assert _settled(lambda: len(fleet.of("a")) == 1)
+        slow = [place for place in fleet.fan._slow]
+        assert slow == [("a", 80)]
+        del fleet.asked[:]
+        # Now `c` hangs, and `a` is the first to answer: `b`, which answers after it,
+        # is still the one that is asked for the chunks of `c`.
+        fleet.told.update(a=None, b=lambda chunks: time.sleep(0.05), c=waits(later))
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.of("a") == [[10, 21]] and fleet.of("c") == [[20]]
+        assert sorted(fleet.of("b")) == [[11], [20]]
+        assert sorted(fleet.fan._slow) == [("a", 80), ("c", 80)]
+    finally:
+        release.set()
+        later.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_was_asked_alone_and_hangs_has_its_chunks_asked_of_another(tmp_path):
+    """A few chunks all go to one node. No other node answers in that round, so none
+    had shown that it is faster, and the search waited for the timeout of a node that
+    was there."""
+    fleet = Fleet(tmp_path, hosts=("a", "b", "c"), hedge=0.15)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    try:
+        began = time.monotonic()
+        found = fleet.fan.scan(BODIES[1], [fleet.item(1, 0)])
+        assert [result[0] for result in found] == [10]
+        assert time.monotonic() - began < 5
+        assert fleet.asked[0] == ("a", [10]) and len(fleet.asked) == 2
+        assert fleet.asked[1][0] in ("b", "c") and fleet.asked[1][1] == [10]
+        counts = fleet.fan.counts
+        assert counts["hedged_chunks"] == 1
+        assert (counts["failed"], counts["given_up"], counts["moved_chunks"]) == (0, 0, 0)
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
 def test_chunks_are_asked_for_a_second_time_only_once_a_node_answered(tmp_path):
     fleet = Fleet(tmp_path, hedge=0.05)
     release = threading.Event()
@@ -1746,4 +1830,50 @@ def test_a_request_that_hangs_on_a_node_that_is_there_is_asked_of_another(tmp_pa
         planner.close()
         hung.stop()
         healthy.stop()
+        alone.close()
+
+
+def test_a_node_whose_workers_were_killed_while_it_was_idle_reads_with_new_ones(tmp_path,
+                                                                                monkeypatch):
+    """Found by a failure drill on 24 GB: a worker process of a search node was killed
+    between two searches. The node went on saying it was there, never read a chunk in a
+    worker process again, and every search that needed one was asked of another node
+    after `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS`, for as long as the node ran."""
+    import signal
+
+    from trailgrep.engine.chunk import fanout
+
+    if not hasattr(signal, "SIGKILL"):
+        pytest.skip("needs a process to kill")
+    monkeypatch.setenv(remotefan.HEDGE_VARIABLE, "60")
+    monkeypatch.setattr(fanout, "CLOSE_SECONDS", 1.0)
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    struck, other = Running(root, workers=2), Running(root, workers=2)
+    planner = planner_of(root, [struck.url, other.url])
+    try:
+        assert _same(alone.search([INDEX], BODIES[1]), planner.search([INDEX], BODIES[1]))
+        pool = struck.node._fan._pool if struck.node._fan is not None else None
+        if pool is None:
+            pytest.skip("no worker processes here")
+        time.sleep(0.3)             # its workers wait for a task; one holds the lock
+        first = fanout._workers_of(pool)
+        for process in list(pool._pool):
+            os.kill(process.pid, signal.SIGKILL)
+        assert _settled(lambda: len(fanout._workers_of(pool)) == 2
+                        and not (fanout._workers_of(pool) & first), 10)
+        before = struck.chunks()
+        began = time.monotonic()
+        assert _same(alone.search([INDEX], BODIES[11]), planner.search([INDEX], BODIES[11]))
+        took = time.monotonic() - began
+        assert took < 20, "the search waited %.1f s for worker processes" % (took,)
+        fan = planner._fan
+        assert fan.counts["hedged_chunks"] == 0 and fan.counts["failed"] == 0
+        assert struck.chunks() > before, "the node read its share"
+        assert struck.node._fan.replaced == 1 and struck.node._fan.workers == 2
+        assert struck.node._fan._pool is not pool
+    finally:
+        planner.close()
+        struck.stop()
+        other.stop()
         alone.close()

@@ -469,6 +469,77 @@ def test_a_worker_that_is_killed_under_a_search_does_not_hold_it(monkeypatch):
         fan.close()
 
 
+def test_workers_that_were_killed_between_two_searches_do_not_hold_the_next(monkeypatch):
+    """A worker that waits for a task holds the lock the others take a task under. One
+    that is killed then (by the system, when memory runs out) never gives it back, the
+    pool starts another process in its place, and no task of that pool is taken again:
+    every search waited `PATIENCE_SECONDS`, and nothing had ended under any of them."""
+    import os
+    import signal
+    import time
+
+    monkeypatch.setattr(fanout, "CLOSE_SECONDS", 1.0)
+    fan = fanout.Fan(2)
+    pool, _ = fan._begin()
+    if pool is None:
+        pytest.skip("no worker processes here")
+    try:
+        assert fan._map(pool, _part, [1, 2, 3]) == [1, 2, 3]
+        time.sleep(0.3)                     # both wait for a task; one holds the lock
+        first = fanout._workers_of(pool)
+        for process in list(pool._pool):
+            os.kill(process.pid, signal.SIGKILL)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:  # the pool has started others in their place
+            now = fanout._workers_of(pool)
+            if len(now) == 2 and not (now & first):
+                break
+            time.sleep(0.05)
+        assert not (fanout._workers_of(pool) & first)
+        # That pool is of no use: its new processes wait for a lock nobody gives back.
+        with pytest.raises(multiprocessing.TimeoutError):
+            pool.map_async(_part, [7]).get(1.5)
+        began = time.monotonic()
+        again, _ = fan._begin()
+        assert again is not None and again is not pool, "the next search gets a new pool"
+        assert fan._map(again, _part, [4, 5, 6]) == [4, 5, 6]
+        assert time.monotonic() - began < 15, "and does not wait for the old one"
+        assert fan.workers == 2 and fan.replaced == 1
+        # A pool whose processes are the ones it was started with is kept.
+        once_more, _ = fan._begin()
+        assert once_more is again and fan.replaced == 1
+        deadline = time.monotonic() + 8
+        while any(process.is_alive() for process in pool._pool) \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not any(process.is_alive() for process in pool._pool), "none is left behind"
+    finally:
+        fan.close()
+
+
+def test_a_worker_that_ended_just_before_a_search_is_seen_at_its_first_look(monkeypatch):
+    """Between the look of `_begin` and the wait of `_map` a pool can start a process
+    for one that ended. The search compares with the processes the pool was started
+    with, not with the ones it has when the search begins."""
+    import time
+
+    monkeypatch.setattr(fanout, "CLOSE_SECONDS", 1.0)
+    monkeypatch.setattr(fanout, "WATCH_SECONDS", 0.2)
+    fan = fanout.Fan(2)
+    pool, _ = fan._begin()
+    if pool is None:
+        pytest.skip("no worker processes here")
+    try:
+        assert fan._map(pool, _part, [1]) == [1]
+        fan._members = frozenset([0])       # as if another process had been there
+        began = time.monotonic()
+        assert fan._map(pool, _sleeps, [30.0]) is None
+        assert time.monotonic() - began < 5
+        assert fan.workers == 2 and fan.replaced == 1 and fan._pool is None
+    finally:
+        fan.close()
+
+
 def test_workers_that_take_too_long_are_given_up_as_before(monkeypatch):
     import time
 

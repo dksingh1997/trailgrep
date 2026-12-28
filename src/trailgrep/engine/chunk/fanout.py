@@ -94,9 +94,12 @@ class Fan(object):
         self.min_chunks = MIN_CHUNKS if min_rows is None else 1
         self.min_rows = MIN_ROWS if min_rows is None else min_rows
         self._pool: Any = None
+        #: The worker processes the pool was started with (`_workers_of`).
+        self._members: Any = None
         self._lock = threading.Lock()
         self._jobs = 0
-        #: How often the pool was replaced because a worker process ended under it.
+        #: How often the pool was replaced because a worker process ended: under a
+        #: search, or between two.
         self.replaced = 0
 
     def worth(self, chunks: int, rows: int) -> bool:
@@ -125,19 +128,42 @@ class Fan(object):
         return self._map(pool, page, [(self.reference, [item]) for item in items])
 
     def _begin(self) -> Tuple[Any, str]:
-        """The pool, started when this is its first use, and a name for the job."""
+        """The pool, started when this is its first use, and a name for the job.
+
+        A pool whose worker processes are no longer the ones it was started with is
+        left for a new one. A worker that ended while no search waited (it was
+        killed, or the machine was out of memory) is not seen by `_map`, which looks
+        only while it waits. The pool starts another process in its place; and when
+        the one that ended was waiting for a task, it died holding the lock the
+        others take a task under, so no task of that pool is taken again. Every
+        search then waited `PATIENCE_SECONDS`."""
+        left = None
         with self._lock:
+            if (self._pool is not None and self._members is not None
+                    and _workers_of(self._pool) != self._members):
+                left, self._pool = self._pool, None
+                self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
                     self._pool = multiprocessing.get_context("spawn").Pool(self.workers)
+                    self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
             self._jobs += 1
-            return self._pool, "%d-%d" % (os.getpid(), self._jobs)
+            pool, job = self._pool, "%d-%d" % (os.getpid(), self._jobs)
+        if left is not None:
+            threading.Thread(target=_end, args=(left,), name="trailgrep-pool-replace",
+                             daemon=True).start()
+        return pool, job
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
         try:
-            started_with = _workers_of(pool)
+            with self._lock:
+                # What the pool was started with, not what it has now: one whose
+                # worker ended after `_begin` looked is then seen at the first look.
+                started_with = self._members if self._pool is pool else None
+            if started_with is None:
+                started_with = _workers_of(pool)
             waited = pool.map_async(function, tasks, 1)
             until = time.monotonic() + PATIENCE_SECONDS
             while True:

@@ -32,10 +32,13 @@ What happens when a node fails:
   a node that answered, and when that one answers the silent node is given up as
   well: a search of several rounds does not wait for it in each.
 - It is there and one request of it is stuck or slow (a worker process that hangs, a
-  disk that does): when a node has answered and `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS`
-  pass without another answer, what is still owed is also asked of a node that
-  answered. The first answer is used and the other request is dropped. Reading a
-  chunk changes nothing, so asking twice is safe; it costs the work of the slower one.
+  disk that does): when a node has answered, or one was asked nothing, and
+  `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` pass without another answer, what is
+  still owed is also asked of such a node. When that one is silent for as long, it
+  is asked of a further one, as long as there is one. A node that was waited for
+  that long is asked last the next time. The first answer is used and the other
+  requests are dropped. Reading a chunk changes nothing, so asking twice is safe; it
+  costs the work of the slower one.
 - It says the index is damaged or a segment is gone: that is true for everyone, and
   the search does what it does when a worker process says so.
 """
@@ -79,9 +82,10 @@ DEFAULT_CONNECT = 3.0
 PROBE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS"
 DEFAULT_PROBE = 2.0
 PROBE_MISSES = 2
-#: Seconds without an answer, once a node has given one, before what the others still
-#: owe is also asked of a node that answered. What a node owes that did not say it is
-#: there is asked of one at once. 0: never.
+#: Seconds without an answer before what a node still owes is also asked of another:
+#: one that has answered in this round, or one that was asked nothing in it. A node
+#: that is asked second and is silent for as long is followed by a third. What a node
+#: owes that did not say it is there is asked of another at once. 0: never.
 HEDGE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS"
 DEFAULT_HEDGE = 5.0
 #: The longest a search sleeps between two looks at its requests, when it has to look.
@@ -216,6 +220,8 @@ class _Share(object):
         self.asked: set = set()     # the requests for them that are on their way
         self.done = False
         self.hedged = False
+        #: Every node that was asked for them, and when.
+        self.sent: Dict[Tuple[str, int], float] = {}
 
 
 def _said(body: bytes) -> Any:
@@ -289,6 +295,9 @@ class RemoteFan(object):
         #: What was asked of the nodes: for the health page and the benchmarks.
         self.counts = {"requests": 0, "failed": 0, "moved_chunks": 0, "local_chunks": 0,
                        "given_up": 0, "hedged_chunks": 0}
+        #: When a node was last waited for until another had to be asked for its
+        #: chunks: such a node is the last to be asked for the chunks of another.
+        self._slow: Dict[Tuple[str, int], float] = {}
 
     # -- which nodes there are -----------------------------------------------------------
 
@@ -520,8 +529,9 @@ class RemoteFan(object):
                 break
             if moved:
                 self.counts["moved_chunks"] += len(left)
+            idle = [node for node, share in zip(nodes, shares) if not share]
             left = self._round(path, asked, payloads, items, payload_of, read, valid,
-                               results, failed)
+                               results, failed, idle)
             left.sort()
             moved = True
         if left:
@@ -582,16 +592,18 @@ class RemoteFan(object):
 
     def _round(self, path: str, asked: List[Tuple[_Node, List[int]]], payloads: List[Any],
                items: List[Any], payload_of: Any, read: Any, valid: Any,
-               results: List[Any], failed: set) -> List[int]:
+               results: List[Any], failed: set,
+               idle: Sequence[_Node] = ()) -> List[int]:
         """Send every share to its node and wait. The answers go into `results`; the
         places of the chunks nobody answered for are returned, and the nodes that
-        failed are added to `failed`.
+        failed are added to `failed`. `idle`: the nodes that got no share.
 
         While it waits the search looks at its requests every `_TICK`: a node that no
         longer says it is there is given up (`probe`), and what a slow node owes is
-        also asked of one that answered (`hedge`). A node that did not say it is there
-        and that another answered for is given up too: a search of several rounds, and
-        the searches after it, would wait for it again in each."""
+        also asked of one that answered or was asked nothing (`hedge`), and of a
+        further one when that one is silent as well. A node that did not say it is
+        there and that another answered for is given up too: a search of several
+        rounds, and the searches after it, would wait for it again in each."""
         pool = self._pool()
         waiting: Dict[Future, Tuple[_Node, _Share, _Call]] = {}
 
@@ -599,6 +611,7 @@ class RemoteFan(object):
             call = _Call()
             future = pool.submit(self._answer, node, path, payload, read, call)
             share.asked.add(future)
+            share.sent[node.place] = time.monotonic()
             waiting[future] = (node, share, call)
 
         def forget(future: Future) -> _Share:
@@ -646,6 +659,10 @@ class RemoteFan(object):
                             results[at] = result
                         answered.append(node)
                         last = time.monotonic()
+                        if self.hedge:
+                            for place, since in share.sent.items():
+                                if place != node.place and last - since >= self.hedge:
+                                    self._slow[place] = last    # it was waited for
                         for other in list(share.asked):
                             forget(other)       # the same chunks, asked of a second node
                         first = share.node
@@ -673,20 +690,37 @@ class RemoteFan(object):
                             # It took the request and is no longer there: not waited for.
                             give_up(node)
                     look = time.monotonic() + self.probe
-                if self.hedge and answered:
-                    late = time.monotonic() - last >= self.hedge
-                    able = [node for node in answered if node.place not in failed]
-                    slow = [share for share in shares
-                            if share.asked and not share.done and not share.hedged
-                            and (late or misses.get(share.node.place))]
-                    for number, share in enumerate(slow if able else []):
+                if self.hedge and (answered or idle):
+                    now = time.monotonic()
+                    late = now - last >= self.hedge
+                    # Who can be asked as well: a node that has answered, or one that
+                    # was asked nothing. Those that were not waited for lately first.
+                    able: List[_Node] = []
+                    for node in list(answered) + list(idle):
+                        if node.place not in failed and all(node.place != other.place
+                                                            for other in able):
+                            able.append(node)
+                    able.sort(key=lambda node: self._slow.get(node.place, 0.0))
+                    number = 0
+                    for share in shares:
+                        if not share.asked or share.done:
+                            continue
+                        if share.hedged:
+                            # The node that was asked as well is silent too: a further one.
+                            due = now - max(share.sent.values()) >= self.hedge
+                        else:
+                            due = late or bool(misses.get(share.node.place))
+                        others = [node for node in able if node.place not in share.sent]
+                        if not due or not others:
+                            continue
                         try:
                             payload = payload_of([items[at] for at in share.places])
                         except _Down:
                             continue
                         share.hedged = True
                         self.counts["hedged_chunks"] += len(share.places)
-                        send(able[number % len(able)], share, payload)
+                        send(others[number % len(others)], share, payload)
+                        number += 1
         finally:
             for future in list(waiting):        # an error ends the call: nothing is waited for
                 forget(future)

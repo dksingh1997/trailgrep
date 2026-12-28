@@ -104,7 +104,7 @@ is the same as without nodes.
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
 | `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
 | `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once; so is one that missed a single look, once another node has answered for it. `0`: never looked at |
-| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered: seconds without another answer before what the slower nodes still owe is also asked of a node that answered. What a node owes that missed a look is asked of one at once. `0`: never |
+| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered, or one was asked nothing: seconds without another answer before what the slower nodes still owe is also asked of such a node, and of a further one when that one is silent as long. What a node owes that missed a look is asked of one at once. `0`: never |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` | Server | The processors less one, at most 8 | Worker processes of the server itself. They read when no search node answers |
 | `TRAILGREP_CHUNK_GROUP_VALUES` | Server and every search node | `2048` | The most different values of a filter's fields in a chunk that are checked one by one. A chunk with more is answered through the words of the filter. It changes no answer |
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
@@ -241,6 +241,9 @@ so stop every node of a job before you upgrade them.
 |---|---|
 | A search node stops answering | It gets no chunks until it answers again. The server looks every 10 seconds |
 | A search node fails in the middle of a search | Its chunks go to the other nodes in the same search. The search does not fail |
+| A search node is frozen, or its machine hangs, while a search waits for it | The search asks it every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2) whether it is there. Its chunks are asked of another node after the first look it misses, and it is given up when that node answers or it misses a second look |
+| A search node is there and slow, or one request of it hangs | After `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5) its chunks are also asked of another node, and of a third when the second is as slow. The first answer is used. The node stays in the list |
+| A worker process of a search node is killed, as the system does to a process that takes too much memory | Under a search, the node reads the chunks of that request itself. The next search gets a new set of worker processes, also when the worker was killed between two searches |
 | Every search node is gone | The worker processes of the server read the chunks. The search is slower and does not fail |
 | An ingest node is stopped | It writes its progress and releases its parts. Another node goes on at once, in the middle of the file |
 | An ingest node is killed, or its machine is lost | Its parts are free after `--lease-seconds`. Another node goes on after the last request that was written down |

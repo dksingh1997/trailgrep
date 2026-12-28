@@ -31,7 +31,7 @@
       "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
       "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": {"default_seconds": 3, "meaning": "how long a node has to take a connection. A node whose machine is gone does not refuse, it is silent; this is how long that silence is waited for. Never longer than the timeout above"},
       "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": {"default_seconds": 2, "misses": 2, "meaning": "how often a search asks the nodes it waits for whether they still answer /healthz. One that does not, twice in a row, is given up at once and its chunks go to the others. One that missed a single look is given up too when another node has answered for it meanwhile. The nodes are asked side by side, so a look takes as long as one node may take to answer, however many are silent. 0: a node is waited for until the timeout"},
-      "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": {"default_seconds": 5, "meaning": "once a node has answered: after this long without another answer, what the slower nodes still owe is also asked of a node that answered, and the first answer is used. What a node owes that missed a look is asked of one at once. 0: never"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": {"default_seconds": 5, "meaning": "once a node has answered, or one was asked nothing in the round: after this long without another answer, what the slower nodes still owe is also asked of such a node, and of a further one when that one is silent as long. A node that was waited for is asked last. The first answer is used. What a node owes that missed a look is asked of one at once. 0: never"},
       "TRAILGREP_CHUNK_SCAN_WORKERS": {"default": "processors - 1, at most 8", "meaning": "worker processes of the server itself; they read when no search node answers. 0: none"},
       "TRAILGREP_CHUNK_SCAN_MIN_ROWS": {"default": 40000, "meaning": "a search that reads fewer events is not spread at all"},
       "TRAILGREP_CHUNK_GROUP_VALUES": {"default": 2048, "range": [0, 1000000], "meaning": "a filter is checked once for every different value a chunk holds in the fields it reads; a chunk with more different values than this is answered through the words of the filter, row by row. Set on every process that searches (the server and the search nodes). It changes no answer"},
@@ -249,6 +249,9 @@
   "failures": {
     "reader_does_not_answer_health": "gets no work until it answers again (looked at every 10 s)",
     "reader_dies_or_times_out_in_a_search": "its chunks go to the other readers in the same search; the search does not fail",
+    "reader_frozen_under_a_search": "the search asks it every TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS whether it is there; its chunks are asked of another reader after the first look it misses, and it is given up when that one answers or it misses a second look",
+    "reader_there_and_slow": "after TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS its chunks are also asked of another reader, and of a third when the second is as slow; the first answer is used and the reader stays in the list",
+    "worker_process_of_a_reader_killed": "under a search the reader reads the chunks of that request itself; the next search gets a new set of worker processes, also when the worker was killed between two searches",
     "every_reader_gone": "the server's own worker processes read (TRAILGREP_CHUNK_SCAN_WORKERS >= 2), else the search reads the chunks itself; slower, does not fail",
     "writer_stopped": "writes progress, releases its parts; another writer goes on at once, in the middle of the file",
     "writer_killed_or_vm_lost": "its parts are free after --lease-seconds; another writer goes on after the last request written down; at most --batch-events events per worker process of the lost node are ingested twice (same _id)",
@@ -280,7 +283,7 @@
     "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, 120 s)": "how long a silent reader is waited for before its chunks go to the others",
     "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT (server, 3 s)": "how long a reader that is gone without a word is waited for when a search connects to it",
     "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS (server, 2 s)": "how soon a reader that froze under a search is given up: after two looks it did not answer, or after one when another reader has answered for it",
-    "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS (server, 5 s)": "how soon the chunks of a reader that is there and slow, or has one request stuck, are also asked of another",
+    "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS (server, 5 s)": "how soon the chunks of a reader that is there and slow, or has one request stuck, are also asked of another, and of a third when the second is as slow",
     "TRAILGREP_CHUNK_SCAN_WORKERS (server)": "the server's own processes, which read when every reader is gone",
     "not_settable": ["retry every 5 s and give up after 5 failures", "3 attempts on a damaged file", "reader health check every 10 s", "merge lease 90 s", "clocks within 5 s"]
   },
