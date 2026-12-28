@@ -71,12 +71,15 @@ import json
 import multiprocessing
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 __all__ = ["FIELDS", "fingerprint", "describe", "prepare", "truth", "judge", "plan_of",
@@ -523,6 +526,70 @@ _BURN = ("import multiprocessing,sys,time\n"
 # --------------------------------------------------------------------------- the fleet
 
 
+def _crash_application(expected: List[str]) -> None:
+    """Only inside this drill's --init container. Never select a PID on the host."""
+    if (not os.path.isfile("/.dockerenv") or expected[:3] != ["-m", "trailgrep", "node"]
+            or expected[3:4] not in (["search"], ["ingest"])):
+        raise DrillError("not a drill application")
+
+    def command(pid: int) -> List[str]:
+        raw = Path("/proc/%d/cmdline" % pid).read_bytes()
+        return [os.fsdecode(word) for word in raw.split(bytes(1))[:-1]]
+
+    init = command(1)
+    if not init or os.path.basename(init[0]) not in ("docker-init", "tini"):
+        raise DrillError("container is missing Docker init")
+
+    def direct(pid: int) -> bool:
+        status = Path("/proc/%d/status" % pid).read_text()
+        return bool(re.search(r"(?m)^PPid:[ \t]+1$", status))
+
+    matches = []
+    for child in os.listdir("/proc"):
+        if not child.isdigit():
+            continue
+        pid = int(child)
+        if pid <= 1 or pid == os.getpid():
+            continue
+        try:
+            if not direct(pid):
+                continue
+            words = command(pid)
+        except FileNotFoundError:
+            continue
+        if words == ["python"] + expected:
+            matches.append(pid)
+    if len(matches) != 1:
+        raise DrillError("no unique direct Trailgrep application child")
+    pid = matches[0]
+    # Bind the signal to this process even if a PID is recycled while we check.
+    fd = os.pidfd_open(pid)
+    try:
+        if not direct(pid) or command(pid) != ["python"] + expected:
+            raise DrillError("application changed before signalling")
+        # Docker may end the exec as soon as init exits. The supervisor also
+        # requires a changed RestartCount and a fresh authenticated ready sample.
+        print(json.dumps({"pid": pid, "at": time.time()}), flush=True)
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+    finally:
+        os.close(fd)
+
+
+def _running(state: Dict[str, Any]) -> bool:
+    return (state.get("running") is True and state.get("oom_killed") is False
+            and state.get("exit") == 0 and type(state.get("restarts")) is int
+            and state["restarts"] >= 0)
+
+
+def _ready(sample: Dict[str, Any]) -> bool:
+    return sample.get("up") is True and sample.get("ready") is True and "error" not in sample
+
+
+def _paired_plan(automatic: bool) -> List[Tuple[int, str, str, Dict[str, Any]]]:
+    return [(at, "auto_crash" if automatic else "kill", f"writer{i},reader{i}",
+             {} if automatic else {"back_after": 35}) for i, at in enumerate((20, 145), 1)]
+
+
 class Fleet(object):
     """The containers of one run, and what is done to them."""
 
@@ -543,6 +610,7 @@ class Fleet(object):
             self.manifest = json.load(stream)
         self.key = os.urandom(24).hex()         # the cluster key of this run only
         self._monitor = None
+        self._auto_nodes: Dict[str, Tuple[str, List[str]]] = {}
         self._metrics_token = os.urandom(24).hex()
         self.made: List[str] = []
         self.writers: List[str] = []
@@ -640,6 +708,8 @@ class Fleet(object):
                self.prefix + name, "-d" if detach else "--rm"]
         if restart:
             out += ["--restart", "on-failure"]
+            if getattr(self.args, "paired_auto", False):
+                out.append("--init")
         out += ["--network", self.network if network else "none"]
         if network and alias:
             out += ["--network-alias", alias]
@@ -666,9 +736,15 @@ class Fleet(object):
         return out + ["--entrypoint", "python", self.args.image] + command
 
     def start(self, name: str, command: List[str], **options: Any) -> None:
-        self.docker(*self.words(name, command, **options)[1:])
+        output = self.docker(*self.words(name, command, **options)[1:])
         with self._lock:
             self.made.append(name)
+            if options.get("restart") and getattr(self.args, "paired_auto", False):
+                # Never exec against a name that might now belong to another run.
+                container = output.splitlines()[-1] if output else ""
+                if not re.fullmatch("[a-f0-9]{64}", container):
+                    raise DrillError("missing Docker container ID")
+                self._auto_nodes[name] = (container, list(command))
         if options.get("cpus") and options.get("memory"):
             self.limits[name] = (options["cpus"], options["memory"])
         self.mark("start", who=name)
@@ -732,7 +808,7 @@ class Fleet(object):
         env = {"TRAILGREP_CHUNK_CACHE_DIR": "/var/lib/trailgrep/cache",
                "TRAILGREP_CHUNK_CACHE_BYTES": "2GiB"}
         mounts: List[str] = []
-        if number == len(self.readers):
+        if number == len(self.readers) and not getattr(self.args, "paired_auto", False):
             # The last reader is the one whose scans the plan can hold up.
             words = ["-m", "bench.harness.fleet_drills", "reader", "--stall",
                      "/control/stall-" + name, "--"] + words
@@ -834,6 +910,50 @@ class Fleet(object):
             raise DrillError("docker kill: %s" % ("; ".join(wrong)[-400:],))
 
     _kill_all = _kill
+
+    def _auto_crash(self, names: List[str]) -> None:
+        """Crash both applications together and leave recovery entirely to Docker."""
+        target = ",".join(names)
+        if target not in {pair[2] for pair in _paired_plan(True)}:
+            raise DrillError("unexpected automatic drill targets")
+        before = {name: self.state(name) for name in names}
+        if not all(_running(before[name]) and name in self._auto_nodes for name in names):
+            raise DrillError("paired applications were not running")
+
+        def crash(name: str) -> Dict[str, Any]:
+            container, command = self._auto_nodes[name]
+            script = ("import json,sys; from bench.harness.fleet_drills import _crash_application; "
+                      "_crash_application(json.loads(sys.argv[1]))")
+            said = self.docker("exec", container, "python", "-c", script, json.dumps(command),
+                               check=False, timeout=15)
+            try:
+                result = json.loads(said)
+                if type(result["pid"]) is int and result["pid"] > 1 and result["at"] > 0:
+                    return result
+            except (ValueError, KeyError, TypeError):
+                pass
+            raise DrillError("no verified application signal for " + name)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            signals = dict(zip(names, pool.map(crash, names)))
+        self.mark("paired_signals", target=target, before=before, signals=signals)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            states = {name: self.state(name) for name in names}
+            if all(_running(states[n]) and states[n]["restarts"] == before[n]["restarts"] + 1
+                   for n in names):
+                addresses = {n: self._metric_targets()[n] for n in names}
+                try:
+                    rc, body = self.tool("python", "-m", "bench.harness.node_probe",
+                                         json.dumps(addresses), timeout=10)
+                    nodes = json.loads(body) if not rc else {}
+                except (ValueError, OSError, subprocess.TimeoutExpired):
+                    nodes = {}
+                if all(_ready(nodes.get(n, {})) for n in names):
+                    self.mark("paired_recovered", target=target, states=states, nodes=nodes)
+                    return
+            time.sleep(0.5)
+        raise DrillError("missing automatic restarts or readiness after 90 seconds")
 
     def _restart(self, names: List[str]) -> None:
         self.docker("restart", "--time", "10", *self._names(names))
@@ -981,11 +1101,15 @@ class Fleet(object):
             thread.join()
         return done
 
+    def _metric_targets(self) -> Dict[str, str]:
+        targets = {name: "%s%s:%s" % (self.prefix, name, READER_PORT + number)
+                   for number, name in enumerate(self.readers, 1)}
+        targets.update({name: self.prefix + name + ":8292" for name in list(self.writers)})
+        return targets
+
     def monitor_nodes(self) -> None:
         while not self._watched.is_set():
-            targets = {name: "%s%s:%s" % (self.prefix, name, READER_PORT + number)
-                       for number, name in enumerate(self.readers, 1)}
-            targets.update({name: self.prefix + name + ":8292" for name in list(self.writers)})
+            targets = self._metric_targets()
             try:
                 rc, body = self.tool("python", "-m", "bench.harness.node_probe",
                                      json.dumps(targets), timeout=10)
@@ -1189,18 +1313,22 @@ def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
 def run(args: Any) -> int:
     ingest_plan, search_plan = only_kinds(*plan_of(args.plan, args.seed), kinds=args.only)
     given = settings_of(getattr(args, "set", None))
-    if getattr(args, "paired", False):
+    automatic = getattr(args, "paired_auto", False)
+    plan_name = args.plan
+    if getattr(args, "paired", False) or automatic:
         if args.writers < 2 or args.readers < 2:
             raise DrillError("paired loss requires spare readers and writers")
-        ingest_plan = [(20, "kill", "writer1,reader1", {"back_after": 35}),
-                       (145, "kill", "writer2,reader2", {"back_after": 35})]
-        search_plan = []
+        if "ingest-drills" not in args.phases.split(","):
+            raise DrillError("paired loss requires the ingest-drills phase")
+        args.monitor = True
+        plan_name = "paired-auto" if automatic else "paired"
+        ingest_plan, search_plan = _paired_plan(automatic), []
     os.makedirs(args.out)
     fleet = Fleet(args)
     fleet.environment()         # refuses a setting of the harness before anything starts
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": "paired" if getattr(args, "paired", False) else args.plan,
+        json.dump({"plan": plan_name,
                    "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only, "set": given,
                    "ingest": ingest_plan,
                    "search": search_plan, "phases": phases, "code": args.code,
@@ -1310,6 +1438,108 @@ def _window(records: List[Dict[str, Any]], begin: float, end: float) -> Dict[str
             "error_texts": dict(errors.most_common(3))}
 
 
+def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list) -> list:
+    """The manual outage and automatic crash need different proof of recovery."""
+    automatic = plan["plan"] == "paired-auto"
+    prescribed = _paired_plan(automatic)
+    starts, ends = events["drill_start"], events["drill_end"]
+    samples = events["node_sample"]
+    evidence = []
+    if not plan.get("monitor"):
+        hard.append("paired drills require node monitoring")
+    if (len(starts) != 2 or len(ends) != 2
+            or [e.get("target") for e in starts] != [p[2] for p in prescribed]):
+        hard.append("both paired drills must run")
+        return evidence
+    if (len(events["ingest_start"]) != 1 or len(events["ingest_complete"]) != 1
+            or events["ingest_complete"][0].get("skipped") != []):
+        hard.append("paired drills need a complete ingest without skipped faults")
+        return evidence
+    begin = events["ingest_start"][0]["t"]
+    complete = events["ingest_complete"][0]["t"]
+    audits = {"after_ingest"} | {"after_" + phase for phase in ("merge", "sweep")
+                                  if phase in plan.get("phases", [])}
+    if not audits.issubset({a.get("label") for a in events["audit"]}):
+        hard.append("missing paired event audit")
+    for audit in events["audit"]:
+        if (audit.get("events") != rows or audit.get("expected") != rows
+                or any(type(audit.get(k)) is not int or audit[k] != 0
+                       for k in ("rc", "missing", "extra", "changed"))):
+            hard.append("incomplete paired audit evidence")
+    again = (events["writers_again"] or [{}])[0]
+    replay, status = again.get("results", {}), again.get("status") or {}
+    if (len(events["writers_again"]) != 1 or set(replay) != {
+            "again%d" % (i + 1) for i in range(plan["writers"])}
+            or any(r.get("ok") is not True or r.get("objects") != 0 for r in replay.values())
+            or any(status.get(k) != 0 for k in ("failed", "partial", "held", "left"))):
+        hard.append("missing paired writer replay evidence")
+    if any(r.get("exact") is not True or r.get("partial") is not False
+           or r["verdict"] != "ok" for r in records):
+        hard.append("paired client answers were not all exact and complete")
+    for client in ("client1", "client2"):
+        own = [r for r in records if r.get("client") == client]
+        if (not any(r["at"] < complete for r in own)
+                or not any(r["at"] >= complete and r.get("query") == "count"
+                           and r.get("n") == rows and r["verdict"] == "ok"
+                           and r["at"] + r["seconds"] <= complete + CONVERGE_SECONDS
+                           for r in own)):
+            hard.append("missing paired full-count convergence for " + client)
+    for start, (offset, kind, target, options) in zip(starts, prescribed):
+        matching = [end for end in ends if end.get("target") == target]
+        if (len(matching) != 1 or start.get("options") != options
+                or any(e.get("kind") != kind or e.get("phase") != "ingest"
+                       for e in (start, *matching)) or matching[0].get("error", True) is not None
+                or not begin + offset - 1 <= start["t"] < complete
+                or matching[0]["t"] <= start["t"]):
+            hard.append("missing or unsuccessful paired drill for " + target)
+            continue
+        end = matching[0]
+        if not _window(records, start["t"], end["t"])["ok"]:
+            hard.append("no successful search during paired fault " + target)
+        for name in target.split(","):
+            if not _running(end.get("states", {}).get(name, {})):
+                hard.append("paired node did not return running " + name)
+            if not any(x["t"] < start["t"] and _ready(x["nodes"].get(name, {})) for x in samples):
+                hard.append("no ready sample before paired fault " + name)
+            if not automatic:
+                lost = [x["t"] for x in samples if start["t"] <= x["t"] < start["t"] + 35
+                        and x["nodes"].get(name, {}).get("up") is False]
+                if (end["t"] - start["t"] < 35 or not lost or
+                        not any(x["t"] > lost[0] and _ready(x["nodes"].get(name, {}))
+                                for x in samples)):
+                    hard.append("no observed loss and recovery for " + name)
+        if not automatic:
+            continue
+        signals = [e for e in events["paired_signals"] if e.get("target") == target]
+        recovered = [e for e in events["paired_recovered"] if e.get("target") == target]
+        if (len(signals) != 1 or len(recovered) != 1 or not
+                start["t"] <= signals[0]["t"] <= recovered[0]["t"] <= end["t"]):
+            hard.append("missing automatic recovery evidence for " + target)
+            continue
+        sent, back = signals[0], recovered[0]
+        delay = round(back["t"] - start["t"], 3)
+        entry = {"target": target, "seconds_to_ready": delay, "restarts": {}}
+        for name in target.split(","):
+            signal_info = sent.get("signals", {}).get(name, {})
+            old = sent.get("before", {}).get(name, {})
+            new = back.get("states", {}).get(name, {})
+            if (type(signal_info.get("pid")) is not int or signal_info["pid"] <= 1
+                    or type(signal_info.get("at")) not in (float, int)
+                    or not 0 < signal_info["at"] < float("inf")
+                    or not _running(old) or not _running(new)
+                    or new["restarts"] != old["restarts"] + 1
+                    or end.get("states", {}).get(name, {}).get("restarts") != new["restarts"]
+                    or not _ready(back.get("nodes", {}).get(name, {}))):
+                hard.append("missing verified automatic restart and readiness for " + name)
+            else:
+                entry["restarts"][name] = {"before": old["restarts"], "after": new["restarts"]}
+        if len(entry["restarts"]) == 2:
+            stamps = [sent["signals"][n]["at"] for n in target.split(",")]
+            entry["signal_skew_seconds"] = round(abs(stamps[0] - stamps[1]), 4)
+        evidence.append(entry)
+    return evidence
+
+
 def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     """Read what a run left in `out` and say what it shows. Written to `report.json`."""
     events = []
@@ -1318,6 +1548,7 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             events.append(json.loads(line))
     logs = os.path.join(out, "logs")
     records: List[Dict[str, Any]] = []
+    incomplete = False
     for name in sorted(os.listdir(logs)):
         if name.startswith("client") and name.endswith(".jsonl"):
             with open(os.path.join(logs, name)) as stream:
@@ -1327,7 +1558,7 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                     try:
                         records.append(json.loads(line))
                     except ValueError:
-                        pass            # the last line of a client that was stopped
+                        incomplete = True  # expected only when a client is deliberately stopped
     records.sort(key=lambda record: record["at"])
     facts = truth(manifest)
     by_action: Dict[str, List[Dict[str, Any]]] = collections.defaultdict(list)
@@ -1356,17 +1587,11 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                     if state.get("up")}
         if expected - observed:
             hard.append("missing metric endpoints " + ", ".join(sorted(expected - observed)))
-        if plan.get("plan") == "paired":
-            pairs = [ev for ev in by_action["drill_start"] if ev["kind"] == "kill"]
-            if len(pairs) != 2:
-                hard.append("both paired drills must run")
-            for pair in pairs:
-                for target in pair["target"].split(","):
-                    history = [(x["t"], x["nodes"][target]["up"]) for x in samples
-                               if target in x["nodes"]]
-                    lost = [t for t, up in history if not up and pair["t"] <= t < pair["t"] + 35]
-                    if not lost or not any(up and t > lost[0] for t, up in history):
-                        hard.append("no observed loss and recovery for " + target)
+    recovery = []
+    if plan.get("plan") in ("paired", "paired-auto"):
+        if incomplete:
+            hard.append("malformed paired client log")
+        recovery = _check_pairs(plan, by_action, records, manifest["rows"], hard)
     for event in by_action["ingest_complete"][:1]:
         for kind, target in event.get("skipped") or []:
             notes.append("the drill %s on %s was not run: every file was in before its "
@@ -1484,6 +1709,7 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                 traces[name] = count
     summary = {
         "node_samples": len(samples),
+        "paired_recovery": recovery,
         "ingest_seconds": by_action["ingest_complete"][0]["seconds"] if complete else None,
         "drills_skipped": (by_action["ingest_complete"] or by_action["ingest_incomplete"]
                            or [{}])[0].get("skipped"),
@@ -1522,8 +1748,11 @@ def _parser() -> argparse.ArgumentParser:
     fleet.add_argument("--raw", required=True)
     fleet.add_argument("--oracle", required=True)
     fleet.add_argument("--out", required=True, help="a folder that does not exist yet")
-    fleet.add_argument("--paired", action="store_true",
-                       help="replace the drill plan with two simultaneous reader/writer kills")
+    pair = fleet.add_mutually_exclusive_group()
+    pair.add_argument("--paired", action="store_true",
+                      help="stop two writer/reader pairs and manually start each after 35s")
+    pair.add_argument("--paired-auto", action="store_true",
+                      help="crash paired applications and require automatic Docker recovery")
     fleet.add_argument("--monitor", action="store_true",
                        help="scrape every expected node on the isolated Docker network")
     fleet.add_argument("--tag", default=None, help="in the names of the containers")
