@@ -177,6 +177,10 @@ def is_gone(data: Any) -> bool:
     """Whether what was read under the name of the settings is the mark of a deleted
     index and not settings."""
     return bytes(data[:len(GONE)]) == GONE
+#: The pauses, in seconds, before the reservation of a receipt that this process has
+#: just written is looked for again, when the store does not show it yet: two more
+#: reads at most, and never a second write.
+RESERVATION_READ_PAUSES = (0.02, 0.08)
 #: How a reader asks the bucket, as settings of the machine that reads. Each is read
 #: once, when the program starts; a value that is no number, or no size such as
 #: `256KiB`, leaves the default, and one outside its range is brought to the nearest
@@ -2342,7 +2346,7 @@ class IndexBucket(IndexFolder):
         # The exclusive PUT succeeded. Re-read only: re-creating a missing
         # marker could undo a concurrent cancellation. A changed marker must
         # still fail immediately, and publication still requires its exact tag.
-        for delay in (0.0, 0.02, 0.08):
+        for delay in (0.0,) + RESERVATION_READ_PAUSES:
             if delay:
                 time.sleep(delay)
             try:

@@ -294,7 +294,20 @@ By default the controller samples every 15 seconds. Three samples averaging at l
 75% add one replica. Six consecutive samples with every node at or below 20% remove
 one. After any change the controller waits 120 seconds. Change these times with
 `--interval` and `--cooldown`. At 85% reported memory use on any node, during
-restarts or with incomplete samples, it pauses. A running fleet below its minimum
+restarts or with incomplete samples, it pauses. Every one of these numbers is an
+option:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--interval` | `15` | Seconds between two samples |
+| `--cooldown` | `120` | Seconds without a decision after a change |
+| `--up-cpu` | `75` | A sample is hot when the fleet's average CPU is at least this many percent of `--cpus-per-node` |
+| `--up-samples` | `3` | Hot samples in a row that add one replica |
+| `--down-cpu` | `20` | A sample is quiet when the busiest node is at or below this many percent |
+| `--down-samples` | `6` | Quiet samples in a row that remove one replica |
+| `--memory-pause` | `85` | Nothing is decided while any node reports at least this many percent of its memory |
+
+The defaults were not tuned on a workload. A running fleet below its minimum
 can gain one replica on the next valid sample. It leaves an absent fleet alone.
 Only the selected service is scaled, without rebuilding, pulling or recreating
 existing replicas. Check the project and local Docker context before enabling changes.

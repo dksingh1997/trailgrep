@@ -1,21 +1,22 @@
 # Warm search on the 24 GB Docker fleet
 
-27–28 December 2026 · [Aggregate measurements](warm-search-24gb.json) · [Reader configuration](../../docs/site/operations/several-machines.md)
+27–28 December 2026 · [Aggregate measurements](warm-search-24gb.json) · [Previous results](single-tenant-reliability.md) · [Reader configuration](../../docs/site/operations/several-machines.md)
 
 > **Which builds these are.** The commit ids in this report are those of the
 > machine it was measured on, not of the public repository.
 >
 > - "Main `d6f9184`" is older than the public `main`: it lacks the value grouping
 >   of filters and the DEFLATE setting that were merged with pull request 4.
-> - "Pre-fix `2603426`" and "Fixed `146a1a4`" both carry 14 further changes
->   (failover, recovery snapshots, Compose scaling, retries of torn control reads)
->   that are not in the public repository yet. The "previous results" and "earlier
->   report" this page speaks of, `single-tenant-reliability.md`, belong to those and
->   are not here either. The ingestion and recovery figures below are of those
->   builds.
-> - What the change in this repository does by itself is the step from "pre-fix"
->   to "fixed", which differ by it alone: 2.97 times the repeated-query throughput
->   on the same two indexes. The 3.43 times against main includes the rest.
+> - "Pre-fix `2603426`" and "Fixed `146a1a4`" both carry the 14 changes that
+>   [the previous report](single-tenant-reliability.md) measured (failover, recovery
+>   snapshots, Compose scaling, retries of torn control reads, maintenance after the
+>   answer). They came into this repository together with the change measured here.
+> - What the reply cache does by itself is the step from "pre-fix" to "fixed", which
+>   differ by it alone: 2.97 times the repeated-query throughput on the same two
+>   indexes. The 3.43 times against main includes the rest.
+> - Neither build had the chunk writer in Rust, which was written on another branch
+>   at the same time. The tree with all of it together was tested, and not measured
+>   on 24 GB.
 
 Across two independently built 24 GB indexes, the fixed reader served **235.57 warm queries/s** against **68.76** on main. The p95 fell from **121.89 ms** to **27.61 ms**. This is a 3.43× throughput increase on the repeated four-query workload. The improvement depends on reuse. A new query or changing index can miss the cache.
 

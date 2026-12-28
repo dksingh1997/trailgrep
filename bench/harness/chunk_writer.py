@@ -96,9 +96,10 @@ def ingest_once(events: Sequence[Dict[str, Any]], home: str, settings: Dict[str,
     from trailgrep.engine.chunk import native, rows, store
 
     visible = rows.visible
-    spent = [0.0, 0.0]
+    spent = [0.0, 0.0, 0.0]
+    asked = [0]
     blobs: List[bytes] = []
-    inner, as_json = store.Formats.encode, rows._AS_JSON
+    inner, as_json, hashes = store.Formats.encode, rows._AS_JSON, native.ascii_hashes
 
     def encode(self: Any, *args: Any, **kwargs: Any) -> Any:
         began = time.perf_counter()
@@ -118,10 +119,22 @@ def ingest_once(events: Sequence[Dict[str, Any]], home: str, settings: Dict[str,
         finally:
             spent[1] += time.perf_counter() - began
 
+    def keys(values: Any) -> Any:
+        # The keys of the word index for the ASCII values of a chunk, which the
+        # library makes where it writes the chunks. The Python tokenizer makes them
+        # as it prepares each event, and that time is not told apart here.
+        began = time.perf_counter()
+        try:
+            return hashes(values)
+        finally:
+            spent[2] += time.perf_counter() - began
+            asked[0] += 1
+
     kept = dict((name, os.environ.get(name)) for name in (WRITE, THREADS))
     folder = tempfile.mkdtemp(prefix="index-", dir=home)
     store.Formats.encode = encode       # type: ignore[assignment]
     rows._AS_JSON = text
+    native.ascii_hashes = keys
     try:
         for name in kept:
             os.environ.pop(name, None)
@@ -162,6 +175,7 @@ def ingest_once(events: Sequence[Dict[str, Any]], home: str, settings: Dict[str,
     finally:
         store.Formats.encode = inner    # type: ignore[assignment]
         rows._AS_JSON = as_json
+        native.ascii_hashes = hashes
         for name, value in kept.items():
             os.environ.pop(name, None)
             if value is not None:
@@ -172,14 +186,16 @@ def ingest_once(events: Sequence[Dict[str, Any]], home: str, settings: Dict[str,
         raise RuntimeError("the library wrote %d of the %d chunks of an ingest and left %d to "
                            "the Python writer: that measures no native writer"
                            % (by_library, len(blobs), left))
-    if wanted != "native" and by_library:
-        raise RuntimeError("the library wrote %d chunks of an ingest that the %s writer "
-                           "was asked for" % (by_library, wanted))
+    if wanted != "native" and (by_library or asked[0]):
+        raise RuntimeError("the library wrote %d chunks and made the keys of %d in an ingest "
+                           "that the %s writer was asked for" % (by_library, asked[0], wanted))
     return {"ingest_seconds": round(seconds, 3),
             "ingest_cpu_seconds": round(now.ru_utime + now.ru_stime
                                         - used.ru_utime - used.ru_stime, 3),
             "writer_seconds": round(spent[0] + spent[1], 3),
             "row_text_seconds": round(spent[1], 3),
+            "key_seconds": round(spent[2], 3),
+            "chunks_with_keys_from_the_library": asked[0],
             "chunks_written_by_the_library": by_library,
             "chunks_left_to_python": left,
             "chunks": [hashlib.sha256(blob).hexdigest() for blob in blobs],
@@ -195,7 +211,12 @@ SAME = (("answers", "same_answers"), ("stored_events", "same_stored_events"),
 #: What the record keeps of the fastest turn of a writer. `writer_seconds` is the time
 #: inside `store.Formats.encode` and, for the library, the time to take the JSON text of
 #: each row as the event is prepared (`row_text_seconds`, which is part of it).
+#: `key_seconds` is the time the library took to make the keys of the word index for
+#: the ASCII values of the chunks, which it does where it writes them; it is not part
+#: of `writer_seconds`, and the Python tokenizer's time for the same keys is inside
+#: the preparation of the events and not told apart.
 TIMES = ("ingest_seconds", "ingest_cpu_seconds", "writer_seconds", "row_text_seconds",
+         "key_seconds", "chunks_with_keys_from_the_library",
          "chunks_written_by_the_library", "chunks_left_to_python")
 
 

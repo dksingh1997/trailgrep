@@ -43,7 +43,8 @@ from .rows import row_time
 from .segment import KIND_BITS, ChunkInfo, Segment
 from .store import COMMITS, Formats, IndexFolder, META_FILE, uid_of
 
-__all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS"]
+__all__ = ["ChunkEngine", "DEFAULT_URL", "CHECK_VARIABLE", "DEFAULT_CHECK_SECONDS",
+           "MAINTENANCE_VARIABLE", "background_maintenance"]
 
 DEFAULT_URL = "trailgrep-data/chunks"
 META_VERSION = 1
@@ -61,6 +62,10 @@ STARTED = "started"
 #: fails and says that it does not know (`EngineError.unknown`).
 CHECK_VARIABLE = "TRAILGREP_CHUNK_CHECK_SECONDS"
 DEFAULT_CHECK_SECONDS = 8.0
+#: Whether the worker processes of an ingest node tidy an index on a thread of their
+#: own, after the call that stored the events has answered (`_Maintenance`): `1` (the
+#: default) or `0`, which tidies before the call answers, as every other writer does.
+MAINTENANCE_VARIABLE = "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE"
 #: The first pause between two such questions; each one after it is twice as long, up
 #: to `_CHECK_LONGEST`.
 _CHECK_PAUSE = 0.05
@@ -145,6 +150,17 @@ def _renamed(err: EngineError) -> EngineError:
     return EngineError(message, status=err.status, body=err.body)
 
 
+def background_maintenance(value: Any = None) -> bool:
+    """What `MAINTENANCE_VARIABLE` says, or `value` in its place: True when it is not
+    set. Anything but `1` and `0` is an error, and not a guess at what was meant."""
+    text = str(os.environ.get(MAINTENANCE_VARIABLE, "") if value is None else value).strip()
+    if text in ("", "1"):
+        return True
+    if text == "0":
+        return False
+    raise EngineError("chunk engine: %s must be 1 or 0, got %r" % (MAINTENANCE_VARIABLE, text))
+
+
 class _Maintenance:
     """One worker per dedicated writer. Queue at most one follow-up per index."""
 
@@ -154,10 +170,16 @@ class _Maintenance:
         self._queued: set = set()
         self._closed = False
 
-    def offer(self, name: str, work: Callable[[str], None]) -> None:
+    def offer(self, name: str, work: Callable[[str], None]) -> bool:
+        """True when the work will be done here: it is queued now, or one for this
+        index waits already. False when this takes no more work, because it was closed
+        or its thread cannot be started: the caller then does the work itself, so an
+        engine that is used after `close` still tidies what it writes."""
         with self._lock:
-            if self._closed or name in self._queued:
-                return
+            if self._closed:
+                return False
+            if name in self._queued:
+                return True
             self._queued.add(name)
             try:
                 self._pool.submit(self._run, name, work)
@@ -165,6 +187,8 @@ class _Maintenance:
                 # The batch already has a durable receipt. Never invite a replay.
                 self._queued.discard(name)
                 logging.getLogger(__name__).exception("Cannot schedule maintenance for %s", name)
+                return False
+        return True
 
     def _run(self, name: str, work: Callable[[str], None]) -> None:
         with self._lock:
@@ -728,10 +752,9 @@ class ChunkEngine(object):
                 _pending(err, name, uid, totals["ingested"] + totals["rejected"],
                          totals["rejected"])
                 raise
-            if self._maintenance is None:
+            if self._maintenance is None \
+                    or not self._maintenance.offer(name, self._background_tidy):
                 self._tidy(folder)
-            else:
-                self._maintenance.offer(name, self._background_tidy)
         return totals
 
     def _background_tidy(self, name: str) -> None:

@@ -36,6 +36,8 @@ READ_ELSEWHERE = {
     "TRAILGREP_CHUNK_WRITE_THREADS": "trailgrep/engine/chunk/store.py",
     "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": "trailgrep/engine/chunk/store.py",
     "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": "trailgrep/engine/chunk/store.py",
+    # Whether a worker of an ingest node tidies an index after its request answered.
+    "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE": "trailgrep/engine/chunk/engine.py",
     # The two sizes of the chunk engine: events in a chunk, chunks in a merged segment.
     "TRAILGREP_CHUNK_ROWS": "trailgrep/engine/chunk/maintain.py",
     "TRAILGREP_CHUNK_COMPRESSION": "trailgrep/engine/chunk/store.py",

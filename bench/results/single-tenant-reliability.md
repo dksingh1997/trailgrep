@@ -2,6 +2,17 @@
 
 27 December 2026 · [Aggregate measurements](single-tenant-reliability.json) · [Previous main and 16K runs](chunk-engine-24gb-deflate.md)
 
+> **Which builds these are.** The commit ids in this report are those of the
+> machine it was measured on, not of the public repository. "Main `d6f9184`" is older
+> than the public `main`: it lacks the value grouping of filters and the DEFLATE
+> setting that were merged with pull request 4. No build measured here had the chunk
+> writer in Rust, which was written on another branch at the same time, and the reply
+> cache of the search nodes came after ([Warm search](warm-search-24gb.md)). The tree
+> with all of it together was tested, and not measured on 24 GB. Since this report
+> the thresholds of the Compose controller are options, a worker of an ingest node can
+> be told to tidy before it answers (`TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`), and
+> the library makes index keys only where it writes the chunks.
+
 **Both 24 GB loads recovered 19,392,070 events from 200 files.** Across 15,552 fleet queries there were no reported failures, partial results or inexact answers. Each run killed two writers and two readers. Every surviving writer and replacement exited successfully. A restart of all writers read no new objects and wrote no events.
 
 **Recommendation.** Retain 8,000 rows and automatic compression for the general single-tenant configuration. The 16K layout saved 24.92 MB on this input and ingested 11.2% fewer events per second. It also needed more temporary storage. The branch improved the maximum write latency compared with the prior 16K run, but 16K p95 and overall load time both regressed. Rerun on the target storage and CPU limits before changing defaults.

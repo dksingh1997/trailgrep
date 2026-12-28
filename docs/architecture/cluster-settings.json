@@ -107,8 +107,19 @@
       "TRAILGREP_CHUNK_WRITE_THREADS": {"default": "auto", "range": [1, 64], "meaning": "threads of the library that write one chunk. auto: as many as the process may use (the processors it is bound to, and no more than the CPU quota of its container), at most TRAILGREP_CHUNK_WRITE_THREADS_AUTO. A node with several worker processes that finds this unset gives each worker the processors the node may use divided by its workers, with the same most. A node on which it is set gives no shares, and that holds for the word auto as well: every worker then takes what a process on its own takes, which together is more threads than processors. The bytes of a chunk do not depend on the number"},
       "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": {"default": 4, "range": [1, 64], "meaning": "the most threads that auto takes for one chunk, and the most a worker process of a node is given as its share"},
       "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": {"default": 262144, "range": [0, 2147483648], "meaning": "a chunk with fewer bytes than this of text to pack, or of streams to compress, is written on one thread whatever the two settings above say: starting threads would cost more than they save. 0 takes the threads for every chunk"},
+      "index_keys": "where the library writes chunks it also makes the index keys of the values that are all ASCII, in one call for each chunk. Values with other characters or a NUL, and every value where TRAILGREP_CHUNK_NATIVE_WRITE is off, go through the Python tokenizer, which gives the same keys. When the library cannot be asked any more, the Python tokenizer makes the keys of that chunk",
       "fixed_in_code": {
-        "threads_at_most": 64
+        "threads_at_most": 64,
+        "longest_token_indexed": 254,
+        "most_digits_of_a_number_in_a_pair_key": 3
+      }
+    },
+    "tidying_an_index": {
+      "is": "merging small segments, removing the segments a merge replaced, naming new segments in the commit record and writing the footers object. A writer does it for an index after it stored events there, when something is due and no other machine is at it",
+      "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE": {"default": 1, "values": [1, 0], "meaning": "1: a worker process of an ingest node tidies an index (merges small segments, removes replaced ones, names new segments in the commit record, writes the footers object) on one thread of its own, after the request that stored the events has answered. It keeps at most one more round waiting for each index and finishes what waits before the worker ends. 0: the worker tidies before the request answers, as the server and every other writer do. Any other value stops the node when it starts"},
+      "fixed_in_code": {
+        "threads_of_a_worker_process": 1,
+        "rounds_that_wait_for_an_index_at_most": 1
       }
     },
     "rewrite_what_is_there": {
@@ -139,6 +150,10 @@
       "TRAILGREP_CHUNK_RUN_BYTES": {"default": "16MiB", "default_bytes": 16777216, "range": [65536, 1073741824], "meaning": "the most one request fetches"},
       "TRAILGREP_CHUNK_FETCH_THREADS": {"default": 16, "range": [1, 256], "meaning": "requests to the bucket that one process sends at a time"},
       "TRAILGREP_CHUNK_REQUEST_BYTES": {"default": "1MiB", "default_bytes": 1048576, "range": [0, 1073741824], "meaning": "what one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. Raise it where a request is slow and bytes are cheap"}
+    },
+    "fixed_in_code": {
+      "pauses_before_a_small_object_is_read_again_from_its_start_seconds": [0.02, 0.08],
+      "is": "a lease, the state of a job, a receipt or a commit record whose read broke and could not be resumed with a range request for the same version is read again from its first byte, with its tag, two more times at most. A file of events is never read this way"
     }
   },
 
@@ -201,7 +216,8 @@
       "a_void_receipt_is_removed_after_seconds": 3600,
       "a_segment_without_a_receipt_is_counted_by_repair_after_seconds": 120,
       "pauses_between_two_looks_at_the_index_seconds": [0.05, 1.0],
-      "pauses_between_two_questions_of_the_ingest_runner_seconds": [0.2, 5.0]
+      "pauses_between_two_questions_of_the_ingest_runner_seconds": [0.2, 5.0],
+      "pauses_before_a_reservation_is_looked_for_again_seconds": [0.02, 0.08]
     },
     "an_index_without_receipts": "one created before receipts or with TRAILGREP_CHUNK_RECEIPTS=0 (its settings say \"commits\": 1 or nothing; with receipts, 2). It gets none, and nothing switches it"
   },

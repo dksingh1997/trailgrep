@@ -174,6 +174,16 @@ To add an ingest node, start the same command on another machine. To take one aw
 stop it with Ctrl-C or `SIGTERM`: it writes down how far it got and lets go of its
 parts, and another node goes on at once.
 
+A worker process tidies an index on a thread of its own, after the request that
+stored the events has answered: it merges small segments, removes the segments a
+merge replaced, names new segments in the commit record and writes the footers
+object. At most one further round waits for an index. A worker finishes what waits
+before it ends, so a node that is stopped can take as long as one merge to go. A
+worker that is killed while it merges loses nothing: another writer merges what
+gathered once its merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
+in the environment of a node to have its workers tidy before each request answers, as
+the server does. A value other than `1` or `0` stops the node when it starts.
+
 Every node of a job has to be started with the same path, source type, index and
 number of parts. A node that is started with other ones under the same job name stops
 with a message that says which one differs. `--all-files` is not one of them: nodes

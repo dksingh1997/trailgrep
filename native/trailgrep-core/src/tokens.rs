@@ -1,11 +1,20 @@
 //! Hash ASCII leaves in one batch per chunk. A NUL separates leaves, so a
 //! numeric pair cannot cross a field boundary. Python handles all other leaves.
+//!
+//! The keys are those `rows._add_all_tokens` adds for the same values: every run of
+//! ASCII letters and digits in lower case, unless it is longer than `MAX_TOKEN`, and
+//! `a.b` for two neighbouring runs of at most `SHORT_NUMBER` digits each.
 use std::collections::HashSet;
+
+/// The longest token that is indexed: `_MAX_TOKEN` of `rows.py`.
+const MAX_TOKEN: usize = 254;
+/// The most digits of a number that makes a pair key with its neighbour.
+const SHORT_NUMBER: usize = 3;
 
 pub fn hashes(values: &[u8]) -> Vec<u8> {
     let mut hashes = HashSet::new();
-    let mut lower = [0u8; 254];
-    let mut pair = [0u8; 7];
+    let mut lower = [0u8; MAX_TOKEN];
+    let mut pair = [0u8; 2 * SHORT_NUMBER + 1];
     for leaf in values.split(|b| *b == 0) {
         let mut previous = 0;
         for word in leaf.split(|b| !b.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
@@ -17,7 +26,7 @@ pub fn hashes(values: &[u8]) -> Vec<u8> {
             token.copy_from_slice(word);
             token.make_ascii_lowercase();
             hashes.insert(crc32fast::hash(token));
-            if word.len() <= 3 && word.iter().all(u8::is_ascii_digit) {
+            if word.len() <= SHORT_NUMBER && word.iter().all(u8::is_ascii_digit) {
                 if previous != 0 {
                     let end = previous + 1 + word.len();
                     pair[previous] = b'.';

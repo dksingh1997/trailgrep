@@ -64,8 +64,9 @@ Decisions that follow from the research:
 6. **Python for the control and ingest path, plain JavaScript modules for the web app,
    Rust for the core of the built-in engine.** Since 26 December 2026 the chunk reader
    is a Rust library (`native/`) that Python loads, and since 27 December 2026 the
-   chunk writer is too; the product still runs without it, on the Python reader and
-   writer. The preparation of an event and the check of a match are Python.
+   chunk writer is too, with the keys of the word index for ASCII values; the product
+   still runs without it, on the Python reader and writer. The preparation of an event
+   and the check of a match are Python.
 
 ## 3. Parity map
 

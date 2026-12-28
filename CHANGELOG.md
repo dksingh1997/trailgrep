@@ -256,6 +256,47 @@ First public version. Everything below is new.
   compared). A search that is no repeat gains nothing from it.
   `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` is its size (8 MiB; `0` keeps none), and
   `GET /v1/stats` of a node reports it as `reply_cache`.
+- The built-in engine in a bucket gets past more failures of the store. A small object
+  that changes (a lease, the state of an ingest job, a receipt, a commit record) whose
+  read broke and could not be resumed is read again from its first byte, with its tag,
+  two more times at most. A resumed read that answers with another version or another
+  range is refused and never joined to what came before. The reservation of a receipt
+  that the store does not show yet is looked for again, and never written twice.
+- A worker process of an ingest node tidies an index (merges, the removal of replaced
+  segments, the commit record, the footers object) on a thread of its own, after the
+  request that stored the events has answered, and finishes what waits before it ends.
+  `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0` tidies before the request answers, as the
+  server always does. On a 24 GB load with six writers and two of them killed, 4
+  writes took longer than 5 s where 17 did in an earlier run without it, and the
+  slowest full batch with 16,000-event chunks took 12.4 s where it had taken 50.3 s.
+- Where the library writes chunks it also makes the keys of the word index for values
+  that are all ASCII, in one call for each chunk. The Python tokenizer makes the same
+  keys, and makes all of them where the library does not write the chunks. The 74,466
+  keys of 8,000 generated events took 14 to 19 ms in the library and 45 to 64 ms in
+  Python (`python3 -m bench.harness.chunk_tradeoffs writer-keys`).
+- A search that names one index asks a bucket for one listing, not two: the index is
+  looked up by its name, after the check that the caller may read it. A search with a
+  pattern lists the indexes as before.
+- A search node fetches the chunks of different searches side by side, and two
+  searches that need the same part of a segment share one download. On empty caches,
+  ten first-page searches on one 24 GB index went from a median of 4.82 s to 3.18 s
+  and from a p95 of 9.57 s to 6.84 s.
+- `trailgrep serve --failover`: a second server process on the same host waits for a
+  lock in the data directory and takes over the same address when the first one
+  exits. On Linux a process is now told from one on another machine by the boot id and
+  the process-id namespace, which a host without a network interface has too: in one
+  test another process had taken over 0.9 s after a kill, and 31 s without that.
+- `trailgrep backup --every SECONDS --force`: a recovery copy that is written again
+  every so many seconds. Each one is read back and checked before it replaces the
+  last, which stays in place when a round fails.
+- `deploy/docker/autoscale.py`: a controller for the Compose cluster that adds or
+  removes one search or ingest container at a time, from CPU and memory samples and
+  between a minimum and a maximum. It reports what it would do and changes nothing
+  unless it is started with `--apply`. Its thresholds are options.
+- `bench/results/single-tenant-reliability.md` has two loads of 24 GB in a local
+  Docker fleet, each with a writer and a reader killed together twice: 19,392,070
+  events went in and 19,392,070 were found, and none of 15,552 searches failed or
+  came back partial. It says which builds it measured and what it did not test.
 - Stream rules keep the state of their windows in a roll-up tree with nodes of 1, 5, 15,
   60, 360 and 1,440 minutes, fed while events are ingested. A window of 24 hours is read
   from at most 18 nodes, and a rule that runs every minute does not search the index.
@@ -533,8 +574,20 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   caches took 8 to 62 seconds. With the nodes as processes on the same laptop none of
   20 did, so the waiting is between the containers and the laptop; where exactly was
   not found.
-- Only the chunk reader and the chunk writer of the built-in engine are native. The
-  preparation of an event, the word index and the check of a match are Python, so the
+- `trailgrep serve --failover` covers a server process that dies on a host that
+  stays up. It does not cover the loss of the host or of its disk: that needs a
+  recovery copy restored by hand, and what changed since the copy is lost. A process
+  that hangs keeps its lock.
+- The loads with killed nodes ran in Docker on one laptop against the stand-in for
+  S3. Several machines, clocks that differ, a real bucket and a network that splits
+  were not tested. Two indexes built separately from the same files can order events
+  with the same timestamp differently, so a page that ends inside such a group can
+  hold other events of it.
+- `deploy/docker/autoscale.py` scales containers on one Docker host and adds no
+  machine. Its default thresholds were not tuned on a workload.
+- Only the chunk reader, the chunk writer and the keys of ASCII values are native in
+  the built-in engine. The rest of the preparation of an event, the word index that is
+  built from the keys and the check of a match are Python, so the
   preparation is now the larger part of an ingest, and the threads of one process do
   not add searches a second. The ingest of the whole CloudTrail set and of a node with
   several worker processes was not measured again with the native writer. The library

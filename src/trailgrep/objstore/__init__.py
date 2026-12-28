@@ -194,6 +194,12 @@ def put_if_match(store: Any, key: str, data: bytes, etag: str) -> Optional[bool]
     return conditional(key, data, etag)
 
 
+#: The pauses, in seconds, before a small object that changes (a lease, the state of
+#: a job, a receipt, a commit record) is read again from its first byte, after a read
+#: that broke and could not be resumed: two more reads at most.
+CONTROL_READ_PAUSES = (0.02, 0.08)
+
+
 def read_current(store: Any, key: str) -> bytes:
     """Read one small mutable control object in full.
 
@@ -212,7 +218,7 @@ def _read_control(read: Callable[[], Any]) -> Any:
     """Retry a complete control read, never a write or a partly consumed stream."""
     from ..aws.s3 import IncompleteBody
 
-    delays = iter((0.02, 0.08))
+    delays = iter(CONTROL_READ_PAUSES)
     while True:
         try:
             return read()
@@ -1062,6 +1068,6 @@ from .gcs import GcsStore  # noqa: E402
 __all__ = [
     "AzureBlobStore", "GcsStore", "InvalidKey", "LocalStore", "ObjectChanged", "ObjectInfo",
     "ObjectStore", "ObjectStoreError", "S3Store", "list_folded", "open_listed", "open_store",
-    "put_if_absent", "put_if_match", "read_range", "read_tagged",
+    "put_if_absent", "put_if_match", "read_current", "read_range", "read_tagged",
     "register_scheme", "store_schemes",
 ]

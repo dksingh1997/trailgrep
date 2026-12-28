@@ -605,6 +605,7 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_WRITE_THREADS` | `auto` | The threads the library writes one chunk on: `auto`, or a number from 1 to 64. `auto` takes as many as the process may use, at most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO`. Leave it unset on an ingest node with several worker processes: each worker then takes the processors the node may use, within the CPU limit of its container, divided by the workers. Set to a number or to `auto`, it is what every worker takes, which together can be more threads than processors. The bytes of a chunk do not depend on it |
 | none | `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` | `4` | The most threads that `auto` takes for one chunk, and the most a worker process of an ingest node is given, from 1 to 64 |
 | none | `TRAILGREP_CHUNK_WRITE_THREAD_BYTES` | `262144` | A chunk with fewer bytes than this to pack or to compress is written on one thread, because starting threads costs more than they save on a small chunk; from 0 to 2,147,483,648, and `0` takes the threads for every chunk. The default, 256 KiB, was set by judgment: other values were not measured |
+| none | `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE` | `1` | Read by the worker processes of an ingest node only. `1` tidies an index (merges, the removal of replaced segments, the commit record, the footers object) on a thread of the worker, after the request that stored the events has answered. `0` tidies before the request answers. Any other value stops the node when it starts. The server and the command-line tools always tidy before they answer |
 | none | `TRAILGREP_NATIVE_LIB` | not set | The path of the library (`libtrailgrep_core.so`, or `.dylib` on macOS). When it is not set, the library is looked for in the `_native` folder of the installed package, then in `native/target/release` of a source checkout |
 | none | `TRAILGREP_CHUNK_REFERENCE` | not set | `1` writes new chunks in a simple format (JSON lines and zlib) that is larger and slower to search. For checking a doubt about the compact format; both are always readable |
 | none | `TRAILGREP_CHUNK_CACHE_DIR` | A folder of this user under the system's temporary files | Bucket only. Where the engine keeps what it has read from the bucket. Each bucket address gets a folder of its own inside it |
@@ -676,6 +677,12 @@ there. `TRAILGREP_CHUNK_NATIVE=require` makes a process that cannot load the lib
 stop when it starts, where `auto` would let it run slower.
 `TRAILGREP_CHUNK_NATIVE_WRITE=off` keeps the library for reading and writes chunks
 with Python.
+
+Where the library writes chunks it also makes the keys of the word index for the
+values that are all ASCII, in one call for each chunk. The Python tokenizer makes the
+keys of every other value, and of all values where the library does not write chunks.
+Both make the same keys, and a library that stops answering leaves the keys of that
+chunk to Python.
 
 ### Reading
 

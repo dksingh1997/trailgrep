@@ -149,6 +149,15 @@ The library leaves the rows to the Python writer when
 * the library says anything but that it wrote the chunk, or cannot be loaded any
   more.
 
+Where the library writes chunks it makes the keys of the word index as well, for the
+values of a chunk that are all ASCII and hold no NUL (`tokens.rs`, one call when the
+chunk is cut). They are the keys `rows._add_all_tokens` makes: the tests compare the
+two value by value and chunk by chunk. Every other value goes through the Python
+tokenizer, and so does every value where chunks are written by Python
+(`TRAILGREP_CHUNK_NATIVE_WRITE=off`, no library, a library from before it made
+keys). When the library cannot be asked at the cut, Python makes the keys of that
+chunk from the values that were set aside.
+
 Two differences were known and are gone. A numeral outside ASCII after the seconds
 of a timestamp made the library keep the group as text where the Python writer packed
 numbers, and so did a surrogate there, which a review found. The library now packs the
@@ -188,6 +197,7 @@ find the library where the build put it; the other unit tests run without it.
 | `write.rs` | the writer: rows split into shapes and leaves, the plan of a chunk, its streams, directory and bytes; the threads |
 | `pack.rs` | the storage form of one group of values, as the writer chooses it, and groups that follow from other groups |
 | `deflate.rs` | zlib as the writer uses it: the size a text deflates to, raw deflate at a level |
+| `tokens.rs` | the keys of the word index for values that are all ASCII: tokens, the pair keys of short numbers, their CRC-32 |
 
 `unsafe` is in `ffi.rs` (pointers to slices and back), in `lzma.rs` (the calls into
 liblzma) and in `deflate.rs` (the calls into zlib); every other module is compiled
@@ -238,6 +248,7 @@ that the caller gives back with `tg_buf_free`:
     int32_t  tg_encode(const uint8_t *rows, size_t len, const double *options, size_t count,
                        TgBuf *out);
     int32_t  tg_zlib_version(TgBuf *out);
+    int32_t  tg_ascii_hashes(const uint8_t *values, size_t len, TgBuf *out);
 
 The bytes given to `tg_open` must stay where they are, unchanged, until `tg_close`
 (`native.py` keeps an immutable `bytes` on the chunk). A handle has a lock in it:
@@ -246,7 +257,8 @@ calls on one chunk wait for each other, calls on different chunks run side by si
 `tg_keys` and `tg_times` were added without a new version number: `native.py` looks
 them up by name and does without them in a library that lacks them. So were
 `tg_encode` and `tg_zlib_version`: with a library that lacks them chunks are written
-by the Python writer.
+by the Python writer. And so was `tg_ascii_hashes`: with a library that lacks it the
+Python tokenizer makes every key of the word index.
 
 `tg_encode` takes the JSON text of a list of rows and 20 numbers: whether the effort
 is `dense`, whether only deflate is used, the share within which deflate is taken,
@@ -259,6 +271,13 @@ are left to the Python writer, and that is also the answer to a call with anothe
 count of numbers or with a length that is none, before anything is read. It needs no handle and holds no lock: any number of chunks are written
 side by side. `tg_zlib_version` gives the version of the zlib the library was built
 with, which the tests compare with Python's.
+
+`tg_ascii_hashes` takes values that are all ASCII, with a NUL between two of them,
+and gives the keys of the word index for them: the CRC-32 of every run of letters
+and digits in lower case that is at most 254 bytes long, and of `a.b` for two
+neighbouring runs of one to three digits within one value. Each key comes once, as a
+little-endian `u32`, in no order. A byte outside ASCII is an error. It needs no
+handle and holds no lock.
 
 One call does the work of one method and one buffer carries the answer:
 

@@ -212,8 +212,12 @@ def _open_engine(settings: NodeSettings) -> Any:
 
     options = dict(settings.options or {})
     if resolve_provider(settings.engine) == "chunk":
+        from ..engine.chunk.engine import background_maintenance
+
         options.setdefault("search_nodes", ())      # a writer asks no reader
-        options.setdefault("background_maintenance", True)
+        # A worker tidies the index after its call has answered, unless the node is
+        # told otherwise (`TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`).
+        options.setdefault("background_maintenance", background_maintenance())
     return open_engine(settings.engine, settings.engine_url, **options)
 
 
@@ -651,7 +655,8 @@ class Claimer(object):
     def _read_job(self) -> Optional[Dict[str, Any]]:
         """What `job.json` says; None when the job is new."""
         try:
-            found = json.loads(read_current(self.state_store, self.prefix + "job.json").decode("utf-8"))
+            found = json.loads(read_current(self.state_store,
+                                            self.prefix + "job.json").decode("utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:
@@ -1268,7 +1273,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
         claimer.state_store, claimer.prefix = _state_store(settings, claimer.engine)
     try:
         # The parts are those the job was started with, whatever was asked for here.
-        started = json.loads(read_current(claimer.state_store, claimer.prefix + "job.json").decode("utf-8"))
+        started = json.loads(read_current(claimer.state_store,
+                                          claimer.prefix + "job.json").decode("utf-8"))
         claimer.epoch = str(started.get("epoch") or "")
         if 1 <= int(started.get("partitions") or 0) <= 4096:
             settings = replace(settings, partitions=int(started["partitions"]))

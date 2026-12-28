@@ -365,8 +365,13 @@ events as before.
   is written on up to four threads (`TRAILGREP_CHUNK_WRITE_THREADS`, and
   `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` for the four), a chunk with less than 256 KiB
   to pack or to compress on one (`TRAILGREP_CHUNK_WRITE_THREAD_BYTES`), and its bytes
-  do not depend on their number. The row of an event, the token index and the
-  segment file are made by the same Python code with either.
+  do not depend on their number. Where the library writes chunks it also makes the
+  keys of the token index for the values of a chunk that are all ASCII and hold no
+  NUL, in one call when the chunk is cut (`native.ascii_hashes`); the Python
+  tokenizer makes the keys of every other value, makes the same keys, and makes all
+  of them where Python writes the chunks or the library does not answer. The row of
+  an event, the token index built from the keys and the segment file are made by the
+  same Python code with either.
 - **The identity of an index.** Every creation of an index has an identity (`uid` in
   `index.json`), and each segment names in its footer the index it was written for. A
   segment that names another index is not read: it is what a deleted index of the

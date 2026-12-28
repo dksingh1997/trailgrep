@@ -13,9 +13,11 @@ import pytest
 from trailgrep.cli import parser as cli_parser
 from trailgrep.cli.commands import node
 from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
-from trailgrep.engine import registry
-from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, remote, search,
+from trailgrep import objstore
+from trailgrep.engine import EngineError, registry
+from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, remote, rows, search,
                                     store, tokenindex)
+from trailgrep.engine.chunk import engine as chunk_engine
 from trailgrep.objstore import lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -195,7 +197,7 @@ def test_what_writes_a_chunk_is_what_the_code_reads():
     chosen = DOC["writers"]["what_writes_a_chunk"]
     assert list(chosen) == [native.WRITE_VARIABLE, store.WRITE_THREADS_VARIABLE,
                             store.WRITE_AUTO_THREADS_VARIABLE, store.WRITE_THREAD_BYTES_VARIABLE,
-                            "fixed_in_code"]
+                            "index_keys", "fixed_in_code"]
     writer = chosen[native.WRITE_VARIABLE]
     assert store.NATIVE_WRITE_VARIABLE == native.WRITE_VARIABLE
     assert writer["choices"] == list(native._WRITE_MODES) == list(store.NATIVE_WRITE_MODES)
@@ -215,8 +217,19 @@ def test_what_writes_a_chunk_is_what_the_code_reads():
     size = chosen[store.WRITE_THREAD_BYTES_VARIABLE]
     assert size["default"] == store.WRITE_THREAD_BYTES == native.THREAD_BYTES == 1 << 18
     assert size["range"] == [0, store.WRITE_THREAD_BYTES_MOST]
-    # The one number that is no setting: the most threads the library ever takes.
-    assert chosen["fixed_in_code"] == {"threads_at_most": store.WRITE_THREADS_MOST}
+    # The numbers that are no settings: the most threads the library ever takes, and
+    # what a token is, which the library and the Python tokenizer must agree on.
+    assert chosen["fixed_in_code"] == {
+        "threads_at_most": store.WRITE_THREADS_MOST,
+        "longest_token_indexed": rows._MAX_TOKEN,
+        "most_digits_of_a_number_in_a_pair_key": 3}
+    assert rows.pair_keys(["999", "999"]) == ["999.999"] and not rows.pair_keys(["1000", "1"])
+    with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "tokens.rs"),
+              encoding="utf-8") as handle:
+        tokens = handle.read()
+    assert "const MAX_TOKEN: usize = %d;" % rows._MAX_TOKEN in tokens
+    assert "const SHORT_NUMBER: usize = 3;" in tokens
+    assert native.WRITE_VARIABLE in chosen["index_keys"]
     with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "write.rs"),
               encoding="utf-8") as handle:
         library = handle.read()
@@ -253,7 +266,34 @@ def test_the_command_that_writes_segments_again_is_a_command():
         assert name in rewrite["does"], name
 
 
+def test_tidying_an_index_is_what_the_code_does(monkeypatch):
+    tidying = DOC["writers"]["tidying_an_index"]
+    assert list(tidying) == ["is", chunk_engine.MAINTENANCE_VARIABLE, "fixed_in_code"]
+    entry = tidying[chunk_engine.MAINTENANCE_VARIABLE]
+    assert entry["default"] == 1 and entry["values"] == [1, 0]
+    monkeypatch.delenv(chunk_engine.MAINTENANCE_VARIABLE, raising=False)
+    assert chunk_engine.background_maintenance() is True
+    for value, wanted in (("1", True), ("0", False), (" 0 ", False), ("", True)):
+        monkeypatch.setenv(chunk_engine.MAINTENANCE_VARIABLE, value)
+        assert chunk_engine.background_maintenance() is wanted
+    for value in ("yes", "off", "2", "-1"):
+        monkeypatch.setenv(chunk_engine.MAINTENANCE_VARIABLE, value)
+        with pytest.raises(EngineError, match=chunk_engine.MAINTENANCE_VARIABLE):
+            chunk_engine.background_maintenance()
+    fixed = tidying["fixed_in_code"]
+    queue = chunk_engine._Maintenance()
+    try:
+        assert fixed["threads_of_a_worker_process"] == queue._pool._max_workers == 1
+        # One round for an index waits; a second offer for it is the same round.
+        assert fixed["rounds_that_wait_for_an_index_at_most"] == 1
+    finally:
+        queue.close()
+
+
 def test_how_a_bucket_is_read_has_the_defaults_and_ranges_of_the_code():
+    again = DOC["how_a_bucket_is_read"]["fixed_in_code"]
+    assert again["pauses_before_a_small_object_is_read_again_from_its_start_seconds"] == \
+        list(objstore.CONTROL_READ_PAUSES)
     reading = DOC["how_a_bucket_is_read"]["settings"]
     footers = DOC["footers_object"]["settings"]
     assert sorted(footers) == sorted([remote.FOOTERS_SEGMENTS_VARIABLE,
@@ -337,6 +377,8 @@ def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
         chunk_engine._CHECK_PAUSE, chunk_engine._CHECK_LONGEST]
     assert fixed["pauses_between_two_questions_of_the_ingest_runner_seconds"] == [
         runner._RESOLVE_PAUSE, runner._RESOLVE_LONGEST]
+    assert fixed["pauses_before_a_reservation_is_looked_for_again_seconds"] == \
+        list(remote.RESERVATION_READ_PAUSES)
     silent = DOC["failures"]["store_silent_when_ingest_checks_its_index_or_writes_a_receipt"]
     assert "unknown" in silent and runner.RESOLVE_VARIABLE in silent
     for name in ("upload_of_new_events_arrives_late", "settings_request_arrives_late",

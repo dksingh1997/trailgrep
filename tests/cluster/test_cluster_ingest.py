@@ -965,3 +965,34 @@ def test_recover_checkpointed_part_before_fresh_work(tmp_path, monkeypatch):
     monkeypatch.setattr(claimer, "_work", work)
     assert claimer._pass(ingestnode._new_report()) == ingestnode._WORKED
     assert taken == [number]
+
+
+def test_a_node_tidies_on_a_thread_of_its_own_unless_it_is_told_not_to(tmp_path, monkeypatch):
+    from trailgrep.engine.chunk.engine import MAINTENANCE_VARIABLE
+
+    def opened(**changes):
+        engine = ingestnode._open_engine(settings_of(tmp_path, **changes))
+        try:
+            return engine._maintenance is not None
+        finally:
+            engine.close()
+
+    monkeypatch.delenv(MAINTENANCE_VARIABLE, raising=False)
+    assert opened() is True
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "1")
+    assert opened() is True
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "0")
+    assert opened() is False
+    # What the node is given as an option goes before what its environment says.
+    assert opened(options={"scan_workers": 0, "background_maintenance": True}) is True
+    assert opened(options={"scan_workers": 0, "background_maintenance": False}) is False
+    # A value that is none is refused, whatever else the node was given.
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "sometimes")
+    for changes in ({}, {"options": {"scan_workers": 0, "background_maintenance": False}}):
+        with pytest.raises(EngineError, match=MAINTENANCE_VARIABLE):
+            opened(**changes)
+    # The server and the tools open the engine without the option, and tidy in the call.
+    monkeypatch.delenv(MAINTENANCE_VARIABLE)
+    engine = engine_of(tmp_path)
+    assert engine._maintenance is None
+    engine.close()

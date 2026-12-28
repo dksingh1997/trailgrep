@@ -56,9 +56,14 @@ def test_each_writer_gives_the_same_index(files, tmp_path, monkeypatch):
         # The text of the rows is taken only where the library writes, and is counted
         # into what that writer takes.
         assert python["row_text_seconds"] == 0
+        # Nor does the library make any key of the word index where Python writes.
+        assert python["key_seconds"] == 0 and python["chunks_with_keys_from_the_library"] == 0
         for name in ("native_writer_one_thread", "native_writer_auto_threads"):
             assert row[name]["chunks_written_by_the_library"] == row["chunks"]
             assert row[name]["chunks_left_to_python"] == 0
+            if native.can_hash_ascii():
+                assert row[name]["chunks_with_keys_from_the_library"] == row["chunks"]
+                assert 0 < row[name]["key_seconds"] < row[name]["ingest_seconds"]
             assert row[name]["ingest_seconds"] > 0 and row[name]["writer_seconds"] > 0
             assert 0 <= row[name]["row_text_seconds"] <= row[name]["writer_seconds"]
             assert row[name]["writer_seconds"] <= row[name]["ingest_seconds"]

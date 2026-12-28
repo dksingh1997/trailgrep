@@ -17,8 +17,10 @@ Then what is not given to the library: rows that hold something JSON does not ha
 (`rows.Prepared.plain` says which), rows `json.dumps` does not take, and everything
 when `TRAILGREP_CHUNK_NATIVE_WRITE` is `off`. And what the library is given and hands
 back: a row with a key twice, a chunk too large to hand over, a library that fails or
-is gone. Last, an event that its giver goes on changing: the chunk holds it as it was
-when the engine took it.
+is gone. Then an event that its giver goes on changing: the chunk holds it as it was
+when the engine took it. Last, the keys of the word index: where the library writes
+chunks it makes the keys of ASCII values as well, and they are the keys the Python
+tokenizer makes.
 
 The whole module is skipped when the library is not built (`native/build.sh`) or was
 built before it had a writer.
@@ -30,6 +32,8 @@ import decimal
 import enum
 import json
 import os
+import random
+import string
 import struct
 import sys
 import threading
@@ -38,7 +42,8 @@ import zlib
 import pytest
 
 from trailgrep.engine import EngineError, open_engine
-from trailgrep.engine.chunk import codec, native, store
+from trailgrep.engine.chunk import codec, native, store, tokenindex
+from trailgrep.engine.chunk import rows as chunk_rows
 from trailgrep.engine.chunk.maintain import SegmentWriter
 from trailgrep.engine.chunk.rows import prepare
 from trailgrep.engine.chunk.store import WRITE_THREADS_VARIABLE, Formats
@@ -918,4 +923,182 @@ def test_the_writer_of_a_segment_keeps_the_text_of_each_row(fresh, tmp_path):
     fresh.setenv(native.WRITE_VARIABLE, "off")
     engine = open_engine("chunk", str(tmp_path / "t"), scan_workers=0)
     assert SegmentWriter(engine._folder("t"))._texts is None
+    engine.close()
+
+
+# --------------------------------------------------------------------------- index keys
+
+
+#: A library from before it made keys still writes chunks: these tests need a newer one.
+makes_keys = pytest.mark.skipif(not native.can_hash_ascii(),
+                                reason="the native library was built before it made index keys")
+
+LONGEST = chunk_rows._MAX_TOKEN
+#: Values at every edge of what a token and a pair key are.
+VALUES = [
+    "", " ", "a", "A", "Z9", "CreateKeyPair", "HELLO_world", "x.A" * 20, "a-b_c.d/e:f@g",
+    "10.0.0.1", "192.168.1.254", "1.2.3", "1..2", "1 - 2", "1_2", "3---4", "12 345 6789 0",
+    "999.999", "999.1000", "1000.1", "0001", "000", "1a.2", "1.a.2", "a1 2 3b", "1.2a", "07.x.08",
+    "2026-12-20T10:00:00Z", "arn:aws:iam::123456789012:role/test", "9 " + "A" * 255 + " 8",
+    "9 " + "A" * 254 + " 8", "7." + "1" * 255 + ".7", "a" * 253, "a" * LONGEST,
+    "A" * (LONGEST + 1), "b" * 600, "1" * LONGEST + " 2", "\t1\n2\r3", "\x7f1\x7f2",
+    "\x011\x1f2", "~!@#$%^&*()", "[1]{2}(3)<4>", "1,2;3|4", "x=1&y=22&z=333&w=4444",
+] + list(string.printable)
+
+
+def python_keys(values):
+    """The keys of values as `prepare` makes them where no library is asked."""
+    found = set()
+    chunk_rows._add_all_tokens(list(values), found)
+    return set(tokenindex.token_hash(token) for token in found)
+
+
+def spare_keys(values):
+    """And as the writer of a segment makes them when its library is gone."""
+    return set(tokenindex.token_hash(token) for token in chunk_rows.tokens_of(values))
+
+
+def random_values(seed, count=400):
+    """Short values that are mostly digits and what stands between them: what makes
+    pair keys, which letters alone would seldom do."""
+    rand = random.Random(seed)
+    letters = "0123456789" * 3 + "abXY" + ".-_ :/,@\t" * 2
+    return ["".join(rand.choice(letters) for _ in range(rand.randrange(1, 40)))
+            for _ in range(count)]
+
+
+@makes_keys
+@pytest.mark.parametrize("seed", [None, 0, 1, 2, 3])
+def test_the_library_makes_the_keys_the_python_tokenizer_makes(seed):
+    """One value at a time, so that a difference names its value."""
+    for value in VALUES if seed is None else random_values(seed):
+        wanted = python_keys([value])
+        assert spare_keys([value]) == wanted, repr(value)
+        if value:
+            assert set(native.ascii_hashes([value])) == wanted, repr(value)
+
+
+@makes_keys
+def test_the_keys_of_one_call_never_join_two_values():
+    pair = tokenindex.token_hash("10.0")
+    assert pair in native.ascii_hashes(["10 0"]) and pair in native.ascii_hashes(["10", "10.0"])
+    assert pair not in native.ascii_hashes(["10", "0"])
+    values = VALUES[1:] + random_values(7)
+    assert set(native.ascii_hashes([value for value in values if value])) == python_keys(values)
+    # What is not ASCII is not the library's: it says so and makes nothing of it.
+    with pytest.raises(UnicodeEncodeError):
+        native.ascii_hashes(["caf\u00e9"])
+
+
+def keys_written(tmp_path, name, events, rows=64):
+    """The keys of every chunk of the segments a writer makes of `events`, and how
+    often the library was asked for keys."""
+    engine = open_engine("chunk", str(tmp_path / name), scan_workers=0)
+    engine.create_index("t")
+    writer = SegmentWriter(engine._folder("t"), chunk_rows=rows, segment_chunks=4)
+    built, asked = [], []
+    build, hashes = writer.formats.build, native.ascii_hashes
+
+    def record(sets):
+        built.append([set(chunk) for chunk in sets])
+        return build(sets)
+
+    def counted(values):
+        asked.append(len(values))
+        return hashes(values)
+
+    writer.formats.build = record
+    native.ascii_hashes = counted
+    try:
+        for event in events:
+            assert writer.add(dict(event))
+        writer.close()
+    finally:
+        native.ascii_hashes = hashes
+        engine.close()
+    return built, len(asked)
+
+
+def mixed_events():
+    """Events with what the library is given and what it is not: text outside ASCII,
+    a NUL, a token at the longest length and past it, numbers side by side."""
+    events = make_corpus(700, seed=11)
+    for number, value in enumerate(VALUES + random_values(5, 150) + [
+            "caf\u00e9 10 0", "\u0130stanbul", "K\u212aelvin", "1\x002", "a\x00b 3 4",
+            "\u00e9" * 300, "x" * 5000]):
+        events.append({"_time": "2026-12-20T11:%02d:%02dZ" % divmod(number % 3600, 60),
+                       "value": value, "more": [value, {"deep": value.upper()}], "n": number})
+    return events
+
+
+@makes_keys
+def test_an_index_has_the_same_keys_whoever_made_them(fresh, tmp_path):
+    """Chunk by chunk, and the library is asked only where it writes the chunks."""
+    events = mixed_events()
+    fresh.setenv(native.WRITE_VARIABLE, "off")
+    python, asked = keys_written(tmp_path, "python", events)
+    assert asked == 0 and len(python) > 2 and all(python[0])
+    fresh.delenv(native.WRITE_VARIABLE)
+    library, asked = keys_written(tmp_path, "library", events)
+    assert asked >= sum(len(segment) for segment in library) - 1
+    assert library == python
+    # Without the reader there is no writer, and so no keys from the library either.
+    fresh.setenv(native.MODE_VARIABLE, "off")
+    assert keys_written(tmp_path, "neither", events) == (python, 0)
+
+
+@makes_keys
+def test_the_keys_come_from_python_when_the_library_cannot_be_asked(fresh, tmp_path):
+    """The values were set aside for the library, and then it is gone: the chunk is
+    cut all the same, with the keys the library would have made."""
+    events = mixed_events()
+    wanted, asked = keys_written(tmp_path, "whole", events)
+    assert asked
+
+    def gone(values):
+        raise native.NativeError("the library is gone")
+
+    fresh.setattr(native, "ascii_hashes", gone)
+    engine = open_engine("chunk", str(tmp_path / "gone"), scan_workers=0)
+    engine.create_index("t")
+    writer = SegmentWriter(engine._folder("t"), chunk_rows=64, segment_chunks=4)
+    assert writer._ascii == []
+    built, build = [], writer.formats.build
+    writer.formats.build = lambda sets: built.append([set(one) for one in sets]) or build(sets)
+    for event in events:
+        assert writer.add(dict(event))
+    writer.close()
+    engine.close()
+    assert built == wanted
+
+
+@makes_keys
+def test_a_library_from_before_it_made_keys_leaves_them_to_python(fresh, tmp_path):
+    events = mixed_events()
+    wanted, _ = keys_written(tmp_path, "now", events)
+    fresh.setattr(native._library(), "ascii_hashes", None)
+    assert not native.can_hash_ascii() and native.can_write()
+    engine = open_engine("chunk", str(tmp_path / "before"), scan_workers=0)
+    engine.create_index("t")
+    assert engine.writer == "native" and SegmentWriter(engine._folder("t"))._ascii is None
+    engine.close()
+    assert keys_written(tmp_path, "older", events) == (wanted, 0)
+
+
+def test_a_writer_that_cannot_say_whether_it_makes_keys_makes_none(fresh, tmp_path):
+    """Asked when a chunk is begun: a library that cannot be loaded then is not asked
+    for keys when the chunk is cut."""
+    engine = open_engine("chunk", str(tmp_path / "t"), scan_workers=0)
+    engine.create_index("t")
+
+    def gone():
+        raise native.NativeError("the library is gone")
+
+    fresh.setattr(native, "can_hash_ascii", gone)
+    writer = SegmentWriter(engine._folder("t"))
+    assert writer._ascii is None
+    assert writer.add({"_time": TIME, "value": "10 0"})
+    assert tokenindex.token_hash("10.0") in set(
+        tokenindex.token_hash(token) for token in writer._tokens)
+    writer.abort()
     engine.close()

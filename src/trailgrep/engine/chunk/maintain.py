@@ -11,9 +11,10 @@ the token index small: a token that is in many chunks of one segment is stored o
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from .rows import ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, visible
+from .rows import (ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, tokens_of,
+                   visible)
 from .segment import ChunkInfo, Segment, identify_chunks, new_chunk_uid, new_segment_id
 from .store import CURRENT, Formats, IndexFolder
 
@@ -65,6 +66,18 @@ def _types_of(counts: Dict[str, int], rows: int) -> Dict[str, int]:
     return {"*": rows} if len(counts) > MAX_TYPES or "*" in counts else counts
 
 
+def _makes_keys(writer: Any) -> bool:
+    """Whether the native writer makes index keys (`native.can_hash_ascii`). A
+    library that cannot be asked makes none."""
+    asks = getattr(writer, "can_hash_ascii", None)
+    if asks is None:
+        return False
+    try:
+        return bool(asks())
+    except writer.NativeError:
+        return False
+
+
 class SegmentWriter(object):
     """Events in, segments out. `add` buffers; `close` writes what is left, and `abort`
     drops it. `index_uid` is the identity of the index the events are for
@@ -104,9 +117,6 @@ class SegmentWriter(object):
         self._rows: List[Dict[str, Any]] = []
         self._tokens: Set[str] = set()
         self._seen: Set[str] = set()
-        native = self.formats.native
-        self._ascii: Optional[List[str]] = (
-            [] if self.formats.compact and native and native.can_hash_ascii() else None)
         self._types: Dict[str, int] = {}
         self._low: Optional[int] = None
         self._high: Optional[int] = None
@@ -115,8 +125,14 @@ class SegmentWriter(object):
         #: (`rows.Prepared.text`): what the native writer writes the chunk from. None
         #: once a row has no such text, and where chunks are not written natively:
         #: the Python writer then writes the chunk from the rows.
-        self._texts: Optional[List[bytes]] = \
-            [] if getattr(self.formats, "writer", None) is not None else None
+        writer = getattr(self.formats, "writer", None)
+        self._texts: Optional[List[bytes]] = [] if writer is not None else None
+        #: The ASCII values of the rows so far, where the native writer makes their
+        #: index keys in one call when the chunk is cut (`native.ascii_hashes`); the
+        #: tokens of every other value are in `_tokens`. None where chunks are not
+        #: written natively (`TRAILGREP_CHUNK_NATIVE_WRITE=off`, no library, a library
+        #: from before it made keys): every token is then in `_tokens`.
+        self._ascii: Optional[List[str]] = [] if _makes_keys(writer) else None
 
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
@@ -154,11 +170,22 @@ class SegmentWriter(object):
         self._chunks.append((info, blob))
         hashes = {token_hash(token) for token in self._tokens}
         if self._ascii:
-            hashes.update(self.formats.native.ascii_hashes(self._ascii))
+            hashes.update(self._keys_of(self._ascii))
         self._hashes.append(hashes)
         self._start()
         if len(self._chunks) >= self.segment_chunks:
             self._flush()
+
+    def _keys_of(self, values: List[str]) -> Iterable[int]:
+        """The index keys of the ASCII values that were set aside for the library.
+        When the library cannot be asked any more, the Python tokenizer makes the
+        same keys from the same values: the events are stored either way."""
+        writer = self.formats.writer
+        try:
+            return writer.ascii_hashes(values)
+        except writer.NativeError:
+            token_hash = self.formats.token_hash
+            return [token_hash(token) for token in tokens_of(values)]
 
     def _flush(self) -> None:
         if not self._chunks:
