@@ -870,3 +870,32 @@ def test_the_files_a_node_left_out_are_counted_over_its_worker_processes():
     other = dict(ingestnode._new_report(), changed=1, ok=True)
     assert ingestnode._summed([one, other], 1.0, 2)["changed"] == 3
 
+
+
+@pytest.mark.parametrize("damage", ["short", "unknown", "negative", "bad_type", "pending"])
+def test_corrupt_progress_cannot_silently_repeat_or_skip_an_object(tmp_path, damage):
+    store = LocalStore(str(tmp_path / "state"))
+    first = part_state(store, 1)
+    first.progress([("a", "e1", 10)])
+    with store.open(first.own) as file:
+        data = json.load(file)
+    if damage == "short":
+        data["files"]["a"].pop()
+    elif damage == "unknown":
+        data["files"]["a"][1] = "unknown"
+    elif damage == "negative":
+        data["files"]["a"][2] = -1
+    elif damage == "bad_type":
+        data["files"]["a"][2] = 1.5
+    else:
+        data["pending"] = {"missing": {}}
+    store.put(first.own, json.dumps(data).encode())
+    with pytest.raises(ValueError, match="cannot read"):
+        part_state(store, 2).load()
+
+
+def test_unstable_checkpoint_listing_never_becomes_an_empty_partition(tmp_path):
+    state = part_state(LocalStore(str(tmp_path / "state")), 1)
+    state.names = lambda: ["parts/p0000.g0000000003.state.json"]
+    with pytest.raises(ValueError, match="every read"):
+        state.load()
