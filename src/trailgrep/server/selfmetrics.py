@@ -119,6 +119,20 @@ def register_collectors(app: Any) -> None:
                        "1 when the search engine answered its last check, 0 when it did "
                        "not.", [({}, engine_state())])]
 
+    def integrity() -> List[Sample]:
+        # Health refresh owns the IO. Scraping never initiates a full bucket survey.
+        last = getattr(app, "index_verification", None)
+        if not last:
+            return []
+        readings = {"integrity_ok": int(not (last["failed"] or last["unresolved"])),
+                    "unverified": last["failed"], "unresolved_receipts": last["unresolved"],
+                    "live_bytes": last["bytes"], "live_chunks": last["chunks"],
+                    "live_segments": last["segments"], "live_events": last["events"],
+                    "last_check_timestamp_seconds": last["checked_at"]}
+        return [Sample("trailgrep_index_" + key, "gauge",
+                       "Latest publication integrity survey, " + key.replace("_", " "),
+                       [({}, value)]) for key, value in readings.items()]
+
     def read_store() -> Dict[str, Any]:
         store = app.store
         found = {"alerts": store.count("alerts"),
@@ -189,5 +203,5 @@ def register_collectors(app: Any) -> None:
                    "Size of the disk that holds the data directory.", [({}, found[1])]),
         ]
 
-    for collect in (build, scheduler, engine, store, process, disk):
+    for collect in (build, scheduler, engine, store, process, disk, integrity):
         metrics.add_collector(collect, collect.__name__)
