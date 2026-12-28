@@ -382,6 +382,7 @@ def test_pages_may_show_backup_and_restore_and_a_wrong_flag_is_still_caught():
     assert doc.beyond_spec() == doc._BEYOND_SPEC_FLAGS, "the fallback list is out of date"
     assert checker.check("trailgrep backup trailgrep-backup.tar.gz") == []
     assert checker.check("trailgrep backup /srv/backups/trailgrep-backup.tar.gz --force") == []
+    assert checker.check("trailgrep backup /srv/backups/latest.tar.gz --force --every 300") == []
     assert checker.check("trailgrep restore --check trailgrep-backup.tar.gz") == []
     assert checker.check("trailgrep --data-dir /srv/data restore trailgrep-backup.tar.gz --force") \
         in ([], ["unknown command `--data-dir`"])

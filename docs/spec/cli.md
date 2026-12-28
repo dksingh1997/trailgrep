@@ -26,7 +26,7 @@ message that says to name the engine.
 
 | Command | What it does |
 |---|---|
-| `trailgrep serve [--listen 127.0.0.1:8280] [--no-workers]` | Run the API, the web app, the ingest workers and the detection scheduler in one process. With `--no-workers`: the API and the web app only |
+| `trailgrep serve [--listen 127.0.0.1:8280] [--no-workers] [--failover]` | Run the API, web app, ingest workers and detection scheduler in one process. `--no-workers` serves only the API and web app. `--failover` waits for exclusive local ownership before opening the store and listening. |
 | `trailgrep doctor` | Check Python, the engine, the data directory and object storage access; print fixes |
 | `trailgrep demo [--size 200MB] [--remove]` | Generate sample logs, ingest them, load the starter rules, print the URL. `--remove` takes the demo data out again |
 | `trailgrep sources list [--category <name>]` / `trailgrep sources show <type>` | Built-in source types and their setup notes |

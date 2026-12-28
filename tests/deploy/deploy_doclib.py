@@ -188,7 +188,7 @@ GLOBAL_FLAGS = {"--json", "--data-dir", "--engine-url", "--api-url", "--api-key"
 BEYOND_SPEC = ("backup", "restore")
 #: The flags of those commands when the parser cannot be built (another package's command
 #: module failing to import must not fail the documentation tests).
-_BEYOND_SPEC_FLAGS = {"backup": {"--force"}, "restore": {"--force", "--check"}}
+_BEYOND_SPEC_FLAGS = {"backup": {"--every", "--force"}, "restore": {"--force", "--check"}}
 
 
 def beyond_spec() -> Dict[str, Set[str]]:
