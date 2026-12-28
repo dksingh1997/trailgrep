@@ -201,13 +201,21 @@ def read_current(store: Any, key: str) -> bytes:
     Discard the prefix and reopen from byte zero. A caller that has consumed
     bytes, or needs a particular version of a source object, must not use this.
     """
+    def read() -> bytes:
+        with contextlib.closing(store.open(key)) as stream:
+            return stream.read()
+
+    return _read_control(read)
+
+
+def _read_control(read: Callable[[], Any]) -> Any:
+    """Retry a complete control read, never a write or a partly consumed stream."""
     from ..aws.s3 import IncompleteBody
 
     delays = iter((0.02, 0.08))
     while True:
         try:
-            with store.open(key) as stream:
-                return stream.read()
+            return read()
         except IncompleteBody:
             delay = next(delays, None)
             if delay is None:
@@ -222,9 +230,9 @@ def read_tagged(store: Any, key: str) -> Tuple[bytes, str]:
     FileNotFoundError when the object is absent."""
     tagged = getattr(store, "read_tagged", None)
     if tagged is not None:
-        return tagged(key)
-    with store.open(key) as stream:
-        return stream.read(), ""
+        # Discard the partial response's etag along with its bytes.
+        return _read_control(lambda: tagged(key))
+    return read_current(store, key), ""
 
 
 def open_listed(store: Any, info: ObjectInfo

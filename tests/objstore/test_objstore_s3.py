@@ -342,3 +342,15 @@ def test_control_read_is_bounded_on_permanent_short_body(monkeypatch):
     with pytest.raises(IncompleteBody):
         read_current(store, "state")
     assert len(gets(server)) == 3
+
+
+def test_tagged_control_read_discards_torn_body_and_its_etag_together():
+    from trailgrep.objstore import read_tagged
+
+    store, server = s3_store()
+    store.put("receipt", b"VOID")
+    current = next(store.list("receipt"))
+    server.failures.append(Response(200, {"content-length": "7", "etag": '"earlier"'},
+                                    stream=Dropping(b"PENDING", 5)))
+    assert read_tagged(store, "receipt") == (b"VOID", current.etag)
+    assert [r.headers.get("Range") for r in gets(server)] == [None, "bytes=5-", None]

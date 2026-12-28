@@ -770,13 +770,11 @@ class Bucket(object):
 
     def get(self, key: str) -> bytes:
         """A whole object. FileNotFoundError when it is not there."""
+        from ...objstore import read_current
+
         self._count("gets")
         try:
-            stream = self.store.open(key)
-            try:
-                data = stream.read()
-            finally:
-                stream.close()
+            data = read_current(self.store, key)
         except (FileNotFoundError, EngineError):
             raise
         except Exception as err:  # noqa: BLE001
