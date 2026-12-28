@@ -602,3 +602,41 @@ def test_a_backup_under_the_default_prefix_says_nothing_about_it(data, tmp_path,
     code, out, err = run(tmp_path, "--data-dir", str(tmp_path / "restored"), "restore",
                          str(target))
     assert code == 0 and "Warning" not in out and "Index prefix" not in out
+
+
+def test_periodic_backup_checks_target_and_survives_a_failed_generation(data, tmp_path,
+                                                                         monkeypatch):
+    target = tmp_path / "warm.tar.gz"
+    args = ["--data-dir", str(data), "backup", str(target), "--every", "30"]
+    assert run(tmp_path, *args)[0] == 2
+    assert run(tmp_path, *args, "--force", "--every", "0")[0] == 2
+    assert run(tmp_path, "backup", str(data / "copy"), "--data-dir", str(data),
+               "--force", "--every", "30")[0] == 2
+    times, copies = [], []
+    check = engine.verify
+
+    def verify(path):
+        if len(times) == 1:
+            return ["interrupted archive"]
+        return check(path)
+
+    def sleep(seconds):
+        times.append(seconds)
+        assert check(str(target)) == []
+        copies.append(target.read_bytes())
+        if len(times) == 1:
+            with sqlite3.connect(str(data / "trailgrep.db")) as db:
+                db.execute("INSERT INTO things(name) VALUES ('after')")
+        if len(times) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(engine, "verify", verify)
+    err = io.StringIO()
+    cli_main(args + ["--force"], env={}, stdout=io.StringIO(), stderr=err,
+             stdin=io.StringIO(""), deps=Deps(clock=lambda: NOW + sum(times), sleep=sleep))
+    assert times == [30, 30, 30]
+    assert "interrupted archive" in err.getvalue()
+    assert copies[0] == copies[1] and copies[2] != copies[1]
+    destination = tmp_path / "recovered"
+    engine.restore(str(target), str(destination))
+    assert names_of(destination / "trailgrep.db")[-1] == "after"

@@ -26,6 +26,9 @@ def register(commands: Any, common: Any) -> None:
                                    "compressed)")
     save.add_argument("--force", action="store_true",
                       help="replace the file when it exists")
+    save.add_argument("--every", type=int, metavar="SECONDS",
+                      help="refresh a verified snapshot on a separate path every N seconds "
+                           "after completion, until stopped (requires --force)")
     load = leaf(commands, common, "restore", restore_run,
                 "Restore the data directory from a backup file",
                 epilog="Stop the server first. The backup is checked against its "
@@ -81,12 +84,33 @@ def backup_run(ctx: Context) -> int:
     from trailgrep.server import backup as engine
     _local(ctx, "`trailgrep backup`")
     target = os.path.abspath(os.path.expanduser(ctx.args.file))
-    try:
-        manifest = engine.backup(ctx.data_dir, target, now=ctx.now,
-                                 force=bool(ctx.args.force),
-                                 index_prefix=engine_index_prefix())
-    except engine.BackupError as err:
-        raise CliError(str(err))
+    interval = ctx.args.every
+    if interval is not None:
+        if interval < 1 or not ctx.args.force:
+            raise UsageError("--every needs a positive number of seconds and --force")
+        source = os.path.realpath(ctx.data_dir)
+        if os.path.commonpath([source, os.path.realpath(os.path.dirname(target))]) == source:
+            raise UsageError("Keep the recovery snapshot outside the live data directory.")
+    prefix = engine_index_prefix()
+    while True:
+        try:
+            manifest = engine.backup(ctx.data_dir, target, now=ctx.deps.clock(),
+                                     force=bool(ctx.args.force), index_prefix=prefix,
+                                     verify_copy=interval is not None)
+        except (engine.BackupError, OSError) as err:
+            if interval is None:
+                raise CliError(str(err))
+            ctx.stderr.write("Backup failed, retrying in %d seconds. %s\n" % (interval, err))
+            ctx.stderr.flush()
+        else:
+            _show_backup(ctx, target, manifest)
+            ctx.stdout.flush()
+        if interval is None:
+            return 0
+        ctx.deps.sleep(interval)
+
+
+def _show_backup(ctx: Context, target: str, manifest: Dict[str, Any]) -> None:
     left = manifest.get("not_included") or {}
     lines = ["Backup written to %s (%s)." % (target, output.human_bytes(
         os.path.getsize(target)))]
@@ -104,7 +128,6 @@ def backup_run(ctx: Context) -> int:
     shown = dict(manifest)
     shown["file"] = target
     ctx.emit(shown, "\n".join(lines))
-    return 0
 
 
 def restore_run(ctx: Context) -> int:

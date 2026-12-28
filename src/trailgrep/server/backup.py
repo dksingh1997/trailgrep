@@ -192,8 +192,8 @@ def _mode(target: str) -> str:
 
 
 def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool = False,
-           version: Optional[str] = None, index_prefix: Optional[str] = None
-           ) -> Dict[str, Any]:
+           version: Optional[str] = None, index_prefix: Optional[str] = None,
+           verify_copy: bool = False) -> Dict[str, Any]:
     """Write a backup of `data_dir` to the file `target` and return its manifest.
 
     Raises `BackupError` when the data directory holds no database, when `target`
@@ -269,7 +269,24 @@ def backup(data_dir: str, target: str, now: Optional[float] = None, force: bool 
                 with open(copy, "rb") as handle:
                     archive.addfile(info, handle)
         os.chmod(partial, 0o600)
+        if verify_copy:
+            # Reopen and check the actual archive before replacing a recovery
+            # point. Its format is detected from the contents, not the suffix.
+            try:
+                problems = verify(partial)
+            except (tarfile.TarError, EOFError) as err:
+                raise BackupError("Recovery snapshot is unreadable: %s" % err) from err
+            if problems:
+                raise BackupError("Recovery snapshot failed verification: %s" % problems[0])
+            with open(partial, "r+b") as handle:
+                os.fsync(handle.fileno())
         os.replace(partial, target)
+        if verify_copy and hasattr(os, "O_DIRECTORY"):
+            descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
         return manifest
     except OSError as err:
         raise BackupError("The backup could not be written to %s: %s." % (
