@@ -304,6 +304,41 @@ def test_get_blob_ranges():
     assert server.requests[-1].headers["x-ms-range"] == "bytes=2-5"
 
 
+class Dropping(io.RawIOBase):
+    """A body whose connection closes after `good` bytes."""
+
+    def __init__(self, data, good):
+        io.RawIOBase.__init__(self)
+        self.data, self.good, self.sent = data, good, 0
+
+    def read(self, size=-1):
+        piece = self.data[self.sent:min(self.good, self.sent + (size if size > 0 else self.good))]
+        self.sent += len(piece)
+        return piece
+
+
+def test_a_ranged_read_that_broke_off_is_finished_with_the_rest_of_the_range():
+    store, server, _ = make()
+    data = bytes(range(256)) * 40
+    store.put("k", data)
+    etag = store.client.get_blob_properties("logs", "k")["ETag"]
+    server.failures.append(Response(
+        206, {"content-length": "3000", "etag": '"%s"' % (etag,),
+              "content-range": "bytes 2000-4999/10240"},
+        stream=Dropping(data[2000:5000], 1000)))
+    assert store.read_range("k", 2000, 3000) == data[2000:5000]
+    resume = server.requests[-1]
+    assert resume.headers["x-ms-range"] == "bytes=3000-4999"
+    assert resume.headers["If-Match"] == '"%s"' % (etag,)
+    # A whole blob is asked for from where it broke to its end, as before.
+    server.failures.append(Response(200, {"content-length": str(len(data)),
+                                          "etag": '"%s"' % (etag,)},
+                                    stream=Dropping(data, 1000)))
+    with store.open("k") as body:
+        assert body.read() == data
+    assert server.requests[-1].headers["x-ms-range"] == "bytes=1000-"
+
+
 def test_ranged_reads_and_one_level_listings():
     """What the chunk engine asks of a store: a part of a blob with one request, and a
     listing that leaves out what lies behind a delimiter."""

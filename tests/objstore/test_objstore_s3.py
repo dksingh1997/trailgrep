@@ -311,6 +311,23 @@ def test_the_rest_of_a_body_that_broke_off_is_asked_for_of_the_listed_object():
     assert caught.value.__context__.status == 412
 
 
+def test_a_ranged_read_that_broke_off_is_finished_with_the_rest_of_the_range():
+    """What the chunk engine asks of a store is a part of an object. A connection that
+    drops in the middle of it costs one more request, and not the search."""
+    from trailgrep.objstore import read_range
+
+    store, server = s3_store()
+    data = bytes(range(256)) * 40
+    store.put("k", data)
+    quoted = '"%s"' % next(store.list("k")).etag
+    server.failures.append(Response(
+        206, {"content-length": "3000", "etag": quoted, "content-range": "bytes 2000-4999/10240"},
+        stream=Dropping(data[2000:5000], 1000)))
+    assert read_range(store, "k", 2000, 3000) == data[2000:5000]
+    resume = server.requests[-1]
+    assert (resume.headers["Range"], resume.headers["If-Match"]) == ("bytes=3000-4999", quoted)
+
+
 def test_an_answer_with_a_weak_or_quoted_etag_is_the_listed_object():
     store, server = s3_store()
     store.put("k", b"data")

@@ -24,7 +24,7 @@ from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optio
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from trailgrep.aws.http import Request, TransportError, urllib_transport
-from trailgrep.aws.s3 import StreamingBody, _prepare_body
+from trailgrep.aws.s3 import IncompleteBody, StreamingBody, _prepare_body, body_span, rest_of
 from trailgrep.aws.xmlutil import XmlError, parse_xml, text
 
 from . import Data, InvalidKey, ObjectChanged, ObjectInfo, ObjectStoreError, _plain_etag
@@ -276,12 +276,21 @@ class AzureBlobClient(object):
         reply = self._metadata(response)
         etag = response.header("etag")
 
+        # A whole blob, or the range the service says it sent (see `S3Client.get_object`).
+        span = body_span(response.status, reply["ContentLength"], reply["ContentRange"])
+
         def reopen(offset: int) -> BinaryIO:
+            wanted, expected = rest_of(span, offset, response.status != 206)
             again = self._call("GET", container, blob, ok=(206,), headers={
-                "x-ms-range": "bytes=%d-" % (offset,), "If-Match": etag})
+                "x-ms-range": wanted, "If-Match": etag})
+            meta = self._metadata(again)
+            if ((meta["ContentRange"] and meta["ContentRange"] != expected)
+                    or meta["ContentLength"] not in (None, reply["ContentLength"] - offset)):
+                again.close()
+                raise IncompleteBody("resumed blob range changed")
             return again.stream
 
-        resumable = range is None and bool(etag) and reply["ContentLength"] is not None
+        resumable = bool(etag) and span is not None
         reply["Body"] = StreamingBody(response.stream, reply["ContentLength"],
                                       reopen if resumable else None)
         return reply

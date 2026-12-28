@@ -41,6 +41,7 @@ BACKOFF_CAP = 20.0
 SPOOL_BYTES = 8 * 1024 * 1024
 BODY_RESUMES = 3
 _DNS_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 _REGION = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -67,6 +68,37 @@ class S3Error(Exception):
 
 class IncompleteBody(OSError):
     """The connection ended before the whole object arrived, and resuming did not help."""
+
+
+def body_span(status: int, length: Optional[int],
+              content_range: Optional[str]) -> Optional[Tuple[int, int, str]]:
+    """Where the body of a GET lies in its object: the first byte, the last byte, and the
+    size of the object as the store wrote it (`*` when it did not say). None when that
+    cannot be told, and a body that breaks cannot be asked for again.
+
+    A whole object (status 200) starts at byte 0. A range (status 206) lies where
+    `Content-Range` says, when that agrees with the length of the body: what was asked
+    for is not what was sent when the object is shorter, or the range counted from its
+    end."""
+    if length is None:
+        return None
+    if status != 206:
+        return 0, length - 1, str(length)
+    said = _CONTENT_RANGE.match((content_range or "").strip())
+    if said is None:
+        return None
+    first, last = int(said.group(1)), int(said.group(2))
+    if last - first + 1 != length:
+        return None
+    return first, last, said.group(3)
+
+
+def rest_of(span: Tuple[int, int, str], offset: int, whole: bool) -> Tuple[str, str]:
+    """For a body that broke after `offset` bytes: the `Range` to ask for the rest with,
+    and the `Content-Range` the answer has to carry."""
+    first, last, size = span
+    return ("bytes=%d-%s" % (first + offset, "" if whole else last),
+            "bytes %d-%d/%s" % (first + offset, last, size))
 
 
 class StreamingBody(io.RawIOBase):
@@ -457,23 +489,28 @@ class S3Client(object):
         reply = self._metadata(response)
         etag = reply["ETag"]
 
+        # A whole object, or the range the store says it sent: a ranged read that
+        # breaks is asked for again as well. Until 28 December 2026 only a whole
+        # object was, and a search failed when the connection to the bucket dropped
+        # in the middle of a chunk.
+        span = body_span(response.status, reply["ContentLength"], reply["ContentRange"])
+
         def reopen(offset: int) -> BinaryIO:
-            # Only for a whole-object read: ask for the rest of the same version.
+            # Ask for the rest of what was sent, of the same version.
+            wanted, expected = rest_of(span, offset, response.status != 206)
             again = self._call("GET", Bucket, Key, ok=(206,), headers={
-                "Range": "bytes=%d-" % (offset,), "If-Match": etag})
+                "Range": wanted, "If-Match": etag})
             # Some compatible services ignore If-Match or serve the wrong
             # range. Never join that response to the previously delivered bytes.
             meta = self._metadata(again)
-            length = reply["ContentLength"]
-            expected = "bytes %d-%d/%d" % (offset, length - 1, length)
             if ((meta["ETag"] and meta["ETag"] != etag)
                     or (meta["ContentRange"] and meta["ContentRange"] != expected)
-                    or meta["ContentLength"] not in (None, length - offset)):
+                    or meta["ContentLength"] not in (None, reply["ContentLength"] - offset)):
                 again.close()
                 raise IncompleteBody("resumed object version or range changed")
             return again.stream
 
-        resumable = Range is None and bool(etag) and reply["ContentLength"] is not None
+        resumable = bool(etag) and span is not None
         reply["Body"] = StreamingBody(response.stream, reply["ContentLength"],
                                       reopen if resumable else None)
         return reply

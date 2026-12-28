@@ -243,6 +243,7 @@ so stop every node of a job before you upgrade them.
 | A search node fails in the middle of a search | Its chunks go to the other nodes in the same search. The search does not fail |
 | A search node is frozen, or its machine hangs, while a search waits for it | The search asks it every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2) whether it is there. Its chunks are asked of another node after the first look it misses, and it is given up when that node answers or it misses a second look |
 | A search node is there and slow, or one request of it hangs | After `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5) its chunks are also asked of another node, and of a third when the second is as slow. The first answer is used. The node stays in the list |
+| The connection to the bucket drops while a search reads a part of a segment | The rest of that part is asked for again, of the same version, three times at most. The search does not fail |
 | A worker process of a search node is killed, as the system does to a process that takes too much memory | Under a search, the node reads the chunks of that request itself. The next search gets a new set of worker processes, also when the worker was killed between two searches |
 | Every search node is gone | The worker processes of the server read the chunks. The search is slower and does not fail |
 | An ingest node is stopped | It writes its progress and releases its parts. Another node goes on at once, in the middle of the file |
