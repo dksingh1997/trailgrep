@@ -151,3 +151,15 @@ def test_only_documentation_and_private_addresses(made):
             except ValueError:
                 continue    # not an address: a part is above 255
             assert any(address in net for net in allowed), (entry["key"], found)
+
+
+def test_demo_utc_fields_preserve_precision_and_folder_boundaries():
+    moment = NOW + 3 * 60 + 1.125
+    assert objects.iso(moment) == "2026-12-20T14:03:01Z"
+    assert objects.iso_millis(moment) == "2026-12-20T14:03:01.125Z"
+    assert objects.iso_micros(moment) == "2026-12-20T14:03:01.125000Z"
+    assert objects.iso_nanos(moment) == "2026-12-20T14:03:01.125000000Z"
+    assert objects.folders(moment) == "2026/12/20"
+    assert objects.folders(moment, hour=True) == "2026/12/20/14"
+    assert objects.folders(moment, minute=True) == "2026/12/20/14/03"
+    assert objects.folders(951782400, minute=True) == "2000/02/29/00/00"
