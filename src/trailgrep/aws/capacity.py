@@ -151,16 +151,21 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
     _count(1)
     measurements.observe("storage_wait_seconds", admitted - started, {"operation": op})
     settled = False
+    successful = False
+    settle_lock = threading.Lock()
 
     def finish(ok: bool) -> None:
         nonlocal settled
-        if settled:
-            return
-        settled = True
+        # A cancellation may close the stream at the same time as EOF. Never
+        # release a file descriptor twice, even if its number was reused.
+        with settle_lock:
+            if settled:
+                return
+            settled = True
         release()
         _count(-1)
         measurements.inc("storage_requests_total", labels={
-            "operation": op, "outcome": "ok" if ok else "error"})
+            "operation": op, "outcome": "ok" if ok and successful else "error"})
         measurements.observe("storage_duration_seconds", time.monotonic() - admitted,
                           {"operation": op})
 
@@ -172,9 +177,12 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
         response = transport(request)
         value = response.header("content-length") or ""
         length = int(value) if value.isdecimal() else -1
-        if (request.method == "HEAD" or length == 0 or response.status >= 300 or
+        # Error replies also consume a connection until their body is drained
+        # or closed. Capture only the status, never the response in its own callback.
+        successful = response.status < 300
+        if (request.method == "HEAD" or length == 0 or response.status in (204, 304) or
                 response._stream is None):
-            finish(response.status < 300)
+            finish(successful)
         else:
             response._stream = _Stream(response.stream, finish, length)
         return response

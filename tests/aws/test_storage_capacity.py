@@ -55,3 +55,26 @@ def test_invalid_limits(bound, monkeypatch):
     monkeypatch.setenv("TRAILGREP_STORAGE_MAX_READS", "0")
     with pytest.raises(ValueError, match="MAX_READS"):
         capacity.limits()
+
+
+@pytest.mark.parametrize("status", [301, 403, 503])
+def test_error_body_holds_its_slot_and_counts_as_error_once(bound, monkeypatch, status):
+    outcomes = []
+
+    def count(name, **kwargs):
+        if name == "storage_requests_total":
+            outcomes.append(kwargs["labels"]["outcome"])
+
+    monkeypatch.setattr(capacity.measurements, "inc", count)
+    request = Request("GET", "https://unused.test/path", timeout=0.03)
+    response = capacity.send(request, lambda _: Response(
+        status, {"Content-Length": "5"}, stream=io.BytesIO(b"error")))
+    assert response.stream.read(1) == b"e"
+    with pytest.raises(TransportError, match="admission"):
+        call()
+    assert response.stream.read() == b"rror"
+    response.close()
+    response.close()
+    assert outcomes == ["error"]
+    assert capacity._inflight == 0
+    call().close()
