@@ -143,6 +143,9 @@ class AzureBlobClient(object):
                                 else max_attempts)
         self.timeout = self.retries.request_seconds if timeout is None else timeout
         # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        if transport is None:
+            from trailgrep.aws.capacity import limits
+            limits()
         self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
@@ -217,7 +220,8 @@ class AzureBlobClient(object):
             delay = self.retries.delay(attempt - 1, self._rand())
             log.info("Azure %s failed (%s), retry %d in %.1fs", method,
                      getattr(failure, "code", type(failure).__name__), attempt, delay)
-            self._sleep(delay)
+            from trailgrep.aws.capacity import operation, retry
+            retry(operation(method, url), self._sleep, delay)
 
     # -- operations ------------------------------------------------------------------
 

@@ -566,6 +566,8 @@ def _run_in_memory(query: ast.Query, engine: Any,
             kept = [mask_event(index_scope, event, lists) for event in raw]
             if verify is not None:
                 kept = [event for event in kept if verify(event)]
+            if found.meta.get("unacknowledged"):
+                meta["unacknowledged"] = True
             stopped = bool(found.meta.get("partial"))
             exhausted = len(raw) < ask or stopped
             meta["engine_queries"] += int(found.meta.get("engine_queries") or 0)

@@ -563,6 +563,29 @@ class ChunkEngine(object):
                 "max_timestamp": max(highs) // 1000000000 if highs else None,
                 "num_published_splits": len(live)}
 
+    def verify_index(self, name: str, deep: bool = False) -> Dict[str, int]:
+        """Read-only inventory of one publication view. Deep verification reads all bytes."""
+        folder = self._folder(name)
+        view = folder.read_view()
+        unresolved = sum(1 for part in view.unacked
+                         if view.doubted or folder.missing_receipt(part))
+        sizes = {"events": 0, "segments": 0, "chunks": 0, "bytes": 0,
+                 "unresolved": unresolved}
+        for segment in view.live():
+            sizes["segments"] += 1
+            sizes["events"] += segment.rows
+            sizes["bytes"] += segment.size
+            sizes["chunks"] += sum(1 for chunk in segment.chunks if chunk.rows)
+            if deep:
+                # Check the complete token index CRC even if a search would prune it.
+                segment.token_index_bytes()
+                for ordinal, info in enumerate(segment.chunks):
+                    if info.length:
+                        chunk = self.formats.decode(segment.chunk_bytes(ordinal))
+                        if chunk.count != info.rows:
+                            raise EngineError("chunk row count differs from segment metadata")
+        return sizes
+
     def storage(self, name: str) -> Dict[str, int]:
         """Bytes on disk by what they hold: `chunks` (the events), `token_index`,
         `footers`, and `total`. Not part of the engine contract."""

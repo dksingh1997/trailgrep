@@ -24,6 +24,7 @@ was checked by `fake.plan_search` before it gets here.
 
 from __future__ import annotations
 
+from ... import searchlimits
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..fake import (_COLUMN_PRECISION, _DATETIME, _INTERVAL, _INTERVAL_MS, _RAW_FAST,
@@ -61,6 +62,7 @@ def _terms(params: Dict[str, Any], subs: List[Tuple[str, Weighted]]) -> Weighted
                 seen.add(key)
                 entry = groups.get(key)
                 if entry is None:
+                    searchlimits.group(key)
                     groups[key] = [value if key[0] != 1 else key[1], [pair], pair[1]]
                 else:
                     entry[1].append(pair)
@@ -104,7 +106,11 @@ def _date_histogram(params: Dict[str, Any], subs: List[Tuple[str, Weighted]]) ->
             if moment is None:
                 continue
             millis = moment // 1000000
-            groups.setdefault(millis - millis % width, []).append(pair)
+            key = millis - millis % width
+            if key not in groups:
+                searchlimits.group(key)
+                groups[key] = []
+            groups[key].append(pair)
         if not groups:
             return {"buckets": []}
         low, high = min(groups), max(groups)

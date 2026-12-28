@@ -656,7 +656,39 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
                     provider=provider, indexes=None, system_indexes=None, events=None,
                     size_bytes=None, per_index=[])
     ordinary = sorted(item for item in names if item not in SYSTEM_ENGINE_INDEXES)
-    events, size, rows = _describe(engine, ordinary)
+    verify = getattr(engine, "verify_index", None)
+    if callable(verify):
+        totals = dict(indexes=len(names), failed=0, unresolved=0, bytes=0,
+                      events=0, segments=0, chunks=0)
+        rows = []
+        events = size = 0
+        for item in sorted(names):
+            try:
+                state = verify(item)
+            except Exception:  # no provider error text in a monitoring response
+                totals["failed"] += 1
+                state = None
+            if state is not None:
+                for key in ("segments", "chunks", "bytes", "events", "unresolved"):
+                    totals[key] += state[key]
+            if item not in SYSTEM_ENGINE_INDEXES:
+                if state is not None:
+                    events += state["events"]
+                    size += state["bytes"]
+                if len(rows) < MAX_INDEXES_DESCRIBED:
+                    rows.append({"name": item, "events": state and state["events"],
+                                 "size_bytes": state and state["bytes"]})
+        app.index_verification = dict(totals, checked_at=now)
+        if totals["failed"] or totals["unresolved"]:
+            return make("engine", name, "fail", "Index publication cannot be verified.",
+                        "Check storage access and run trailgrep engine verify --deep. "
+                        "Preserve existing segments and checkpoints.",
+                        "an index could not be verified", path, reachable=True,
+                        provider=provider, indexes=len(ordinary), integrity=totals,
+                        system_indexes=len(names) - len(ordinary), events=events,
+                        size_bytes=size, per_index=rows)
+    else:
+        events, size, rows = _describe(engine, ordinary)
     summary = "Reachable, %s" % plural(len(ordinary), "index", "indexes")
     if events is not None:
         summary += ", %s events, %s" % ("{:,}".format(events), human_bytes(size))
