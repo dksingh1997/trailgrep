@@ -178,3 +178,60 @@ last one.
   this page. Use the [health API](health.md) for those.
 - The metrics token cannot be limited to an address. Restrict who can reach the page
   at the network or the proxy if the token is not enough.
+
+## Fleet monitoring
+
+The search listener on port 8291 and the optional ingest listener both support
+`GET /metrics`, `GET /healthz` and `GET /readyz`. The last two are unauthenticated
+probes. Readiness returns 503 when the process cannot accept work. It gives no
+node diagnostics to an anonymous caller. The metrics endpoints on these two
+roles accept only `Authorization: Bearer` with `TRAILGREP_METRICS_TOKEN`. A missing
+token disables metric access on those nodes. Supply a separate random hex value
+of at least 16 characters and restart the nodes to rotate it. Do not give
+Prometheus the cluster signing key or an administrative API key.
+
+On a plain host set `TRAILGREP_NODE_METRICS_LISTEN=127.0.0.1:8292` for each
+long-running writer, choosing unique ports for multiple writers. Without this
+setting the writer opens no port. The reader shares its existing listener.
+Terminate TLS with a private proxy, allow the monitor only, and forward the
+Authorization header. Keep the original reader ports and writer listeners off
+the public network. Verify unauthenticated scrapes fail with 401 first.
+
+Use these repository files to configure an independent monitoring host.
+
+1. Copy `deploy/monitoring/prometheus.yml` and `deploy/monitoring/trailgrep.rules.yml`
+   to the same Prometheus configuration directory. Adapt the static targets to
+   your private TLS proxies. The example expects one planner plus a reader and a
+   writer on each of three VMs. Use one address per process. Keep a failed node's
+   target until it is intentionally decommissioned. A service address that
+   balances across several nodes can mask a missing node.
+2. Provide the raw token in `/etc/prometheus/trailgrep.token`, readable only by
+   Prometheus. Configure its trusted CA and your Alertmanager address. Merge the
+   jobs and rule file reference into an existing installation if appropriate.
+3. Check with `promtool check config prometheus.yml` and
+   `promtool check rules trailgrep.rules.yml`, reload, and confirm all expected
+   targets are up. Monitor Prometheus and alert delivery independently as well.
+4. Import `deploy/monitoring/trailgrep.grafana.json` in Grafana and select the
+   Prometheus data source. Confirm a new query increments planner outcomes and
+   that a writer batch changes the batch histogram. In a test environment stop
+   one reader, verify the missing-node alert, then restore and verify recovery.
+
+The fleet dashboard separates the planner's logical search outcomes from reader
+RPCs. A scan count can include cached work. Reader cache metrics distinguish
+`scan` and `reply`. The writer batch histogram includes failed batches.
+`writer_oldest_pending_seconds` is the age of the oldest active claim, not a
+full source inventory. `writer_index_bytes_total` counts publication traffic
+and does not include historical retained index space. Counters from spawned
+workers survive worker replacement while the parent lives. Worker rows are
+sampled without stopping active processes. They are operational measurements,
+never a substitute for auditing the durable receipts and index.
+
+Linux cgroup v2 CPU and memory metrics include the node's children when the node
+has a dedicated cgroup. CPU limits account for quotas and affinity. Memory
+pressure excludes inactive file cache. Network byte counters cover the network
+namespace. Summed process RSS can double count shared pages. Each FD limit
+applies per process, so the alert compares the busiest process to that limit.
+Disk space is collected for local configured index, cache, temporary and API
+metadata paths that can be inspected. Several paths can share a filesystem.
+A missing reading means unknown. Hosts without cgroup v2 have fewer readings,
+and the fallback CPU counter covers the parent only.
