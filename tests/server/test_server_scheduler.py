@@ -62,7 +62,9 @@ def test_a_failing_tick_does_not_stop_the_others(app, logs):
     assert healthy.calls == [0.0]
     status = {job["name"]: job for job in scheduler.status()}
     assert status["broken"]["failures"] == 1 and status["broken"]["runs"] == 1
-    assert status["broken"]["last_error"] == "RuntimeError: tick broke 4711"
+    assert status["broken"]["last_error"].startswith("RuntimeError. Traceback:")
+    assert "4711" not in status["broken"]["last_error"]
+    assert all("4711" not in line for line in logs)
     assert status["healthy"]["failures"] == 0 and status["healthy"]["last_error"] is None
     assert any("scheduled job broken failed" in line and "Traceback" in line for line in logs)
 
