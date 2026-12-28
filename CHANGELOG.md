@@ -338,7 +338,24 @@ First public version. Everything below is new.
   restarted; a process that plans searches is killed. A search that fails, an event
   that is missing, doubled or changed, a wrong answer and a node that leaves with an
   error when it is told to stop each fail the round.
-  `bench/results/failure-drills-24gb.md` has nine rounds on 24 GB.
+  `bench/results/failure-drills-24gb.md` has ten rounds on 24 GB.
+- A connection to the bucket is kept after an answer, and the next request to that host
+  uses it (`trailgrep.aws.pool`): for Amazon S3, for Google Cloud Storage through its
+  S3 interface and for Azure Blob Storage. Every request used to open a connection of
+  its own, with a handshake for each and two with TLS. A process keeps up to
+  `TRAILGREP_BUCKET_IDLE_CONNECTIONS` (16) for a host, each for
+  `TRAILGREP_BUCKET_IDLE_SECONDS` (4) without a request and until it is
+  `TRAILGREP_BUCKET_CONNECTION_SECONDS` (300) old; 0 for the first keeps none and
+  sends every request as before. A kept connection is looked at before it is used,
+  and one that the store has closed is not used. A read that fails on a kept
+  connection before a byte of its answer is sent once more, on a new connection; a
+  write is not, and goes back to the client as a failure on a new connection does.
+  On Linux a request on a kept connection asks for acknowledgements at once
+  (`TCP_QUICKACK`): without that, an answer of some hundreds of bytes from a store
+  that sends head and body apart took 45 ms. From a laptop far from its bucket a read
+  of 64 KiB from Amazon S3 took 1.2 to 1.7 seconds and takes 0.33
+  (`bench/results/bucket-connections.md`). A search on empty caches and the ingest of
+  24 GB against the stand-in on the same laptop take what they took.
 - `bench/results/chunk-engine-24gb-branches.md` has the 24 GB run of a fleet in
   containers for six builds, nine runs: this change before and after what the drills
   changed, the reliability changes alone, the base of this change and an older `main`.
@@ -493,6 +510,12 @@ searches. The ninth round, on the tree with everything below, has no failure.
   past. A lost lease is still said in the report (`errors`) and is no failure of the
   node. Five passes in a row that lost their lease or failed still end the worker
   process.
+- A process that made some hundreds of requests a second to the bucket ran out of
+  local ports, and its requests failed with `Cannot assign requested address` after
+  five attempts: each had opened a connection of its own, and a port stays taken for
+  a time after its connection is closed. In a minute 32 threads lost 217 and 224 of
+  38,000 reads that way. Over kept connections they made 5.7 times as many and lost
+  none.
 - A search failed when the connection to the bucket dropped in the middle of a chunk
   (`cannot read ...: object body ended after 147696 of 262144 bytes`). The S3 and
   Azure clients asked for the rest of a body that broke only when the whole object
@@ -705,6 +728,12 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   caches took 8 to 62 seconds. With the nodes as processes on the same laptop none of
   20 did, so the waiting is between the containers and the laptop; where exactly was
   not found.
+- Kept connections to the bucket were measured against Amazon S3 with unsigned reads
+  of one public object only, from one laptop far from it, and against the stand-in on
+  that laptop. No signed request and no write went to a cloud store over a kept
+  connection, and Google Cloud Storage and Azure Blob Storage were not contacted.
+  Through a proxy from the environment no connection is kept. The connections a
+  process has in use at one time are not bounded, as they were not before.
 - `trailgrep serve --failover` covers a server process that dies on a host that
   stays up. It does not cover the loss of the host or of its disk: that needs a
   recovery copy restored by hand, and what changed since the copy is lost. A process

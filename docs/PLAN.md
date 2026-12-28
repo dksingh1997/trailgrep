@@ -691,6 +691,28 @@ first design-partner conversations.
   laptop, arm64, with a stand-in for the bucket; a store that answers with errors or
   slowly, a full disk, a moved clock and a lossy network were not played; the seconds
   of the three new search-node settings were chosen, not swept; every request to the
-  bucket opens a connection of its own; runs of one build differ by up to 16% in their
-  ingest time on that laptop, and for all but one of the slow runs the cause was not
-  found; the cost model still has the CPU of the Python writer.
+  bucket opened a connection of its own (changed in the next entry); runs of one build
+  differ by up to 16% in their ingest time on that laptop, and for all but one of the
+  slow runs the cause was not found; the cost model still has the CPU of the Python
+  writer.
+- 28 Dec: a connection to the bucket is kept after an answer and used for the next
+  request to that host (`trailgrep.aws.pool`, for the S3 client and the Azure client):
+  up to 16 for a host in a process, each for 4 seconds without a request and 300
+  seconds in all, each number a setting, and 0 sends every request as before. From a
+  laptop far from its bucket a read of 64 KiB from Amazon S3 took 1.2 to 1.7 seconds
+  and takes 0.33; against the stand-in a client with 32 threads lost 217 and 224 reads
+  in a minute for want of local ports and loses none. Measuring found that an answer of
+  200 bytes took 45 ms over a kept connection on Linux and that the ingest of 24 GB
+  was 2 to 6% slower: a request on a kept connection now asks for acknowledgements at
+  once (`TCP_QUICKACK`), and a search on empty caches and the ingest of 24 GB take what
+  they took. Nineteen replays of a store that is killed, away, frozen, cut off, quick
+  to close a quiet connection, answering `503`, cutting answers short or dropping
+  requests made 190,701 reads and 74,531 writes over kept connections: no read was
+  wrong and no write that was acknowledged was lost. An eleventh play of the drills on
+  24 GB, on this code, has no failure: 33 failures, 3,681 answers, three audits
+  (`bench/results/bucket-connections.md`, `bench/results/failure-drills-24gb.md`). Not
+  done: no signed request and no write went to a cloud store over a kept connection,
+  and Google Cloud Storage and Azure were not contacted; nothing was run through a
+  proxy, where no connection is kept; the connections in use are not bounded; a store
+  that is away for longer than the five attempts of the S3 client last (3.75 to 7.5
+  seconds) still fails the calls under way, as before.

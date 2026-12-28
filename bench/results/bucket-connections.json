@@ -1,0 +1,3457 @@
+{
+ "date": "2026-12-28",
+ "code": "src/trailgrep/aws/pool.py",
+ "the_old_way": "TRAILGREP_BUCKET_IDLE_CONNECTIONS=0: a connection for every request, as before this change",
+ "machine": "one laptop (Apple M4 Pro, arm64), Docker with 10 processors and 33.6 GB; the containers run Linux, Python 3.12.16",
+ "note": "The commit ids in this report are those of the machine it was measured on, not of the public repository.",
+ "amazon_s3": {
+  "what": "unsigned ranged reads of 65,536 bytes of one public object (bucket noaa-ghcn-pds, key ghcnd-stations.txt, 11,441,526 bytes, us-east-1) over TLS, one after another at places chosen at random, 30 a turn, two turns each way; the first read of a kept turn opens the connection and is not in its median",
+  "from_macos": {
+   "python": "3.9.6",
+   "tls_library": "LibreSSL 2.8.3",
+   "tls": "TLSv1.2",
+   "turns": [
+    {
+     "way": "old",
+     "turn": 1,
+     "first_ms": 1727.0,
+     "median_ms": 1738.9,
+     "fastest_ms": 1652.1,
+     "slowest_ms": 1925.9,
+     "total_s": 50.87
+    },
+    {
+     "way": "kept",
+     "turn": 1,
+     "first_ms": 1717.4,
+     "median_ms": 328.8,
+     "fastest_ms": 319.0,
+     "slowest_ms": 561.3,
+     "total_s": 9.95,
+     "pool": {
+      "opened": 1,
+      "used_again": 29,
+      "sent_again": 0,
+      "failed_on_kept": 0,
+      "found_closed": 0,
+      "closed_with_it": 0,
+      "expired": 0,
+      "over_the_limit": 0,
+      "closed_unread": 0,
+      "idle": 1
+     },
+     "tls": "TLSv1.2"
+    },
+    {
+     "way": "old",
+     "turn": 2,
+     "first_ms": 1741.6,
+     "median_ms": 1746.3,
+     "fastest_ms": 1655.5,
+     "slowest_ms": 2024.6,
+     "total_s": 51.19
+    },
+    {
+     "way": "kept",
+     "turn": 2,
+     "first_ms": 1716.8,
+     "median_ms": 331.0,
+     "fastest_ms": 320.9,
+     "slowest_ms": 458.2,
+     "total_s": 9.82,
+     "pool": {
+      "opened": 1,
+      "used_again": 29,
+      "sent_again": 0,
+      "failed_on_kept": 0,
+      "found_closed": 0,
+      "closed_with_it": 0,
+      "expired": 0,
+      "over_the_limit": 0,
+      "closed_unread": 0,
+      "idle": 1
+     },
+     "tls": "TLSv1.2"
+    }
+   ],
+   "same_bytes_both_ways": true
+  },
+  "from_a_linux_container": {
+   "python": "3.12.16",
+   "tls_library": "OpenSSL 3.0.22",
+   "tls": "TLSv1.3",
+   "turns": [
+    {
+     "way": "old",
+     "turn": 1,
+     "first_ms": 1443.3,
+     "median_ms": 1234.6,
+     "fastest_ms": 1133.4,
+     "slowest_ms": 1801.5,
+     "total_s": 38.42
+    },
+    {
+     "way": "kept",
+     "turn": 1,
+     "first_ms": 1218.3,
+     "median_ms": 332.2,
+     "fastest_ms": 322.9,
+     "slowest_ms": 477.1,
+     "total_s": 9.91,
+     "pool": {
+      "opened": 1,
+      "used_again": 29,
+      "sent_again": 0,
+      "failed_on_kept": 0,
+      "found_closed": 0,
+      "closed_with_it": 0,
+      "expired": 0,
+      "over_the_limit": 0,
+      "closed_unread": 0,
+      "idle": 1
+     },
+     "tls": "TLSv1.3"
+    },
+    {
+     "way": "old",
+     "turn": 2,
+     "first_ms": 1204.1,
+     "median_ms": 1421.9,
+     "fastest_ms": 1163.7,
+     "slowest_ms": 1647.6,
+     "total_s": 41.14
+    },
+    {
+     "way": "kept",
+     "turn": 2,
+     "first_ms": 1739.9,
+     "median_ms": 334.4,
+     "fastest_ms": 322.8,
+     "slowest_ms": 399.5,
+     "total_s": 9.81,
+     "pool": {
+      "opened": 1,
+      "used_again": 29,
+      "sent_again": 0,
+      "failed_on_kept": 0,
+      "found_closed": 0,
+      "closed_with_it": 0,
+      "expired": 0,
+      "over_the_limit": 0,
+      "closed_unread": 0,
+      "idle": 1
+     },
+     "tls": "TLSv1.3"
+    }
+   ],
+   "same_bytes_both_ways": true
+  },
+  "a_connection_that_was_quiet": {
+   "what": "one read, then nothing for some seconds, then one read",
+   "from_macos": [
+    {
+     "quiet_seconds": 2,
+     "closed_by_the_service": false,
+     "next_request_ms": 319.6,
+     "pool": {
+      "opened": 1,
+      "used_again": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 4,
+     "closed_by_the_service": false,
+     "next_request_ms": 320.5,
+     "pool": {
+      "opened": 1,
+      "used_again": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 6,
+     "closed_by_the_service": true,
+     "next_request_ms": 1646.6,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 10,
+     "closed_by_the_service": true,
+     "next_request_ms": 1714.0,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 15,
+     "closed_by_the_service": true,
+     "next_request_ms": 1680.2,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 20,
+     "closed_by_the_service": true,
+     "next_request_ms": 1724.0,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 30,
+     "closed_by_the_service": true,
+     "next_request_ms": 1654.4,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 45,
+     "closed_by_the_service": true,
+     "next_request_ms": 1662.6,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 60,
+     "closed_by_the_service": true,
+     "next_request_ms": 1998.5,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    }
+   ],
+   "from_a_linux_container": [
+    {
+     "quiet_seconds": 2,
+     "closed_by_the_service": false,
+     "next_request_ms": 331.0,
+     "pool": {
+      "opened": 1,
+      "used_again": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 4,
+     "closed_by_the_service": false,
+     "next_request_ms": 362.4,
+     "pool": {
+      "opened": 1,
+      "used_again": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 6,
+     "closed_by_the_service": true,
+     "next_request_ms": 1593.8,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 10,
+     "closed_by_the_service": true,
+     "next_request_ms": 1843.7,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 15,
+     "closed_by_the_service": true,
+     "next_request_ms": 1171.3,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 20,
+     "closed_by_the_service": true,
+     "next_request_ms": 1505.0,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 30,
+     "closed_by_the_service": true,
+     "next_request_ms": 1441.5,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 45,
+     "closed_by_the_service": true,
+     "next_request_ms": 1335.5,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    },
+    {
+     "quiet_seconds": 60,
+     "closed_by_the_service": true,
+     "next_request_ms": 1184.0,
+     "pool": {
+      "opened": 2,
+      "found_closed": 1,
+      "idle": 1
+     }
+    }
+   ]
+  }
+ },
+ "stand_in": {
+  "what": "a client in one container (2 processors) and the S3 stand-in (bench/harness/s3_standin.py) in another (4), on one Docker network; a turn the old way and a turn with kept connections one after the other, each in a new container against a new store",
+  "scenarios": {
+   "small objects, 1 thread, 200 bytes": {
+    "old": {
+     "turns": 3,
+     "requests_a_second": [
+      1350.4,
+      1327.6,
+      1228.0
+     ],
+     "requests": [
+      27009,
+      26553,
+      24561
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.65,
+      0.64,
+      0.79
+     ],
+     "p95_ms": [
+      1.09,
+      1.12,
+      1.34
+     ],
+     "p99_ms": [
+      1.41,
+      1.67,
+      1.86
+     ],
+     "connections_opened": [
+      27009,
+      26553,
+      24561
+     ]
+    },
+    "kept": {
+     "turns": 3,
+     "requests_a_second": [
+      2458.0,
+      3254.1,
+      3216.7
+     ],
+     "requests": [
+      49160,
+      65083,
+      64337
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.32,
+      0.3,
+      0.3
+     ],
+     "p95_ms": [
+      0.83,
+      0.38,
+      0.37
+     ],
+     "p99_ms": [
+      1.39,
+      0.55,
+      0.52
+     ],
+     "connections_opened": [
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   "reads, 1 thread, 4 KiB": {
+    "old": {
+     "turns": 3,
+     "requests_a_second": [
+      1329.4,
+      1320.2,
+      1291.7
+     ],
+     "requests": [
+      26588,
+      26405,
+      25835
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.65,
+      0.63,
+      0.62
+     ],
+     "p95_ms": [
+      1.04,
+      1.07,
+      1.27
+     ],
+     "p99_ms": [
+      1.43,
+      1.52,
+      1.66
+     ],
+     "connections_opened": [
+      26588,
+      26405,
+      25835
+     ]
+    },
+    "kept": {
+     "turns": 3,
+     "requests_a_second": [
+      2475.2,
+      3045.2,
+      2950.4
+     ],
+     "requests": [
+      49505,
+      60906,
+      59010
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.33,
+      0.32,
+      0.32
+     ],
+     "p95_ms": [
+      0.73,
+      0.39,
+      0.41
+     ],
+     "p99_ms": [
+      1.27,
+      0.51,
+      0.94
+     ],
+     "connections_opened": [
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   "reads, 8 threads, 64 KiB": {
+    "old": {
+     "turns": 3,
+     "requests_a_second": [
+      2075.0,
+      2138.7,
+      1993.8
+     ],
+     "requests": [
+      20755,
+      21393,
+      19950
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      3.37,
+      3.2,
+      3.33
+     ],
+     "p95_ms": [
+      5.24,
+      4.9,
+      6.7
+     ],
+     "p99_ms": [
+      23.56,
+      30.9,
+      27.47
+     ],
+     "connections_opened": [
+      20755,
+      21393,
+      19950
+     ]
+    },
+    "kept": {
+     "turns": 3,
+     "requests_a_second": [
+      3896.5,
+      2752.5,
+      3926.2
+     ],
+     "requests": [
+      38969,
+      27534,
+      39266
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      1.91,
+      2.46,
+      1.89
+     ],
+     "p95_ms": [
+      3.68,
+      5.93,
+      3.67
+     ],
+     "p99_ms": [
+      4.72,
+      8.14,
+      4.7
+     ],
+     "connections_opened": [
+      8,
+      8,
+      8
+     ]
+    }
+   },
+   "reads, 32 threads, 4 KiB, 60 s": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      590.1,
+      578.2
+     ],
+     "requests": [
+      38272,
+      37828
+     ],
+     "failed": [
+      217,
+      224
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      13.01,
+      13.15
+     ],
+     "p95_ms": [
+      56.21,
+      53.76
+     ],
+     "p99_ms": [
+      69.11,
+      65.8
+     ],
+     "connections_opened": [
+      38055,
+      37604
+     ],
+     "errors_seen": {
+      "[Errno 99] Cannot assign requested address": 258
+     }
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      3281.4,
+      3352.1
+     ],
+     "requests": [
+      196911,
+      201151
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      8.78,
+      8.55
+     ],
+     "p95_ms": [
+      18.29,
+      18.29
+     ],
+     "p99_ms": [
+      27.56,
+      28.43
+     ],
+     "connections_opened": [
+      32,
+      32
+     ]
+    }
+   },
+   "writes, 4 threads, 64 KiB": {
+    "old": {
+     "turns": 3,
+     "requests_a_second": [
+      1407.4,
+      1044.4,
+      1420.1
+     ],
+     "requests": [
+      28152,
+      20890,
+      28406
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      2.73,
+      2.84,
+      2.71
+     ],
+     "p95_ms": [
+      3.66,
+      8.8,
+      3.63
+     ],
+     "p99_ms": [
+      5.29,
+      12.94,
+      4.94
+     ],
+     "connections_opened": [
+      28152,
+      20890,
+      28406
+     ]
+    },
+    "kept": {
+     "turns": 3,
+     "requests_a_second": [
+      1585.1,
+      1584.7,
+      1175.4
+     ],
+     "requests": [
+      31705,
+      31696,
+      23512
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      2.43,
+      2.4,
+      2.51
+     ],
+     "p95_ms": [
+      3.23,
+      3.29,
+      8.43
+     ],
+     "p99_ms": [
+      4.84,
+      6.06,
+      11.58
+     ],
+     "connections_opened": [
+      4,
+      4,
+      4
+     ]
+    }
+   },
+   "reads, 8 threads, 64 KiB, 15 ms store": {
+    "old": {
+     "turns": 3,
+     "requests_a_second": [
+      452.0,
+      435.2,
+      430.7
+     ],
+     "requests": [
+      9047,
+      8710,
+      8621
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      17.4,
+      17.95,
+      18.18
+     ],
+     "p95_ms": [
+      19.77,
+      21.58,
+      21.76
+     ],
+     "p99_ms": [
+      22.06,
+      23.89,
+      23.56
+     ],
+     "connections_opened": [
+      9047,
+      8710,
+      8621
+     ]
+    },
+    "kept": {
+     "turns": 3,
+     "requests_a_second": [
+      443.6,
+      415.0,
+      399.9
+     ],
+     "requests": [
+      8876,
+      8306,
+      8002
+     ],
+     "failed": [
+      0,
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0,
+      0
+     ],
+     "p50_ms": [
+      17.61,
+      18.77,
+      19.24
+     ],
+     "p95_ms": [
+      21.04,
+      23.52,
+      25.27
+     ],
+     "p99_ms": [
+      23.22,
+      25.74,
+      34.83
+     ],
+     "connections_opened": [
+      8,
+      8,
+      8
+     ]
+    }
+   }
+  }
+ },
+ "searches_on_empty_caches": {
+  "what": "an index of 400,000 events in the stand-in; a turn is 5 times a new engine with an empty cache folder that answers the same 6 searches; the figure is the median time of the 6 together",
+  "scenarios": {
+   "cold searches, in process": {
+    "old": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.108,
+      1.15,
+      1.124
+     ],
+     "requests": 125,
+     "connections": [
+      125,
+      125,
+      125
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    },
+    "kept": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.143,
+      1.12,
+      1.133
+     ],
+     "requests": 125,
+     "connections": [
+      6,
+      6,
+      6
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    }
+   },
+   "cold searches, 15 ms store, in process": {
+    "old": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.403,
+      1.387,
+      1.412
+     ],
+     "requests": 125,
+     "connections": [
+      125,
+      125,
+      125
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    },
+    "kept": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.396,
+      1.39,
+      1.416
+     ],
+     "requests": 125,
+     "connections": [
+      6,
+      6,
+      6
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    }
+   },
+   "cold searches, 15 ms store, 4 worker processes": {
+    "old": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.511,
+      1.505,
+      1.586
+     ],
+     "requests": 125,
+     "connections": [
+      125,
+      125,
+      125
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    },
+    "kept": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.522,
+      1.5,
+      1.503
+     ],
+     "requests": 125,
+     "connections": [
+      6,
+      6,
+      6
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    }
+   }
+  },
+  "before_acknowledgements_were_asked_for": {
+   "cold searches, 15 ms store, in process": {
+    "old": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.391,
+      1.387,
+      1.393
+     ],
+     "requests": 125,
+     "connections": [
+      125,
+      125,
+      125
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    },
+    "kept": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.461,
+      1.46,
+      1.511
+     ],
+     "requests": 125,
+     "connections": [
+      6,
+      6,
+      6
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    }
+   },
+   "cold searches, 15 ms store, 4 worker processes": {
+    "old": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.497,
+      1.504,
+      1.5
+     ],
+     "requests": 125,
+     "connections": [
+      125,
+      125,
+      125
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    },
+    "kept": {
+     "turns": 3,
+     "searches_a_turn": 30,
+     "median_seconds": [
+      1.626,
+      1.6,
+      1.584
+     ],
+     "requests": 125,
+     "connections": [
+      6,
+      6,
+      6
+     ],
+     "same_answers": true,
+     "answers": 3172526971
+    }
+   }
+  }
+ },
+ "a_short_answer": {
+  "what": "whole objects of 200 bytes read by one thread for 10 seconds, two turns each way",
+  "experiments": {
+   "A: small objects, as it was": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      1661.4,
+      1641.2
+     ],
+     "requests": [
+      16615,
+      16413
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.55,
+      0.55
+     ],
+     "p95_ms": [
+      0.86,
+      0.88
+     ],
+     "p99_ms": [
+      1.02,
+      1.17
+     ],
+     "connections_opened": [
+      16615,
+      16413
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      21.2,
+      21.5
+     ],
+     "requests": [
+      212,
+      216
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      46.56,
+      45.86
+     ],
+     "p95_ms": [
+      51.65,
+      51.15
+     ],
+     "p99_ms": [
+      51.96,
+      52.04
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "B: small objects, the client asks for quick acknowledgement": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      1643.8,
+      1669.4
+     ],
+     "requests": [
+      16440,
+      16694
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.55,
+      0.55
+     ],
+     "p95_ms": [
+      0.86,
+      0.87
+     ],
+     "p99_ms": [
+      1.09,
+      1.12
+     ],
+     "connections_opened": [
+      16440,
+      16694
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      22.1,
+      21.5
+     ],
+     "requests": [
+      222,
+      215
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      44.59,
+      45.26
+     ],
+     "p95_ms": [
+      51.05,
+      51.43
+     ],
+     "p99_ms": [
+      51.73,
+      52.2
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "B2: small objects, quick acknowledgement asked for after the request is written": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      1616.5,
+      1636.9
+     ],
+     "requests": [
+      16167,
+      16370
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.56,
+      0.55
+     ],
+     "p95_ms": [
+      0.87,
+      0.88
+     ],
+     "p99_ms": [
+      1.15,
+      1.12
+     ],
+     "connections_opened": [
+      16167,
+      16370
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      3211.5,
+      3154.9
+     ],
+     "requests": [
+      32116,
+      31550
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.31,
+      0.31
+     ],
+     "p95_ms": [
+      0.36,
+      0.37
+     ],
+     "p99_ms": [
+      0.44,
+      0.49
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "B2: small objects, 8 threads, the same": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      2184.6,
+      2156.0
+     ],
+     "requests": [
+      21890,
+      21621
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      3.14,
+      3.17
+     ],
+     "p95_ms": [
+      4.8,
+      4.87
+     ],
+     "p99_ms": [
+      29.64,
+      30.62
+     ],
+     "connections_opened": [
+      21890,
+      21621
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      2183.9,
+      4029.8
+     ],
+     "requests": [
+      21843,
+      40304
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      3.33,
+      1.89
+     ],
+     "p95_ms": [
+      7.04,
+      3.3
+     ],
+     "p99_ms": [
+      11.68,
+      4.16
+     ],
+     "connections_opened": [
+      8,
+      8
+     ]
+    }
+   },
+   "C: small objects, the store sends small pieces at once": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      1646.8,
+      1651.9
+     ],
+     "requests": [
+      16469,
+      16520
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.56,
+      0.55
+     ],
+     "p95_ms": [
+      0.86,
+      0.9
+     ],
+     "p99_ms": [
+      0.98,
+      1.22
+     ],
+     "connections_opened": [
+      16469,
+      16520
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      3128.2,
+      2069.6
+     ],
+     "requests": [
+      31283,
+      20697
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.31,
+      0.34
+     ],
+     "p95_ms": [
+      0.39,
+      0.89
+     ],
+     "p99_ms": [
+      0.51,
+      1.33
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "D2: small objects, both": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      1657.8,
+      1652.7
+     ],
+     "requests": [
+      16578,
+      16528
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.55,
+      0.55
+     ],
+     "p95_ms": [
+      0.85,
+      0.87
+     ],
+     "p99_ms": [
+      1.01,
+      1.07
+     ],
+     "connections_opened": [
+      16578,
+      16528
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      3169.4,
+      1484.3
+     ],
+     "requests": [
+      31695,
+      14843
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.31,
+      0.37
+     ],
+     "p95_ms": [
+      0.37,
+      2.02
+     ],
+     "p99_ms": [
+      0.44,
+      4.2
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   }
+  },
+  "on_macos": {
+   "as_it_is": {
+    "old": [
+     {
+      "a_second": 1990,
+      "p50_ms": 0.49,
+      "p95_ms": 0.6
+     },
+     {
+      "a_second": 1772,
+      "p50_ms": 0.5,
+      "p95_ms": 0.97
+     }
+    ],
+    "kept": [
+     {
+      "a_second": 2579,
+      "p50_ms": 0.35,
+      "p95_ms": 0.51
+     },
+     {
+      "a_second": 2710,
+      "p50_ms": 0.35,
+      "p95_ms": 0.44
+     }
+    ]
+   },
+   "small_pieces_at_once": {
+    "old": [
+     {
+      "a_second": 1991,
+      "p50_ms": 0.49,
+      "p95_ms": 0.54
+     },
+     {
+      "a_second": 1775,
+      "p50_ms": 0.5,
+      "p95_ms": 0.8
+     }
+    ],
+    "kept": [
+     {
+      "a_second": 2620,
+      "p50_ms": 0.36,
+      "p95_ms": 0.46
+     },
+     {
+      "a_second": 1402,
+      "p50_ms": 0.66,
+      "p95_ms": 1.09
+     }
+    ]
+   }
+  }
+ },
+ "a_store_that_takes_15_ms": {
+  "first_series": {
+   "old": {
+    "turns": 3,
+    "requests_a_second": [
+     423.3,
+     417.4,
+     420.5
+    ],
+    "requests": [
+     8473,
+     8355,
+     8416
+    ],
+    "failed": [
+     0,
+     0,
+     0
+    ],
+    "wrong": [
+     0,
+     0,
+     0
+    ],
+    "p50_ms": [
+     18.48,
+     18.59,
+     18.62
+    ],
+    "p95_ms": [
+     22.15,
+     23.26,
+     22.29
+    ],
+    "p99_ms": [
+     24.91,
+     27.41,
+     24.64
+    ],
+    "connections_opened": [
+     8473,
+     8355,
+     8416
+    ]
+   },
+   "kept": {
+    "turns": 3,
+    "requests_a_second": [
+     391.4,
+     389.2,
+     386.0
+    ],
+    "requests": [
+     7836,
+     7787,
+     7724
+    ],
+    "failed": [
+     0,
+     0,
+     0
+    ],
+    "wrong": [
+     0,
+     0,
+     0
+    ],
+    "p50_ms": [
+     20.07,
+     20.35,
+     20.38
+    ],
+    "p95_ms": [
+     25.4,
+     24.94,
+     25.48
+    ],
+    "p99_ms": [
+     27.92,
+     27.34,
+     28.56
+    ],
+    "connections_opened": [
+     8,
+     8,
+     8
+    ]
+   }
+  },
+  "taken_apart": {
+   "reads, 8 threads, 64 KiB, 15 ms, kept first": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      433.5,
+      439.3
+     ],
+     "requests": [
+      6506,
+      6596
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      18.16,
+      17.93
+     ],
+     "p95_ms": [
+      21.24,
+      20.75
+     ],
+     "p99_ms": [
+      23.06,
+      22.77
+     ],
+     "connections_opened": [
+      6506,
+      6596
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      413.2,
+      396.9
+     ],
+     "requests": [
+      6205,
+      5956
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      18.88,
+      19.63
+     ],
+     "p95_ms": [
+      23.34,
+      24.48
+     ],
+     "p99_ms": [
+      25.56,
+      30.01
+     ],
+     "connections_opened": [
+      8,
+      8
+     ]
+    }
+   },
+   "reads, 8 threads, 4 KiB, 15 ms": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      438.0,
+      438.7
+     ],
+     "requests": [
+      6575,
+      6587
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      17.93,
+      17.96
+     ],
+     "p95_ms": [
+      21.01,
+      20.73
+     ],
+     "p99_ms": [
+      22.9,
+      22.44
+     ],
+     "connections_opened": [
+      6575,
+      6587
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      398.1,
+      399.4
+     ],
+     "requests": [
+      5977,
+      5998
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      19.67,
+      19.62
+     ],
+     "p95_ms": [
+      24.63,
+      24.56
+     ],
+     "p99_ms": [
+      26.85,
+      27.4
+     ],
+     "connections_opened": [
+      8,
+      8
+     ]
+    }
+   },
+   "reads, 1 thread, 64 KiB, 15 ms": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      46.5,
+      43.6
+     ],
+     "requests": [
+      698,
+      655
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      20.75,
+      21.99
+     ],
+     "p95_ms": [
+      28.21,
+      28.1
+     ],
+     "p99_ms": [
+      29.34,
+      29.93
+     ],
+     "connections_opened": [
+      698,
+      655
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      45.0,
+      46.0
+     ],
+     "requests": [
+      676,
+      691
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      22.21,
+      21.65
+     ],
+     "p95_ms": [
+      25.73,
+      26.01
+     ],
+     "p99_ms": [
+      27.27,
+      27.17
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "reads, 1 thread, 4 KiB, 15 ms": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      46.7,
+      42.2
+     ],
+     "requests": [
+      701,
+      634
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      20.49,
+      23.85
+     ],
+     "p95_ms": [
+      28.1,
+      28.69
+     ],
+     "p99_ms": [
+      30.21,
+      30.12
+     ],
+     "connections_opened": [
+      701,
+      634
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      45.2,
+      47.1
+     ],
+     "requests": [
+      678,
+      707
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      22.25,
+      21.12
+     ],
+     "p95_ms": [
+      25.6,
+      24.95
+     ],
+     "p99_ms": [
+      26.87,
+      26.58
+     ],
+     "connections_opened": [
+      1,
+      1
+     ]
+    }
+   },
+   "reads, 8 threads, 64 KiB, 0 ms": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      2121.8,
+      2155.3
+     ],
+     "requests": [
+      21225,
+      21558
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      3.29,
+      3.19
+     ],
+     "p95_ms": [
+      5.68,
+      4.92
+     ],
+     "p99_ms": [
+      17.27,
+      30.34
+     ],
+     "connections_opened": [
+      21225,
+      21558
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      3715.3,
+      2501.2
+     ],
+     "requests": [
+      37165,
+      25014
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      2.02,
+      2.44
+     ],
+     "p95_ms": [
+      3.72,
+      6.69
+     ],
+     "p99_ms": [
+      4.72,
+      14.93
+     ],
+     "connections_opened": [
+      8,
+      8
+     ]
+    }
+   },
+   "reads, 2 threads, 64 KiB, 0 ms": {
+    "old": {
+     "turns": 2,
+     "requests_a_second": [
+      2265.8,
+      2318.4
+     ],
+     "requests": [
+      22659,
+      23186
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.82,
+      0.78
+     ],
+     "p95_ms": [
+      1.27,
+      1.36
+     ],
+     "p99_ms": [
+      1.94,
+      2.5
+     ],
+     "connections_opened": [
+      22659,
+      23186
+     ]
+    },
+    "kept": {
+     "turns": 2,
+     "requests_a_second": [
+      4203.3,
+      4214.2
+     ],
+     "requests": [
+      42035,
+      42144
+     ],
+     "failed": [
+      0,
+      0
+     ],
+     "wrong": [
+      0,
+      0
+     ],
+     "p50_ms": [
+      0.44,
+      0.44
+     ],
+     "p95_ms": [
+      0.64,
+      0.64
+     ],
+     "p99_ms": [
+      0.79,
+      0.81
+     ],
+     "connections_opened": [
+      2,
+      2
+     ]
+    }
+   }
+  },
+  "timed_inside_the_store": {
+   "what": "reads, 8 threads, 4 KiB, 15 ms store, with the time of each request measured inside the store",
+   "old": {
+    "requests_a_second": [
+     431.7,
+     435.1
+    ],
+    "p50_ms": [
+     18.09,
+     18.07
+    ],
+    "milliseconds_inside_the_store": [
+     17.392,
+     17.309
+    ]
+   },
+   "kept": {
+    "requests_a_second": [
+     397.4,
+     404.5
+    ],
+    "p50_ms": [
+     19.65,
+     19.33
+    ],
+    "milliseconds_inside_the_store": [
+     19.696,
+     19.03
+    ]
+   }
+  },
+  "timed_inside_the_store_with_the_processors_kept_awake": {
+   "old": {
+    "turns": 2,
+    "requests_a_second": [
+     466.5,
+     447.7
+    ],
+    "requests": [
+     7005,
+     6727
+    ],
+    "failed": [
+     0,
+     0
+    ],
+    "wrong": [
+     0,
+     0
+    ],
+    "p50_ms": [
+     16.72,
+     17.08
+    ],
+    "p95_ms": [
+     20.25,
+     21.82
+    ],
+    "p99_ms": [
+     22.87,
+     28.25
+    ],
+    "connections_opened": [
+     7005,
+     6727
+    ],
+    "milliseconds_inside_the_store": [
+     16.575,
+     17.443
+    ]
+   },
+   "kept": {
+    "turns": 2,
+    "requests_a_second": [
+     481.0,
+     483.3
+    ],
+    "requests": [
+     7221,
+     7257
+    ],
+    "failed": [
+     0,
+     0
+    ],
+    "wrong": [
+     0,
+     0
+    ],
+    "p50_ms": [
+     16.07,
+     16.06
+    ],
+    "p95_ms": [
+     18.78,
+     18.86
+    ],
+    "p99_ms": [
+     24.29,
+     21.48
+    ],
+    "connections_opened": [
+     8,
+     8
+    ],
+    "milliseconds_inside_the_store": [
+     16.454,
+     16.39
+    ]
+   }
+  }
+ },
+ "ingest_of_24_gb": {
+  "what": "the 200 files of the 24 GB set, ingested for 120 seconds by six ingest nodes in containers into a new bucket in the stand-in, with the tree before this change and the tree with it in alternating turns; `fleet` also has three search nodes and two clients that search",
+  "writers": {
+   "before": [
+    {
+     "events_a_second": 54964,
+     "events": 5771207,
+     "ingest_calls": 364,
+     "call_p50_ms": 1047,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 87.0
+    },
+    {
+     "events_a_second": 54301,
+     "events": 5701621,
+     "ingest_calls": 362,
+     "call_p50_ms": 1043,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 76.5
+    },
+    {
+     "events_a_second": 53882,
+     "events": 5657621,
+     "ingest_calls": 359,
+     "call_p50_ms": 1053,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 130.0
+    }
+   ],
+   "after": [
+    {
+     "events_a_second": 54156,
+     "events": 5686414,
+     "ingest_calls": 361,
+     "call_p50_ms": 1030,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 66.5
+    },
+    {
+     "events_a_second": 55254,
+     "events": 5801621,
+     "ingest_calls": 369,
+     "call_p50_ms": 1034,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 83.5
+    },
+    {
+     "events_a_second": 53135,
+     "events": 5579207,
+     "ingest_calls": 353,
+     "call_p50_ms": 1061,
+     "searches": 0,
+     "other_programs_percent_of_a_processor": 136.5
+    }
+   ]
+  },
+  "fleet": {
+   "before": [
+    {
+     "events_a_second": 53158,
+     "events": 5581621,
+     "ingest_calls": 353,
+     "call_p50_ms": 1056,
+     "searches": 144,
+     "other_programs_percent_of_a_processor": 122
+    },
+    {
+     "events_a_second": 52351,
+     "events": 5496828,
+     "ingest_calls": 349,
+     "call_p50_ms": 1078,
+     "searches": 140,
+     "other_programs_percent_of_a_processor": 138
+    }
+   ],
+   "after": [
+    {
+     "events_a_second": 51680,
+     "events": 5426414,
+     "ingest_calls": 345,
+     "call_p50_ms": 1091,
+     "searches": 139,
+     "other_programs_percent_of_a_processor": 126
+    },
+    {
+     "events_a_second": 51246,
+     "events": 5380828,
+     "ingest_calls": 343,
+     "call_p50_ms": 1095,
+     "searches": 139,
+     "other_programs_percent_of_a_processor": 131
+    }
+   ]
+  },
+  "before_acknowledgements_were_asked_for": {
+   "writers": {
+    "before": [
+     {
+      "events_a_second": 54309,
+      "events": 5702414,
+      "ingest_calls": 362,
+      "call_p50_ms": 1046,
+      "searches": 0,
+      "other_programs_percent_of_a_processor": 89.0
+     },
+     {
+      "events_a_second": 54994,
+      "events": 5774414,
+      "ingest_calls": 367,
+      "call_p50_ms": 1040,
+      "searches": 0,
+      "other_programs_percent_of_a_processor": 109.5
+     }
+    ],
+    "after": [
+     {
+      "events_a_second": 50842,
+      "events": 5338414,
+      "ingest_calls": 337,
+      "call_p50_ms": 1110,
+      "searches": 0,
+      "other_programs_percent_of_a_processor": 76.0
+     },
+     {
+      "events_a_second": 52434,
+      "events": 5505621,
+      "ingest_calls": 349,
+      "call_p50_ms": 1069,
+      "searches": 0,
+      "other_programs_percent_of_a_processor": 99.0
+     }
+    ]
+   },
+   "fleet": {
+    "before": [
+     {
+      "events_a_second": 51673,
+      "events": 5425621,
+      "ingest_calls": 343,
+      "call_p50_ms": 1085,
+      "searches": 152,
+      "other_programs_percent_of_a_processor": 127.0
+     },
+     {
+      "events_a_second": 51764,
+      "events": 5435207,
+      "ingest_calls": 344,
+      "call_p50_ms": 1076,
+      "searches": 142,
+      "other_programs_percent_of_a_processor": 126
+     }
+    ],
+    "after": [
+     {
+      "events_a_second": 51101,
+      "events": 5365621,
+      "ingest_calls": 340,
+      "call_p50_ms": 1101,
+      "searches": 143,
+      "other_programs_percent_of_a_processor": 152
+     },
+     {
+      "events_a_second": 50621,
+      "events": 5315207,
+      "ingest_calls": 337,
+      "call_p50_ms": 1103,
+      "searches": 152,
+      "other_programs_percent_of_a_processor": 104.5
+     }
+    ]
+   }
+  },
+  "fleet_eight_more_turns": {
+   "after": [
+    {
+     "events_a_second": 51390,
+     "events": 5396000,
+     "ingest_calls": 342,
+     "call_p50_ms": 1083,
+     "searches": 152,
+     "other_programs_percent_of_a_processor": 208.0
+    },
+    {
+     "events_a_second": 52008,
+     "events": 5460828,
+     "ingest_calls": 348,
+     "call_p50_ms": 1079,
+     "searches": 154,
+     "other_programs_percent_of_a_processor": 106.0
+    },
+    {
+     "events_a_second": 51627,
+     "events": 5420828,
+     "ingest_calls": 343,
+     "call_p50_ms": 1070,
+     "searches": 144,
+     "other_programs_percent_of_a_processor": 137
+    },
+    {
+     "events_a_second": 51756,
+     "events": 5434414,
+     "ingest_calls": 343,
+     "call_p50_ms": 1081,
+     "searches": 153,
+     "other_programs_percent_of_a_processor": 114.5
+    }
+   ],
+   "before": [
+    {
+     "events_a_second": 51520,
+     "events": 5409621,
+     "ingest_calls": 344,
+     "call_p50_ms": 1084,
+     "searches": 151,
+     "other_programs_percent_of_a_processor": 199.0
+    },
+    {
+     "events_a_second": 50294,
+     "events": 5280828,
+     "ingest_calls": 336,
+     "call_p50_ms": 1114,
+     "searches": 151,
+     "other_programs_percent_of_a_processor": 140.0
+    },
+    {
+     "events_a_second": 51627,
+     "events": 5420828,
+     "ingest_calls": 344,
+     "call_p50_ms": 1077,
+     "searches": 143,
+     "other_programs_percent_of_a_processor": 124
+    },
+    {
+     "events_a_second": 51185,
+     "events": 5374414,
+     "ingest_calls": 341,
+     "call_p50_ms": 1086,
+     "searches": 142,
+     "other_programs_percent_of_a_processor": 146
+    }
+   ],
+   "order": "after, before, before, after, after, before, before, after",
+   "code": "the code as it is published, with the limit on the age of a connection"
+  }
+ },
+ "failures": {
+  "what": "a client in a container reads (8 threads, parts of 256 KiB, compared with what the object holds) or writes (4 threads, objects of 64 KiB, every third with If-None-Match, all read back at the end) with 20 ms between the requests of a thread, while the store fails",
+  "faults": {
+   "kill": "the store is killed and started again, ten times",
+   "stop": "the store is down for 5 seconds, four times",
+   "pause": "the store is frozen for 8 seconds, four times",
+   "cut-client": "the client is off the network for 8 seconds, three times",
+   "cut-store": "the store is off the network for 8 seconds, three times",
+   "idle-close": "a store that closes a connection after one quiet second, and threads that wait 0.9 to 1.1 seconds between requests",
+   "idle-race": "the same store and one thread that waits 0.994 to 1.004 seconds",
+   "errors": "every 20th request is answered 503 SlowDown",
+   "torn": "every 25th read loses its connection after 100,000 bytes of the answer",
+   "dropped": "every 20th request loses its connection without an answer; a write every other time after the object was stored"
+  },
+  "replays": [
+   {
+    "fault": "kill",
+    "what": "reads",
+    "way": "old",
+    "requests": 24844,
+    "ok": 24844,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.35,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "kill",
+    "what": "reads",
+    "way": "kept",
+    "requests": 25489,
+    "ok": 25489,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.36,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 212,
+     "used_again": 25417,
+     "sent_again": 7,
+     "failed_on_kept": 0,
+     "found_closed": 61,
+     "closed_with_it": 10,
+     "expired": 1,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 1
+    }
+   },
+   {
+    "fault": "kill",
+    "what": "writes",
+    "way": "old",
+    "requests": 11303,
+    "ok": 11303,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.45,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 11303,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "kill",
+    "what": "writes",
+    "way": "kept",
+    "requests": 11709,
+    "ok": 11709,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.37,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 11709,
+    "lost": 0,
+    "pool": {
+     "opened": 101,
+     "used_again": 23385,
+     "sent_again": 0,
+     "failed_on_kept": 10,
+     "found_closed": 20,
+     "closed_with_it": 10,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "stop",
+    "what": "reads",
+    "way": "old",
+    "requests": 18037,
+    "ok": 18035,
+    "failed": 2,
+    "wrong": 0,
+    "slowest_seconds": 6.83,
+    "over_5_seconds": 31,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -2] Name or service not known": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-4.bin failed: [Errno -2] Name or service not known": 1
+    },
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "stop",
+    "what": "reads",
+    "way": "kept",
+    "requests": 18536,
+    "ok": 18525,
+    "failed": 11,
+    "wrong": 0,
+    "slowest_seconds": 6.87,
+    "over_5_seconds": 28,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: GET http://store:9000/lab/objects/file-1.bin failed: [Errno -2] Name or service not known": 2,
+     "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -2] Name or service not known": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -2] Name or service not known": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno 111] Connection refused": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno 111] Connection refused": 1
+    },
+    "pool": {
+     "opened": 196,
+     "used_again": 18492,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 31,
+     "closed_with_it": 0,
+     "expired": 2,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "stop",
+    "what": "writes",
+    "way": "old",
+    "requests": 8663,
+    "ok": 8658,
+    "failed": 5,
+    "wrong": 0,
+    "slowest_seconds": 6.52,
+    "over_5_seconds": 13,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: PUT http://store:9000/lab/written/t0/k000663 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t1/k000653 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t3/k000668 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t3/k000985 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t2/k000949 failed: [Errno 111] Connection refused": 1
+    },
+    "acknowledged": 8658,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "stop",
+    "what": "writes",
+    "way": "kept",
+    "requests": 8672,
+    "ok": 8669,
+    "failed": 3,
+    "wrong": 0,
+    "slowest_seconds": 7.01,
+    "over_5_seconds": 14,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: PUT http://store:9000/lab/written/t0/k000359 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t2/k000982 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t3/k001271 failed: [Errno 111] Connection refused": 1
+    },
+    "acknowledged": 8669,
+    "lost": 0,
+    "pool": {
+     "opened": 92,
+     "used_again": 17319,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 16,
+     "closed_with_it": 0,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "pause",
+    "what": "reads",
+    "way": "old",
+    "requests": 16133,
+    "ok": 16133,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 8.07,
+    "over_5_seconds": 32,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "pause",
+    "what": "reads",
+    "way": "kept",
+    "requests": 16498,
+    "ok": 16498,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 8.06,
+    "over_5_seconds": 32,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 11,
+     "used_again": 16495,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "pause",
+    "what": "writes",
+    "way": "old",
+    "requests": 7091,
+    "ok": 7091,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 8.08,
+    "over_5_seconds": 16,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 7091,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "pause",
+    "what": "writes",
+    "way": "kept",
+    "requests": 7287,
+    "ok": 7287,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 8.06,
+    "over_5_seconds": 16,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 7287,
+    "lost": 0,
+    "pool": {
+     "opened": 4,
+     "used_again": 14571,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-client",
+    "what": "reads",
+    "way": "old",
+    "requests": 40333,
+    "ok": 40309,
+    "failed": 24,
+    "wrong": 0,
+    "slowest_seconds": 6.73,
+    "over_5_seconds": 25,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -3] Temporary failure in name resolution": 7,
+     "TransportError: GET http://store:9000/lab/objects/file-6.bin failed: [Errno -3] Temporary failure in name resolution": 6,
+     "TransportError: GET http://store:9000/lab/objects/file-7.bin failed: [Errno -3] Temporary failure in name resolution": 4,
+     "TransportError: GET http://store:9000/lab/objects/file-5.bin failed: [Errno -3] Temporary failure in name resolution": 2,
+     "TransportError: GET http://store:9000/lab/objects/file-3.bin failed: [Errno -3] Temporary failure in name resolution": 2
+    },
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-client",
+    "what": "reads",
+    "way": "kept",
+    "requests": 38319,
+    "ok": 38319,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 13.4,
+    "over_5_seconds": 24,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 18,
+     "used_again": 38309,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 10,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-client",
+    "what": "writes",
+    "way": "old",
+    "requests": 18345,
+    "ok": 18339,
+    "failed": 6,
+    "wrong": 0,
+    "slowest_seconds": 13.45,
+    "over_5_seconds": 12,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: PUT http://store:9000/lab/written/t3/k000352 failed: [Errno -3] Temporary failure in name resolution": 1,
+     "TransportError: PUT http://store:9000/lab/written/t0/k000353 failed: [Errno -3] Temporary failure in name resolution": 1,
+     "TransportError: PUT http://store:9000/lab/written/t2/k000646 failed: [Errno -3] Temporary failure in name resolution": 1,
+     "TransportError: PUT http://store:9000/lab/written/t1/k000650 failed: [Errno -3] Temporary failure in name resolution": 1,
+     "TransportError: PUT http://store:9000/lab/written/t3/k000842 failed: [Errno -3] Temporary failure in name resolution": 1
+    },
+    "acknowledged": 18339,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-client",
+    "what": "writes",
+    "way": "kept",
+    "requests": 17787,
+    "ok": 17787,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 13.46,
+    "over_5_seconds": 12,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 17787,
+    "lost": 0,
+    "pool": {
+     "opened": 4,
+     "used_again": 35571,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-store",
+    "what": "reads",
+    "way": "old",
+    "requests": 38791,
+    "ok": 38788,
+    "failed": 3,
+    "wrong": 0,
+    "slowest_seconds": 13.52,
+    "over_5_seconds": 24,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: GET http://store:9000/lab/objects/file-3.bin failed: [Errno -2] Name or service not known": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-0.bin failed: [Errno -2] Name or service not known": 1,
+     "TransportError: GET http://store:9000/lab/objects/file-2.bin failed: [Errno -2] Name or service not known": 1
+    },
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-store",
+    "what": "reads",
+    "way": "kept",
+    "requests": 38324,
+    "ok": 38324,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 13.47,
+    "over_5_seconds": 24,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 15,
+     "used_again": 38317,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 8,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-store",
+    "what": "writes",
+    "way": "old",
+    "requests": 17765,
+    "ok": 17762,
+    "failed": 3,
+    "wrong": 0,
+    "slowest_seconds": 13.25,
+    "over_5_seconds": 14,
+    "over_30_seconds": 0,
+    "errors": {
+     "TransportError: PUT http://store:9000/lab/written/t0/k000278 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t2/k000955 failed: [Errno -2] Name or service not known": 1,
+     "TransportError: PUT http://store:9000/lab/written/t1/k000872 failed: [Errno -2] Name or service not known": 1
+    },
+    "acknowledged": 17762,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "cut-store",
+    "what": "writes",
+    "way": "kept",
+    "requests": 17715,
+    "ok": 17715,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 13.27,
+    "over_5_seconds": 12,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 17715,
+    "lost": 0,
+    "pool": {
+     "opened": 4,
+     "used_again": 35427,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 3,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-close",
+    "what": "reads",
+    "way": "old",
+    "requests": 477,
+    "ok": 477,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.01,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-close",
+    "what": "reads",
+    "way": "kept",
+    "requests": 477,
+    "ok": 477,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.01,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 27,
+     "used_again": 458,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 21,
+     "closed_with_it": 0,
+     "expired": 4,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-close",
+    "what": "writes",
+    "way": "old",
+    "requests": 237,
+    "ok": 237,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.03,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 237,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-close",
+    "what": "writes",
+    "way": "kept",
+    "requests": 237,
+    "ok": 237,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.02,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 237,
+    "lost": 0,
+    "pool": {
+     "opened": 11,
+     "used_again": 464,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 2,
+     "closed_with_it": 0,
+     "expired": 8,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-race",
+    "what": "reads",
+    "way": "old",
+    "requests": 119,
+    "ok": 119,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.01,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-race",
+    "what": "reads",
+    "way": "kept",
+    "requests": 119,
+    "ok": 119,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.01,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 90,
+     "used_again": 38,
+     "sent_again": 1,
+     "failed_on_kept": 0,
+     "found_closed": 88,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-race",
+    "what": "writes",
+    "way": "old",
+    "requests": 119,
+    "ok": 119,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.06,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 119,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "idle-race",
+    "what": "writes",
+    "way": "kept",
+    "requests": 119,
+    "ok": 119,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.41,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 119,
+    "lost": 0,
+    "pool": {
+     "opened": 92,
+     "used_again": 148,
+     "sent_again": 0,
+     "failed_on_kept": 1,
+     "found_closed": 90,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "errors",
+    "what": "reads",
+    "way": "old",
+    "requests": 11036,
+    "ok": 11036,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.41,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "errors",
+    "what": "reads",
+    "way": "kept",
+    "requests": 11235,
+    "ok": 11235,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.46,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 14,
+     "used_again": 11820,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 9,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "errors",
+    "what": "writes",
+    "way": "old",
+    "requests": 5425,
+    "ok": 5425,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.47,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 5425,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "errors",
+    "what": "writes",
+    "way": "kept",
+    "requests": 5436,
+    "ok": 5436,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 2.08,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 5436,
+    "lost": 0,
+    "pool": {
+     "opened": 6,
+     "used_again": 11439,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 5,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "torn",
+    "what": "reads",
+    "way": "old",
+    "requests": 20049,
+    "ok": 20049,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.03,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "torn",
+    "what": "reads",
+    "way": "kept",
+    "requests": 20590,
+    "ok": 20590,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.03,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 863,
+     "used_again": 20593,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 858
+    }
+   },
+   {
+    "fault": "dropped",
+    "what": "reads",
+    "way": "old",
+    "requests": 11100,
+    "ok": 11100,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.44,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "dropped",
+    "what": "reads",
+    "way": "kept",
+    "requests": 21114,
+    "ok": 21114,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 0.5,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "pool": {
+     "opened": 3099,
+     "used_again": 19134,
+     "sent_again": 1087,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 1982,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "dropped",
+    "what": "writes",
+    "way": "old",
+    "requests": 5297,
+    "ok": 5297,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 6.79,
+    "over_5_seconds": 1,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 5297,
+    "lost": 0,
+    "pool": {
+     "opened": 0,
+     "used_again": 0,
+     "sent_again": 0,
+     "failed_on_kept": 0,
+     "found_closed": 0,
+     "closed_with_it": 0,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   },
+   {
+    "fault": "dropped",
+    "what": "writes",
+    "way": "kept",
+    "requests": 5569,
+    "ok": 5569,
+    "failed": 0,
+    "wrong": 0,
+    "slowest_seconds": 1.42,
+    "over_5_seconds": 0,
+    "over_30_seconds": 0,
+    "errors": {},
+    "acknowledged": 5569,
+    "lost": 0,
+    "pool": {
+     "opened": 721,
+     "used_again": 11060,
+     "sent_again": 300,
+     "failed_on_kept": 284,
+     "found_closed": 0,
+     "closed_with_it": 131,
+     "expired": 0,
+     "too_old": 0,
+     "over_the_limit": 0,
+     "closed_unread": 0
+    }
+   }
+  ]
+ }
+}

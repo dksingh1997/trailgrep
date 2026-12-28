@@ -8,10 +8,10 @@
 > reliability work together, before anything the drills found was changed. Each later
 > round ran the tree with the fixes made until then.
 
-**In 10 rounds, 325 failures were played against a fleet in
+**In 11 rounds, 358 failures were played against a fleet in
 containers that ingested and searched 24 GB of logs. No round lost, doubled or changed
-an event: 30 audits each found all 19,392,070 events of the 200 files exactly
-once. Of 34,828 answers to searches, 0 were wrong, partial or stale, and
+an event: 33 audits each found all 19,392,070 events of the 200 files exactly
+once. Of 38,509 answers to searches, 0 were wrong, partial or stale, and
 2 were an error, both in round 8.** The first two sentences held in the
 baseline too. What the baseline failed on was what a failure costs: a search waited up to 53 seconds for a node that was gone, the process that
 plans searches was killed for its memory, and five of six writers left with an error
@@ -25,7 +25,10 @@ half a minute before the end said it had failed when it was told to stop, with e
 event in the index. Round 8, the same order on the build that corrects that, had every
 writer leave as it should, and two searches that failed: the store was restarted while
 they read a part of a segment, and such a read was not asked for again. Round 9 is the
-same order on the build that corrects that. It has no hard failure, and no search of it failed. Round 6 was played twice: the first time a fault of the
+same order on the build that corrects that. It has no hard failure, and no search of it failed. Round 10 is the
+same order on a build that keeps its connections to the store and uses them again,
+which no round before it did. It has no hard failure either, and no search of it
+failed. Round 6 was played twice: the first time a fault of the
 harness left four of six writers dead for most of the ingest, which the index came
 through whole and the round did not pass.
 
@@ -105,6 +108,7 @@ a pass or fail by itself.
 | Round 7 | `f181c93`, image | as checked in, shuffled with seed 9 | 3,761 | 0 | 0 | 0 | 0 | 0.030 s | 1.56 s | 14.8 s | 466 s | 1 |
 | Round 8 | `6a034c1`, image | as checked in, shuffled with seed 9 | 3,657 | 2 | 0 | 0 | 0 | 0.030 s | 1.75 s | 15.0 s | 480 s | 1 |
 | Round 9 | `77c01e2`, image | as checked in, shuffled with seed 9 | 3,789 | 0 | 0 | 0 | 0 | 0.032 s | 1.73 s | 15.5 s | 574 s | 0 |
+| Round 10 | `e92125d`, image | as checked in, shuffled with seed 9 | 3,681 | 0 | 0 | 0 | 0 | 0.030 s | 1.62 s | 16.5 s | 476 s | 0 |
 
 "Answers" are all answers of the round, during failures and between them. The first
 plan had its last drill, a worker process of a writer killed, 465 seconds after the
@@ -140,6 +144,13 @@ search failed: all 3,789 answers were right, the three audits found every event 
 and every writer left with status 0. A build of another project used the laptop while
 this round ran, which no other round had: the files took 574 seconds to go in, where
 rounds 7 and 8 took 466 and 480, so its times are not to be set against theirs.
+**Round 10** is the same order on the build that keeps a connection to the store after
+an answer and sends its next request over it, where every round before opened a
+connection for each request (`bucket-connections.md`). Every node now holds connections
+that die when the store is frozen or restarted, and the store was frozen twice and
+restarted twice, under the ingest and under the searches. No search failed: all 3,681
+answers were right, the three audits found every event once, and every writer left
+with status 0. The files took 476 seconds to go in.
 
 - **Baseline.** client1 wrote nothing for 245 seconds; client2 wrote nothing for 404 seconds; client1 was killed for its memory; client2 was killed for its memory; writer1, told to stop, left with status 1; writer2, told to stop, left with status 1; writer4, told to stop, left with status 1; writer5, told to stop, left with status 1; writer7, told to stop, left with status 1.
   - Note: the drill stop_process on writer6 could not be done.
@@ -156,6 +167,7 @@ rounds 7 and 8 took 466 and 480, so its times are not to be set against theirs.
 - **Round 7.** writer4, told to stop, left with status 1.
 - **Round 8.** 2 searches failed, the first: {"at": 1798434251.9136038, "client": "client2", "query": "name:GetCallerIdentity", "error": "EngineError: chunk engine: cannot read s3://fleet/index/trailgrep-flaws/001a2bb08dfa5-56f474f13b21.tgs: object body ended after 147696 of 262144 bytes: connection closed early"}.
 - **Round 9.** No hard failure.
+- **Round 10.** No hard failure.
 
 The four drills of the baseline that could not be done are those on one worker process
 of a node: the helper of the harness that looks for a worker process found none. It
@@ -175,6 +187,7 @@ The index after each phase:
 | Round 7 | 19,392,070 events, 0 missing, 0 extra, 0 changed, 22 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments |
 | Round 8 | 19,392,070 events, 0 missing, 0 extra, 0 changed, 34 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments |
 | Round 9 | 19,392,070 events, 0 missing, 0 extra, 0 changed, 27 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 12 segments |
+| Round 10 | 19,392,070 events, 0 missing, 0 extra, 0 changed, 30 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 13 segments | 19,392,070 events, 0 missing, 0 extra, 0 changed, 13 segments |
 
 ## What each failure cost
 
@@ -448,6 +461,44 @@ counts answers that were an error, partial, wrong or stale:
 | search | frozen for 15 s | store | 48 | 0 | 14.93 s | 15.5 s |
 | search | killed, back after 30 s | reader1, reader2, reader3 | 65 | 0 | 5.42 s | 11.8 s |
 
+**Round 10** (`e92125d`, image, as checked in, shuffled with seed 9)
+
+| While | Failure | On | Answers | Errors | p95 | Slowest |
+|---|---|---|---:|---:|---:|---:|
+| ingest | 0.05 of a processor for 60 s | writer2 | 174 | 0 | 0.39 s | 4.4 s |
+| ingest | frozen for 40 s | reader2 | 118 | 0 | 0.78 s | 4.4 s |
+| ingest | restarted | writer2 | 36 | 0 | 0.78 s | 1.1 s |
+| ingest | frozen for 55 s | writer4 | 156 | 0 | 0.60 s | 4.4 s |
+| ingest | killed, back after 5 s | writer5 | 42 | 0 | 1.32 s | 1.6 s |
+| ingest | 6 busy processes inside for 40 s | writer2 | 116 | 0 | 1.26 s | 1.6 s |
+| ingest | one worker process killed | writer6 | 58 | 0 | 1.62 s | 2.0 s |
+| ingest | 64 MB of memory for 30 s | writer1 | 94 | 0 | 1.53 s | 2.0 s |
+| ingest | one worker process frozen for 50 s | writer6 | 142 | 0 | 1.16 s | 1.9 s |
+| ingest | cut off the network for 50 s | writer2 | 131 | 0 | 1.45 s | 3.1 s |
+| ingest | killed, back after 40 s | writer4 | 104 | 0 | 1.79 s | 3.6 s |
+| ingest | all killed at once | writers | 44 | 0 | 4.54 s | 12.0 s |
+| ingest | killed, back after 15 s | reader2 | 27 | 0 | 11.97 s | 12.0 s |
+| ingest | frozen for 12 s | store | 22 | 0 | 11.97 s | 12.0 s |
+| ingest | removed, a new one started | writer2 | 22 | 0 | 2.93 s | 3.5 s |
+| ingest | restarted | store | 38 | 0 | 2.96 s | 3.6 s |
+| ingest | frozen for 55 s | writer4 | 118 | 0 | 2.96 s | 4.0 s |
+| search | restarted one after another | readers | 153 | 0 | 1.67 s | 2.3 s |
+| search | restarted | reader3 | 52 | 0 | 0.74 s | 1.4 s |
+| search | killed, back after 5 s | client2 | 66 | 0 | 1.28 s | 1.4 s |
+| search | one worker process killed | reader1 | 104 | 0 | 1.07 s | 1.4 s |
+| search | 64 MB of memory for 20 s | reader2 | 111 | 0 | 1.53 s | 2.1 s |
+| search | one worker process frozen for 40 s | reader2 | 90 | 0 | 5.92 s | 15.4 s |
+| search | restarted | store | 83 | 0 | 1.23 s | 1.6 s |
+| search | killed, back after 20 s | reader1, reader2 | 89 | 0 | 3.03 s | 4.9 s |
+| search | frozen for 40 s | reader2 | 159 | 0 | 2.21 s | 4.8 s |
+| search | one scan held up for 40 s | reader3 | 179 | 0 | 1.30 s | 5.9 s |
+| search | 16 busy processes inside for 40 s | reader1 | 160 | 0 | 1.98 s | 6.1 s |
+| search | killed, back after 20 s | reader1 | 107 | 0 | 1.40 s | 4.1 s |
+| search | 0.1 of a processor for 40 s | reader3 | 112 | 0 | 5.36 s | 9.4 s |
+| search | cut off the network for 30 s | reader1 | 135 | 0 | 1.84 s | 5.2 s |
+| search | frozen for 15 s | store | 56 | 0 | 13.88 s | 16.5 s |
+| search | killed, back after 30 s | reader1, reader2, reader3 | 73 | 0 | 3.25 s | 12.7 s |
+
 Three things are as slow after the fixes as before, and are meant to be:
 
 - **The store is frozen.** A search lists the index in the bucket first, so it waits
@@ -588,6 +639,7 @@ seconds (the baseline was not sampled):
 | Round 7 | 0.42 to 0.47 GB | 0.63 to 0.65 GB | 0.40 to 1.47 GB | 0.23 GB |
 | Round 8 | 0.41 to 0.47 GB | 0.63 to 0.67 GB | 0.45 to 1.23 GB | 0.22 GB |
 | Round 9 | 0.41 to 0.48 GB | 0.63 to 0.67 GB | 0.45 to 1.60 GB | 0.33 GB |
+| Round 10 | 0.41 to 0.47 GB | 0.63 to 0.67 GB | 0.46 to 1.43 GB | 0.39 GB |
 
 Measured apart from the rounds, on the index one round left (19,392,070 events, three
 readers), with a limit of 3 GB and the questions of the drills for 150 seconds:
@@ -614,8 +666,10 @@ faster and 4.8% slower, and the writer in Python, which has one thread, moved as
 - One laptop. Every container shared its ten processors, so a failure of one node also
   changed what the others had, and the times above are not those of separate machines.
 - The store is a stand-in on a local disk. Real object storage is slower, fails in other
-  ways, and was not used. The stand-in was frozen, killed and restarted; one that
-  answers with errors, or slowly, was not played.
+  ways, and was not used. The stand-in was frozen, killed and restarted. One that
+  answers with errors, cuts answers short or drops requests was played against one
+  client and not against the fleet (`bucket-connections.md`); a slow one was not
+  played.
 - arm64 only.
 - A node that is cut off was taken off the Docker network as a whole. A node that
   reaches the others and not the store, a slow or lossy network, and a network that
