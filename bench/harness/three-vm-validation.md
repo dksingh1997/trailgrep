@@ -65,7 +65,7 @@ In every environment, isolate the entire run prefix. Do not configure storage li
 
 ## 3. Build once and distribute the exact same revision
 
-Run these commands on the machine that holds the **local** Git branch. No push is required. Set up SSH aliases `tg-a`, `tg-b` and `tg-c` for the three VMs. Require verified SSH host keys. Each host needs Docker Engine with its daemon enabled at boot, Python 3.10 or newer, Bash, OpenSSL, curl, tar and a trusted operator with Docker access. Docker administration is privileged. Do not share the hosts with untrusted users.
+Run these commands on the machine that holds the **local** Git branch. No push is required. Set up SSH aliases `tg-a`, `tg-b` and `tg-c` for the three VMs. Require verified SSH host keys. Each host needs Docker Engine with its daemon enabled at boot, Python 3.10 or newer, Bash, PyYAML, OpenSSL, curl, tar and a trusted operator with Docker access. Docker administration is privileged. Do not share the hosts with untrusted users.
 
 ```bash
 set -euo pipefail
@@ -333,6 +333,20 @@ Repeat steps 4 through 8 for each fault, preserving the input and recreating onl
 
 If a cloud firewall is stateful, an existing connection can remain established. Confirm actual impairment through measurements. Never report a proposed fault as observed. For a lost SSH session, reconnect and re-create the shell functions and variables in step 5. Inspect the lab before resuming. Do not blindly repeat a partially completed start or crash.
 
+### Reproduce disk exhaustion on an isolated scratch filesystem
+
+Run on A from the repository root. The container has no network and a read-only checkout. It deliberately fills its own disposable 32 MiB RAM filesystem. A guard refuses other sizes and existing contents. It then leaves a small reserve for bookkeeping and checks that the next batch waits until the space is released.
+
+```bash
+IMAGE=$(python3 -c 'import json; print(json.load(open("/srv/tg-lab/lab.json"))["image"])')
+docker run --rm --pull=never --network none --no-healthcheck --memory 512m \
+  --tmpfs /tg-test-disk:rw,size=32m,mode=1777 -v "$PWD:/work:ro" -w /work \
+  -e PYTHONPATH=/work -e TRAILGREP_CHUNK_NATIVE=require --entrypoint python \
+  "$IMAGE" -m bench.harness.disk_pressure
+```
+
+Require `enospc=true`, `paused=0`, `resumed=100`, `replay=0`, `final=200` and `held=0`. This checks admission and recovery at low disk space. A disk losing acknowledged writes is a different failure.
+
 ## 10. Report performance and clean up
 
 - Save revision, image ID, region, zone placement, VM sizes, runtime settings, timestamps, actual fault durations, all return codes, the two verdicts, both audits, deep checks, replay output and redacted incident notes. Do not copy secret files, full request URLs or Docker environments.
@@ -353,4 +367,3 @@ remote c remove
 ```
 
 Removal checks the run label and refuses running containers. If a startup failed before creating all roles, inspect only names beginning with the exact run ID and remove only confirmed, stopped lab containers. Export sanitized evidence first. Delete only the disposable prefix or dedicated test bucket after review, including versions if permitted. Revoke the Azure SAS or delegation key as appropriate, remove the AWS instance profile or expire test sessions, or disable and delete the GCS HMAC key. Destroy the three lab VMs, their disks, endpoints and temporary firewall rules. Check for retained billable versions, snapshots and network resources.
-
