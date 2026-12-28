@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from typing import (Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set,
                     Tuple)
 
+from trailgrep import measurements
 from trailgrep.core.tenancy import tenant_id
 
 from . import validators as _validators  # noqa: F401  (registers the built-in hooks)
@@ -184,14 +185,19 @@ class Store(AuditMixin, UsageMixin):
         conn = self._conn()
         depth = getattr(self._local, "depth", 0)
         if depth == 0:
+            timing = measurements.LockTiming("metadata")
             if self._memory and not self._memory_lock.acquire(blocking=wait):
+                timing.acquired(False)
                 raise BusyError(_BUSY)
             try:
                 self._begin(conn, wait)
-            except BaseException:
+            except BaseException as err:
                 if self._memory:
                     self._memory_lock.release()
+                if isinstance(err, BusyError):
+                    timing.acquired(False)
                 raise
+            timing.acquired()
         else:
             conn.execute("SAVEPOINT nested_%d" % depth)
         self._local.depth = depth + 1
@@ -200,9 +206,11 @@ class Store(AuditMixin, UsageMixin):
         except BaseException:
             self._local.depth = depth
             if depth == 0:
-                conn.execute("ROLLBACK")
-                if self._memory:
-                    self._memory_lock.release()
+                try:
+                    conn.execute("ROLLBACK")
+                finally:
+                    if self._memory:
+                        self._memory_lock.release()
             else:
                 conn.execute("ROLLBACK TO nested_%d" % depth)
                 conn.execute("RELEASE nested_%d" % depth)
@@ -217,6 +225,9 @@ class Store(AuditMixin, UsageMixin):
                         self._memory_lock.release()
             else:
                 conn.execute("RELEASE nested_%d" % depth)
+        finally:
+            if depth == 0:
+                timing.released()
 
     def _begin(self, conn: sqlite3.Connection, wait: bool) -> None:
         """Take the write lock, or raise `BusyError` when another writer keeps it."""

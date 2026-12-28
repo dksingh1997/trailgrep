@@ -111,6 +111,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
+from ... import measurements
 from .. import EngineError, engine_index_id
 from .commit import PREFIX as COMMIT_PREFIX
 from .commit import Commit, name_of, number_of, parts_of, tag_of
@@ -1509,6 +1510,10 @@ def warm(pairs: Iterable[Tuple[Segment, int]]) -> None:
 # --------------------------------------------------------------------------- one index
 
 
+class _LeaseTimeout(EngineError):
+    """The rewrite lease remained held for the entire acquisition window."""
+
+
 class IndexBucket(IndexFolder):
     """One index in a bucket: `IndexFolder` with requests in the place of files."""
 
@@ -2040,8 +2045,8 @@ class IndexBucket(IndexFolder):
             if not wait:
                 return None
             if time.monotonic() >= give_up:
-                raise EngineError("chunk engine: the index %s is being rewritten from another "
-                                  "machine and its lease did not end" % (self.name,))
+                raise _LeaseTimeout("chunk engine: the index %s is being rewritten from another "
+                                    "machine and its lease did not end" % (self.name,))
             time.sleep(0.5)
 
     def _renew(self) -> None:
@@ -2059,8 +2064,14 @@ class IndexBucket(IndexFolder):
     def locked(self, wait: bool = True) -> Iterator[bool]:
         from ...objstore.lease import Renewer
 
+        timing = measurements.LockTiming("bucket")
         with self._file_lock(wait) as held:
-            lease = self._take_lease(wait) if held else None
+            try:
+                lease = self._take_lease(wait) if held else None
+            except _LeaseTimeout:
+                timing.acquired(False)
+                raise
+            timing.acquired(lease is not None)
             if lease is None:
                 yield False
                 return
@@ -2083,6 +2094,8 @@ class IndexBucket(IndexFolder):
                     lease.release()
                 except EngineError:
                     pass                 # it ends by itself
+                finally:
+                    timing.released()
 
     # -- segments ----------------------------------------------------------------
 

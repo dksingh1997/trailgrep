@@ -528,6 +528,7 @@ class RemoteFan(object):
             except (KeyError, IndexError, TypeError, ValueError, OverflowError):
                 return False
 
+        started = time.monotonic()
         results: List[Any] = [None] * len(items)
         left = list(range(len(items)))
         failed: set = set()
@@ -575,6 +576,10 @@ class RemoteFan(object):
                 return None
             for at, result in zip(left, got):
                 results[at] = result
+        if failed:
+            # Include time spent detecting a lost or refusing reader. No sample
+            # for an incomplete answer or one the planner could not recover.
+            telemetry.observe("search_recovery_seconds", time.monotonic() - started)
         return results
 
     # -- one round: every share on its way, until each is answered or given up ---------------

@@ -201,9 +201,9 @@ class SegmentWriter(object):
             index_uid=self.index_uid, receipt=self.receipts, **options))
         self.ids.append(segment_id)
         self._chunks, self._hashes, self._kinds = [], [], {}
-        from ...cluster import telemetry
-        telemetry.inc("writer_chunks_created_total", len(chunks))
-        telemetry.inc("writer_segments_created_total")
+        from ... import measurements
+        measurements.inc("writer_chunks_created_total", len(chunks))
+        measurements.inc("writer_segments_created_total")
 
     def close(self) -> List[str]:
         """Write everything that was taken and return the paths of the segments."""

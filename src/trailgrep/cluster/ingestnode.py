@@ -1486,6 +1486,8 @@ def _supervise(settings: NodeSettings, stop: Any, watch: writerwatch.Watch,
             owed = [place for place, code in enumerate(finished)
                     if code not in (None, 0)] \
                 if deadline is None and restarted < allowed else []
+            for place in owed:
+                watch.workers[place].failed()
             if owed and time.monotonic() >= again_at:
                 place = owed.pop(0)
                 restarted += 1

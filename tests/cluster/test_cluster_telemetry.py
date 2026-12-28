@@ -2,13 +2,14 @@
 
 import pytest
 
+from trailgrep import measurements
 from trailgrep.cluster import telemetry
 from trailgrep.server.metrics import DURATION_BUCKETS
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    monkeypatch.setattr(telemetry, "_events", {})
+    monkeypatch.setattr(measurements, "_events", {})
     monkeypatch.delenv(telemetry.TOKEN, raising=False)
     monkeypatch.delenv(telemetry.LISTEN, raising=False)
 
@@ -100,7 +101,7 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
         assert 'trailgrep_storage_duration_seconds_count{operation="head"} 2\n' in text
         assert 'trailgrep_storage_inflight 1' not in text
 
-    before = set(telemetry._groups)
+    before = set(measurements._groups)
     slots = telemetry.worker_slots(1)
     assert slots is not None
     for number, n in ((None, 1), (0, 2)):
@@ -113,7 +114,7 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
     check(3)
     del slots
     gc.collect()
-    assert set(telemetry._groups) == before
+    assert set(measurements._groups) == before
     check(3)
 
 
@@ -202,3 +203,76 @@ def test_broken_collector_exposes_counter_but_no_exception_or_query(monkeypatch)
         assert "customer-specific-data" not in text
         assert 'trailgrep_node_ready{role="writer"} 0\n' in text
         assert 'trailgrep_metrics_collector_errors_total{collector="application"} %d\n' % count in text
+
+
+def _lock_counts(kind):
+    key = (("lock", kind),)
+    return (measurements._events["lock_wait_seconds"][key][-2],
+            measurements._events["lock_held_seconds"][key][-2],
+            measurements._events["lock_refusals_total"][key])
+
+
+def test_outer_transaction_wait_refusal_and_rollback_are_counted_once(tmp_path, monkeypatch):
+    from trailgrep.store import BusyError, Store
+
+    database = str(tmp_path / "metadata.sqlite")
+    with Store(database) as first, Store(database) as second:
+        monkeypatch.setattr(measurements, "_events", {})
+        with pytest.raises(RuntimeError, match="rollback"):
+            with first.transaction():
+                with first.transaction():
+                    pass
+                with pytest.raises(BusyError), second.transaction(wait=False):
+                    pytest.fail("contending writer entered the transaction")
+                raise RuntimeError("rollback")
+        with second.transaction(wait=False):
+            pass
+        assert _lock_counts("metadata") == (3, 2, 1)
+
+
+@pytest.mark.parametrize("kind", ["bucket", "folder"])
+def test_distinct_index_lock_wait_counts_across_process_caches(tmp_path, kind, monkeypatch):
+    from trailgrep.engine.chunk import store
+    from trailgrep.engine.chunk.engine import ChunkEngine
+
+    if store.fcntl is None and kind == "folder":
+        pytest.skip("no local advisory locks")
+    engines = [ChunkEngine(str(tmp_path / "store"), as_bucket=kind == "bucket",
+                           cache_dir=str(tmp_path / cache), lease_settle=0, scan_workers=0)
+               for cache in ("one", "two")]
+    try:
+        engines[0].create_index("private-index")
+        first, second = (engine._folder("private-index") for engine in engines)
+        monkeypatch.setattr(measurements, "_events", {})
+        with first.locked() as held:
+            assert held
+            with second.locked(wait=False) as other:
+                assert not other
+        with second.locked(wait=False) as other:
+            assert other
+        assert _lock_counts(kind) == (3, 2, 1)
+        assert "private-index" not in str(measurements._events)
+    finally:
+        for engine in engines:
+            engine.close()
+
+
+def test_writer_recovery_includes_failed_restarts_until_first_ready_progress(monkeypatch):
+    from trailgrep.cluster import writerwatch
+
+    now = [20]
+    monkeypatch.setattr(writerwatch.time, "monotonic", lambda: now[0])
+    progress = writerwatch.Progress(30)
+    progress.touch()
+    assert "writer_recovery_seconds" not in measurements._events
+    progress.failed()
+    now[0] += 4
+    progress.reset()
+    progress.touch(ready=False)
+    progress.failed()
+    progress.reset()
+    assert "writer_recovery_seconds" not in measurements._events
+    now[0] += 3
+    progress.touch()
+    progress.touch()
+    assert measurements._events["writer_recovery_seconds"][()][-2:] == [1, 7]

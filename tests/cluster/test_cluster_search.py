@@ -1993,7 +1993,10 @@ def test_waiting_for_a_shared_scan_respects_own_deadline(tmp_path, monkeypatch):
         node.stop()
 
 
-def test_busy_reader_keeps_its_membership_for_the_next_query(tmp_path):
+def test_busy_reader_keeps_its_membership_for_the_next_query(tmp_path, monkeypatch):
+    from trailgrep import measurements
+
+    monkeypatch.setattr(measurements, "_events", {})
     fleet = Fleet(tmp_path)
 
     def busy(chunks):
@@ -2007,6 +2010,8 @@ def test_busy_reader_keeps_its_membership_for_the_next_query(tmp_path):
         fleet.told.clear()
         assert fleet.scan() == [10, 11, 20, 21]
         assert fleet.of("a") == [[10, 20], [10, 20]]
+        # Exactly one of the two scans needed a second attempt.
+        assert measurements._events["search_recovery_seconds"][()][-2] == 1
     finally:
         fleet.fan.close()
 
