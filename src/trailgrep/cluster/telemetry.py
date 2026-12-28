@@ -34,6 +34,7 @@ _LABELS = {
 _COUNTERS = {
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
     "node_metric_worker_errors_total", "writer_merges_deferred_total",
+    "writer_chunks_created_total", "writer_segments_created_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
     "search_moved_chunks_total", "search_local_fallback_chunks_total",
     "search_remote_failures_total", "search_abandoned_total",
@@ -221,7 +222,7 @@ def observe(name: str, value: float, labels: Optional[Mapping[str, str]] = None)
             cells[-1] += value
 
 
-def event_samples() -> list:
+def event_samples(role: str = "planner") -> list:
     # A native worker that only increments counters need not load the API server.
     from ..server.metrics import Sample
     with _LOCK:
@@ -230,6 +231,13 @@ def event_samples() -> list:
         groups = list(_groups.values())
     for rows in groups:
         _combine(events, rows)
+    # A rate can see the first failed request only if a zero baseline exists.
+    if role == "planner":
+        for outcome in sorted(_SEARCH):
+            events.setdefault("search_outcomes_total", {}).setdefault((("outcome", outcome),), 0)
+    for op in sorted(_OPS):
+        events.setdefault("storage_retries_total", {}).setdefault((("operation", op),), 0)
+
     return [Sample("trailgrep_" + name,
                    "histogram" if name in _TIMINGS else
                    "counter" if name in _COUNTERS else "gauge",
@@ -369,7 +377,7 @@ class NodeMetrics:
                 registry.add_collector(lambda: application(self.role, self.stats()), "application")
                 registry.add_collector(lambda: resources(self.role), "resources")
                 registry.add_collector(self.samples, "node")
-                registry.add_collector(event_samples, "events")
+                registry.add_collector(lambda: event_samples(self.role), "events")
                 self._registry = registry
         return 200, CONTENT_TYPE, self._registry.render().encode()
 

@@ -1,0 +1,99 @@
+groups:
+  - name: trailgrep
+    rules:
+      - alert: TrailgrepMissingNode
+        expr: up{job=~"trailgrep-.+"} == 0
+        for: 45s
+        labels: {severity: critical}
+        annotations:
+          summary: "No successful scrape from {{ $labels.instance }}. Check VM, route and token."
+      - alert: TrailgrepRoleUnavailable
+        expr: |
+          (sum(up{job="trailgrep-planner"}) or vector(0)) == 0
+          or (sum(up{job="trailgrep-reader"}) or vector(0)) == 0
+          or (sum(up{job="trailgrep-writer"}) or vector(0)) == 0
+        for: 45s
+        labels: {severity: critical}
+        annotations:
+          summary: "A Trailgrep role has no reachable targets. Check inventory and scrape health."
+      - alert: TrailgrepNodeNotReady
+        expr: trailgrep_node_ready == 0 or trailgrep_engine_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Node {{ $labels.instance }} is alive but cannot accept new work."
+      - alert: TrailgrepIncompleteSearch
+        expr: increase(trailgrep_search_outcomes_total{outcome=~"integrity|partial"}[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Inspect index integrity and pending receipts on {{ $labels.instance }}."
+      - alert: TrailgrepWorkerStalled
+        expr: trailgrep_writer_workers_stalled > 0 or increase(trailgrep_writer_worker_stalls_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Stalled writer on {{ $labels.instance }}. Check storage and lease progress."
+      - alert: TrailgrepCheckpointFailures
+        expr: increase(trailgrep_writer_checkpoint_failures_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "A durable writer checkpoint failed on {{ $labels.instance }}."
+      - alert: TrailgrepPublicationStalled
+        expr: |
+          (trailgrep_writer_pending_receipts > 0)
+          and (changes(trailgrep_writer_last_commit_timestamp_seconds[5m]) == 0)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Unresolved publication with no commits on {{ $labels.instance }}."
+      - alert: TrailgrepOverloadedReader
+        expr: trailgrep_search_pool_oldest_queued_seconds > 1 or trailgrep_search_pool_oldest_active_seconds > 120
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Search work is stalled or queued on {{ $labels.instance }}."
+      - alert: TrailgrepHighCPU
+        expr: rate(trailgrep_node_cpu_usage_seconds_total[2m]) / trailgrep_node_cpu_limit_cores > 0.9
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Sustained CPU above 90% on {{ $labels.instance }}. Check throughput before reducing work."
+      - alert: TrailgrepMemoryPressure
+        expr: trailgrep_node_memory_working_set_bytes / trailgrep_node_memory_limit_bytes > 0.9
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Working set exceeds 90% of the cgroup limit on {{ $labels.instance }}."
+      - alert: TrailgrepOOM
+        expr: increase(trailgrep_node_memory_oom_kills_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Container OOM kill on {{ $labels.instance }}. Check for lost workers."
+      - alert: TrailgrepDiskSpace
+        expr: |
+          trailgrep_node_disk_available_bytes / trailgrep_node_disk_total_bytes < 0.1
+          or trailgrep_node_disk_available_bytes < 134217728
+          or trailgrep_node_disk_free_inodes < 100
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Check free space and inodes for {{ $labels.volume }} on {{ $labels.instance }}."
+      - alert: TrailgrepFileDescriptors
+        expr: trailgrep_node_max_process_fds / trailgrep_node_fd_limit > 0.8
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "A process exceeds 80% of its descriptor budget on {{ $labels.instance }}."
+      - alert: TrailgrepStorageRetries
+        expr: sum by (job, instance) (rate(trailgrep_storage_retries_total[5m])) > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Persistent storage retries on {{ $labels.instance }}. Check storage latency."
+      - alert: TrailgrepScrapeIncomplete
+        expr: |
+          increase(trailgrep_metrics_collector_errors_total[5m]) > 0
+          or (trailgrep_metrics_collector_errors_total > 0 unless trailgrep_metrics_collector_errors_total offset 5m)
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: "A collector failed on {{ $labels.instance }}. Treat missing readings as unknown."
