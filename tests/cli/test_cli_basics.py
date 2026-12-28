@@ -38,6 +38,7 @@ ADDED_COMMANDS = [
     "intake listeners remove",
     "feeds list", "feeds show", "feeds add", "feeds refresh", "feeds test", "feeds remove",
     "engine show", "engine move",   # src/trailgrep/cli/commands/engine.py
+    "engine verify",                # inspect the live view without changing it
     "engine repair",                # the same file: an index that lost a segment or its record
     "node search", "node ingest", "node status",    # src/trailgrep/cli/commands/node.py
 ]
