@@ -242,9 +242,9 @@ First public version. Everything below is new.
   a worker process of an ingest node its share of the processors) or a number from 1
   to 64, and changes no byte; `trailgrep engine show` has a row `chunk writer`.
   Measured on one laptop, one process ingesting 23,000 to 40,000 events of six sets: an
-  ingest took 1.2 to 1.5 times less time with the library on one thread and 1.3 to 1.7
+  ingest took 1.3 to 1.6 times less time with the library on one thread and 1.3 to 1.8
   times less on up to four (1.3 to 1.6 and 1.5 to 2.0 in a Linux container with four
-  CPUs), and 21% to 38% less CPU time. `bench/results/chunk-writer-native.md` has the
+  CPUs), and 23% to 36% less CPU time. `bench/results/chunk-writer-native.md` has the
   figures, and `python3 -m bench.harness.chunk_writer` takes them again.
 - A search node keeps whole replies in memory: an exact repeat of a scan or page
   request is answered from them, after the request was authenticated and with a
@@ -297,6 +297,57 @@ First public version. Everything below is new.
   Docker fleet, each with a writer and a reader killed together twice: 19,392,070
   events went in and 19,392,070 were found, and none of 15,552 searches failed or
   came back partial. It says which builds it measured and what it did not test.
+- A search does not wait for a search node that is gone or frozen. A connection has a
+  timeout of its own (`TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT`, 3 s). While a
+  search waits it asks the nodes it waits for whether they are there, every
+  `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2 s) and all of them side by side; a
+  node that misses two looks is given up and its chunks go to the others. Once a node
+  has answered, or one was asked nothing, what a slower one still owes is also asked
+  of such a node after `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5 s), and of a
+  further one when that one is silent as long; a node that was waited for that long
+  is the last to be asked for the chunks of another. The first answer is used. What
+  a node owes that missed a look is asked of another at once, and when that one
+  answers the silent node is given up: a search of several rounds waits for a frozen
+  node in one of them, not in each. A search node whose worker process was killed
+  reads the chunks of that request itself and starts new workers, also when the
+  worker was killed between two searches.
+- For an aggregation a search node answers with the distinct values of each chunk and
+  the number of events of each, and the server holds counts, not an entry for each
+  event. It applies to the aggregations counts answer exactly (`terms`,
+  `date_histogram`, `cardinality`, `min`, `max`, and `sum`, `avg` and `stats` of whole
+  numbers), in one process, with worker processes and with search nodes. A
+  `percentiles`, and a sum or average in which a fraction turns up, are answered event
+  by event as before; the second kind is run once more for that and remembered.
+  Nodes and server can be updated in any order.
+- An ingest node with several worker processes starts one again that was killed or
+  crashed, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart,
+  and says so in its report.
+- The image and the systemd units start every process with `MALLOC_ARENA_MAX=4`, a
+  setting of the C library: its heap for each thread kept what the thread had freed,
+  and a server that reads the answers of search nodes on many threads held about
+  twice the memory it holds with four heaps.
+- `SIGTERM` is what Ctrl-C is from the first moment of every command
+  (`trailgrep.cli.entry:program`, which the `trailgrep` command and
+  `python3 -m trailgrep` now start). A command that stops cleanly on Ctrl-C does so on
+  `SIGTERM`; one with nothing to finish leaves with status 143.
+- `bench/harness/fleet_drills.py` plays failures against a fleet in containers and
+  checks every answer and, three times, every event of the index against the files
+  it was made from. A node is killed, frozen, restarted, replaced, cut off the
+  network, starved of processor, given too little memory, or loses or has frozen one
+  worker process; all writers or several readers go at once; the bucket is frozen and
+  restarted; a process that plans searches is killed. A search that fails, an event
+  that is missing, doubled or changed, a wrong answer and a node that leaves with an
+  error when it is told to stop each fail the round.
+  `bench/results/failure-drills-24gb.md` has nine rounds on 24 GB.
+- `bench/results/chunk-engine-24gb-branches.md` has the 24 GB run of a fleet in
+  containers for six builds, nine runs: this change before and after what the drills
+  changed, the reliability changes alone, the base of this change and an older `main`.
+  No run had an error, a partial or wrong answer, or an event missing, doubled or
+  changed. With the writer in Rust the files went in in 437 to 506 seconds, against
+  569 to 574 with the Python writer. Questions that were asked before are answered 232
+  to 247 times a second, against 63 to 78. A count by group took 1,712 to 1,851 ms and
+  takes 593 to 715 ms since nodes send counts. Runs of one build differ by up to 16%
+  in their ingest time on that laptop; the page says how that was looked into.
 - Stream rules keep the state of their windows in a roll-up tree with nodes of 1, 5, 15,
   60, 360 and 1,440 minutes, fed while events are ingested. A window of 24 hours is read
   from at most 18 nodes, and a rule that runs every minute does not search the index.
@@ -386,6 +437,86 @@ First public version. Everything below is new.
   outside `trailgrep.engine` names an engine implementation.
 
 ### Fixed
+
+Found by failure drills on a fleet in containers with 24 GB of logs on 28 December
+2026 (`bench/results/failure-drills-24gb.md`). No event was lost, doubled or changed
+and no answer was wrong in any round, before or after; what failed was how long a
+search waited, how a node stopped, the memory of the server and, in one round, two
+searches. The ninth round, on the tree with everything below, has no failure.
+
+- A search waited for a search node that was killed, frozen or cut off the network
+  until the node's whole timeout was over: the slowest answers of the drills took 36
+  to 53 seconds. A node whose machine is gone does not refuse a connection, it is
+  silent. See the settings above; the same drills now cost 4 to 9 seconds.
+- A search of several rounds waited for a frozen search node in each of them: the
+  newest 100 events with a word took 15.7 seconds with one of three nodes frozen. The
+  node's chunks were asked of another after 5 seconds, the other answered before the
+  frozen node had missed two looks, and the frozen node stayed in the list. It is now
+  given up when another node has answered for it; the same search took 5.6 and 4.5
+  seconds.
+- A search node whose worker process was killed under a search did not answer that
+  request: a pool of processes never hands the work of a dead worker to another. The
+  search, and every repeat of it that joined the same scan, waited for the server's
+  timeout.
+- The process that plans searches for search nodes grew until the system killed it
+  (3 GB in the drills, within 15 seconds with eight searches at once). For an
+  aggregation every node sent one number for each matching event, 78 MB for a count of
+  19.4 million events by a field, and each thread that read an answer kept that much
+  free in a heap of its own. With the counts and four heaps (above) the same process
+  holds less than 0.5 GB through a round of the drills.
+- A search node whose worker process was killed between two searches never read a
+  chunk in a worker process again, and went on saying it was there. A worker that
+  waits for a task holds the lock the others take a task under; one that is killed
+  then never gives it back, the pool starts a process in its place, and no task of
+  that pool is taken again. Every search that no cache could answer waited 5 seconds
+  for that node and was then answered by another: for 147 seconds in the drill that
+  found it, until the node was restarted, and for up to 600 without one. The node
+  now compares its worker processes with the ones it started and starts new ones.
+- What a slow search node owed was asked of one more node, once, and that node was
+  the first that had answered. In the same drill it was the node above, which answers
+  what it has kept and reads nothing new: with a worker process of a second node
+  frozen, two searches took 40 and 27 seconds, until the frozen process went on. A
+  search now asks a third node when the second is silent for as long, asks a node
+  last that it had to wait for, and can ask a node that got none of the chunks: a
+  few chunks all go to one node, and when that one hung nobody else had answered.
+- An ingest node with one worker that was told to stop (SIGTERM) left at once with
+  status 1 and no report, in the middle of a request, and closed the engine under its
+  background maintenance. Under Python 3.12 an interrupt inside `Thread.join` makes
+  the thread look ended. Five of six writers of the first round stopped that way.
+- An ingest node that lost a worker process went on with one worker fewer for as long
+  as it ran.
+- An ingest node that was told to stop left with status 1 and said it had failed when
+  it had been held up for longer than its lease shortly before, and no pass had gone
+  through since. The seventh round of the drills froze a writer for 55 seconds half a
+  minute before the end: another writer took its file, every event was in the index
+  once, and the frozen one reported the lease it had lost as a failure it had not got
+  past. A lost lease is still said in the report (`errors`) and is no failure of the
+  node. Five passes in a row that lost their lease or failed still end the worker
+  process.
+- A search failed when the connection to the bucket dropped in the middle of a chunk
+  (`cannot read ...: object body ended after 147696 of 262144 bytes`). The S3 and
+  Azure clients asked for the rest of a body that broke only when the whole object
+  had been asked for; a part of a segment, which is what a search reads, was given
+  up at once. The eighth round of the drills restarted the bucket under searches and
+  2 of 3,657 answers were that error. The rest of a range is now asked for as the
+  rest of a whole object is: of the same version (`If-Match`), three times at most,
+  each request tried again as any other, and never joined to an answer for another
+  range. A range whose answer does not say where it lies (`Content-Range`) is not
+  asked for again.
+- A node that was told to stop while it started did not stop. In a container the
+  command is the first process, which gets no signal it has not asked for, and a node
+  asked for `SIGTERM` only once it served. A search node and an ingest node stopped
+  0.15 seconds after their start took the 20 seconds they were given and were killed
+  (status 137); they now leave in 0.1 seconds with status 143. `trailgrep ingest
+  --watch`, which sets no way of its own to stop, did not stop on `SIGTERM` in a
+  container at any time: `docker stop` took the 15 seconds it was given and killed it.
+  It now stops in 0.4 seconds with status 0 and says what it ingested.
+- A search node printed a traceback each time the server closed a connection before
+  the answer was written, which the server now does to a node it gives up. The node
+  counts it (`hung_up` in `GET /v1/stats`) and prints nothing.
+- `docs/site/operations/running-more-than-one.md` said a standby started with
+  `serve --failover` takes over from a server that hangs. It takes over when the
+  process exits; a liveness check on `GET /healthz` has to kill one that hangs.
 
 Found on a run of the tests in a Linux container on 27 December 2026.
 
@@ -589,9 +720,12 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   the built-in engine. The rest of the preparation of an event, the word index that is
   built from the keys and the check of a match are Python, so the
   preparation is now the larger part of an ingest, and the threads of one process do
-  not add searches a second. The ingest of the whole CloudTrail set and of a node with
-  several worker processes was not measured again with the native writer. The library
-  was tested on macOS and in a Linux container, both for arm64.
+  not add searches a second. With the native writer six ingest nodes took in ten
+  copies of the CloudTrail set 1.1 to 1.3 times as fast
+  (`bench/results/chunk-engine-24gb-branches.md`); the CPU time of that and a node with
+  several worker processes were not measured, so the cost figures are still those of
+  the Python writer. The library was tested on macOS and in a Linux container, both
+  for arm64.
 - An index of the built-in engine without receipts does not notice the loss of a
   segment of new events until a commit record names the segment, and reads an upload
   of new events that arrives after its call failed. That is an index created before

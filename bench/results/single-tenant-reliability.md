@@ -8,7 +8,8 @@
 > setting that were merged with pull request 4. No build measured here had the chunk
 > writer in Rust, which was written on another branch at the same time, and the reply
 > cache of the search nodes came after ([Warm search](warm-search-24gb.md)). The tree
-> with all of it together was tested, and not measured on 24 GB. Since this report
+> with all of it together was measured on 24 GB afterwards
+> ([build by build](chunk-engine-24gb-branches.md)). Since this report
 > the thresholds of the Compose controller are options, a worker of an ingest node can
 > be told to tidy before it answers (`TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`), and
 > the library makes index keys only where it writes the chunks.

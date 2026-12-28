@@ -15,8 +15,8 @@
 >   differ by it alone: 2.97 times the repeated-query throughput on the same two
 >   indexes. The 3.43 times against main includes the rest.
 > - Neither build had the chunk writer in Rust, which was written on another branch
->   at the same time. The tree with all of it together was tested, and not measured
->   on 24 GB.
+>   at the same time. The tree with all of it together was measured on 24 GB
+>   afterwards: [build by build](chunk-engine-24gb-branches.md).
 
 Across two independently built 24 GB indexes, the fixed reader served **235.57 warm queries/s** against **68.76** on main. The p95 fell from **121.89 ms** to **27.61 ms**. This is a 3.43× throughput increase on the repeated four-query workload. The improvement depends on reuse. A new query or changing index can miss the cache.
 

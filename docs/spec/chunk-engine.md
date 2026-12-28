@@ -1194,7 +1194,8 @@ at the 95th percentile with the Python reader and 56 ms late with the native one
 ### The native writer
 
 Every ingest figure above this subsection was measured with the Python writer. On
-27 December 2026 the writer was written again in Rust (section 4.6). One process
+27 December 2026 the writer was written again in Rust (section 4.6). The figures here
+were taken on 28 December 2026 with `bench/harness/chunk_writer.py`: one process
 ingested the events of a set into a new index in a local folder, in batches of 8,000,
 with each writer three times in turns; the fastest ingest of each is shown, in
 seconds, on the laptop and in a container of the image with four CPUs. The events are
@@ -1203,18 +1204,19 @@ those the pipeline hands to the engine. The record is
 
 | Set, events | Laptop: Python | Library, one thread | Up to four | Container: Python | Library, one thread | Up to four |
 |---|---|---|---|---|---|---|
-| CloudTrail (flaws.cloud), 40,000 | 4.71 | 4.05 | 3.73 | 3.55 | 2.52 | 2.37 |
-| Kubernetes audit, 40,000 | 5.94 | 4.46 | 3.80 | 4.67 | 3.33 | 2.74 |
-| Zeek DNS (MACCDC 2012), 40,000 | 4.43 | 2.95 | 2.62 | 3.33 | 2.06 | 1.71 |
-| CloudTrail, generated, 40,000 | 7.61 | 5.00 | 4.73 | 6.22 | 4.13 | 3.13 |
-| Okta system log, generated, 23,478 | 5.96 | 4.03 | 3.80 | 4.28 | 3.09 | 2.47 |
-| GitHub audit log, generated, 33,994 | 4.40 | 3.12 | 2.74 | 3.01 | 2.26 | 1.75 |
+| CloudTrail (flaws.cloud), 40,000 | 4.05 | 3.12 | 3.01 | 3.19 | 2.15 | 2.08 |
+| Kubernetes audit, 40,000 | 5.19 | 3.83 | 3.13 | 4.35 | 3.07 | 2.35 |
+| Zeek DNS (MACCDC 2012), 40,000 | 3.79 | 2.50 | 2.30 | 2.84 | 1.93 | 1.62 |
+| CloudTrail, generated, 40,000 | 6.83 | 4.41 | 3.82 | 5.51 | 3.52 | 2.72 |
+| Okta system log, generated, 23,478 | 4.67 | 3.40 | 2.96 | 3.74 | 2.51 | 2.11 |
+| GitHub audit log, generated, 33,994 | 3.35 | 2.67 | 2.17 | 2.63 | 2.00 | 1.59 |
 
-The three indexes of a set gave the same answers and held the same bytes of chunks
-and of token index. The writer alone, with `json.dumps` of the rows counted in, took
-1.8 to 2.3 times less time on one thread and 2.4 to 3.4 times less on up to four
-(1.7 to 2.2 and 2.2 to 4.0 in the container); it was 48% to 64% of an ingest and is
-25% to 35%. The process used 21% to 38% less CPU time with the library on one thread.
+The three indexes of a set gave the same answers, held the same chunks byte for byte
+and the same number of bytes of token index. The writer alone, with the text of the
+rows counted in, took 1.6 to 2.2 times less time on one thread and 2.1 to 2.9 times
+less on up to four (1.6 to 2.0 and 2.0 to 3.5 in the container); it was 45% to 65%
+of an ingest and is 29% to 38%. The process used 23% to 36% less CPU time with the
+library on one thread.
 Most of what is left of an ingest is `rows.prepare`, which is Python.
 
 ## 8. How it is tested
@@ -1359,9 +1361,11 @@ Most of what is left of an ingest is `rows.prepare`, which is Python.
 - **Ingest costs more CPU than Quickwit.** On the CloudTrail set it took 190.4 CPU
   seconds per GB against 118.3 for Quickwit's `lean` profile, and 13.7 MB a second
   against 40.3. Short records cost more per GB: 918 CPU seconds for Zeek DNS. Those
-  figures are from the Python writer. The native writer took 21% to 38% of the CPU
-  time off an ingest of 40,000 events of six sets (section 7); the whole sets were
-  not ingested again, and the preparation of an event is still Python.
+  figures are from the Python writer. The native writer took 23% to 36% of the CPU
+  time off an ingest of up to 40,000 events of six sets (section 7), and six ingest
+  nodes took in ten copies of the CloudTrail set 1.1 to 1.3 times as fast with it
+  (`bench/results/chunk-engine-24gb-branches.md`). The CPU time of a whole set was
+  not measured again, and the preparation of an event is still Python.
 - **Every search opens the chunks that can hold a match.** It unpacks only the
   streams it reads, which costs 4 to 39 ms per chunk of 8,000 events in one
   process, by what the query reads. A word that is in every chunk costs that for

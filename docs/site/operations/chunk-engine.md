@@ -769,8 +769,9 @@ of its container, not those of the machine. It shares them out only while
 `TRAILGREP_CHUNK_WRITE_THREADS` is not set: set to a number or to `auto`, that is what
 every worker takes.
 
-Measured on 27 December 2026 on one laptop with nothing else running. One process
-ingested the events of a set into a new index in a local folder, in batches of 8,000;
+Measured on 28 December 2026 on one laptop with `bench/harness/chunk_writer.py`. One
+process ingested the events of a set into a new index in a local folder, in batches of
+8,000;
 each writer ran three times and the fastest ingest is shown. The three indexes of a
 set gave the same answers and held the same chunk bytes. The events are those the
 pipeline hands to the engine, parsed and normalized, so their size is not the size
@@ -778,26 +779,29 @@ of the raw log.
 
 | Set | Events | Python writer | Library, one thread | Library, up to four threads |
 |---|---|---|---|---|
-| CloudTrail (flaws.cloud) | 40,000 | 4.71 s | 4.05 s | 3.73 s |
-| Kubernetes audit | 40,000 | 5.94 s | 4.46 s | 3.80 s |
-| Zeek DNS (MACCDC 2012) | 40,000 | 4.43 s | 2.95 s | 2.62 s |
-| CloudTrail, generated | 40,000 | 7.61 s | 5.00 s | 4.73 s |
-| Okta system log, generated | 23,478 | 5.96 s | 4.03 s | 3.80 s |
-| GitHub audit log, generated | 33,994 | 4.40 s | 3.12 s | 2.74 s |
+| CloudTrail (flaws.cloud) | 40,000 | 4.05 s | 3.12 s | 3.01 s |
+| Kubernetes audit | 40,000 | 5.19 s | 3.83 s | 3.13 s |
+| Zeek DNS (MACCDC 2012) | 40,000 | 3.79 s | 2.50 s | 2.30 s |
+| CloudTrail, generated | 40,000 | 6.83 s | 4.41 s | 3.82 s |
+| Okta system log, generated | 23,478 | 4.67 s | 3.40 s | 2.96 s |
+| GitHub audit log, generated | 33,994 | 3.35 s | 2.67 s | 2.17 s |
 
-- **Time.** An ingest took 1.2 to 1.5 times less time with the library on one thread
-  and 1.3 to 1.7 times less with up to four. In a container of the Docker image with
+- **Time.** An ingest took 1.3 to 1.6 times less time with the library on one thread
+  and 1.3 to 1.8 times less with up to four. In a container of the Docker image with
   four CPUs it was 1.3 to 1.6 and 1.5 to 2.0 times.
-- **CPU.** The process used 21% to 33% less CPU time with the library on one thread,
-  and 25% to 38% less in the container. More threads shorten an ingest and do not
+- **CPU.** The process used 23% to 36% less CPU time with the library on one thread,
+  and 24% to 36% less in the container. More threads shorten an ingest and do not
   save CPU.
-- **The writer alone** took 1.8 to 2.3 times less time on one thread and 2.4 to 3.4
-  times less on up to four. It was about half of an ingest and is about a quarter;
+- **The writer alone** took 1.6 to 2.2 times less time on one thread and 2.1 to 2.9
+  times less on up to four. It was about half of an ingest and is about a third;
   most of the rest is the preparation of the events, which is Python.
 
 The figures are in `bench/results/chunk-writer-native.json` and
 `bench/results/chunk-writer-native.md`. The whole CloudTrail set under "Measured"
-below was ingested with the Python writer and was not measured again.
+below was ingested by one process with the Python writer. With the library, six
+ingest nodes took in ten copies of that set 1.1 to 1.3 times as fast as with the
+Python writer (`bench/results/chunk-engine-24gb-branches.md`); the CPU time of that
+was not measured.
 
 ## Measured
 
@@ -1098,10 +1102,10 @@ one. The cache is not part of a backup.
   they reach the engine.
 - **Ingest takes more CPU than Quickwit**: 1.6 times on the CloudTrail set, at a
   third of the speed, measured when the code that writes a chunk was Python. With
-  the library an ingest of a sample of that set used 21% less CPU time; the whole
-  set was not measured again.
+  the library an ingest of a sample of that set used 23% less CPU time (33% in a
+  Linux container); the CPU time of the whole set was not measured again.
 - **Reading and writing a chunk are native, the rest is not.** Preparing an event,
-  the word index and the check of each match are Python, so an ingest got 1.2 to 1.7
+  the word index and the check of each match are Python, so an ingest got 1.3 to 1.8
   times faster and a search 1.2 to 3.8 times, not more. Threads of one process still
   do not add searches a second; worker processes and search nodes do.
 - **The library was built and tested on one laptop** (macOS, arm64) and in the

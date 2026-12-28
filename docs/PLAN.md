@@ -669,3 +669,28 @@ first design-partner conversations.
   and a node with several workers were not ingested again, so the cost model still
   has the CPU of the Python writer; the preparation of an event is Python and is now
   the larger part of an ingest; the rows cross as JSON text.
+- 28 Dec: the review of the writer in Rust is closed (eleven findings) and its figures
+  were taken again, with the harness that is checked in: an ingest is 1.3 to 1.6 times
+  faster with the library on one thread and 1.3 to 1.8 times on up to four (1.3 to 1.6
+  and 1.5 to 2.0 in the container), on 23% to 36% less CPU time. The figures of 27 Dec
+  above were not taken with that harness. The reply cache of the search nodes and the
+  14 reliability changes of the other branch were reviewed and taken in. A harness that
+  plays failures against a fleet in containers (`bench/harness/fleet_drills.py`) ran
+  ten plays on 24 GB: 325 failures, 30 audits of every event, 34,828 answers. No event
+  was lost, doubled or changed and no answer was wrong, partial or stale. Thirteen
+  things were found and fixed: a search waited up to 53 s for a node that was gone
+  (now 4 to 9), the process that plans searches grew to 3 GB, writers left with an
+  error when told to stop, a worker process that ended was not started again, a node
+  told to stop while it started did not stop, a lost lease was called a failure, and a
+  ranged read that broke failed two searches. The ninth round has no failure
+  (`bench/results/failure-drills-24gb.md`). The 24 GB fleet run was made for six
+  builds, nine runs (`bench/results/chunk-engine-24gb-branches.md`): the files go in in
+  437 to 506 s with the writer in Rust against 569 to 574 with the Python writer,
+  questions asked before are answered 232 to 247 times a second against 63 to 78, and a
+  count by group takes 593 to 715 ms against 1,712 to 1,851. Not done: all of it is one
+  laptop, arm64, with a stand-in for the bucket; a store that answers with errors or
+  slowly, a full disk, a moved clock and a lossy network were not played; the seconds
+  of the three new search-node settings were chosen, not swept; every request to the
+  bucket opens a connection of its own; runs of one build differ by up to 16% in their
+  ingest time on that laptop, and for all but one of the slow runs the cause was not
+  found; the cost model still has the CPU of the Python writer.
