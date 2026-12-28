@@ -356,6 +356,21 @@ First public version. Everything below is new.
   of 64 KiB from Amazon S3 took 1.2 to 1.7 seconds and takes 0.33
   (`bench/results/bucket-connections.md`). A search on empty caches and the ingest of
   24 GB against the stand-in on the same laptop take what they took.
+- How often a request to the bucket is sent again, and how long a process waits in
+  between, are settings (`trailgrep.aws.retries`), for Amazon S3, Google Cloud Storage
+  and Azure Blob Storage alike: `TRAILGREP_BUCKET_ATTEMPTS` (5),
+  `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5), `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20),
+  `TRAILGREP_BUCKET_REQUEST_SECONDS` (60, the time one attempt waits for the store)
+  and `TRAILGREP_BUCKET_BODY_RESUMES` (3). The defaults are the numbers that were
+  fixed in the code, so a deployment that sets none behaves as before. With five
+  attempts the waits of a call add up to 3.75 to 7.5 seconds, and a store that is away
+  for longer fails the searches and ingest calls under way; with eight they add up to
+  25.75 to 51.5 seconds. `docs/site/operations/chunk-engine.md` has the table under
+  "When the store does not answer".
+- `bench/harness/fleet_drills.py run` takes `--set NAME=VALUE`, a setting for every
+  node and client of the fleet, and has a plan `store-away`: the store is killed and
+  stays away for 20 seconds and for 5, is frozen and is restarted, while the files go
+  in and again when they are in.
 - `bench/results/chunk-engine-24gb-branches.md` has the 24 GB run of a fleet in
   containers for six builds, nine runs: this change before and after what the drills
   changed, the reliability changes alone, the base of this change and an older `main`.
@@ -510,6 +525,9 @@ searches. The ninth round, on the tree with everything below, has no failure.
   past. A lost lease is still said in the report (`errors`) and is no failure of the
   node. Five passes in a row that lost their lease or failed still end the worker
   process.
+- A store that answered an error with `Retry-After: nan` made the S3 client wait its
+  longest wait, 20 seconds. A `Retry-After` that is not a number of seconds is not
+  followed.
 - A process that made some hundreds of requests a second to the bucket ran out of
   local ports, and its requests failed with `Cannot assign requested address` after
   five attempts: each had opened a connection of its own, and a port stays taken for

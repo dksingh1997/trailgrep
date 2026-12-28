@@ -360,7 +360,7 @@ def _azure_store(clients: Any, account: Mapping[str, Any]) -> Any:
                              key=account.get("account_key") or None,
                              sas_token=account.get("sas_token") or None,
                              endpoint=endpoint, transport=clients.aws_transport,
-                             sleep=clients.sleep)
+                             sleep=clients.sleep, environ=clients.environ)
     return AzureBlobStore(str(account["container"]), client=client,
                           account=str(account["account"]), endpoint=endpoint)
 

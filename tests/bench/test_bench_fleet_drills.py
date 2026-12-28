@@ -127,6 +127,67 @@ def test_every_drill_of_a_plan_is_something_the_fleet_can_do():
         busy[target] = at + float(options.get("hold", options.get("back_after", 0.0)))
 
 
+def test_the_store_away_plan_keeps_the_store_away_for_longer_than_five_attempts_wait():
+    """The plan for a fleet that was given more attempts: the store is away for longer
+    than the waits of five attempts can add up to, and for less than those of eight
+    always add up to. It is also away for a time five attempts can cover."""
+    from trailgrep.aws.retries import Retries
+
+    ingest, search = drills.plan_of("store-away", 1)
+    assert ingest == drills.AWAY_INGEST_PLAN and search == drills.AWAY_SEARCH_PLAN
+    ingest.pop()
+    assert len(drills.AWAY_INGEST_PLAN) == len(ingest) + 1
+    for plan in ([line[1:] for line in drills.AWAY_INGEST_PLAN], drills.AWAY_SEARCH_PLAN):
+        assert set(target for _, target, _ in plan) == {"store"}
+        assert sorted(set(kind for kind, _, _ in plan)) == ["kill", "pause", "restart"]
+        away = sorted(options["back_after"] for kind, _, options in plan if kind == "kill")
+        assert away == [5, 20, 20]
+        assert away[-1] > Retries().span()[1] == 7.5
+        assert away[-1] + 5 < Retries(attempts=8).span()[0] == 25.75
+        for kind, _, _ in plan:
+            assert callable(getattr(drills.Fleet, "_" + kind)), kind
+    # One drill on the store ends before the next begins, and all of them come while
+    # the files go in.
+    free = 0.0
+    for at, _, _, options in drills.AWAY_INGEST_PLAN:
+        assert at >= free
+        free = at + drills._length(options)
+    assert max(line[0] for line in drills.AWAY_INGEST_PLAN) <= 390
+
+
+def test_settings_for_the_fleet_are_given_by_name(tmp_path):
+    assert drills.settings_of(None) == {} and drills.settings_of([]) == {}
+    assert drills.settings_of(["TRAILGREP_BUCKET_ATTEMPTS=8",
+                               "TRAILGREP_BUCKET_RETRY_SECONDS=0.25",
+                               "TRAILGREP_CHUNK_ROWS="]) == {
+        "TRAILGREP_BUCKET_ATTEMPTS": "8", "TRAILGREP_BUCKET_RETRY_SECONDS": "0.25",
+        "TRAILGREP_CHUNK_ROWS": ""}
+    assert drills.settings_of(["TRAILGREP_X=a=b"]) == {"TRAILGREP_X": "a=b"}
+    for word in ("TRAILGREP_BUCKET_ATTEMPTS", "PATH=/tmp", "trailgrep_bucket_attempts=8",
+                 "TRAILGREP_=1", "TRAILGREP_A B=1", "=8", "AWS_SECRET_ACCESS_KEY=x"):
+        with pytest.raises(drills.DrillError, match="--set takes TRAILGREP_NAME=VALUE"):
+            drills.settings_of([word])
+    with pytest.raises(drills.DrillError, match="names TRAILGREP_BUCKET_ATTEMPTS twice"):
+        drills.settings_of(["TRAILGREP_BUCKET_ATTEMPTS=8", "TRAILGREP_BUCKET_ATTEMPTS=9"])
+    # Every container of the fleet gets them, on top of what the harness sets.
+    plain = fleet_of(tmp_path)
+    fleet = fleet_of(tmp_path, set=["TRAILGREP_BUCKET_ATTEMPTS=8",
+                                    "TRAILGREP_BUCKET_REQUEST_SECONDS=20"])
+    env = fleet.environment()
+    assert env["TRAILGREP_BUCKET_ATTEMPTS"] == "8"
+    assert env["TRAILGREP_BUCKET_REQUEST_SECONDS"] == "20"
+    assert set(env) - set(plain.environment()) == {"TRAILGREP_BUCKET_ATTEMPTS",
+                                                   "TRAILGREP_BUCKET_REQUEST_SECONDS"}
+    assert "TRAILGREP_BUCKET_ATTEMPTS" not in plain.environment()
+    for name in ("writer1", "reader1", "client1", "store"):
+        words = fleet.words(name, ["-m", "trailgrep"])
+        assert "TRAILGREP_BUCKET_ATTEMPTS=8" in pairs(words, "-e"), name
+    # What the harness sets itself is not for the command line to change.
+    for name in ("TRAILGREP_S3_ENDPOINT", "TRAILGREP_ENGINE_URL", "TRAILGREP_CLUSTER_KEY"):
+        with pytest.raises(drills.DrillError, match="the harness sets %s itself" % (name,)):
+            fleet_of(tmp_path, set=[name + "=x"]).environment()
+
+
 def test_a_round_can_be_only_the_drills_of_some_kinds():
     ingest, search = drills.plan_of("standard", 1)
     assert drills.only_kinds(ingest, search, "") == (ingest, search)
@@ -625,6 +686,12 @@ def test_the_command_line_names_what_a_run_needs():
         == ("standard", 6, 3, 8)
     assert args.code == "tree" and args.image == "trailgrep:local"
     assert args.phases.split(",") == ["ingest-drills", "merge", "search", "sweep"]
-    assert args.only == ""
+    assert args.only == "" and args.set == []
     with pytest.raises(SystemExit):
         drills._parser().parse_args(["run", "--raw", "r"])
+    args = drills._parser().parse_args([
+        "run", "--raw", "r", "--oracle", "o", "--out", "x", "--plan", "store-away",
+        "--set", "TRAILGREP_BUCKET_ATTEMPTS=8", "--set", "TRAILGREP_BUCKET_RETRY_SECONDS=1"])
+    assert args.plan == "store-away"
+    assert drills.settings_of(args.set) == {"TRAILGREP_BUCKET_ATTEMPTS": "8",
+                                            "TRAILGREP_BUCKET_RETRY_SECONDS": "1"}

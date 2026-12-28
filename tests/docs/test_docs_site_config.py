@@ -76,6 +76,12 @@ READ_ELSEWHERE = {
     "TRAILGREP_BUCKET_IDLE_CONNECTIONS": "trailgrep/aws/pool.py",
     "TRAILGREP_BUCKET_IDLE_SECONDS": "trailgrep/aws/pool.py",
     "TRAILGREP_BUCKET_CONNECTION_SECONDS": "trailgrep/aws/pool.py",
+    # How often a request to a bucket is sent, and how long a client waits in between.
+    "TRAILGREP_BUCKET_ATTEMPTS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_RETRY_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_RETRY_MAX_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_BODY_RESUMES": "trailgrep/aws/retries.py",
     "TRAILGREP_CHUNK_REQUEST_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SECONDS": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SEGMENTS": "trailgrep/engine/chunk/remote.py",

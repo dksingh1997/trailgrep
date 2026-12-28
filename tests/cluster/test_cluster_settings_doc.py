@@ -349,6 +349,66 @@ def test_connections_to_the_store_have_the_defaults_and_ranges_of_the_code():
                         "0", pool.AGE_SECONDS_VARIABLE: "0"}) == (256, 0.1, 1.0)
 
 
+def test_retries_of_a_request_to_the_store_have_the_defaults_and_ranges_of_the_code():
+    from trailgrep.aws import retries
+    from trailgrep.aws.retries import Retries
+
+    told = DOC["how_a_bucket_is_read"]["retries_of_a_request_to_the_store"]
+    assert told["code"] == "src/trailgrep/aws/retries.py"
+    settings = told["settings"]
+    assert sorted(settings) == sorted([
+        retries.ATTEMPTS_VARIABLE, retries.RETRY_SECONDS_VARIABLE,
+        retries.RETRY_MAX_SECONDS_VARIABLE, retries.REQUEST_SECONDS_VARIABLE,
+        retries.BODY_RESUMES_VARIABLE])
+    entry = settings[retries.ATTEMPTS_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        retries.DEFAULT_ATTEMPTS, [retries.LEAST_ATTEMPTS, retries.MOST_ATTEMPTS])
+    entry = settings[retries.RETRY_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_RETRY_SECONDS,
+        [retries.LEAST_RETRY_SECONDS, retries.MOST_RETRY_SECONDS])
+    entry = settings[retries.RETRY_MAX_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_RETRY_MAX_SECONDS,
+        [retries.LEAST_RETRY_MAX_SECONDS, retries.MOST_RETRY_MAX_SECONDS])
+    entry = settings[retries.REQUEST_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_REQUEST_SECONDS,
+        [retries.LEAST_REQUEST_SECONDS, retries.MOST_REQUEST_SECONDS])
+    entry = settings[retries.BODY_RESUMES_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        retries.DEFAULT_BODY_RESUMES, [0, retries.MOST_BODY_RESUMES])
+    # What is written there is what an empty environment gives, and the ends hold.
+    assert retries.settings({}) == (5, 0.5, 20.0, 60.0, 3)
+    assert retries.settings({
+        retries.ATTEMPTS_VARIABLE: "0", retries.RETRY_SECONDS_VARIABLE: "0",
+        retries.RETRY_MAX_SECONDS_VARIABLE: "0", retries.REQUEST_SECONDS_VARIABLE: "0",
+        retries.BODY_RESUMES_VARIABLE: "-1"}) == (1, 0.01, 0.01, 1.0, 0)
+    assert retries.settings({
+        retries.ATTEMPTS_VARIABLE: "999", retries.RETRY_SECONDS_VARIABLE: "999",
+        retries.RETRY_MAX_SECONDS_VARIABLE: "9999", retries.REQUEST_SECONDS_VARIABLE: "99999",
+        retries.BODY_RESUMES_VARIABLE: "999"}) == (20, 60.0, 600.0, 3600.0, 20)
+    # The table of what the waits add up to is what the code waits.
+    table = told["waits_of_one_call_add_up_to_seconds"]
+    assert sorted(table, key=lambda name: int(name.split("_")[0])) == [
+        "%d_attempts" % (attempts,) for attempts in range(5, 11)]
+    for attempts in range(5, 11):
+        assert tuple(table["%d_attempts" % (attempts,)]) == Retries(attempts=attempts).span()
+    # The statuses that are sent again are those of the two clients.
+    from trailgrep.aws import s3
+    from trailgrep.objstore import azure
+    assert sorted(s3.RETRY_STATUSES) == [429, 500, 502, 503, 504]
+    assert sorted(azure.RETRY_STATUSES) == [408, 429, 500, 502, 503, 504]
+    assert "429, 500, 502, 503 or 504" in told["sent_again"] and "408" in told["sent_again"]
+    # The row of the failure table names the setting and the numbers of five attempts.
+    away = DOC["failures"]["store_away_for_some_seconds"]
+    assert retries.ATTEMPTS_VARIABLE in away
+    assert "5 times" in away and "3.75 to 7.5 seconds" in away
+    assert "25.75 to 51.5 seconds" in away
+    assert retries.BODY_RESUMES_VARIABLE in DOC["failures"][
+        "connection_to_the_bucket_drops_in_the_middle_of_a_chunk"]
+
+
 def test_the_commit_record_is_the_one_the_code_writes():
     record = DOC["commit_record"]
     assert record["object"].startswith(

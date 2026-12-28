@@ -357,6 +357,18 @@ def test_a_new_azure_connection_starts_with_the_newest_blob_whose_hour_is_over(
 # -- reading from the middle of an object -----------------------------------------------------
 
 
+@pytest.mark.parametrize("account", [gcs_account(), azure_account(), azure_account(key=True)],
+                         ids=["gcs", "azure_sas_token", "azure_account_key"])
+def test_the_client_of_a_storage_account_takes_the_retry_settings(svc, cloud, account):
+    """`TRAILGREP_BUCKET_ATTEMPTS` and the settings beside it reach the clients that
+    read a customer's bucket, from the environment the service was given."""
+    assert svc.clients.object_store(account).client.max_attempts == 5
+    svc.clients.environ = dict(svc.clients.environ or {}, TRAILGREP_BUCKET_ATTEMPTS="7",
+                               TRAILGREP_BUCKET_REQUEST_SECONDS="9")
+    client = svc.clients.object_store(account).client
+    assert (client.max_attempts, client.timeout) == (7, 9.0)
+
+
 @pytest.mark.parametrize("account,service,place,header", [
     (gcs_account(), "gcs", "example-org-audit-logs", "Range"),
     (azure_account(), "azure", "insights-activity-logs", "x-ms-range"),

@@ -307,6 +307,52 @@ index, and the records of the new index have other names. Only new events
 that another process ingested are found up to that many seconds later; events this
 process ingested itself are found at once.
 
+### When the store does not answer
+
+A request to the bucket is sent again when its connection failed or it ran out of
+time, and when the store answered that it is busy or broken (status 429, 500, 502, 503
+or 504). Any other answer fails the call at once. A request is sent 5 times in all.
+Before each new attempt the process waits: at most half a second before the second
+one and twice as long each time after that, never more than 20 seconds, and each wait
+is drawn between half of that and the whole of it. A write is sent whole again.
+
+Five settings hold these numbers: `TRAILGREP_BUCKET_ATTEMPTS`,
+`TRAILGREP_BUCKET_RETRY_SECONDS`, `TRAILGREP_BUCKET_RETRY_MAX_SECONDS`,
+`TRAILGREP_BUCKET_REQUEST_SECONDS` and `TRAILGREP_BUCKET_BODY_RESUMES`. The table
+under "Settings" says what each one is. They are the same for Amazon S3, Google Cloud
+Storage and Azure Blob Storage, and for the buckets a connection reads. Until
+28 December 2026 they were fixed.
+
+What the waits of one call add up to says how long the store may be away:
+
+| `TRAILGREP_BUCKET_ATTEMPTS` | The waits add up to at least | And at most |
+|---|---|---|
+| `5` | 3.75 seconds | 7.5 seconds |
+| `6` | 7.75 seconds | 15.5 seconds |
+| `7` | 15.75 seconds | 31.5 seconds |
+| `8` | 25.75 seconds | 51.5 seconds |
+| `9` | 35.75 seconds | 71.5 seconds |
+| `10` | 45.75 seconds | 91.5 seconds |
+
+A store that refuses connections, as one does that restarts, fails no call when it is
+back within the first number and then stays. One that is away for longer than the
+second number fails every search and every ingest call that was under way. In between
+it is chance, and so it is when the store goes away a second time before the last
+attempt of a call.
+
+More attempts have a price. A call that cannot succeed says so later: after 25.75 to
+51.5 seconds of waits with 8 attempts, where it said so after 3.75 to 7.5. Keep what
+the waits add up to below `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 seconds), after
+which a server gives the chunks of a search node to the others.
+
+`TRAILGREP_BUCKET_REQUEST_SECONDS` is how long one attempt waits for the store, 60
+seconds. A store that is frozen answers nothing and refuses nothing: every request
+waits for it, and none fails while the store is back within that time. A request that
+the store had taken and not answered when it vanished waits that long before it is
+sent again. A smaller number makes such a request come back sooner. Do not make it
+smaller than the largest object takes to upload: an object that is written from
+memory has to leave within it as a whole.
+
 ### More than one machine
 
 - Any number of machines can ingest into and search one bucket, each with its own
@@ -624,6 +670,11 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_BUCKET_IDLE_CONNECTIONS` | `16` | Bucket only. Connections to one host of the store that a process keeps open without a request, to use for the next one, from 0 to 256. `0` keeps none: every request then opens a connection and closes it, as every request did before. Requests that go through a proxy keep none. Read at each request |
 | none | `TRAILGREP_BUCKET_IDLE_SECONDS` | `4` | Bucket only. How long a connection is kept without a request, from 0.1 to 300 seconds. Keep it below the time after which the store closes a quiet connection: Amazon S3 had closed one after 6 seconds and not after 4. Read at each request |
 | none | `TRAILGREP_BUCKET_CONNECTION_SECONDS` | `300` | Bucket only. How old a connection may get, from 1 to 86,400 seconds. One that is older when its answer has been read is closed, so a process that is never quiet still asks for the address of the store again. Read at each request |
+| none | `TRAILGREP_BUCKET_ATTEMPTS` | `5` | Bucket only. How often a request to the store is sent before the call fails, from 1 to 20. `1` sends it once and never again. A request is sent again when its connection failed or it ran out of time, and when the store answered that it is busy or broken. "When the store does not answer" on this page says what the number covers. Read when a process starts |
+| none | `TRAILGREP_BUCKET_RETRY_SECONDS` | `0.5` | Bucket only. The longest wait before the second attempt, from 0.01 to 60 seconds. It doubles with each attempt after that, and each wait is drawn between half of its longest and the whole of it. Read when a process starts |
+| none | `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` | `20` | Bucket only. The longest single wait, from 0.01 to 600 seconds, and the most that is taken from a `Retry-After` of the store. Read when a process starts |
+| none | `TRAILGREP_BUCKET_REQUEST_SECONDS` | `60` | Bucket only. How long one attempt may wait for the store, from 1 to 3,600 seconds: to connect, to take the request, and for each piece of the answer. An object that is written from memory has to leave within it as a whole. Read when a process starts |
+| none | `TRAILGREP_BUCKET_BODY_RESUMES` | `3` | Bucket only. How often the rest of an object is asked for when its body broke off while it was read, from 0 to 20. `0` never asks. Read when a process starts |
 | none | `TRAILGREP_CHUNK_RUN_GAP_BYTES` | `64KiB` | Bucket only. Two parts of a segment this close to each other are fetched with one request, and what lies between is read over. From 0 to 64 MiB |
 | none | `TRAILGREP_CHUNK_RUN_BYTES` | `16MiB` | Bucket only. The most one request fetches, from 64 KiB to 1 GiB |
 | none | `TRAILGREP_CHUNK_REQUEST_BYTES` | `1MiB` | Bucket only. What one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. From 0 to 1 GiB. Raise it where a request is slow and bytes are cheap |

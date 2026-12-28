@@ -48,6 +48,15 @@ Answers that took long are counted for every drill, so the report says what a fa
 costs in availability and not only that nothing was lost. `report` writes
 `report.json` again from what a run left in `--out`.
 
+`--plan store-away` plays another plan: the store is killed and stays away for 20
+seconds, and for 5, is frozen and is restarted, while the files go in and again when
+they are in. A request to the store is sent five times unless a setting says otherwise,
+with waits that add up to 3.75 to 7.5 seconds, so with the settings as they come a
+search of those 20 seconds fails. `--set TRAILGREP_BUCKET_ATTEMPTS=8` gives every node
+and client of the fleet eight attempts, whose waits add up to at least 25.75 seconds,
+and the same checks then have to hold. `--set` takes any `TRAILGREP_` setting the
+harness does not set itself, once for each.
+
 The nodes run the code of this checkout (mounted read-only) in the image
 `deploy/docker/Dockerfile` builds, or with `--code image` the code that image has.
 """
@@ -71,7 +80,8 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 __all__ = ["FIELDS", "fingerprint", "describe", "prepare", "truth", "judge", "plan_of",
-           "INGEST_PLAN", "SEARCH_PLAN", "SMOKE_INGEST_PLAN", "SMOKE_SEARCH_PLAN", "main"]
+           "INGEST_PLAN", "SEARCH_PLAN", "SMOKE_INGEST_PLAN", "SMOKE_SEARCH_PLAN",
+           "AWAY_INGEST_PLAN", "AWAY_SEARCH_PLAN", "settings_of", "main"]
 
 #: The fields of an event that are compared with the file.
 FIELDS = ("eventID", "eventName", "eventTime", "errorCode")
@@ -158,6 +168,24 @@ SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
     ("pause", "store", {"hold": 15}),
     ("restart", "store", {}),
     ("rolling", "readers", {"between": 12}),
+]
+
+#: The store away for longer than five attempts of a request wait (3.75 to 7.5 seconds),
+#: for a time they can cover, frozen, and restarted: while the files go in and when they
+#: are in. For a fleet that was given more attempts (`--set TRAILGREP_BUCKET_ATTEMPTS=8`).
+AWAY_INGEST_PLAN: List[Tuple[float, str, str, Dict[str, Any]]] = [
+    (40, "kill", "store", {"back_after": 20}),
+    (110, "kill", "store", {"back_after": 5}),
+    (170, "pause", "store", {"hold": 15}),
+    (240, "kill", "store", {"back_after": 20}),
+    (320, "restart", "store", {}),
+]
+AWAY_SEARCH_PLAN: List[Tuple[str, str, Dict[str, Any]]] = [
+    ("kill", "store", {"back_after": 20}),
+    ("kill", "store", {"back_after": 5}),
+    ("pause", "store", {"hold": 15}),
+    ("restart", "store", {}),
+    ("kill", "store", {"back_after": 20}),
 ]
 
 #: Short plans for a few files: they show that the harness works.
@@ -574,6 +602,15 @@ class Fleet(object):
     def environment(self) -> Dict[str, str]:
         from . import s3_standin
 
+        env = self._own_environment(s3_standin)
+        given = settings_of(getattr(self.args, "set", None))
+        taken = sorted(set(given) & set(env))
+        if taken:
+            raise DrillError("the harness sets %s itself" % (", ".join(taken),))
+        env.update(given)
+        return env
+
+    def _own_environment(self, s3_standin: Any) -> Dict[str, str]:
         env = {"AWS_ACCESS_KEY_ID": s3_standin.ACCESS_KEY,
                "AWS_SECRET_ACCESS_KEY": s3_standin.SECRET_KEY, "AWS_REGION": "us-east-1",
                "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_CONFIG_FILE": "/dev/null",
@@ -1045,6 +1082,7 @@ def _length(options: Dict[str, Any]) -> float:
 def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str, Any]]],
                                            List[Tuple[str, str, Dict[str, Any]]]]:
     """The two plans of a run. `standard`: as written above. `smoke`: the short ones.
+    `store-away`: the store goes away, for longer than five attempts of a request wait.
     `shuffled`: the standard drills in another order and on other nodes, by `seed`. Two
     drills on the same node never overlap (the later one waits for the earlier one to
     end), and a writer that was replaced is not named again; a drill on every writer
@@ -1053,6 +1091,8 @@ def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str,
         return list(SMOKE_INGEST_PLAN), list(SMOKE_SEARCH_PLAN)
     if name == "standard":
         return list(INGEST_PLAN), list(SEARCH_PLAN)
+    if name == "store-away":
+        return list(AWAY_INGEST_PLAN), list(AWAY_SEARCH_PLAN)
     if name != "shuffled":
         raise DrillError("no plan is called %r" % (name,))
     rng = random.Random(seed)
@@ -1090,6 +1130,21 @@ def plan_of(name: str, seed: int) -> Tuple[List[Tuple[float, str, str, Dict[str,
     return kept, search
 
 
+def settings_of(words: Optional[Iterable[str]]) -> Dict[str, str]:
+    """`--set NAME=VALUE`, as often as it was given: the settings of Trailgrep that every
+    node and client of the fleet gets on top of those of the harness."""
+    found: Dict[str, str] = {}
+    for word in words or ():
+        name, mark, value = str(word).partition("=")
+        if not mark or not name.startswith("TRAILGREP_") or not name[10:].replace(
+                "_", "").isalnum() or name != name.upper():
+            raise DrillError("--set takes TRAILGREP_NAME=VALUE: %r" % (word,))
+        if name in found:
+            raise DrillError("--set names %s twice" % (name,))
+        found[name] = value
+    return found
+
+
 def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
                search: List[Tuple[str, str, Dict[str, Any]]], kinds: str) -> Tuple[
                    List[Tuple[float, str, str, Dict[str, Any]]],
@@ -1108,11 +1163,13 @@ def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
 
 def run(args: Any) -> int:
     ingest_plan, search_plan = only_kinds(*plan_of(args.plan, args.seed), kinds=args.only)
+    given = settings_of(getattr(args, "set", None))
     os.makedirs(args.out)
     fleet = Fleet(args)
+    fleet.environment()         # refuses a setting of the harness before anything starts
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": args.plan, "seed": args.seed, "only": args.only,
+        json.dump({"plan": args.plan, "seed": args.seed, "only": args.only, "set": given,
                    "ingest": ingest_plan,
                    "search": search_plan, "phases": phases, "code": args.code,
                    "image": args.image, "writers": args.writers, "readers": args.readers},
@@ -1421,7 +1478,10 @@ def _parser() -> argparse.ArgumentParser:
     fleet.add_argument("--readers", type=int, default=3)
     fleet.add_argument("--reader-workers", type=int, default=8)
     fleet.add_argument("--plan", default="standard",
-                       help="standard, shuffled (with --seed) or smoke")
+                       help="standard, shuffled (with --seed), store-away or smoke")
+    fleet.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                       help="a TRAILGREP_ setting for every node and client of the fleet, "
+                            "as TRAILGREP_BUCKET_ATTEMPTS=8; may be given several times")
     fleet.add_argument("--seed", type=int, default=1)
     fleet.add_argument("--only", default="",
                        help="only the drills of these kinds, as kill_process,stall")

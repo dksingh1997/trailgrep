@@ -535,6 +535,20 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   connection that has gone back and forth holds its acknowledgements back, and a store
   that writes the head of an answer and a short body apart then waits 40 ms for one
   (`bench/results/bucket-connections.md`).
+- **Retries of a request to the store.** The attempts of the clients of a bucket and
+  the waits between them were constants until 28 Dec 2026: five attempts, with waits of
+  at most 0.5, 1, 2 and 4 seconds. They are read from the environment when a client is
+  made (`trailgrep.aws.retries`, used by the S3 client and by the Azure client):
+  `TRAILGREP_BUCKET_ATTEMPTS` (5, 1 to 20), `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5, 0.01
+  to 60; the longest wait before the second attempt, doubled for each one after),
+  `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20, 0.01 to 600; the longest single wait, and
+  the most that is taken from a `Retry-After`), `TRAILGREP_BUCKET_REQUEST_SECONDS` (60,
+  1 to 3,600; the socket timeout of one attempt) and `TRAILGREP_BUCKET_BODY_RESUMES`
+  (3, 0 to 20; how often the rest of a body that broke off is asked for). A wait is
+  drawn between half of its longest and the whole. What a client is given when it is
+  made (`max_attempts`, `timeout`, `retries`) comes before the environment. A
+  `Retry-After` that is not a number of seconds is not followed; before, `nan` was
+  taken for the longest wait.
 - **Which slices.** A search that needs all of several tokens asks every segment for
   one of them first: the longest, which is taken to be in the fewest chunks
   (`prune.first_of`). Only a segment that holds it is asked for the others. A search

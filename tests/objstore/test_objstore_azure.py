@@ -407,6 +407,126 @@ def test_server_busy_is_retried_and_auth_errors_are_not():
     assert ("logs", "k2") not in server.blobs
 
 
+# -- the retry settings ----------------------------------------------------------------------
+
+
+def retrying(environ=None, **options):
+    server = FakeAzure()
+    sleeps = []
+    client = AzureBlobClient(ACCOUNT, key=KEY, transport=server, sleep=sleeps.append,
+                             clock=lambda: T0, rand=lambda: 1.0, environ=environ or {},
+                             **options)
+    return AzureBlobStore("logs", client=client), server, sleeps
+
+
+AWAY = TransportError("GET https://myaccount.blob.core.windows.net/logs/k failed: "
+                      "[Errno 111] Connection refused")
+
+
+def test_nothing_set_gives_the_numbers_that_were_in_the_code():
+    from trailgrep.aws.retries import Retries
+    store, _, _ = retrying()
+    assert store.client.retries == Retries() == (5, 0.5, 20.0, 60.0, 3)
+    assert (store.client.max_attempts, store.client.timeout) == (5, 60.0)
+
+
+def test_a_service_that_is_away_for_six_attempts():
+    """The settings of the S3 client are those of this one. Five attempts fail the
+    call, eight wait and are answered; a write is sent whole again."""
+    store, server, sleeps = retrying()
+    server.blobs[("logs", "k")] = b"data"
+    server.failures += [AWAY] * 6
+    with pytest.raises(TransportError, match="Connection refused"):
+        store.open("k")
+    assert len(server.requests) == 5 and sleeps == [0.5, 1.0, 2.0, 4.0]
+
+    store, server, sleeps = retrying({"TRAILGREP_BUCKET_ATTEMPTS": "8"})
+    server.blobs[("logs", "k")] = b"data"
+    server.failures += [AWAY] * 6
+    assert store.open("k").read() == b"data"
+    assert len(server.requests) == 7 and sleeps == [0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+    server.failures += [AWAY] * 6
+    store.put("k2", io.BytesIO(b"stream body"))
+    assert server.blobs[("logs", "k2")] == b"stream body"
+    assert sleeps[6:] == [0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+
+
+def test_the_waits_and_the_time_of_one_attempt_follow_the_settings():
+    store, server, sleeps = retrying({
+        "TRAILGREP_BUCKET_ATTEMPTS": "7", "TRAILGREP_BUCKET_RETRY_SECONDS": "0.1",
+        "TRAILGREP_BUCKET_RETRY_MAX_SECONDS": "1", "TRAILGREP_BUCKET_REQUEST_SECONDS": "7.5"})
+    server.blobs[("logs", "k")] = b"data"
+    server.failures += [FakeAzure.error(503, "ServerBusy", "The server is busy.")] * 6
+    assert store.open("k").read() == b"data"
+    assert sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.0, 1.0])
+    assert {request.timeout for request in server.requests} == {7.5}
+    # One attempt: no wait and no second request.
+    store, server, sleeps = retrying({"TRAILGREP_BUCKET_ATTEMPTS": "1"})
+    server.failures.append(FakeAzure.error(503, "ServerBusy", "The server is busy."))
+    with pytest.raises(AzureError, match="ServerBusy"):
+        store.put("k", b"x")
+    assert len(server.requests) == 1 and sleeps == []
+    # An error that is not the service being busy is not sent again, however many attempts.
+    store, server, sleeps = retrying({"TRAILGREP_BUCKET_ATTEMPTS": "12"})
+    server.failures.append(FakeAzure.error(403, "AuthorizationFailure", "Not authorized."))
+    with pytest.raises(AzureError, match="AuthorizationFailure"):
+        store.put("k", b"x")
+    assert len(server.requests) == 1 and sleeps == []
+
+
+def test_what_is_given_to_the_client_comes_before_the_environment(monkeypatch):
+    from trailgrep.aws.retries import Retries
+    environ = {"TRAILGREP_BUCKET_ATTEMPTS": "8", "TRAILGREP_BUCKET_REQUEST_SECONDS": "7.5"}
+    store, _, _ = retrying(environ, max_attempts=2, timeout=3.0)
+    assert (store.client.max_attempts, store.client.timeout) == (2, 3.0)
+    store, server, sleeps = retrying(environ, retries=Retries(3, 2.0, 3.0, 9.0, 0))
+    assert (store.client.max_attempts, store.client.timeout) == (3, 9.0)
+    server.failures += [AWAY] * 3
+    with pytest.raises(TransportError):
+        store.put("k", b"x")
+    assert sleeps == [2.0, 3.0]
+    store, _, _ = retrying(max_attempts=0)
+    assert store.client.max_attempts == 1
+    # Without an environment of its own the client reads that of the process.
+    monkeypatch.setenv("TRAILGREP_BUCKET_ATTEMPTS", "9")
+    monkeypatch.setenv("TRAILGREP_BUCKET_BODY_RESUMES", "1")
+    client = AzureBlobClient(ACCOUNT, key=KEY, transport=FakeAzure())
+    assert (client.max_attempts, client.retries.body_resumes) == (9, 1)
+    # And so does a store that makes its client itself.
+    monkeypatch.setenv("TRAILGREP_AZURE_STORAGE_KEY", KEY)
+    made = AzureBlobStore("logs", account=ACCOUNT)
+    assert made.client.max_attempts == 9
+
+
+@pytest.mark.parametrize("resumes, breaks, whole", [
+    (None, 3, True), (None, 4, False), ("0", 1, False), ("1", 1, True), ("1", 2, False),
+])
+def test_the_rest_of_a_blob_is_asked_for_as_often_as_the_setting_says(resumes, breaks, whole):
+    environ = {} if resumes is None else {"TRAILGREP_BUCKET_BODY_RESUMES": resumes}
+    store, server, _ = retrying(environ)
+    data = bytes(range(256)) * 40
+    store.put("k", data)
+    etag = '"%s"' % (store.client.get_blob_properties("logs", "k")["ETag"],)
+    for index in range(breaks):
+        offset = index * 1000
+        if index == 0:
+            head = {"content-length": str(len(data)), "etag": etag}
+            server.failures.append(Response(200, head, stream=Dropping(data, 1000)))
+        else:
+            head = {"content-length": str(len(data) - offset), "etag": etag,
+                    "content-range": "bytes %d-%d/%d" % (offset, len(data) - 1, len(data))}
+            server.failures.append(Response(206, head, stream=Dropping(data[offset:], 1000)))
+    body = store.open("k")
+    before = len(server.requests)
+    if whole:
+        assert body.read() == data
+        assert len(server.requests) - before == breaks
+    else:
+        with pytest.raises(Exception, match="ended after"):
+            body.read()
+        assert len(server.requests) - before == store.client.retries.body_resumes
+
+
 # -- open_store ----------------------------------------------------------------------------
 
 
