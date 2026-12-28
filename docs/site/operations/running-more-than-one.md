@@ -88,8 +88,11 @@ and leave `.trailgrep-active.lock` in place. Do not mix this mode with an indepe
 started server on that address.
 
 Allow for startup time and retry interrupted requests according to their idempotency.
-A hung process retains its lock until it exits. Both processes depend on one host and
-one disk. Keep [verified recovery copies](backup-and-restore.md) on another disk.
+A hung process retains its lock until it exits, so the waiting peer cannot tell a
+process that hangs from one that works. Have the supervisor look at `GET /healthz` and
+kill a process that no longer answers (the health check of the image, a liveness
+probe): the kernel then releases the lock and the peer starts. Both processes depend
+on one host and one disk. Keep [verified recovery copies](backup-and-restore.md) on another disk.
 Never put an active SQLite WAL directory on a network file system.
 
 ## What the lease is

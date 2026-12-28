@@ -102,6 +102,9 @@ is the same as without nodes.
 | `TRAILGREP_CLUSTER_KEY` | Server and every search node | none | The key requests between them are signed with. At least 16 characters, the same everywhere |
 | `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | The search nodes, as `http://host:port` addresses separated by commas. A host name that resolves to several addresses stands for all of them |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
+| `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
+| `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once. `0`: never looked at |
+| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered: seconds without another answer before what the slower nodes still owe is also asked of a node that answered. `0`: never |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` | Server | The processors less one, at most 8 | Worker processes of the server itself. They read when no search node answers |
 | `TRAILGREP_CHUNK_GROUP_VALUES` | Server and every search node | `2048` | The most different values of a filter's fields in a chunk that are checked one by one. A chunk with more is answered through the words of the filter. It changes no answer |
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
@@ -237,6 +240,7 @@ so stop every node of a job before you upgrade them.
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | The request is tried again every 5 seconds. After five failures in a row the worker process ends, and the node ends with status 1 |
+| A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
 | A file cannot be read | It is tried three times, marked failed and left. `trailgrep node status` counts it, and the node ends with status 1 |
 | The server stops | Searches and detections stop until it runs again. Ingest nodes go on |
 
@@ -274,6 +278,7 @@ searched as fast as 14, to within 4%, and ingested as fast as 10.
 |---|---|---|
 | `--workers` of a search node, or `TRAILGREP_CHUNK_SCAN_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well |
 | `--workers` of an ingest node, or `TRAILGREP_INGEST_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well, or the job is a handful of files |
+| `TRAILGREP_INGEST_WORKER_RESTARTS` in the environment of an ingest node | `5`, from 0 to 1000 | Something else restarts the whole node when a worker is lost (`0`: a lost worker is not started again and the node ends with status 1), or workers are killed often and the node should keep starting them |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` of the server | The processors less one, at most 8 | The server reads chunks itself and its machine has more than 9 processors |
 
 A search node that also has to hold other work, or a machine that runs a search node

@@ -407,6 +407,96 @@ def test_a_pool_whose_workers_were_killed_does_not_hold_up_a_stop(monkeypatch):
     assert time.monotonic() - began < 0.9
 
 
+def _part(number):
+    return [number]
+
+
+def _sleeps(seconds):
+    import time
+
+    time.sleep(seconds)
+    return [seconds]
+
+
+def _killed(pool):
+    """Kill one worker process of a pool, as the system does when memory runs out."""
+    import os
+    import signal
+
+    os.kill(list(pool._pool)[0].pid, signal.SIGKILL)
+
+
+def test_a_worker_that_is_killed_under_a_search_does_not_hold_it(monkeypatch):
+    """A pool starts another process for one that ended, and never hands out again what
+    was with it: the search waited `PATIENCE_SECONDS` for chunks nobody read."""
+    import threading
+    import time
+
+    monkeypatch.setattr(fanout, "CLOSE_SECONDS", 1.0)
+    fan = fanout.Fan(2)
+    pool, _ = fan._begin()
+    if pool is None:
+        pytest.skip("no worker processes here")
+    try:
+        assert fan._map(pool, _part, [1, 2, 3]) == [1, 2, 3]
+        answers = []
+        searches = [threading.Thread(target=lambda: answers.append(
+            fan._map(pool, _sleeps, [60.0, 60.0]))) for _ in range(2)]
+        began = time.monotonic()
+        for thread in searches:
+            thread.start()
+        time.sleep(0.7)             # both workers have a task of the first search
+        _killed(pool)
+        for thread in searches:
+            thread.join(15)
+        assert not any(thread.is_alive() for thread in searches)
+        assert time.monotonic() - began < 10, "nobody waited for the chunks that were lost"
+        # Each of the two reads its chunks itself; the workers are not given up.
+        assert answers == [None, None]
+        assert fan.workers == 2 and fan.replaced == 1 and fan._pool is None
+        # The next search gets a new pool, and it works.
+        again, _ = fan._begin()
+        assert again is not None and again is not pool
+        assert fan._map(again, _part, [4, 5]) == [4, 5]
+        assert fan.replaced == 1
+        # The processes of the pool that was left do not stay behind.
+        deadline = time.monotonic() + 8
+        while any(process.is_alive() for process in pool._pool) \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not any(process.is_alive() for process in pool._pool)
+    finally:
+        fan.close()
+
+
+def test_workers_that_take_too_long_are_given_up_as_before(monkeypatch):
+    import time
+
+    monkeypatch.setattr(fanout, "PATIENCE_SECONDS", 0.3)
+    monkeypatch.setattr(fanout, "CLOSE_SECONDS", 1.0)
+    fan = fanout.Fan(2)
+    pool, _ = fan._begin()
+    if pool is None:
+        pytest.skip("no worker processes here")
+    try:
+        began = time.monotonic()
+        assert fan._map(pool, _sleeps, [30.0]) is None
+        assert time.monotonic() - began < 5
+        # Nothing ended: the pool is one that does not answer, and is not tried again.
+        assert fan.workers == 0 and fan.replaced == 0 and fan._pool is None
+    finally:
+        fan.close()
+
+
+def test_a_pool_that_does_not_show_its_processes_is_waited_for():
+    assert fanout._workers_of(object()) is None
+
+    class Shown(object):
+        _pool = [multiprocessing.current_process()]
+
+    assert fanout._workers_of(Shown()) == frozenset([multiprocessing.current_process().pid])
+
+
 @pytest.mark.parametrize("direction", ["asc", "desc"])
 @pytest.mark.parametrize("case", ["ordered", "tied", "sparse", "fallback"])
 def test_exact_filtered_page_counts_the_tail_without_losing_hits(tmp_path, direction, case):

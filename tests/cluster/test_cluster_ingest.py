@@ -3,6 +3,7 @@ one source, each object once, and go on where one of them stopped or died."""
 
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -262,6 +263,106 @@ def test_a_node_with_worker_processes(tmp_path):
     assert sequences(tmp_path) == wanted
 
 
+def _workers():
+    import multiprocessing
+    return [process for process in multiprocessing.active_children()
+            if process.name.startswith("trailgrep-ingest-")]
+
+
+def _kill_one_then_stop(stop, seen, settings, wait_for_another=True):
+    """Kills a worker process of the node that runs in this process, waits until the
+    node has as many workers again (or for a moment) and nothing is left to ingest,
+    and stops it."""
+    deadline = time.monotonic() + 60
+    while len(_workers()) < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    before = sorted(process.pid for process in _workers())
+    seen["before"] = before
+    os.kill(before[0], signal.SIGKILL)
+    while time.monotonic() < deadline:
+        now = sorted(process.pid for process in _workers())
+        if before[0] not in now and (len(now) == 2 or not wait_for_another):
+            break
+        time.sleep(0.05)
+    while time.monotonic() < deadline:
+        try:
+            if job_status(settings)["left"] == 0:
+                break
+        except Exception:  # noqa: BLE001 - the job is not written down yet
+            pass
+        time.sleep(0.2)
+    seen["after"] = sorted(process.pid for process in _workers())
+    stop.set()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a process to kill")
+def test_a_worker_process_that_is_killed_is_started_again(tmp_path, monkeypatch, capfd):
+    """What the system does to a process that takes too much memory. The node used to go
+    on with one worker fewer for as long as it ran, and said so only when it ended."""
+    monkeypatch.delenv(ingestnode.RESTARTS_VARIABLE, raising=False)
+    wanted = fill(tmp_path, objects=12)
+    stop, seen = threading.Event(), {}
+    # It watches its source, as a node of a fleet does: it runs until it is stopped.
+    settings = settings_of(tmp_path, workers=2, once=False, interval=0.2, lease_seconds=3.0)
+    killer = threading.Thread(target=_kill_one_then_stop, args=(stop, seen, settings),
+                              daemon=True)
+    killer.start()
+    report = run_node(settings, stop=stop)
+    killer.join(90)
+    assert len(seen["before"]) == 2 and len(seen["after"]) == 2, seen
+    assert seen["before"][0] not in seen["after"], "the killed one is gone"
+    assert report["restarted"] == 1 and report["workers"] == 2
+    assert report["ok"] is True and report["errors"] == [], report
+    assert sequences(tmp_path) == wanted, "every event once, whoever held it"
+    assert job_status(settings_of(tmp_path))["left"] == 0
+    said = capfd.readouterr().err
+    assert "worker process" in said and "ended on its own (signal SIGKILL)" in said
+    assert "(1 of at most 5 times)" in said
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a process to kill")
+def test_a_node_can_be_told_not_to_start_a_worker_again(tmp_path, monkeypatch):
+    monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, "0")
+    wanted = fill(tmp_path, objects=12)
+    stop, seen = threading.Event(), {}
+    settings = settings_of(tmp_path, workers=2, once=False, interval=0.2, lease_seconds=3.0)
+    killer = threading.Thread(target=_kill_one_then_stop,
+                              args=(stop, seen, settings, False), daemon=True)
+    killer.start()
+    report = run_node(settings, stop=stop)
+    killer.join(90)
+    assert len(seen["after"]) == 1, "it went on with the worker it had"
+    assert report["restarted"] == 0 and report["ok"] is False
+    assert sequences(tmp_path) == wanted, "the other worker ingested what was left"
+
+
+@pytest.mark.parametrize("text, number", [
+    (None, 5), ("", 5), ("0", 0), ("3", 3), (" 7 ", 7), ("-2", 0), ("5000", 1000),
+    ("many", 5), ("2.5", 5)])
+def test_how_often_a_worker_is_started_again_is_a_setting(monkeypatch, text, number):
+    if text is None:
+        monkeypatch.delenv(ingestnode.RESTARTS_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, text)
+    assert ingestnode.worker_restarts() == number
+    assert (ingestnode.DEFAULT_RESTARTS, ingestnode.MOST_RESTARTS) == (5, 1000)
+
+
+def test_how_a_worker_ended_is_said_in_words():
+    assert ingestnode._how_ended(-9) == "signal SIGKILL"
+    assert ingestnode._how_ended(-250) == "signal 250"
+    assert ingestnode._how_ended(1) == "status 1"
+
+
+def test_a_node_says_how_often_it_started_a_worker_again():
+    one = dict(ingestnode._new_report(), ok=True)
+    assert ingestnode._summed([one, dict(one)], 1.0, 2)["restarted"] == 0
+    summed = ingestnode._summed([one, dict(one)], 1.0, 2, restarted=2)
+    assert summed["restarted"] == 2 and summed["ok"] is True
+    # A worker that was not started again sent no report: the node is not ok.
+    assert ingestnode._summed([one], 1.0, 2, restarted=5)["ok"] is False
+
+
 def test_a_node_of_one_claimer_runs_in_its_own_process(tmp_path):
     wanted = fill(tmp_path, objects=4)
     report = run_node(settings_of(tmp_path))
@@ -289,6 +390,49 @@ def test_a_claimer_told_to_stop_sends_no_further_request(tmp_path):
     report = Claimer(one_part(tmp_path), threading.Event()).run()
     assert report["ok"] and report["events"] == len(wanted) - 2 * BATCH
     assert sequences(tmp_path) == wanted
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="needs a signal of its own")
+def test_a_node_that_is_interrupted_waits_for_its_claimer(tmp_path):
+    """Ctrl-C, and SIGTERM as the command line raises it, arrive while the node waits
+    for its one claimer. The claimer finishes the request it is in, writes down how far
+    it got and gives its lease back, and the node says what was done. With
+    `Thread.join` for the wait, Python 3.12 took the claimer for ended at the
+    interrupt: the node left with no report while a request was on its way."""
+    fill(tmp_path)
+    in_a_request = threading.Event()
+    asked = []
+
+    def interrupt(signum, frame):
+        if not asked:
+            asked.append(signum)
+            raise KeyboardInterrupt()
+
+    def slow():
+        in_a_request.set()
+        time.sleep(0.6)             # the interrupt arrives while this request runs
+
+    def send():
+        assert in_a_request.wait(30)
+        time.sleep(0.1)
+        os.kill(os.getpid(), signal.SIGUSR1)
+
+    engine = Counting(engine_of(tmp_path), before={2: slow})
+    previous = signal.signal(signal.SIGUSR1, interrupt)
+    sender = threading.Thread(target=send, daemon=True)
+    try:
+        sender.start()
+        report = run_node(one_part(tmp_path), engine=engine)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+        sender.join(30)
+    assert asked == [signal.SIGUSR1], "the node was interrupted while it waited"
+    assert report["ok"] is True and report["errors"] == [], report
+    assert report["workers"] == 1 and report["events"] == 2 * BATCH
+    assert engine.requests == 2, "the request on its way was finished, no other was sent"
+    recorded = state_of(tmp_path)
+    assert sum(item[1] for item in recorded.values()) == 2 * BATCH
+    assert job_status(one_part(tmp_path))["held"] == 0, "the lease was given back"
 
 
 def test_a_claimer_that_is_stopped_before_it_starts_does_nothing(tmp_path):

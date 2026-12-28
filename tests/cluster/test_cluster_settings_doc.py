@@ -81,6 +81,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert settings["TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"]["default_seconds"] == \
         remotefan.DEFAULT_TIMEOUT
     assert remotefan.TIMEOUT_VARIABLE == "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"
+    assert settings[remotefan.CONNECT_VARIABLE]["default_seconds"] == remotefan.DEFAULT_CONNECT
+    assert settings[remotefan.PROBE_VARIABLE]["default_seconds"] == remotefan.DEFAULT_PROBE
+    assert settings[remotefan.PROBE_VARIABLE]["misses"] == remotefan.PROBE_MISSES
+    assert settings[remotefan.HEDGE_VARIABLE]["default_seconds"] == remotefan.DEFAULT_HEDGE
     assert settings["TRAILGREP_CHUNK_SCAN_MIN_ROWS"]["default"] == fanout.MIN_ROWS
     values = settings[search.GROUP_VALUES_VARIABLE]
     assert values["default"] == search.DEFAULT_GROUP_VALUES
@@ -154,6 +158,13 @@ def test_the_writer_settings_are_those_of_the_command():
     assert fixed["engine_request_retried_after_seconds"] == ingestnode.RETRY_SECONDS
     assert fixed["engine_failures_in_a_row_before_a_worker_gives_up"] == ingestnode.MAX_FAILURES
     assert fixed["attempts_to_read_a_damaged_file"] == ingestnode.MAX_ATTEMPTS
+    again = writers["worker_processes"]
+    assert again[ingestnode.RESTARTS_VARIABLE]["default"] == ingestnode.DEFAULT_RESTARTS
+    assert again[ingestnode.RESTARTS_VARIABLE]["range"] == [0, ingestnode.MOST_RESTARTS]
+    assert again["fixed_in_code"]["seconds_between_two_starts"] == ingestnode.RESTART_SECONDS
+    assert ingestnode.RESTARTS_VARIABLE in DOC["failures"]["worker_process_of_a_writer_killed"]
+    assert "%s (writers, %d)" % (ingestnode.RESTARTS_VARIABLE, ingestnode.DEFAULT_RESTARTS) \
+        in DOC["failure_handling_you_can_set"]
     assert fixed["largest_request_bytes"] == ingestnode.DEFAULT_BATCH_BYTES
     assert fixed["source_listed_again_every_seconds"] == ingestnode.DEFAULT_LIST_SECONDS
     assert fixed["index_merge_lease_seconds"] == remote.LEASE_SECONDS
@@ -458,6 +469,10 @@ def test_the_summaries_say_what_the_code_does():
     assert "--batch-events (writers, %d)" % writers["--batch-events"].default in can_set
     assert "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, %d s)" % remotefan.DEFAULT_TIMEOUT \
         in can_set
+    for variable, seconds in ((remotefan.CONNECT_VARIABLE, remotefan.DEFAULT_CONNECT),
+                              (remotefan.PROBE_VARIABLE, remotefan.DEFAULT_PROBE),
+                              (remotefan.HEDGE_VARIABLE, remotefan.DEFAULT_HEDGE)):
+        assert "%s (server, %d s)" % (variable, seconds) in can_set
     fixed = " ".join(can_set["not_settable"])
     assert "every %d s" % ingestnode.RETRY_SECONDS in fixed
     assert "after %d failures" % ingestnode.MAX_FAILURES in fixed

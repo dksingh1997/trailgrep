@@ -22,6 +22,7 @@ import multiprocessing
 import os
 import sys
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,6 +44,9 @@ MIN_ROWS = 40000
 BATCH = 2
 #: Seconds a search waits for its workers before it reads the chunks itself.
 PATIENCE_SECONDS = 600.0
+#: Seconds between two looks, while a search waits, at whether the worker processes
+#: are still the ones it started with.
+WATCH_SECONDS = 0.5
 #: Segment files a worker keeps open.
 _OPEN_SEGMENTS = 64
 #: Seconds the workers of a pool get to end before they are killed.
@@ -92,6 +96,8 @@ class Fan(object):
         self._pool: Any = None
         self._lock = threading.Lock()
         self._jobs = 0
+        #: How often the pool was replaced because a worker process ended under it.
+        self.replaced = 0
 
     def worth(self, chunks: int, rows: int) -> bool:
         """Whether a search that reads this much is handed to the workers."""
@@ -129,7 +135,26 @@ class Fan(object):
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
         try:
-            parts = pool.map_async(function, tasks, 1).get(PATIENCE_SECONDS)
+            started_with = _workers_of(pool)
+            waited = pool.map_async(function, tasks, 1)
+            until = time.monotonic() + PATIENCE_SECONDS
+            while True:
+                try:
+                    parts = waited.get(max(0.0, min(WATCH_SECONDS, until - time.monotonic())))
+                    break
+                except multiprocessing.TimeoutError:
+                    if self._pool is not pool or _workers_of(pool) != started_with:
+                        # A worker process ended while this call waited: it was killed,
+                        # or the machine was out of memory. A pool starts another in
+                        # its place, but it does not say which chunks went with the one
+                        # that ended and never hands them out again; and a worker that
+                        # ended while it waited for a task still holds the lock the
+                        # others take a task under. So this call reads its chunks
+                        # itself, at once, and the next one gets a new pool.
+                        self._replace(pool)
+                        return None
+                    if time.monotonic() >= until:
+                        raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
         except Exception:  # noqa: BLE001 - a pool that broke: read the chunks here instead
@@ -138,11 +163,31 @@ class Fan(object):
             return None
         return [result for part in parts for result in part]
 
+    def _replace(self, pool: Any) -> None:
+        """Leave `pool`, unless another call already did: the next call starts a new
+        one. The old one is ended beside the searches, which do not wait for it."""
+        with self._lock:
+            if self._pool is not pool:
+                return
+            self._pool = None
+            self.replaced += 1
+        threading.Thread(target=_end, args=(pool,), name="trailgrep-pool-replace",
+                         daemon=True).start()
+
     def close(self) -> None:
         with self._lock:
             pool, self._pool = self._pool, None
         if pool is not None:
             _end(pool)
+
+
+def _workers_of(pool: Any) -> Any:
+    """The process ids of the workers a pool has now, or None where a pool does not
+    show them (then nothing is concluded from them)."""
+    try:
+        return frozenset(process.pid for process in list(pool._pool))
+    except (AttributeError, TypeError):
+        return None
 
 
 def _end(pool: Any) -> None:

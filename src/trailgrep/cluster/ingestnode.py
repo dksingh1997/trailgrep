@@ -124,6 +124,15 @@ MAX_FAILURES = 5
 RETRY_SECONDS = 5.0
 #: Seconds the claimers of a node get to finish their object when the node stops.
 STOP_SECONDS = 120.0
+#: How often a node with several worker processes starts one again that ended without
+#: being told to: the system killed it for its memory, the native library crashed. A
+#: node counts them over its whole life, so a worker that cannot stay up is not started
+#: in a circle. 0: a worker that ended is not started again, as before 28 December 2026.
+RESTARTS_VARIABLE = "TRAILGREP_INGEST_WORKER_RESTARTS"
+DEFAULT_RESTARTS = 5
+MOST_RESTARTS = 1000
+#: Seconds between two such starts.
+RESTART_SECONDS = 5.0
 #: 2: a job knows the index it writes into, and every holder of a part writes a state
 #: object of its own. A release that wrote 1 does not read those, and refuses a job
 #: of 2; this release goes on with a job of 1 and makes it one of 2.
@@ -1135,7 +1144,29 @@ def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
     results.put(report)
 
 
-def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int) -> Dict[str, Any]:
+def worker_restarts() -> int:
+    """`TRAILGREP_INGEST_WORKER_RESTARTS`: how often a node starts a worker process
+    again that ended on its own. Not a number: the default; outside 0 to 1000: the
+    nearest end."""
+    text = os.environ.get(RESTARTS_VARIABLE, "").strip()
+    try:
+        number = int(text) if text else DEFAULT_RESTARTS
+    except ValueError:
+        number = DEFAULT_RESTARTS
+    return max(0, min(MOST_RESTARTS, number))
+
+
+def _how_ended(code: Optional[int]) -> str:
+    if code is not None and code < 0:
+        try:
+            return "signal %s" % (signal.Signals(-code).name,)
+        except ValueError:
+            return "signal %d" % (-code,)
+    return "status %s" % (code,)
+
+
+def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int,
+            restarted: int = 0) -> Dict[str, Any]:
     out = _new_report()
     out["cpu_seconds"] = 0.0
     for report in reports:
@@ -1152,6 +1183,10 @@ def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int) -> Dict
     out["cpu_seconds"] = round(out["cpu_seconds"], 3)
     out["seconds"] = round(seconds, 3)
     out["workers"] = workers
+    # How often a worker process ended on its own and was started again. Such a worker
+    # sends no report, the one in its place does: a node whose workers were all there
+    # at the end is ok, and says here that it was not so all the time.
+    out["restarted"] = restarted
     out["ok"] = len(reports) == workers and all(report.get("ok") for report in reports)
     return out
 
@@ -1162,23 +1197,31 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any,
     waited for: it sends no further request and writes down how far it got."""
     started = time.monotonic()
     halt = threading.Event()
+    ended = threading.Event()
     reports: List[Dict[str, Any]] = []
 
     def work() -> None:
-        reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
-                               notice=notice).run())
+        try:
+            reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
+                                   notice=notice).run())
+        finally:
+            ended.set()
 
     thread = threading.Thread(target=work, name="trailgrep-ingest", daemon=True)
     thread.start()
+    # Waited for with an event of its own and not with `Thread.join`. An interrupt that
+    # arrives inside `join` makes some releases of Python (3.12 is one) take the thread
+    # for ended while it still runs: the node then left at once, in the middle of a
+    # request of its claimer, with a failure and without giving its lease back.
     try:
-        while thread.is_alive():
-            thread.join(0.5)
+        while not ended.wait(0.5):
+            pass
     except KeyboardInterrupt:
         halt.set()
         deadline = time.monotonic() + STOP_SECONDS
-        while thread.is_alive() and time.monotonic() < deadline:
+        while not ended.is_set() and time.monotonic() < deadline:
             try:
-                thread.join(0.5)
+                ended.wait(0.5)
             except KeyboardInterrupt:
                 break               # asked twice: do not wait
     usage = resource.getrusage(resource.RUSAGE_SELF)
@@ -1192,8 +1235,13 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     """Run a node: `settings.workers` claimers, each a process (one claimer runs in
     this process). `stop` (anything with `is_set`) ends it early; so does Ctrl-C.
     Returns the sum of what the claimers did, with `seconds`, `cpu_seconds`,
-    `workers`, `ok`, and `files_seen` and `files_matching`: the files of the source
-    and those of them whose names the source type takes.
+    `workers`, `restarted`, `ok`, and `files_seen` and `files_matching`: the files of
+    the source and those of them whose names the source type takes.
+
+    A worker process that ends without being told to (killed, crashed) is started
+    again, `worker_restarts()` times at most and `RESTART_SECONDS` apart; the part it
+    held is free when its lease runs out, as when a whole node is lost. After that the
+    node goes on with the workers it has and is not `ok` at its end.
 
     engine: a stand-in for tests; the node then has one claimer, in this process.
     notice: told once which files are left alone because of their names. A node with
@@ -1205,15 +1253,21 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     context = multiprocessing.get_context("spawn")
     halt = context.Event()
     results = context.Queue()
-    crew = [context.Process(target=_claimer_main,
-                            args=(settings, halt, results, number == 0,
-                                  writer_threads(settings.workers)),
-                            name="trailgrep-ingest-%d" % (number,))
-            for number in range(settings.workers)]
-    for process in crew:
+
+    def member(number: int) -> Any:
+        process = context.Process(target=_claimer_main,
+                                  args=(settings, halt, results, number == 0,
+                                        writer_threads(settings.workers)),
+                                  name="trailgrep-ingest-%d" % (number,))
         process.start()
+        return process
+
+    crew = [member(number) for number in range(settings.workers)]
     reports: List[Dict[str, Any]] = []
     deadline: Optional[float] = None
+    allowed = worker_restarts()
+    restarted = 0
+    again_at = 0.0
 
     def drain() -> None:
         while True:
@@ -1223,7 +1277,24 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
                 return
 
     try:
-        while any(process.is_alive() for process in crew):
+        while True:
+            # A claimer that ends as it should leaves with status 0, whatever it has
+            # to report (`_claimer_main`): any other status is a process that was
+            # killed or crashed. None is started again once the node is stopping.
+            owed = [place for place, process in enumerate(crew)
+                    if process.exitcode not in (None, 0)] \
+                if deadline is None and restarted < allowed else []
+            if owed and time.monotonic() >= again_at:
+                place = owed.pop(0)
+                restarted += 1
+                again_at = time.monotonic() + RESTART_SECONDS
+                _to_stderr("worker process %d of this node ended on its own (%s); "
+                           "another was started in its place (%d of at most %d times)"
+                           % (place + 1, _how_ended(crew[place].exitcode), restarted,
+                              allowed))
+                crew[place] = member(place)
+            if not owed and not any(process.is_alive() for process in crew):
+                break
             try:
                 reports.append(results.get(timeout=0.5))
             except Exception:  # noqa: BLE001 - nothing yet
@@ -1251,7 +1322,7 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
         for process in crew:
             process.join(5.0)
         drain()
-    return _summed(reports, time.monotonic() - started, settings.workers)
+    return _summed(reports, time.monotonic() - started, settings.workers, restarted)
 
 
 def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,

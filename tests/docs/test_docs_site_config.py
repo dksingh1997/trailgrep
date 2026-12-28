@@ -79,9 +79,14 @@ READ_ELSEWHERE = {
     # it waits for one, and the key every node of a deployment signs with.
     "TRAILGREP_CHUNK_SEARCH_NODES": "trailgrep/cluster/__init__.py",
     "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": "trailgrep/cluster/remotefan.py",
     "TRAILGREP_CLUSTER_KEY": "trailgrep/cluster/__init__.py",
     # The worker processes of an ingest node, when `--workers` is not given.
     "TRAILGREP_INGEST_WORKERS": "trailgrep/cli/commands/node.py",
+    # How often an ingest node starts a worker process again that was killed.
+    "TRAILGREP_INGEST_WORKER_RESTARTS": "trailgrep/cluster/ingestnode.py",
     # Whether an ingest node takes files whatever their names, when `--all-files` is
     # not given.
     "TRAILGREP_INGEST_ALL_FILES": "trailgrep/cli/commands/node.py",

@@ -632,7 +632,7 @@ def test_appending_newest_chunk_keeps_warm_readers_and_original_order(tmp_path, 
     fan.nodes = lambda: nodes
     assignments = {}
 
-    def ask(node, method, path, payload, timeout):
+    def ask(node, method, path, payload, timeout, call=None):
         results = []
         for name, _, ordinal, *_ in payload["items"]:
             assignments[(name, ordinal)] = node.host
@@ -880,4 +880,504 @@ def test_warm_replies_do_not_hide_new_writes_or_a_recreated_index(tmp_path):
     finally:
         planner.close()
         node.stop()
+        alone.close()
+
+
+# --------------------------------------------------------------------------- a node that
+# takes a request and does not answer it
+
+
+def _settled(test, seconds=5.0):
+    """Wait until `test()` is true: what another thread does in a moment."""
+    until = time.monotonic() + seconds
+    while not test() and time.monotonic() < until:
+        time.sleep(0.01)
+    return test()
+
+
+class Fleet(object):
+    """A fan whose nodes are told what to answer, so that the order of what happens is
+    the test's: `fleet.told[host]` is called with the items of each request, in a
+    thread of the fan, and returns when the node is to answer."""
+
+    def __init__(self, tmp_path, hosts=("a", "b"), **options):
+        options.setdefault("probe", 0)
+        options.setdefault("hedge", 0)
+        self.root = tmp_path
+        self.fan = remotefan.RemoteFan(["http://%s" % host for host in hosts], KEY,
+                                       root=str(tmp_path), **options)
+        self.nodes = [remotefan._Node(host, host, 80, False, 1) for host in hosts]
+        self.fan.nodes = lambda: [node for node in self.nodes if node.host not in self.gone]
+        self.fan._ask = self.ask
+        self.fan._alive = lambda node: node.host not in self.silent
+        self.gone, self.silent = set(), set()
+        self.told = {}
+        self.asked = []             # (host, the chunks) of every request, as they come
+        self.calls = {}             # host: the `_Call` of each of its requests
+        self.lock = threading.Lock()
+
+    def ask(self, node, method, path, payload, timeout, call=None):
+        chunks = [int(name.split("/")[1][0]) * 10 + ordinal
+                  for name, _, ordinal, *_ in payload["items"]]
+        with self.lock:
+            self.asked.append((node.host, chunks))
+            self.calls.setdefault(node.host, []).append(call)
+        said = self.told.get(node.host)
+        if said is not None:
+            said(chunks)
+        return [[chunk, None, None] for chunk in chunks]
+
+    def item(self, segment, ordinal):
+        return (str(self.root / ("tg-fan/%d.tgs" % segment)), ordinal, INDEX, False, False,
+                False)
+
+    def scan(self):
+        items = [self.item(segment, ordinal) for segment in (1, 2) for ordinal in (0, 1)]
+        found = self.fan.scan(BODIES[1], items)
+        return None if found is None else [result[0] for result in found]
+
+    def of(self, host):
+        return [chunks for name, chunks in self.asked if name == host]
+
+
+def waits(event, seconds=20.0):
+    def told(chunks):
+        assert event.wait(seconds), "the test did not let the node answer"
+    return told
+
+
+def fails(text="the node broke"):
+    def told(chunks):
+        raise remotefan._Down(text)
+    return told
+
+
+def test_a_fleet_that_answers_is_asked_once_and_not_looked_after(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05, hedge=0.05)
+    fleet.fan._alive = lambda node: pytest.fail("a node that answers at once is not asked")
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert sorted(fleet.asked) == [("a", [10, 20]), ("b", [11, 21])]
+        counts = fleet.fan.counts
+        assert (counts["failed"], counts["given_up"], counts["hedged_chunks"],
+                counts["moved_chunks"]) == (0, 0, 0, 0)
+    finally:
+        fleet.fan.close()
+
+
+def test_what_a_slow_node_owes_is_also_asked_of_one_that_answered(tmp_path):
+    fleet = Fleet(tmp_path, hedge=0.1)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    try:
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert time.monotonic() - began < 5
+        # The chunks of the slow node were asked of the other, which had answered.
+        assert fleet.of("a") == [[10, 20]] and fleet.of("b") == [[11, 21], [10, 20]]
+        counts = fleet.fan.counts
+        assert counts["hedged_chunks"] == 2
+        # The slow node did nothing wrong: it is not dropped, and nothing was "moved".
+        assert (counts["failed"], counts["given_up"], counts["moved_chunks"]) == (0, 0, 0)
+        # Its request is given up: the thread that waits for it is woken.
+        assert fleet.calls["a"][0].given_up is True
+        assert fleet.calls["b"][1].given_up is False
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_the_first_of_two_answers_for_the_same_chunks_is_used(tmp_path):
+    fleet = Fleet(tmp_path, hedge=0.1)
+    first, second = threading.Event(), threading.Event()
+    seen = []
+
+    def slow(chunks):
+        assert first.wait(20)
+
+    def other(chunks):
+        seen.append(chunks)
+        if len(seen) == 2:          # the second request of this node: the hedge
+            first.set()             # now the slow node answers after all
+            assert second.wait(20)
+
+    fleet.told.update(a=slow, b=other)
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.of("b") == [[11, 21], [10, 20]]
+        # The answer of the slow node came first; the second request is given up.
+        assert fleet.calls["b"][1].given_up is True and fleet.calls["a"][0].given_up is False
+        assert fleet.fan.counts["failed"] == 0
+    finally:
+        first.set()
+        second.set()
+        fleet.fan.close()
+
+
+def test_a_slow_node_that_then_fails_leaves_its_chunks_to_the_second_request(tmp_path):
+    fleet = Fleet(tmp_path, hedge=0.1)
+    hedged, release = threading.Event(), threading.Event()
+    seen = []
+
+    def breaks(chunks):
+        assert hedged.wait(20)
+        raise remotefan._Down("it broke after all")
+
+    def other(chunks):
+        seen.append(chunks)
+        if len(seen) == 2:
+            hedged.set()
+            assert release.wait(20)
+
+    fleet.told.update(a=breaks, b=other)
+    try:
+        threading.Timer(0.6, release.set).start()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.fan.counts["failed"] == 1          # the node that broke
+        assert fleet.of("b") == [[11, 21], [10, 20]], "its chunks were not asked for again"
+        assert fleet.fan.counts["moved_chunks"] == 0
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_second_request_that_fails_does_not_end_the_first(tmp_path):
+    fleet = Fleet(tmp_path, hedge=0.1)
+    release = threading.Event()
+    seen = []
+
+    def slow(chunks):
+        assert release.wait(20)
+
+    def other(chunks):
+        seen.append(chunks)
+        if len(seen) == 2:
+            threading.Timer(0.3, release.set).start()
+            raise remotefan._Down("the second request failed")
+
+    fleet.told.update(a=slow, b=other)
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert fleet.of("a") == [[10, 20]], "the slow node answered and was asked once"
+        assert fleet.fan.counts["failed"] == 1 and fleet.fan.counts["hedged_chunks"] == 2
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_chunks_are_asked_for_a_second_time_only_once_a_node_answered(tmp_path):
+    fleet = Fleet(tmp_path, hedge=0.05)
+    release = threading.Event()
+    fleet.told.update(a=waits(release), b=waits(release))
+    try:
+        threading.Timer(0.5, release.set).start()
+        assert fleet.scan() == [10, 11, 20, 21]
+        # Both were slow: nobody had shown that it is faster.
+        assert sorted(fleet.asked) == [("a", [10, 20]), ("b", [11, 21])]
+        assert fleet.fan.counts["hedged_chunks"] == 0
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_is_no_longer_there_is_not_waited_for(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    fleet.silent.add("a")
+    looks = []
+    alive = fleet.fan._alive
+    fleet.fan._alive = lambda node: looks.append(node.host) or alive(node)
+    try:
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert time.monotonic() - began < 5
+        counts = fleet.fan.counts
+        assert (counts["given_up"], counts["failed"], counts["moved_chunks"]) == (1, 1, 2)
+        assert counts["hedged_chunks"] == 0 and counts["local_chunks"] == 0
+        assert fleet.of("b") == [[11, 21], [10, 20]]
+        assert fleet.calls["a"][0].given_up is True
+        # Asked `PROBE_MISSES` times, and only the node the search waited for.
+        assert looks == ["a"] * remotefan.PROBE_MISSES
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_missed_one_look_and_then_answers_is_kept(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    looks = []
+
+    def alive(node):
+        looks.append(node.host)
+        if len(looks) == 3:
+            release.set()
+        return len(looks) != 1      # the first look fails, every later one does not
+
+    fleet.fan._alive = alive
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert len(looks) >= 3 and fleet.fan.counts["given_up"] == 0
+        assert sorted(fleet.asked) == [("a", [10, 20]), ("b", [11, 21])]
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_the_only_node_gone_silent_leaves_the_chunks_to_this_machine(tmp_path):
+    fleet = Fleet(tmp_path, hosts=("a",), probe=0.05, hedge=0.05)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    fleet.silent.add("a")
+    try:
+        # No node and no worker process of this machine: the caller reads them.
+        assert fleet.scan() is None
+        assert fleet.fan.counts["given_up"] == 1 and fleet.fan.counts["local_chunks"] == 4
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_what_a_node_says_of_the_index_ends_the_call_and_the_other_requests(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05, hedge=0.05)
+    release = threading.Event()
+
+    def damaged(chunks):
+        raise EngineError("the index is damaged", status=500)
+
+    fleet.told.update(a=damaged, b=waits(release))
+    try:
+        with pytest.raises(EngineError, match="the index is damaged"):
+            fleet.scan()
+        assert _settled(lambda: "b" in fleet.calls)
+        assert fleet.calls["b"][0].given_up is True
+        assert fleet.fan.counts["failed"] == 0
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_without_looks_and_second_requests_a_node_is_waited_for(tmp_path):
+    fleet = Fleet(tmp_path)         # probe 0 and hedge 0
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    fleet.silent.add("a")
+    fleet.fan._alive = lambda node: pytest.fail("no look was asked for")
+    try:
+        threading.Timer(0.4, release.set).start()
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        assert time.monotonic() - began >= 0.3
+        assert sorted(fleet.asked) == [("a", [10, 20]), ("b", [11, 21])]
+        assert fleet.fan.counts["given_up"] == 0
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+@pytest.mark.parametrize("said, connect, probe, hedge", [
+    ({}, remotefan.DEFAULT_CONNECT, remotefan.DEFAULT_PROBE, remotefan.DEFAULT_HEDGE),
+    ({"CONNECT": "0.5", "PROBE": "1.5", "HEDGE": "9"}, 0.5, 1.5, 9.0),
+    ({"CONNECT": "0", "PROBE": "0", "HEDGE": "0"}, 0.1, 0.0, 0.0),
+    ({"CONNECT": "-4", "PROBE": "-1", "HEDGE": "-1"}, 0.1, 0.0, 0.0),
+    ({"CONNECT": "soon", "PROBE": "", "HEDGE": "nan"}, remotefan.DEFAULT_CONNECT,
+     remotefan.DEFAULT_PROBE, remotefan.DEFAULT_HEDGE),
+    # A connection is never waited for longer than an answer.
+    ({"CONNECT": "500", "TIMEOUT": "7"}, 7.0, remotefan.DEFAULT_PROBE,
+     remotefan.DEFAULT_HEDGE),
+])
+def test_how_long_a_node_is_waited_for_is_a_setting(monkeypatch, said, connect, probe, hedge):
+    names = {"CONNECT": remotefan.CONNECT_VARIABLE, "PROBE": remotefan.PROBE_VARIABLE,
+             "HEDGE": remotefan.HEDGE_VARIABLE, "TIMEOUT": remotefan.TIMEOUT_VARIABLE}
+    for name in names.values():
+        monkeypatch.delenv(name, raising=False)
+    for short, value in said.items():
+        monkeypatch.setenv(names[short], value)
+    fan = remotefan.RemoteFan(["http://a"], KEY)
+    try:
+        assert (fan.connect, fan.probe, fan.hedge) == (connect, probe, hedge)
+        assert fan.timeout == float(said.get("TIMEOUT", remotefan.DEFAULT_TIMEOUT))
+    finally:
+        fan.close()
+    # What is given to the fan itself is what counts.
+    fan = remotefan.RemoteFan(["http://a"], KEY, connect=2, probe=0.25, hedge=0.75)
+    try:
+        assert (fan.connect, fan.probe, fan.hedge) == (2.0, 0.25, 0.75)
+    finally:
+        fan.close()
+
+
+def test_a_connection_is_waited_for_less_long_than_an_answer(monkeypatch):
+    seen = []
+
+    class Answer(object):
+        status = 200
+
+        def getheader(self, name):
+            return None
+
+        def read(self):
+            return b"{}"
+
+    class Socket(object):
+        def settimeout(self, seconds):
+            seen.append(("answer", seconds))
+
+    class Connection(object):
+        def __init__(self, host, port, timeout=None):
+            seen.append(("connect", timeout))
+            self.sock = None
+
+        def connect(self):
+            self.sock = Socket()
+
+        def request(self, method, path, body=None, headers=None):
+            seen.append(("sent", path))
+
+        def getresponse(self):
+            return Answer()
+
+        def close(self):
+            seen.append(("closed",))
+
+    monkeypatch.setattr(remotefan.http.client, "HTTPConnection", Connection)
+    fan = remotefan.RemoteFan(["http://a"], KEY, timeout=40, connect=1.5)
+    try:
+        assert fan._request("a", 80, False, "POST", "/x", b"", {}, fan.timeout)[0] == 200
+        assert seen == [("connect", 1.5), ("answer", 40.0), ("sent", "/x"), ("closed",)]
+        # A look at a node is short in both.
+        del seen[:]
+        fan._request("a", 80, False, "GET", HEALTH_PATH, b"", {}, 0.5)
+        assert seen[:2] == [("connect", 0.5), ("answer", 0.5)]
+        # A request that was given up while it connected is not sent.
+        del seen[:]
+        call = remotefan._Call()
+        call.give_up()
+        with pytest.raises(remotefan._Down):
+            fan._request("a", 80, False, "POST", "/x", b"", {}, fan.timeout, call)
+        assert seen == [("connect", 1.5), ("closed",)]
+    finally:
+        fan.close()
+
+
+def test_a_request_that_is_given_up_wakes_the_thread_that_waits_for_its_answer():
+    import socket
+
+    listener = socket.socket()
+    try:
+        listener.bind(("127.0.0.1", 0))
+    except PermissionError as err:
+        listener.close()
+        pytest.skip("a port on 127.0.0.1 cannot be bound here (%s)" % (err,))
+    listener.listen(4)
+    fan = remotefan.RemoteFan(["http://127.0.0.1:%d" % listener.getsockname()[1]], KEY,
+                              timeout=60)
+    node = remotefan._Node("silent", "127.0.0.1", listener.getsockname()[1], False, 1)
+    call = remotefan._Call()
+    ended = []
+
+    def ask():
+        try:
+            fan._ask(node, "POST", SCAN_PATH, {"items": []}, fan.timeout, call)
+        except remotefan._Down as err:
+            ended.append(str(err))
+
+    thread = threading.Thread(target=ask, daemon=True)
+    try:
+        # The listener takes the connection (its system does) and never answers.
+        thread.start()
+        assert _settled(lambda: call._connection is not None and
+                        getattr(call._connection, "sock", None) is not None)
+        time.sleep(0.2)
+        assert thread.is_alive(), "it waits for an answer that does not come"
+        began = time.monotonic()
+        call.give_up()
+        thread.join(5)
+        assert not thread.is_alive() and time.monotonic() - began < 5
+        assert len(ended) == 1 and ended[0].startswith("silent: ")
+    finally:
+        listener.close()
+        fan.close()
+
+
+def test_a_node_that_freezes_under_a_search_is_given_up_within_seconds(tmp_path, monkeypatch):
+    monkeypatch.setenv(remotefan.PROBE_VARIABLE, "0.2")
+    monkeypatch.setenv(remotefan.HEDGE_VARIABLE, "0")
+    monkeypatch.setattr(remotefan, "_HEALTH_TIMEOUT", 0.3)
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    frozen, healthy = Running(root), Running(root)
+    planner = planner_of(root, [frozen.url, healthy.url])
+    release = threading.Event()
+
+    def stuck(*args):
+        release.wait(60)
+        raise RuntimeError("the node was frozen")
+
+    try:
+        assert _same(alone.search([INDEX], BODIES[1]), planner.search([INDEX], BODIES[1]))
+        assert frozen.chunks() > 0 and healthy.chunks() > 0
+        # From here the node takes connections and says nothing, as a process that is
+        # stopped does: the system it runs on still takes the connection.
+        frozen.node.encoded_answer = stuck
+        frozen.node.health = stuck
+        before = healthy.chunks()
+        began = time.monotonic()
+        assert _same(alone.search([INDEX], BODIES[11]), planner.search([INDEX], BODIES[11]))
+        took = time.monotonic() - began
+        assert took < 15, "the search waited %.1f s for a node that is not there" % (took,)
+        fan = planner._fan
+        assert fan.timeout == remotefan.DEFAULT_TIMEOUT
+        assert fan.counts["given_up"] == 1 and fan.counts["moved_chunks"] > 0
+        assert fan.counts["local_chunks"] == 0
+        assert healthy.chunks() - before == 12, "the node that is left read every chunk"
+        assert [node.port for node in fan.nodes()] == [healthy.port]
+        # The next search does not ask the frozen node at all.
+        began = time.monotonic()
+        assert _same(alone.search([INDEX], BODIES[12]), planner.search([INDEX], BODIES[12]))
+        assert time.monotonic() - began < 5 and fan.counts["given_up"] == 1
+    finally:
+        release.set()
+        planner.close()
+        frozen.stop()
+        healthy.stop()
+        alone.close()
+
+
+def test_a_request_that_hangs_on_a_node_that_is_there_is_asked_of_another(tmp_path,
+                                                                           monkeypatch):
+    monkeypatch.setenv(remotefan.HEDGE_VARIABLE, "0.3")
+    monkeypatch.setenv(remotefan.PROBE_VARIABLE, "0.2")
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    hung, healthy = Running(root), Running(root)
+    planner = planner_of(root, [hung.url, healthy.url])
+    release = threading.Event()
+    answer = hung.node.encoded_answer
+
+    def stuck(path, body):
+        release.wait(60)            # one request hangs; the node still says it is there
+        return answer(path, body)
+
+    try:
+        assert _same(alone.search([INDEX], BODIES[1]), planner.search([INDEX], BODIES[1]))
+        hung.node.encoded_answer = stuck
+        before = healthy.chunks()
+        began = time.monotonic()
+        assert _same(alone.search([INDEX], BODIES[11]), planner.search([INDEX], BODIES[11]))
+        took = time.monotonic() - began
+        assert took < 15, "the search waited %.1f s for a request that hangs" % (took,)
+        fan = planner._fan
+        assert fan.counts["hedged_chunks"] > 0 and fan.counts["given_up"] == 0
+        assert fan.counts["failed"] == 0 and fan.counts["local_chunks"] == 0
+        assert healthy.chunks() - before == 12
+        # It answers `/healthz`, so it stays in the fleet.
+        assert sorted(node.port for node in fan.nodes()) == sorted([hung.port, healthy.port])
+    finally:
+        release.set()
+        planner.close()
+        hung.stop()
+        healthy.stop()
         alone.close()

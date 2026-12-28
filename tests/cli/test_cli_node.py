@@ -323,3 +323,15 @@ def test_a_port_that_is_taken_is_said(tmp_path, monkeypatch):
     monkeypatch.setattr(searchnode, "serve", serve)
     result = real(tmp_path).run("node", "search", env={"TRAILGREP_CLUSTER_KEY": KEY})
     one_error(result, 1, "cannot listen on 127.0.0.1:8291", "Address already in use")
+
+
+def test_a_node_says_when_it_started_a_worker_again():
+    from trailgrep.cli.commands import node
+
+    summary = {"objects": 3, "events": 60, "raw_bytes": 4096, "index": "trail", "seconds": 1.5,
+               "workers": 2, "job": "trail-job", "path": "/logs", "files_seen": 3,
+               "files_matching": 3}
+    assert "started again" not in node._ingest_text(dict(summary, restarted=0))
+    once = node._ingest_text(dict(summary, restarted=1))
+    assert "A worker process of this node ended on its own once and was started again" in once
+    assert "ended on its own 3 times" in node._ingest_text(dict(summary, restarted=3))
