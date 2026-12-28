@@ -1,0 +1,2688 @@
+{
+  "environment": {
+    "host": "One ARM64 host, Docker Desktop, 10 CPUs, internal bridge, local S3 stand-in",
+    "workers": 8,
+    "readers": 3,
+    "writers": 6,
+    "compression": "auto",
+    "chunk_rows": 8000,
+    "clients": 4,
+    "seconds_per_window": 60,
+    "partitions": 64,
+    "lease_seconds": 30,
+    "batch_events": 16000
+  },
+  "methodology": "Two fresh fixed loads and one fresh main load were retained. The same-index comparisons ran in reverse order on two of those indexes. Each timed pass restarts the reader fleet. The pre-fix build is a read-only control. QPS uses total calls divided by combined wall time. Timings cover query execution. Latency percentiles are pooled across individual queries.",
+  "isolation": {
+    "accepted_samples": 403,
+    "excluded": [
+      {
+        "trial": "warm-m2r1",
+        "flagged_samples": 27,
+        "stopped_early": false
+      },
+      {
+        "trial": "warm-p1",
+        "flagged_samples": 1,
+        "stopped_early": false
+      },
+      {
+        "trial": "warm-m2",
+        "flagged_samples": 2,
+        "stopped_early": false
+      },
+      {
+        "trial": "warm-m2r2",
+        "flagged_samples": 3,
+        "stopped_early": false
+      },
+      {
+        "trial": "warm-m2r3",
+        "flagged_samples": 26,
+        "stopped_early": false
+      },
+      {
+        "trial": "warm-m2r4",
+        "flagged_samples": 23,
+        "stopped_early": true
+      },
+      {
+        "trial": "warm-b2",
+        "flagged_samples": 1,
+        "stopped_early": false
+      }
+    ],
+    "rule": "Check for other running containers or active host test commands before and approximately every 8 seconds during the benchmark. Exclude the entire trial on any detection or missing sample. Sleeping zero-CPU day-old processes do not qualify as active tests.",
+    "retained_fresh_loads": {
+      "main": 1,
+      "fixed": 2
+    },
+    "retained_matched_windows": {
+      "main": 2,
+      "old": 2,
+      "fixed": 2
+    },
+    "sampling_note": "Samples include ingestion and the integrity-check intervals. Seven excluded trials are omitted from all measurements. One of them was stopped early."
+  },
+  "source": {
+    "files": 200,
+    "raw_bytes": 23892234520,
+    "gzip_bytes": 2509185597,
+    "events": 19392070,
+    "source_sha256_matches": 200,
+    "denied": 1209880,
+    "create": 45000,
+    "groups": {
+      "RunInstances": 13231050,
+      "DescribeSnapshots": 1025100,
+      "AssumeRole": 793220,
+      "GetBucketAcl": 426510,
+      "DescribeInstances": 189350,
+      "GetCallerIdentity": 171280,
+      "GetPolicyVersion": 147830,
+      "ListBuckets": 133620,
+      "DescribeSpotPriceHistory": 107200,
+      "DescribeSnapshotAttribute": 91140
+    },
+    "reference_bytes": 620546240
+  },
+  "combined": {
+    "full_main": {
+      "keys": [
+        "m1"
+      ],
+      "n": 3781,
+      "p50_ms": 60.51,
+      "p95_ms": 131.65,
+      "max_ms": 319.55,
+      "seconds": 60.1981,
+      "qps": 62.8093,
+      "queries": {
+        "count": {
+          "n": 945,
+          "p50_ms": 15.74,
+          "p95_ms": 43.38,
+          "max_ms": 85.52
+        },
+        "id": {
+          "n": 945,
+          "p50_ms": 27.87,
+          "p95_ms": 57.09,
+          "max_ms": 232.04
+        },
+        "recent": {
+          "n": 945,
+          "p50_ms": 91.6,
+          "p95_ms": 129.94,
+          "max_ms": 319.55
+        },
+        "word": {
+          "n": 946,
+          "p50_ms": 106.94,
+          "p95_ms": 145.25,
+          "max_ms": 287.0
+        }
+      }
+    },
+    "full_fixed": {
+      "keys": [
+        "b1",
+        "b2"
+      ],
+      "n": 27911,
+      "p50_ms": 17.15,
+      "p95_ms": 28.71,
+      "max_ms": 90.51,
+      "seconds": 120.2581,
+      "qps": 232.0925,
+      "queries": {
+        "count": {
+          "n": 6976,
+          "p50_ms": 6.24,
+          "p95_ms": 17.93,
+          "max_ms": 75.2
+        },
+        "id": {
+          "n": 6978,
+          "p50_ms": 15.89,
+          "p95_ms": 26.94,
+          "max_ms": 90.51
+        },
+        "recent": {
+          "n": 6979,
+          "p50_ms": 19.41,
+          "p95_ms": 30.65,
+          "max_ms": 84.4
+        },
+        "word": {
+          "n": 6978,
+          "p50_ms": 18.97,
+          "p95_ms": 32.18,
+          "max_ms": 67.32
+        }
+      }
+    },
+    "paired_main": {
+      "keys": [
+        "m1",
+        "x2"
+      ],
+      "n": 8275,
+      "p50_ms": 54.15,
+      "p95_ms": 121.89,
+      "max_ms": 319.55,
+      "seconds": 120.3428,
+      "qps": 68.7619,
+      "queries": {
+        "count": {
+          "n": 2068,
+          "p50_ms": 15.95,
+          "p95_ms": 41.57,
+          "max_ms": 245.1
+        },
+        "id": {
+          "n": 2068,
+          "p50_ms": 27.59,
+          "p95_ms": 55.61,
+          "max_ms": 232.04
+        },
+        "recent": {
+          "n": 2069,
+          "p50_ms": 80.44,
+          "p95_ms": 122.35,
+          "max_ms": 319.55
+        },
+        "word": {
+          "n": 2070,
+          "p50_ms": 93.61,
+          "p95_ms": 138.23,
+          "max_ms": 287.91
+        }
+      }
+    },
+    "paired_pre": {
+      "keys": [
+        "p1",
+        "p2"
+      ],
+      "n": 9537,
+      "p50_ms": 45.82,
+      "p95_ms": 111.87,
+      "max_ms": 212.01,
+      "seconds": 120.2402,
+      "qps": 79.3162,
+      "queries": {
+        "count": {
+          "n": 2384,
+          "p50_ms": 8.25,
+          "p95_ms": 22.6,
+          "max_ms": 61.13
+        },
+        "id": {
+          "n": 2384,
+          "p50_ms": 19.41,
+          "p95_ms": 37.96,
+          "max_ms": 130.1
+        },
+        "recent": {
+          "n": 2384,
+          "p50_ms": 74.63,
+          "p95_ms": 115.75,
+          "max_ms": 212.01
+        },
+        "word": {
+          "n": 2385,
+          "p50_ms": 86.67,
+          "p95_ms": 125.95,
+          "max_ms": 207.85
+        }
+      }
+    },
+    "paired_fixed": {
+      "keys": [
+        "x1",
+        "b2"
+      ],
+      "n": 28330,
+      "p50_ms": 17.16,
+      "p95_ms": 27.61,
+      "max_ms": 82.56,
+      "seconds": 120.2598,
+      "qps": 235.5733,
+      "queries": {
+        "count": {
+          "n": 7081,
+          "p50_ms": 6.16,
+          "p95_ms": 16.22,
+          "max_ms": 74.21
+        },
+        "id": {
+          "n": 7082,
+          "p50_ms": 15.79,
+          "p95_ms": 25.59,
+          "max_ms": 82.56
+        },
+        "recent": {
+          "n": 7084,
+          "p50_ms": 19.32,
+          "p95_ms": 29.72,
+          "max_ms": 61.75
+        },
+        "word": {
+          "n": 7083,
+          "p50_ms": 18.88,
+          "p95_ms": 30.71,
+          "max_ms": 70.34
+        }
+      }
+    }
+  },
+  "counts": {
+    "queries": 81981,
+    "fleet_queries": 52819,
+    "warm_queries": 60750,
+    "timed_fixed_new_loads": 27911,
+    "failures": 0,
+    "partial": 0,
+    "inexact": 0,
+    "stable_count_mismatches": 0,
+    "wrong_ordered_pages_on_same_index": 0
+  },
+  "trials": {
+    "m1": {
+      "revision": "d6f9184f1b9b15ef456eed13afddcfb5eed0a82a",
+      "version": "main",
+      "monitor_samples": 119,
+      "largest_sampling_gap_s": 9.62,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 3781,
+        "p50_ms": 60.51,
+        "p95_ms": 131.65,
+        "max_ms": 319.55,
+        "seconds": 60.1981,
+        "qps": 62.8092,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 17019,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 945,
+            "p50_ms": 15.74,
+            "p95_ms": 43.38,
+            "max_ms": 85.52
+          },
+          "id": {
+            "n": 945,
+            "p50_ms": 27.87,
+            "p95_ms": 57.09,
+            "max_ms": 232.04
+          },
+          "recent": {
+            "n": 945,
+            "p50_ms": 91.6,
+            "p95_ms": 129.94,
+            "max_ms": 319.55
+          },
+          "word": {
+            "n": 946,
+            "p50_ms": 106.94,
+            "p95_ms": 145.25,
+            "max_ms": 287.0
+          }
+        }
+      },
+      "requests": {
+        "get": 236,
+        "list": 7566,
+        "bytes_out": 44303191
+      },
+      "reply_cache": {},
+      "chunk_cache": {
+        "hits": 2737803,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 3256.84,
+        "p95_ms": 5645.6,
+        "max_ms": 5645.6,
+        "seconds": 9.676,
+        "qps": 1.0335,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 5575.62,
+            "p95_ms": 5575.62,
+            "max_ms": 5575.62
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 3200.04,
+            "p95_ms": 3200.04,
+            "max_ms": 3200.04
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 751.47,
+            "p95_ms": 751.47,
+            "max_ms": 751.47
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 5587.49,
+            "p95_ms": 5587.49,
+            "max_ms": 5587.49
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 748.62,
+            "p95_ms": 748.62,
+            "max_ms": 748.62
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 5645.6,
+            "p95_ms": 5645.6,
+            "max_ms": 5645.6
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 3247.7,
+            "p95_ms": 3247.7,
+            "max_ms": 3247.7
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 3234.89,
+            "p95_ms": 3234.89,
+            "max_ms": 3234.89
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 3265.97,
+            "p95_ms": 3265.97,
+            "max_ms": 3265.97
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 5604.88,
+            "p95_ms": 5604.88,
+            "max_ms": 5604.88
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 106.15,
+        "p95_ms": 155.37,
+        "max_ms": 155.37,
+        "seconds": 0.409,
+        "qps": 24.4484,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 115.58,
+            "p95_ms": 115.58,
+            "max_ms": 115.58
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 112.55,
+            "p95_ms": 112.55,
+            "max_ms": 112.55
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 90.95,
+            "p95_ms": 90.95,
+            "max_ms": 90.95
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 120.29,
+            "p95_ms": 120.29,
+            "max_ms": 120.29
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 70.92,
+            "p95_ms": 70.92,
+            "max_ms": 70.92
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 105.99,
+            "p95_ms": 105.99,
+            "max_ms": 105.99
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 97.67,
+            "p95_ms": 97.67,
+            "max_ms": 97.67
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 106.3,
+            "p95_ms": 106.3,
+            "max_ms": 106.3
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 65.07,
+            "p95_ms": 65.07,
+            "max_ms": 65.07
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 155.37,
+            "p95_ms": 155.37,
+            "max_ms": 155.37
+          }
+        }
+      },
+      "fleet": {
+        "queries": {
+          "all": 7284,
+          "in_flight_load": 639,
+          "stable": 6645,
+          "errors": 0,
+          "partial": 0,
+          "inexact": 0,
+          "count_mismatches": 0,
+          "shape_or_group_mismatches": 0,
+          "unstable_pages": 0,
+          "page_types": 13
+        },
+        "write": {
+          "completed": true,
+          "seconds": 563.123,
+          "calls": {
+            "n": 1230,
+            "p50_ms": 1756.63,
+            "p95_ms": 2811.38,
+            "max_ms": 8490.73
+          },
+          "full_calls": {
+            "n": 1184,
+            "p50_ms": 1770.48,
+            "p95_ms": 2812.9,
+            "max_ms": 8490.73
+          },
+          "call_errors": 1,
+          "rejected": 0,
+          "successful_logged_events": 19392070,
+          "events_s": 34436.66,
+          "raw_MB_s": 42.428,
+          "writer_codes": [
+            137,
+            137,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "error_kinds": [
+            "reservation vanished"
+          ]
+        },
+        "mixed": {
+          "n": 627,
+          "p50_ms": 133.66,
+          "p95_ms": 1182.88,
+          "max_ms": 3745.65,
+          "seconds": 556.9803,
+          "qps": 1.1257,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 2556,
+            "failed": 4,
+            "moved_chunks": 197,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 236,
+              "p50_ms": 28.53,
+              "p95_ms": 76.8,
+              "max_ms": 191.08
+            },
+            "filtered": {
+              "n": 40,
+              "p50_ms": 133.14,
+              "p95_ms": 289.34,
+              "max_ms": 518.58
+            },
+            "group": {
+              "n": 38,
+              "p50_ms": 1716.46,
+              "p95_ms": 3602.43,
+              "max_ms": 3745.65
+            },
+            "recent": {
+              "n": 157,
+              "p50_ms": 182.62,
+              "p95_ms": 734.5,
+              "max_ms": 2138.36
+            },
+            "word": {
+              "n": 156,
+              "p50_ms": 268.41,
+              "p95_ms": 1030.25,
+              "max_ms": 1476.71
+            }
+          }
+        },
+        "id_audit": {
+          "expected": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "unexpected_files": 0,
+          "seconds": 40.460703268999964
+        },
+        "field_audit": {
+          "expected": 19392070,
+          "scanned": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "changed": 0,
+          "seconds": 63.92361873800007,
+          "fields": [
+            "eventID",
+            "eventName",
+            "eventTime",
+            "errorCode"
+          ],
+          "explicit_id_rows": 120000,
+          "explicit_id_files": 3
+        },
+        "status": {
+          "done": 200,
+          "failed": 0,
+          "partial": 0,
+          "left": 0,
+          "raw_bytes": 23892234520,
+          "events": 19392070,
+          "held": 0
+        },
+        "restart": {
+          "events": 0,
+          "objects": 0,
+          "failed": 0,
+          "bad_records": 0,
+          "rejected": 0
+        },
+        "kills": [
+          {
+            "phase": "before_receipt",
+            "elapsed_s": 100.858,
+            "writer": "writer0",
+            "reader": "reader2",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 3,
+            "overlapping_queries": 3,
+            "window_queries": 16,
+            "replacement_reader_start_s": 8.011,
+            "reroutes": [
+              {
+                "query": "recent",
+                "ms": 2138.36,
+                "calls": 1,
+                "chunks": 66,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "recent",
+                "ms": 1634.15,
+                "calls": 1,
+                "chunks": 67,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "group",
+                "ms": 1378.47,
+                "calls": 1,
+                "chunks": 160,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          },
+          {
+            "phase": "published_before_progress",
+            "elapsed_s": 230.716,
+            "writer": "writer1",
+            "reader": "reader3",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 1,
+            "overlapping_queries": 1,
+            "window_queries": 14,
+            "replacement_reader_start_s": 8.012,
+            "reroutes": [
+              {
+                "query": "group",
+                "ms": 2215.61,
+                "calls": 1,
+                "chunks": 364,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "recent",
+                "ms": 1761.09,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "word",
+                "ms": 1304.71,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          }
+        ],
+        "issues": [
+          "logged ingest"
+        ],
+        "unexpected_exits": {},
+        "segments_pending": 0,
+        "checksummed_chunks": 2434,
+        "bytes_after_sweep": 2196340939,
+        "chunks_bytes": 1876577893,
+        "token_index_bytes": 317770863,
+        "pressure": {
+          "n": 2760,
+          "p50_ms": 84.25,
+          "p95_ms": 147.93,
+          "max_ms": 394.59,
+          "seconds": 60.0833,
+          "qps": 45.9362,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 12429,
+            "failed": 0,
+            "moved_chunks": 0,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 689,
+              "p50_ms": 46.85,
+              "p95_ms": 91.4,
+              "max_ms": 265.67
+            },
+            "id": {
+              "n": 690,
+              "p50_ms": 59.57,
+              "p95_ms": 108.78,
+              "max_ms": 213.61
+            },
+            "recent": {
+              "n": 691,
+              "p50_ms": 106.04,
+              "p95_ms": 151.5,
+              "max_ms": 370.6
+            },
+            "word": {
+              "n": 690,
+              "p50_ms": 115.9,
+              "p95_ms": 163.61,
+              "max_ms": 394.59
+            }
+          }
+        }
+      },
+      "label": "Main 1"
+    },
+    "p1": {
+      "revision": "2603426ea6b8d0d07b3fd4420c86f368a5f898f7",
+      "version": "old",
+      "monitor_samples": 11,
+      "largest_sampling_gap_s": 11.13,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 4240,
+        "p50_ms": 54.27,
+        "p95_ms": 121.66,
+        "max_ms": 212.01,
+        "seconds": 60.1138,
+        "qps": 70.5329,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 19080,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 1060,
+            "p50_ms": 8.08,
+            "p95_ms": 21.43,
+            "max_ms": 56.77
+          },
+          "id": {
+            "n": 1060,
+            "p50_ms": 19.19,
+            "p95_ms": 36.74,
+            "max_ms": 130.1
+          },
+          "recent": {
+            "n": 1060,
+            "p50_ms": 88.59,
+            "p95_ms": 124.96,
+            "max_ms": 212.01
+          },
+          "word": {
+            "n": 1060,
+            "p50_ms": 100.2,
+            "p95_ms": 134.85,
+            "max_ms": 203.93
+          }
+        }
+      },
+      "requests": {
+        "get": 236,
+        "list": 4244,
+        "bytes_out": 40348099
+      },
+      "reply_cache": {},
+      "chunk_cache": {
+        "hits": 3068700,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 2369.38,
+        "p95_ms": 3786.23,
+        "max_ms": 3786.23,
+        "seconds": 6.9865,
+        "qps": 1.4313,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 3786.23,
+            "p95_ms": 3786.23,
+            "max_ms": 3786.23
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 2297.81,
+            "p95_ms": 2297.81,
+            "max_ms": 2297.81
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 923.22,
+            "p95_ms": 923.22,
+            "max_ms": 923.22
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 3586.17,
+            "p95_ms": 3586.17,
+            "max_ms": 3586.17
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 918.44,
+            "p95_ms": 918.44,
+            "max_ms": 918.44
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 3235.62,
+            "p95_ms": 3235.62,
+            "max_ms": 3235.62
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 2440.94,
+            "p95_ms": 2440.94,
+            "max_ms": 2440.94
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 2286.43,
+            "p95_ms": 2286.43,
+            "max_ms": 2286.43
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 1059.88,
+            "p95_ms": 1059.88,
+            "max_ms": 1059.88
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 3750.88,
+            "p95_ms": 3750.88,
+            "max_ms": 3750.88
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 82.87,
+        "p95_ms": 141.66,
+        "max_ms": 141.66,
+        "seconds": 0.314,
+        "qps": 31.8491,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 127.46,
+            "p95_ms": 127.46,
+            "max_ms": 127.46
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 78.15,
+            "p95_ms": 78.15,
+            "max_ms": 78.15
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 82.67,
+            "p95_ms": 82.67,
+            "max_ms": 82.67
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 129.59,
+            "p95_ms": 129.59,
+            "max_ms": 129.59
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 63.2,
+            "p95_ms": 63.2,
+            "max_ms": 63.2
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 117.96,
+            "p95_ms": 117.96,
+            "max_ms": 117.96
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 66.96,
+            "p95_ms": 66.96,
+            "max_ms": 66.96
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 83.07,
+            "p95_ms": 83.07,
+            "max_ms": 83.07
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 57.92,
+            "p95_ms": 57.92,
+            "max_ms": 57.92
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 141.66,
+            "p95_ms": 141.66,
+            "max_ms": 141.66
+          }
+        }
+      },
+      "label": "Pre-fix on Main 1"
+    },
+    "x1": {
+      "revision": "146a1a4c4ed76fbaacd03537c2395299105d341e",
+      "version": "fixed",
+      "monitor_samples": 12,
+      "largest_sampling_gap_s": 8.74,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 15027,
+        "p50_ms": 16.93,
+        "p95_ms": 23.96,
+        "max_ms": 70.34,
+        "seconds": 60.0769,
+        "qps": 250.1295,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 67635,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 3756,
+            "p50_ms": 5.82,
+            "p95_ms": 11.19,
+            "max_ms": 33.38
+          },
+          "id": {
+            "n": 3756,
+            "p50_ms": 14.9,
+            "p95_ms": 21.66,
+            "max_ms": 51.81
+          },
+          "recent": {
+            "n": 3758,
+            "p50_ms": 19.01,
+            "p95_ms": 26.19,
+            "max_ms": 58.53
+          },
+          "word": {
+            "n": 3757,
+            "p50_ms": 18.44,
+            "p95_ms": 25.42,
+            "max_ms": 70.34
+          }
+        }
+      },
+      "requests": {
+        "get": 236,
+        "list": 15031,
+        "bytes_out": 110808783
+      },
+      "reply_cache": {
+        "hits": 67635,
+        "misses": 0,
+        "resident_bytes_per_node": [
+          211329,
+          194468,
+          141687
+        ],
+        "entries_per_node": [
+          37,
+          37,
+          32
+        ]
+      },
+      "chunk_cache": {
+        "hits": 0,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 3047.53,
+        "p95_ms": 3985.75,
+        "max_ms": 3985.75,
+        "seconds": 6.8703,
+        "qps": 1.4555,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 3380.34,
+            "p95_ms": 3380.34,
+            "max_ms": 3380.34
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 2329.47,
+            "p95_ms": 2329.47,
+            "max_ms": 2329.47
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 541.48,
+            "p95_ms": 541.48,
+            "max_ms": 541.48
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 3206.47,
+            "p95_ms": 3206.47,
+            "max_ms": 3206.47
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 513.29,
+            "p95_ms": 513.29,
+            "max_ms": 513.29
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 3313.73,
+            "p95_ms": 3313.73,
+            "max_ms": 3313.73
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 3090.76,
+            "p95_ms": 3090.76,
+            "max_ms": 3090.76
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 2946.53,
+            "p95_ms": 2946.53,
+            "max_ms": 2946.53
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 3004.29,
+            "p95_ms": 3004.29,
+            "max_ms": 3004.29
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 3985.75,
+            "p95_ms": 3985.75,
+            "max_ms": 3985.75
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 89.36,
+        "p95_ms": 156.78,
+        "max_ms": 156.78,
+        "seconds": 0.4525,
+        "qps": 22.0996,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 86.12,
+            "p95_ms": 86.12,
+            "max_ms": 86.12
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 150.33,
+            "p95_ms": 150.33,
+            "max_ms": 150.33
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 155.37,
+            "p95_ms": 155.37,
+            "max_ms": 155.37
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 92.59,
+            "p95_ms": 92.59,
+            "max_ms": 92.59
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 75.3,
+            "p95_ms": 75.3,
+            "max_ms": 75.3
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 78.26,
+            "p95_ms": 78.26,
+            "max_ms": 78.26
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 156.78,
+            "p95_ms": 156.78,
+            "max_ms": 156.78
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 74.97,
+            "p95_ms": 74.97,
+            "max_ms": 74.97
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 79.06,
+            "p95_ms": 79.06,
+            "max_ms": 79.06
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 94.04,
+            "p95_ms": 94.04,
+            "max_ms": 94.04
+          }
+        }
+      },
+      "label": "Fixed on Main 1"
+    },
+    "b1": {
+      "revision": "146a1a4c4ed76fbaacd03537c2395299105d341e",
+      "version": "fixed",
+      "monitor_samples": 117,
+      "largest_sampling_gap_s": 9.5,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 14608,
+        "p50_ms": 16.92,
+        "p95_ms": 26.17,
+        "max_ms": 90.51,
+        "seconds": 60.0752,
+        "qps": 243.1619,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 65745,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 3651,
+            "p50_ms": 5.94,
+            "p95_ms": 14.74,
+            "max_ms": 75.2
+          },
+          "id": {
+            "n": 3652,
+            "p50_ms": 15.32,
+            "p95_ms": 24.21,
+            "max_ms": 90.51
+          },
+          "recent": {
+            "n": 3653,
+            "p50_ms": 19.05,
+            "p95_ms": 27.92,
+            "max_ms": 84.4
+          },
+          "word": {
+            "n": 3652,
+            "p50_ms": 18.46,
+            "p95_ms": 29.25,
+            "max_ms": 62.56
+          }
+        }
+      },
+      "requests": {
+        "get": 176,
+        "list": 14612,
+        "bytes_out": 86552584
+      },
+      "reply_cache": {
+        "hits": 65745,
+        "misses": 0,
+        "resident_bytes_per_node": [
+          208283,
+          181423,
+          142747
+        ],
+        "entries_per_node": [
+          37,
+          37,
+          32
+        ]
+      },
+      "chunk_cache": {
+        "hits": 0,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 1742.27,
+        "p95_ms": 3621.36,
+        "max_ms": 3621.36,
+        "seconds": 5.7929,
+        "qps": 1.7263,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 3598.85,
+            "p95_ms": 3598.85,
+            "max_ms": 3598.85
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 1742.4,
+            "p95_ms": 1742.4,
+            "max_ms": 1742.4
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 423.72,
+            "p95_ms": 423.72,
+            "max_ms": 423.72
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 3621.36,
+            "p95_ms": 3621.36,
+            "max_ms": 3621.36
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 409.36,
+            "p95_ms": 409.36,
+            "max_ms": 409.36
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 3586.25,
+            "p95_ms": 3586.25,
+            "max_ms": 3586.25
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 1742.14,
+            "p95_ms": 1742.14,
+            "max_ms": 1742.14
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 1713.04,
+            "p95_ms": 1713.04,
+            "max_ms": 1713.04
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 1738.69,
+            "p95_ms": 1738.69,
+            "max_ms": 1738.69
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 3610.07,
+            "p95_ms": 3610.07,
+            "max_ms": 3610.07
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 42.52,
+        "p95_ms": 69.71,
+        "max_ms": 69.71,
+        "seconds": 0.1535,
+        "qps": 65.154,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 63.58,
+            "p95_ms": 63.58,
+            "max_ms": 63.58
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 45.14,
+            "p95_ms": 45.14,
+            "max_ms": 45.14
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 23.87,
+            "p95_ms": 23.87,
+            "max_ms": 23.87
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 69.71,
+            "p95_ms": 69.71,
+            "max_ms": 69.71
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 24.42,
+            "p95_ms": 24.42,
+            "max_ms": 24.42
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 63.94,
+            "p95_ms": 63.94,
+            "max_ms": 63.94
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 38.83,
+            "p95_ms": 38.83,
+            "max_ms": 38.83
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 39.91,
+            "p95_ms": 39.91,
+            "max_ms": 39.91
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 35.14,
+            "p95_ms": 35.14,
+            "max_ms": 35.14
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 64.34,
+            "p95_ms": 64.34,
+            "max_ms": 64.34
+          }
+        }
+      },
+      "fleet": {
+        "queries": {
+          "all": 23372,
+          "in_flight_load": 611,
+          "stable": 22761,
+          "errors": 0,
+          "partial": 0,
+          "inexact": 0,
+          "count_mismatches": 0,
+          "shape_or_group_mismatches": 0,
+          "unstable_pages": 0,
+          "page_types": 13
+        },
+        "write": {
+          "completed": true,
+          "seconds": 523.542,
+          "calls": {
+            "n": 1230,
+            "p50_ms": 1581.95,
+            "p95_ms": 2355.68,
+            "max_ms": 7194.8
+          },
+          "full_calls": {
+            "n": 1184,
+            "p50_ms": 1589.16,
+            "p95_ms": 2360.67,
+            "max_ms": 7194.8
+          },
+          "call_errors": 0,
+          "rejected": 0,
+          "successful_logged_events": 19392070,
+          "events_s": 37040.14,
+          "raw_MB_s": 45.636,
+          "writer_codes": [
+            137,
+            137,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "error_kinds": []
+        },
+        "mixed": {
+          "n": 599,
+          "p50_ms": 89.69,
+          "p95_ms": 1228.15,
+          "max_ms": 3135.47,
+          "seconds": 519.874,
+          "qps": 1.1522,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 2363,
+            "failed": 4,
+            "moved_chunks": 144,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 225,
+              "p50_ms": 23.92,
+              "p95_ms": 58.04,
+              "max_ms": 172.44
+            },
+            "filtered": {
+              "n": 38,
+              "p50_ms": 83.48,
+              "p95_ms": 210.67,
+              "max_ms": 221.65
+            },
+            "group": {
+              "n": 37,
+              "p50_ms": 1820.77,
+              "p95_ms": 3081.44,
+              "max_ms": 3135.47
+            },
+            "recent": {
+              "n": 150,
+              "p50_ms": 127.7,
+              "p95_ms": 455.84,
+              "max_ms": 3089.65
+            },
+            "word": {
+              "n": 149,
+              "p50_ms": 185.99,
+              "p95_ms": 733.54,
+              "max_ms": 2460.56
+            }
+          }
+        },
+        "id_audit": {
+          "expected": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "unexpected_files": 0,
+          "seconds": 39.618163269000206
+        },
+        "field_audit": {
+          "expected": 19392070,
+          "scanned": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "changed": 0,
+          "seconds": 62.90168231999996,
+          "fields": [
+            "eventID",
+            "eventName",
+            "eventTime",
+            "errorCode"
+          ],
+          "explicit_id_rows": 132000,
+          "explicit_id_files": 2
+        },
+        "status": {
+          "done": 200,
+          "failed": 0,
+          "partial": 0,
+          "left": 0,
+          "raw_bytes": 23892234520,
+          "events": 19392070,
+          "held": 0
+        },
+        "restart": {
+          "events": 0,
+          "objects": 0,
+          "failed": 0,
+          "bad_records": 0,
+          "rejected": 0
+        },
+        "kills": [
+          {
+            "phase": "before_receipt",
+            "elapsed_s": 92.87,
+            "writer": "writer0",
+            "reader": "reader2",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 1,
+            "overlapping_queries": 1,
+            "window_queries": 15,
+            "replacement_reader_start_s": 8.011,
+            "reroutes": [
+              {
+                "query": "group",
+                "ms": 985.29,
+                "calls": 1,
+                "chunks": 161,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "word",
+                "ms": 1389.78,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "recent",
+                "ms": 135.14,
+                "calls": 1,
+                "chunks": 48,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          },
+          {
+            "phase": "published_before_progress",
+            "elapsed_s": 226.454,
+            "writer": "writer1",
+            "reader": "reader3",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 2,
+            "overlapping_queries": 3,
+            "window_queries": 14,
+            "replacement_reader_start_s": 8.003,
+            "reroutes": [
+              {
+                "query": "recent",
+                "ms": 3089.65,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "word",
+                "ms": 2460.56,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          }
+        ],
+        "issues": [],
+        "unexpected_exits": {},
+        "segments_pending": 0,
+        "checksummed_chunks": 2435,
+        "bytes_after_sweep": 2205954802,
+        "chunks_bytes": 1894352317,
+        "token_index_bytes": 309254140,
+        "pressure": {
+          "n": 8049,
+          "p50_ms": 29.33,
+          "p95_ms": 41.57,
+          "max_ms": 107.75,
+          "seconds": 60.0901,
+          "qps": 133.949,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 36234,
+            "failed": 0,
+            "moved_chunks": 0,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 2012,
+              "p50_ms": 19.8,
+              "p95_ms": 30.55,
+              "max_ms": 48.78
+            },
+            "id": {
+              "n": 2011,
+              "p50_ms": 28.07,
+              "p95_ms": 39.7,
+              "max_ms": 74.25
+            },
+            "recent": {
+              "n": 2013,
+              "p50_ms": 30.88,
+              "p95_ms": 42.56,
+              "max_ms": 87.39
+            },
+            "word": {
+              "n": 2013,
+              "p50_ms": 33.72,
+              "p95_ms": 47.37,
+              "max_ms": 107.75
+            }
+          }
+        }
+      },
+      "label": "Fixed 1"
+    },
+    "b2": {
+      "revision": "146a1a4c4ed76fbaacd03537c2395299105d341e",
+      "version": "fixed",
+      "monitor_samples": 120,
+      "largest_sampling_gap_s": 11.29,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 13303,
+        "p50_ms": 17.45,
+        "p95_ms": 30.86,
+        "max_ms": 82.56,
+        "seconds": 60.1829,
+        "qps": 221.043,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 59868,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 3325,
+            "p50_ms": 6.76,
+            "p95_ms": 20.44,
+            "max_ms": 74.21
+          },
+          "id": {
+            "n": 3326,
+            "p50_ms": 16.45,
+            "p95_ms": 28.48,
+            "max_ms": 82.56
+          },
+          "recent": {
+            "n": 3326,
+            "p50_ms": 19.91,
+            "p95_ms": 32.28,
+            "max_ms": 61.75
+          },
+          "word": {
+            "n": 3326,
+            "p50_ms": 19.71,
+            "p95_ms": 35.26,
+            "max_ms": 67.32
+          }
+        }
+      },
+      "requests": {
+        "get": 176,
+        "list": 13307,
+        "bytes_out": 79987847
+      },
+      "reply_cache": {
+        "hits": 59868,
+        "misses": 0,
+        "resident_bytes_per_node": [
+          213754,
+          179700,
+          151111
+        ],
+        "entries_per_node": [
+          37,
+          37,
+          32
+        ]
+      },
+      "chunk_cache": {
+        "hits": 0,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 2177.78,
+        "p95_ms": 4606.42,
+        "max_ms": 4606.42,
+        "seconds": 7.2976,
+        "qps": 1.3703,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 4379.2,
+            "p95_ms": 4379.2,
+            "max_ms": 4379.2
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 2190.95,
+            "p95_ms": 2190.95,
+            "max_ms": 2190.95
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 522.86,
+            "p95_ms": 522.86,
+            "max_ms": 522.86
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 4606.42,
+            "p95_ms": 4606.42,
+            "max_ms": 4606.42
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 510.11,
+            "p95_ms": 510.11,
+            "max_ms": 510.11
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 4309.14,
+            "p95_ms": 4309.14,
+            "max_ms": 4309.14
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 2164.62,
+            "p95_ms": 2164.62,
+            "max_ms": 2164.62
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 1032.43,
+            "p95_ms": 1032.43,
+            "max_ms": 1032.43
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 1933.44,
+            "p95_ms": 1933.44,
+            "max_ms": 1933.44
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 4551.54,
+            "p95_ms": 4551.54,
+            "max_ms": 4551.54
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 38.55,
+        "p95_ms": 76.15,
+        "max_ms": 76.15,
+        "seconds": 0.1934,
+        "qps": 51.7078,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 57.22,
+            "p95_ms": 57.22,
+            "max_ms": 57.22
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 37.9,
+            "p95_ms": 37.9,
+            "max_ms": 37.9
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 31.12,
+            "p95_ms": 31.12,
+            "max_ms": 31.12
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 68.7,
+            "p95_ms": 68.7,
+            "max_ms": 68.7
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 31.74,
+            "p95_ms": 31.74,
+            "max_ms": 31.74
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 54.87,
+            "p95_ms": 54.87,
+            "max_ms": 54.87
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 39.21,
+            "p95_ms": 39.21,
+            "max_ms": 39.21
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 31.77,
+            "p95_ms": 31.77,
+            "max_ms": 31.77
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 35.85,
+            "p95_ms": 35.85,
+            "max_ms": 35.85
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 76.15,
+            "p95_ms": 76.15,
+            "max_ms": 76.15
+          }
+        }
+      },
+      "fleet": {
+        "queries": {
+          "all": 22163,
+          "in_flight_load": 622,
+          "stable": 21541,
+          "errors": 0,
+          "partial": 0,
+          "inexact": 0,
+          "count_mismatches": 0,
+          "shape_or_group_mismatches": 0,
+          "unstable_pages": 0,
+          "page_types": 13
+        },
+        "write": {
+          "completed": true,
+          "seconds": 547.863,
+          "calls": {
+            "n": 1230,
+            "p50_ms": 1657.34,
+            "p95_ms": 2495.1,
+            "max_ms": 8134.82
+          },
+          "full_calls": {
+            "n": 1184,
+            "p50_ms": 1668.93,
+            "p95_ms": 2509.62,
+            "max_ms": 8134.82
+          },
+          "call_errors": 0,
+          "rejected": 0,
+          "successful_logged_events": 19392070,
+          "events_s": 35395.84,
+          "raw_MB_s": 43.61,
+          "writer_codes": [
+            137,
+            137,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "error_kinds": []
+        },
+        "mixed": {
+          "n": 610,
+          "p50_ms": 88.23,
+          "p95_ms": 1280.49,
+          "max_ms": 4107.99,
+          "seconds": 541.8124,
+          "qps": 1.1259,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 2401,
+            "failed": 4,
+            "moved_chunks": 418,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 229,
+              "p50_ms": 23.96,
+              "p95_ms": 61.71,
+              "max_ms": 178.03
+            },
+            "filtered": {
+              "n": 38,
+              "p50_ms": 110.14,
+              "p95_ms": 410.77,
+              "max_ms": 457.44
+            },
+            "group": {
+              "n": 38,
+              "p50_ms": 1942.93,
+              "p95_ms": 3672.01,
+              "max_ms": 4107.99
+            },
+            "recent": {
+              "n": 152,
+              "p50_ms": 149.92,
+              "p95_ms": 540.37,
+              "max_ms": 2729.84
+            },
+            "word": {
+              "n": 153,
+              "p50_ms": 228.62,
+              "p95_ms": 905.07,
+              "max_ms": 2945.19
+            }
+          }
+        },
+        "id_audit": {
+          "expected": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "unexpected_files": 0,
+          "seconds": 42.79869543599989
+        },
+        "field_audit": {
+          "expected": 19392070,
+          "scanned": 19392070,
+          "missing": 0,
+          "extra": 0,
+          "changed": 0,
+          "seconds": 62.038497070000176,
+          "fields": [
+            "eventID",
+            "eventName",
+            "eventTime",
+            "errorCode"
+          ],
+          "explicit_id_rows": 148000,
+          "explicit_id_files": 2
+        },
+        "status": {
+          "done": 200,
+          "failed": 0,
+          "partial": 0,
+          "left": 0,
+          "raw_bytes": 23892234520,
+          "events": 19392070,
+          "held": 0
+        },
+        "restart": {
+          "events": 0,
+          "objects": 0,
+          "failed": 0,
+          "bad_records": 0,
+          "rejected": 0
+        },
+        "kills": [
+          {
+            "phase": "before_receipt",
+            "elapsed_s": 101.676,
+            "writer": "writer0",
+            "reader": "reader2",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 3,
+            "overlapping_queries": 3,
+            "window_queries": 16,
+            "replacement_reader_start_s": 8.011,
+            "reroutes": [
+              {
+                "query": "recent",
+                "ms": 1608.31,
+                "calls": 1,
+                "chunks": 70,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "recent",
+                "ms": 906.88,
+                "calls": 1,
+                "chunks": 71,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "group",
+                "ms": 1393.04,
+                "calls": 1,
+                "chunks": 168,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          },
+          {
+            "phase": "published_before_progress",
+            "elapsed_s": 210.778,
+            "writer": "writer1",
+            "reader": "reader3",
+            "writer_exit": 137,
+            "reader_exit": 137,
+            "interrupted_scans": 2,
+            "overlapping_queries": 3,
+            "window_queries": 14,
+            "replacement_reader_start_s": 8.011,
+            "reroutes": [
+              {
+                "query": "word",
+                "ms": 2945.19,
+                "calls": 1,
+                "chunks": 245,
+                "exact": true,
+                "partial": false
+              },
+              {
+                "query": "recent",
+                "ms": 2729.84,
+                "calls": 1,
+                "chunks": 32,
+                "exact": true,
+                "partial": false
+              }
+            ]
+          }
+        ],
+        "issues": [],
+        "unexpected_exits": {},
+        "segments_pending": 0,
+        "checksummed_chunks": 2435,
+        "bytes_after_sweep": 2205427481,
+        "chunks_bytes": 1894671619,
+        "token_index_bytes": 308795993,
+        "pressure": {
+          "n": 8134,
+          "p50_ms": 28.75,
+          "p95_ms": 43.72,
+          "max_ms": 105.78,
+          "seconds": 60.0733,
+          "qps": 135.4014,
+          "partial": 0,
+          "errors": 0,
+          "inexact": 0,
+          "fan": {
+            "requests": 36603,
+            "failed": 0,
+            "moved_chunks": 0,
+            "local_chunks": 0
+          },
+          "queries": {
+            "count": {
+              "n": 2034,
+              "p50_ms": 19.23,
+              "p95_ms": 32.43,
+              "max_ms": 65.96
+            },
+            "id": {
+              "n": 2033,
+              "p50_ms": 26.68,
+              "p95_ms": 40.06,
+              "max_ms": 105.78
+            },
+            "recent": {
+              "n": 2033,
+              "p50_ms": 30.74,
+              "p95_ms": 45.13,
+              "max_ms": 77.82
+            },
+            "word": {
+              "n": 2034,
+              "p50_ms": 33.42,
+              "p95_ms": 51.84,
+              "max_ms": 94.88
+            }
+          }
+        }
+      },
+      "label": "Fixed 2"
+    },
+    "p2": {
+      "revision": "2603426ea6b8d0d07b3fd4420c86f368a5f898f7",
+      "version": "old",
+      "monitor_samples": 12,
+      "largest_sampling_gap_s": 10.58,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 5297,
+        "p50_ms": 44.33,
+        "p95_ms": 93.67,
+        "max_ms": 207.85,
+        "seconds": 60.1264,
+        "qps": 88.0977,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 23841,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 1324,
+            "p50_ms": 8.43,
+            "p95_ms": 22.81,
+            "max_ms": 61.13
+          },
+          "id": {
+            "n": 1324,
+            "p50_ms": 19.56,
+            "p95_ms": 39.13,
+            "max_ms": 95.26
+          },
+          "recent": {
+            "n": 1324,
+            "p50_ms": 66.2,
+            "p95_ms": 93.29,
+            "max_ms": 164.47
+          },
+          "word": {
+            "n": 1325,
+            "p50_ms": 78.14,
+            "p95_ms": 104.13,
+            "max_ms": 207.85
+          }
+        }
+      },
+      "requests": {
+        "get": 176,
+        "list": 5301,
+        "bytes_out": 39853748
+      },
+      "reply_cache": {},
+      "chunk_cache": {
+        "hits": 3837657,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 2729.89,
+        "p95_ms": 3908.39,
+        "max_ms": 3908.39,
+        "seconds": 7.9094,
+        "qps": 1.2643,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 3731.52,
+            "p95_ms": 3731.52,
+            "max_ms": 3731.52
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 2722.1,
+            "p95_ms": 2722.1,
+            "max_ms": 2722.1
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 1259.81,
+            "p95_ms": 1259.81,
+            "max_ms": 1259.81
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 3908.39,
+            "p95_ms": 3908.39,
+            "max_ms": 3908.39
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 1057.53,
+            "p95_ms": 1057.53,
+            "max_ms": 1057.53
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 3707.47,
+            "p95_ms": 3707.47,
+            "max_ms": 3707.47
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 2737.67,
+            "p95_ms": 2737.67,
+            "max_ms": 2737.67
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 1070.23,
+            "p95_ms": 1070.23,
+            "max_ms": 1070.23
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 2572.44,
+            "p95_ms": 2572.44,
+            "max_ms": 2572.44
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 3843.6,
+            "p95_ms": 3843.6,
+            "max_ms": 3843.6
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 93.89,
+        "p95_ms": 133.3,
+        "max_ms": 133.3,
+        "seconds": 0.2998,
+        "qps": 33.3561,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 133.3,
+            "p95_ms": 133.3,
+            "max_ms": 133.3
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 83.02,
+            "p95_ms": 83.02,
+            "max_ms": 83.02
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 87.88,
+            "p95_ms": 87.88,
+            "max_ms": 87.88
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 105.38,
+            "p95_ms": 105.38,
+            "max_ms": 105.38
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 68.72,
+            "p95_ms": 68.72,
+            "max_ms": 68.72
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 99.9,
+            "p95_ms": 99.9,
+            "max_ms": 99.9
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 103.7,
+            "p95_ms": 103.7,
+            "max_ms": 103.7
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 74.37,
+            "p95_ms": 74.37,
+            "max_ms": 74.37
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 71.43,
+            "p95_ms": 71.43,
+            "max_ms": 71.43
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 121.52,
+            "p95_ms": 121.52,
+            "max_ms": 121.52
+          }
+        }
+      },
+      "label": "Pre-fix on Fixed 2"
+    },
+    "x2": {
+      "revision": "d6f9184f1b9b15ef456eed13afddcfb5eed0a82a",
+      "version": "main",
+      "monitor_samples": 12,
+      "largest_sampling_gap_s": 9.09,
+      "other_active_tests": 0,
+      "other_containers": 0,
+      "steady": {
+        "n": 4494,
+        "p50_ms": 51.54,
+        "p95_ms": 104.89,
+        "max_ms": 287.91,
+        "seconds": 60.1447,
+        "qps": 74.7198,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 20232,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "count": {
+            "n": 1123,
+            "p50_ms": 16.13,
+            "p95_ms": 40.14,
+            "max_ms": 245.1
+          },
+          "id": {
+            "n": 1123,
+            "p50_ms": 27.46,
+            "p95_ms": 54.41,
+            "max_ms": 173.36
+          },
+          "recent": {
+            "n": 1124,
+            "p50_ms": 73.73,
+            "p95_ms": 104.48,
+            "max_ms": 253.34
+          },
+          "word": {
+            "n": 1124,
+            "p50_ms": 83.4,
+            "p95_ms": 116.89,
+            "max_ms": 287.91
+          }
+        }
+      },
+      "requests": {
+        "get": 176,
+        "list": 8992,
+        "bytes_out": 42901865
+      },
+      "reply_cache": {},
+      "chunk_cache": {
+        "hits": 3256228,
+        "misses": 0,
+        "shared": 0
+      },
+      "verified_extra_queries": 26,
+      "ordered_page_types": 13,
+      "fresh_pages": {
+        "n": 10,
+        "p50_ms": 3755.57,
+        "p95_ms": 5794.74,
+        "max_ms": 5794.74,
+        "seconds": 10.2804,
+        "qps": 0.9727,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 5794.74,
+            "p95_ms": 5794.74,
+            "max_ms": 5794.74
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 3745.63,
+            "p95_ms": 3745.63,
+            "max_ms": 3745.63
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 747.5,
+            "p95_ms": 747.5,
+            "max_ms": 747.5
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 5696.94,
+            "p95_ms": 5696.94,
+            "max_ms": 5696.94
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 757.79,
+            "p95_ms": 757.79,
+            "max_ms": 757.79
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 5659.62,
+            "p95_ms": 5659.62,
+            "max_ms": 5659.62
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 3761.77,
+            "p95_ms": 3761.77,
+            "max_ms": 3761.77
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 3743.78,
+            "p95_ms": 3743.78,
+            "max_ms": 3743.78
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 3749.36,
+            "p95_ms": 3749.36,
+            "max_ms": 3749.36
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 5708.02,
+            "p95_ms": 5708.02,
+            "max_ms": 5708.02
+          }
+        }
+      },
+      "repeat_pages": {
+        "n": 10,
+        "p50_ms": 86.49,
+        "p95_ms": 130.06,
+        "max_ms": 130.06,
+        "seconds": 0.324,
+        "qps": 30.8634,
+        "partial": 0,
+        "errors": 0,
+        "inexact": 0,
+        "fan": {
+          "requests": 85,
+          "failed": 0,
+          "moved_chunks": 0,
+          "local_chunks": 0
+        },
+        "queries": {
+          "AssumeRole": {
+            "n": 1,
+            "p50_ms": 121.61,
+            "p95_ms": 121.61,
+            "max_ms": 121.61
+          },
+          "DescribeInstances": {
+            "n": 1,
+            "p50_ms": 73.34,
+            "p95_ms": 73.34,
+            "max_ms": 73.34
+          },
+          "DescribeSnapshotAttribute": {
+            "n": 1,
+            "p50_ms": 86.14,
+            "p95_ms": 86.14,
+            "max_ms": 86.14
+          },
+          "DescribeSnapshots": {
+            "n": 1,
+            "p50_ms": 123.97,
+            "p95_ms": 123.97,
+            "max_ms": 123.97
+          },
+          "DescribeSpotPriceHistory": {
+            "n": 1,
+            "p50_ms": 93.16,
+            "p95_ms": 93.16,
+            "max_ms": 93.16
+          },
+          "GetBucketAcl": {
+            "n": 1,
+            "p50_ms": 69.43,
+            "p95_ms": 69.43,
+            "max_ms": 69.43
+          },
+          "GetCallerIdentity": {
+            "n": 1,
+            "p50_ms": 71.72,
+            "p95_ms": 71.72,
+            "max_ms": 71.72
+          },
+          "GetPolicyVersion": {
+            "n": 1,
+            "p50_ms": 68.77,
+            "p95_ms": 68.77,
+            "max_ms": 68.77
+          },
+          "ListBuckets": {
+            "n": 1,
+            "p50_ms": 86.83,
+            "p95_ms": 86.83,
+            "max_ms": 86.83
+          },
+          "RunInstances": {
+            "n": 1,
+            "p50_ms": 130.06,
+            "p95_ms": 130.06,
+            "max_ms": 130.06
+          }
+        }
+      },
+      "label": "Main on Fixed 2"
+    }
+  },
+  "tests": {
+    "pytest_passed": 307,
+    "pytest_failed": 0,
+    "coverage": "cluster, chunk fanout, cold reads and slices"
+  },
+  "test_dates_IST": [
+    "2026-12-27",
+    "2026-12-28"
+  ],
+  "comparison_sets": [
+    [
+      "m1",
+      "p1",
+      "x1"
+    ],
+    [
+      "b2",
+      "p2",
+      "x2"
+    ]
+  ]
+}
