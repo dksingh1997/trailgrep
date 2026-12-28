@@ -17,8 +17,7 @@ class Busy(Exception):
     """This reader cannot accept a new share now. Another can answer it."""
 
 
-def _limit(name: str, default: int, least: int, most: int) -> int:
-    variable = "TRAILGREP_READER_" + name
+def _limit(variable: str, default: int, least: int, most: int) -> int:
     text = os.environ.get(variable, "").strip() or str(default)
     if not text.isascii() or not text.isdigit() or len(text) > 12 or not least <= int(text) <= most:
         raise ValueError("%s must be between %d and %d" % (variable, least, most))
@@ -29,11 +28,12 @@ class ReaderPool:
     """FIFO admission to shared chunk workers. Control requests bypass this queue."""
 
     def __init__(self) -> None:
-        self.capacity = _limit("MAX_INFLIGHT", 8, 1, 256)
-        self.queue_capacity = _limit("QUEUE_SIZE", 32, 0, 1024)
-        self.byte_capacity = _limit("MAX_INFLIGHT_BYTES", 128 << 20, 1, 16 << 30)
-        self.queue_seconds = _limit("QUEUE_TIMEOUT_MS", 1000, 1, 60000) / 1000
-        self.timeout = _limit("TASK_TIMEOUT_SECONDS", 120, 1, 3600)
+        self.capacity = _limit("TRAILGREP_READER_MAX_INFLIGHT", 8, 1, 256)
+        self.queue_capacity = _limit("TRAILGREP_READER_QUEUE_SIZE", 32, 0, 1024)
+        self.byte_capacity = _limit(
+            "TRAILGREP_READER_MAX_INFLIGHT_BYTES", 128 << 20, 1, 16 << 30)
+        self.queue_seconds = _limit("TRAILGREP_READER_QUEUE_TIMEOUT_MS", 1000, 1, 60000) / 1000
+        self.timeout = _limit("TRAILGREP_READER_TASK_TIMEOUT_SECONDS", 120, 1, 3600)
         self.closing = threading.Event()
         self._cv = threading.Condition()
         self._queue: deque = deque()
