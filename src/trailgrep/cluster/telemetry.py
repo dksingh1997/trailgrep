@@ -15,8 +15,10 @@ import math
 import os
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Callable, Mapping, Optional
+
+from .transport import NodeServer
 
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 LISTEN = "TRAILGREP_NODE_METRICS_LISTEN"
@@ -417,7 +419,7 @@ class NodeMetrics:
                 thread.join()
 
 
-class _Listener(ThreadingHTTPServer):
+class _Listener(NodeServer):
     """A slow scraper must not consume arbitrary writer threads."""
 
     def __init__(self, address: tuple, handler: type):

@@ -51,6 +51,7 @@ from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
 from . import signing, telemetry, wire
 from .readerpool import Busy, ReaderPool
+from .transport import NodeServer
 
 __all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
            "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES", "REPLY_CACHE_VARIABLE"]
@@ -626,13 +627,13 @@ class _Handler(BaseHTTPRequestHandler):
             node._count("hung_up")
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(NodeServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
 
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
-        ThreadingHTTPServer.__init__(self, address, _Handler)
+        super().__init__(address, _Handler)
         self.node = node
         # Bound threads before parsing headers. Keep slots for probes and
         # authenticated stats when the entire search queue is occupied.

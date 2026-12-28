@@ -62,7 +62,7 @@ from ..engine import EngineError
 from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
 from ..engine.fake import DEFAULT_SIZE
-from . import NODES_VARIABLE, signing, telemetry, wire
+from . import NODES_VARIABLE, signing, telemetry, transport, wire
 from .searchnode import DEFAULT_PORT, HEALTH_PATH, PAGE_PATH, SCAN_PATH, STATS_PATH
 
 __all__ = ["RemoteFan", "parse_nodes", "TIMEOUT_VARIABLE", "DEFAULT_TIMEOUT",
@@ -148,8 +148,13 @@ def parse_nodes(text: Any) -> List[str]:
     else:
         items = str(text or "").replace(",", " ").split()
     out = []
+    strict = transport.required()
     for item in items:
         parts = urlsplit(item)
+        if strict and parts.scheme != "https":
+            raise ValueError(NODES_VARIABLE + " requires https:// when " + transport.REQUIRE + " is set")
+        if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+            raise ValueError(NODES_VARIABLE + " disallows credentials, queries and fragments")
         if parts.scheme not in ("http", "https") or not parts.hostname \
                 or parts.path not in ("", "/") or parts.query or parts.username:
             raise ValueError("%s: an address of a search node is written as "
