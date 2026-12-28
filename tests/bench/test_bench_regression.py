@@ -131,3 +131,28 @@ def test_optional_drill_evidence_even_when_harness_said_passed(tmp_path):
     audits.pop()
     save(tmp_path / "drill", report)
     assert gate.main(args) == 2
+
+
+def test_automatic_pairs_require_two_restarts_each_in_place_of_search_only_phase():
+    window = dict(answers=10, ok=10, errors=0, partial=0, wrong=0, stale=0)
+    audits = [dict(label=key, events=gate.EVENTS, missing=0, extra=0, changed=0, rc=0)
+              for key in ("after_ingest", "after_merge", "after_sweep")]
+    targets = ["writer1,reader1", "writer2,reader2"]
+    proof = [dict(target=target, seconds_to_ready=3, signal_skew_seconds=0.2,
+                  restarts={node: dict(before=0, after=1) for node in target.split(",")})
+             for target in targets]
+    report = dict(passed=True, hard_failures=[], truth=dict(count=gate.EVENTS),
+                  summary=dict(ingest_seconds=420, tracebacks_in_logs={}, drills_skipped=[],
+                               answers=window, while_ingesting=window, search_quiet=None,
+                               node_samples=100, paired_recovery=proof, audits=audits),
+                  drills=[dict(window, kind="auto_crash", target=target, error=None)
+                          for target in targets])
+    gate._drills(report)
+    for item, key, value in [(proof[1]["restarts"]["writer2"], "after", 0),
+                             (proof[0], "target", targets[1]), (window, "ok", 9),
+                             (report["drills"][1], "kind", "kill"), (proof[0], "seconds_to_ready", 0),
+                             (report["summary"], "tracebacks_in_logs", {"reader1.log": 1})]:
+        previous, item[key] = item[key], value
+        with pytest.raises(gate.EvidenceError):
+            gate._drills(report)
+        item[key] = previous

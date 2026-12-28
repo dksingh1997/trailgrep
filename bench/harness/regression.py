@@ -160,10 +160,30 @@ def _drills(report):
         _counts(audit, "audit", ("missing", "extra", "changed", "rc"), events=EVENTS)
     _require(report["drills"] and all(d["error"] is None and d["kind"] and d["target"]
                                      for d in report["drills"]), "missing or failed drill")
-    for window in (summary["answers"], summary["while_ingesting"], summary["search_quiet"],
-                   *report["drills"]):
+    windows = [summary["answers"], summary["while_ingesting"], *report["drills"]]
+    if summary["search_quiet"] is not None:
+        windows.append(summary["search_quiet"])
+    elif all(d["kind"] == "auto_crash" for d in report["drills"]):
+        # The automatic pair plan exercises the whole ingest with two live
+        # clients. It has no separate search-only phase.
+        expected = {"writer1,reader1", "writer2,reader2"}
+        proof = summary["paired_recovery"]
+        _require(len(proof) == len(report["drills"]) == 2
+                 and {p["target"] for p in proof} == {d["target"] for d in report["drills"]} == expected
+                 and _integer(summary["node_samples"]), "incomplete automatic pair proof")
+        for pair in proof:
+            delay, skew = pair["seconds_to_ready"], pair["signal_skew_seconds"]
+            _require(_positive(delay) and type(skew) in (float, int) and 0 <= skew <= delay
+                     and set(pair["restarts"]) == set(pair["target"].split(",")),
+                     "invalid paired recovery timing or targets")
+            for info in pair["restarts"].values():
+                _require(_integer(info["before"], 0) and _integer(info["after"])
+                         and info["after"] == info["before"] + 1, "missing automatic restart")
+    else:
+        raise EvidenceError("missing search-only window")
+    for window in windows:
         _require(_integer(window["answers"]) and _integer(window["ok"])
-                 and window["ok"] <= window["answers"], "drill window lacks successful searches")
+                 and window["ok"] == window["answers"], "drill window has unverified searches")
         _counts(window, "drill window", ("errors", "partial", "wrong", "stale"))
 
 

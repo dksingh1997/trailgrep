@@ -64,6 +64,10 @@ change in the additional storage percentage.
   Every run must pass before any median is reported. Supplied drill reports
   also need successful windows, zero skipped drills, no errors or stale,
   wrong or partial results, and complete ingest, merge and sweep audits.
+  The automatic paired crash plan has no quiet search phase. It must instead
+  show both monitored pairs recovering, all four restart counts advancing
+  once, and successful searches throughout. Any logged traceback fails this
+  comparison, even if the fleet harness records a successful recovery.
 
 The gate detects identical reports even if the revision is changed. It cannot
 prove run isolation or independence from aggregate JSON, authenticate the
