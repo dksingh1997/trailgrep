@@ -72,6 +72,7 @@ the comments; `tests/query/test_query_engine_live.py` compares this class with a
 import datetime
 import re
 import uuid
+from .. import searchlimits
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from . import (DEFAULT_PROFILE, INDEX_NAME, INDEX_PREFIX, MAX_PAGE, PROFILES, EngineError,
@@ -776,6 +777,7 @@ def _agg_terms(params: Any, subs: List[Tuple[str, Aggregation]]) -> Aggregation:
                 seen.add(key)
                 entry = groups.get(key)
                 if entry is None:
+                    searchlimits.group(key)
                     groups[key] = [value if key[0] != 1 else key[1], [doc]]
                 else:
                     entry[1].append(doc)
@@ -822,7 +824,11 @@ def _agg_date_histogram(params: Any, subs: List[Tuple[str, Aggregation]]) -> Agg
             if moment is None:
                 continue
             millis = moment // 1000000
-            groups.setdefault(millis - millis % width, []).append(doc)
+            key = millis - millis % width
+            if key not in groups:
+                searchlimits.group(key)
+                groups[key] = []
+            groups[key].append(doc)
         if not groups:
             return {"buckets": []}
         low, high = min(groups), max(groups)

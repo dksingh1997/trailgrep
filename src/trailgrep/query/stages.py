@@ -14,6 +14,7 @@ import math
 from fractions import Fraction
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .. import searchlimits
 from ..core.flatten import leaf_to_str
 from . import ast
 from .errors import QueryError
@@ -129,7 +130,10 @@ class _Distinct:
 
     def add(self, leaves: Any, micros: Any) -> None:
         for leaf in leaves:
-            self.seen.add(leaf if leaf.__class__ is str else group_key(leaf))
+            key = leaf if leaf.__class__ is str else group_key(leaf)
+            if key not in self.seen:
+                searchlimits.charge(96 + 4 * len(str(key)))
+                self.seen.add(key)
 
     def result(self) -> Any:
         return len(self.seen)
@@ -212,6 +216,7 @@ class _Numbers:
         for leaf in leaves:
             number = _number(leaf)
             if number is not None:
+                searchlimits.charge(48)
                 self.values.append(number)
 
 
@@ -270,6 +275,7 @@ class _Mode:
             if key in self.counts:
                 self.counts[key] += 1
             else:
+                searchlimits.charge(160 + 4 * len(str(key)))
                 self.counts[key] = 1
                 self.shown[key] = leaf
 
@@ -289,7 +295,10 @@ class _Values:
 
     def add(self, leaves: Any, micros: Any) -> None:
         for leaf in leaves:
-            self.shown.setdefault(group_key(leaf), leaf)
+            key = group_key(leaf)
+            if key not in self.shown:
+                searchlimits.charge(96 + 4 * len(str(key)))
+                self.shown[key] = leaf
 
     def result(self) -> Any:
         if not self.shown:
@@ -492,6 +501,7 @@ def _aggregate(records: List[Record], producers: List[Callable[[Record], List[An
             key = tuple(key)
             accumulators = groups.get(key)
             if accumulators is None:
+                searchlimits.group(key)
                 accumulators = groups[key] = new()
                 shown[key] = tuple(leaves[0] for leaves in lists)
             values, micros = inputs(record)
@@ -510,6 +520,7 @@ def _aggregate(records: List[Record], producers: List[Callable[[Record], List[An
             key = tuple(item[0] for item in combination)
             accumulators = groups.get(key)
             if accumulators is None:
+                searchlimits.group(key)
                 accumulators = groups[key] = new()
                 shown[key] = tuple(item[1] for item in combination)
             feed(accumulators, values, micros)
