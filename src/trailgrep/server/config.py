@@ -106,6 +106,14 @@ SETTINGS = {
     "request_timeout": ("int", 30, "Seconds a connection may stay idle while a request "
                                    "is read or a response is written"),
     "gzip_min_bytes": ("int", 1024, "Smallest JSON response that is compressed"),
+    "search_max_concurrent": ("int", 8, "Maximum executing queries per API process"),
+    "search_queue_size": ("int", 32, "Maximum waiting queries, zero rejects immediately"),
+    "search_queue_timeout_ms": ("int", 1000, "Maximum time waiting for a planner slot"),
+    "search_max_queue_bytes": ("int", 64 << 20, "Combined UTF-8 text bytes of waiting queries"),
+    "search_timeout_seconds": ("number", 30, "End-to-end query deadline including admission"),
+    "search_max_aggregation_bytes": ("int", 256 << 20, "Estimated retained aggregation bytes"),
+    "search_max_buckets": ("int", 50000, "Maximum new groups per query"),
+    "search_allow_partial_results": ("bool", False, "Allow answers with unresolved receipts"),
     "query_max_scan": ("int", 200000, "Events a query may read when it does not say"),
     "query_max_scan_limit": ("int", 5000000, "Most events any one query may read"),
     "query_max_limit": ("int", 10000, "Most events one query may return"),
@@ -200,10 +208,11 @@ SETTINGS = {
 CHOICES = {"role": ("auto", "api", "worker"), "log_format": ("text", "json")}
 
 #: Whole-number settings with an upper bound: (smallest, largest).
-_RANGES = {"detect_backtest_workers": (1, 16), "backfill_workers": (1, 32),
+_RANGES = {"search_max_concurrent": (1, 1024), "search_queue_size": (0, 10000),
+           "search_queue_timeout_ms": (1, 600000), "detect_backtest_workers": (1, 16), "backfill_workers": (1, 32),
            "landed_retention_days": (0, 36500)}
 #: Number settings that 0 does not make sense for.
-_ABOVE_ZERO = ("commit_timeout_secs", "lease_timeout")
+_ABOVE_ZERO = ("search_timeout_seconds", "commit_timeout_secs", "lease_timeout")
 # The same rule as trailgrep.connections.awslink, which is what reads the setting.
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$")
 

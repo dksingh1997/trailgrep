@@ -1,0 +1,109 @@
+import socket
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from server_testlib import make_app
+
+from trailgrep import searchguard, searchlimits
+from trailgrep.api import ApiError
+from trailgrep.auth import Principal
+from trailgrep.query.result import Result
+from trailgrep.server.admission import Admission
+from trailgrep.server.config import ConfigError, load_config
+from trailgrep.server.httpd import _disconnected
+
+
+def test_planner_bound_queue_timeout_and_cancellation():
+    config = load_config({"TRAILGREP_SEARCH_MAX_CONCURRENT": "1",
+                          "TRAILGREP_SEARCH_QUEUE_SIZE": "1",
+                          "TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS": "200"})
+    gate = Admission(config)
+    errors = []
+
+    def wait():
+        with pytest.raises(ApiError) as err:
+            with gate.slot("waiting", None):
+                pytest.fail("over-capacity work started")
+        errors.append(err.value.status)
+
+    with gate.slot("active", None):
+        t = threading.Thread(target=wait)
+        t.start()
+        with gate.condition:
+            assert gate.condition.wait_for(lambda: gate.pending_bytes > 0, timeout=0.1)
+        with pytest.raises(ApiError) as caught:
+            with gate.slot("overloaded", None):
+                pytest.fail("full queue accepted a request")
+        assert caught.value.status == 429
+        t.join(2)
+        assert errors == [429]
+    with pytest.raises(searchguard.SearchCancelled):
+        with gate.slot("cancelled", SimpleNamespace(cancelled=lambda: True)):
+            pytest.fail("cancelled request ran")
+    assert not gate.queue and not gate.active and not gate.pending_bytes
+
+
+def test_socket_check_does_not_consume_pipelined_data():
+    left, right = socket.socketpair()
+    try:
+        assert not _disconnected(left)
+        right.sendall(b"next")
+        assert not _disconnected(left)
+        assert left.recv(4) == b"next"
+        right.close()
+        assert _disconnected(left)
+    finally:
+        left.close()
+        right.close()
+
+
+@pytest.mark.parametrize("meta,outcome,code", [
+    ({"partial": True, "unacknowledged": True}, "integrity", 503),
+    ({"partial": True}, "partial", None),
+    ({"more": True}, "limited", None),
+    ({"approximate": True}, "approximate", None),
+])
+def test_outcomes_are_not_recorded_as_complete(tmp_path, monkeypatch, meta, outcome, code):
+    app = make_app(tmp_path)
+    monkeypatch.setattr("trailgrep.server.app.run_scoped",
+                        lambda *a, **k: Result(events=[], meta=meta))
+    try:
+        if code:
+            with pytest.raises(ApiError) as err:
+                app.query(Principal.system(), "hello")
+            assert err.value.status == code
+        else:
+            app.query(Principal.system(), "hello")
+        assert app.metrics.value("trailgrep_queries_total", {"source": "api", "outcome": outcome})
+        assert not app.metrics.value("trailgrep_queries_total", {"source": "api",
+                                                                 "outcome": "success"})
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("failure,code", [("time", 504), ("bytes", 422)])
+def test_failed_queries_release_resources(tmp_path, failure, code, monkeypatch):
+    def execute(*args, **kwargs):
+        if failure == "bytes":
+            searchlimits.charge(2000000000)
+        time.sleep(0.03)
+        return Result(events=[], meta={})
+
+    app = make_app(tmp_path, config={"search_timeout_seconds": 0.01})
+    monkeypatch.setattr("trailgrep.server.app.run_scoped", execute)
+    try:
+        with pytest.raises(ApiError) as err:
+            app.query(Principal.system(), "hello")
+        assert err.value.status == code
+        assert not app.search_admission.active and not searchlimits.active()
+    finally:
+        app.close()
+
+
+def test_invalid_limits_block_startup():
+    with pytest.raises(ConfigError):
+        load_config({"TRAILGREP_SEARCH_TIMEOUT_SECONDS": "0"})
+    with pytest.raises(ConfigError):
+        load_config({"TRAILGREP_SEARCH_MAX_CONCURRENT": "0"})

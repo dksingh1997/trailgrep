@@ -34,7 +34,9 @@ from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.store import USAGE_METRICS, Store, timestamp
 
 from . import config as config_module
-from . import context, logs
+from .. import searchguard, searchlimits
+from ..cluster import telemetry
+from . import admission, context, logs
 from .idempotency import HEADER as IDEMPOTENCY_HEADER
 from .idempotency import IdempotencyStore, check_key, fingerprint
 from .metrics import PATH as METRICS_PATH
@@ -146,6 +148,7 @@ class App(object):
         self.sso_transport = None  # type: Any
         self._started = False
         self.metrics = Metrics()
+        self.search_admission = admission.Admission(config)
         self.limiter = RateLimiter(config.rates, clock=self.now)
         self.idempotency = IdempotencyStore(clock=self.now)
         #: How the audit writer is doing; the platform health check reads it.
@@ -511,7 +514,6 @@ class App(object):
         last = self._epoch(end, "end", upper=True)
         if first is not None and last is not None and first > last:
             raise ApiError.bad_request("`start` is after `end`.", field="start")
-        parsed = parse(text)
         scope = getattr(access, "scope", None)
         if scope is None:  # an access object without a data scope reads nothing
             from trailgrep.auth import DataScope
@@ -519,22 +521,45 @@ class App(object):
         began = time.monotonic()
         outer = getattr(self._query_seen, "indexes", None)
         read = self._query_seen.indexes = set()  # filled by the executor's pass-through
+        outcome = "error"
         try:
-            result = run_scoped(parsed, self.engine, scope, self._executor(), first, last,
-                                limit=limit, max_scan=max_scan, lookups=self._lookups(),
-                                now=self.now(), parse=parse,
-                                exclusions=self._pending_groups)
+            with self.search_admission.slot(text, request):
+                parsed = parse(text)
+                result = run_scoped(parsed, self.engine, scope, self._executor(), first, last,
+                                    limit=limit, max_scan=max_scan, lookups=self._lookups(),
+                                    now=self.now(), parse=parse,
+                                    exclusions=self._pending_groups)
+            outcome = admission.outcome(result.meta or {})
+            if outcome == "integrity" and not self.config["search_allow_partial_results"]:
+                raise ApiError.unavailable("Publication could not be verified. Retry the search.",
+                                           "incomplete_index")
         except Refused as err:
-            self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "denied"})
+            outcome = "denied"
             self.audit(request, "access.denied", None,
                        {"reason": err.audit_reason, "query": text, "source": source},
                        "denied")
             raise
-        except Exception:
-            self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "error"})
+        except searchguard.SearchTimeout as err:
+            outcome = "timeout"
+            raise ApiError(504, "search_timeout", "Search deadline exceeded.") from err
+        except searchguard.SearchCancelled as err:
+            outcome = "cancelled"
+            raise ApiError(499, "search_cancelled", "Search was cancelled.") from err
+        except searchlimits.LimitExceeded as err:
+            outcome = "rejected"
+            raise ApiError(422, "aggregation_limit", str(err)) from err
+        except ApiError as err:
+            if err.status == 429:
+                outcome = "rejected"
             raise
         finally:
             self._query_seen.indexes = outer
+            if record or outcome in ("denied", "error", "timeout", "cancelled", "rejected",
+                                     "integrity"):
+                telemetry.inc("search_outcomes_total", labels={"outcome": outcome})
+                self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": outcome})
+                self.metrics.observe("trailgrep_query_duration_seconds", {"source": source},
+                                     time.monotonic() - began)
         seconds = time.monotonic() - began
         meta = result.meta or {}
         if not system and self.config.get("log_queries"):
@@ -545,8 +570,6 @@ class App(object):
                      source=source)
         if not record:
             return result
-        self.metrics.inc("trailgrep_queries_total", {"source": source, "outcome": "success"})
-        self.metrics.observe("trailgrep_query_duration_seconds", {"source": source}, seconds)
         actor = principal.id
         self.record_usage("queries", 1, actor=actor, source=source)
         scanned = int(meta.get("scanned") or 0)

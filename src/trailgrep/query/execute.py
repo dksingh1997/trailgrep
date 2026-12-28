@@ -1496,6 +1496,7 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
     _engine_times(result)
     result.meta.setdefault("more", False)
     if context.unacknowledged:
+        result.meta["unacknowledged"] = True
         result.meta["partial"] = True
         result.meta["notes"].append(
             "Some segments have no receipt and were omitted. A write may still be in "
