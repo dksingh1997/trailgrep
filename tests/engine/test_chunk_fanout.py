@@ -647,3 +647,20 @@ def test_concurrent_first_searches_start_one_fan(tmp_path, monkeypatch):
         assert all(fan is made[0] for fan in answers)
     finally:
         engine.close()
+
+
+def test_deadline_retires_a_frozen_pool_and_new_work_can_run():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2, False)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [42]) == [42]
+        with searchguard.budget(0.1):
+            with pytest.raises(searchguard.SearchTimeout):
+                fan._map(pool, _sleeps, [30.0, 30.0])
+        assert fan.replaced == 1 and fan._pool is None
+        again, _ = fan._begin()
+        assert fan._map(again, _part, [43]) == [43]
+    finally:
+        fan.close()

@@ -26,6 +26,8 @@ import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 
+from ... import searchguard
+from ...cluster import telemetry
 from .. import EngineError
 
 __all__ = ["Fan", "default_workers", "scan", "page", "WORKERS_VARIABLE",
@@ -102,6 +104,11 @@ class Fan(object):
         #: search, or between two.
         self.replaced = 0
 
+    def alive(self) -> int:
+        """Actual workers. A lazy pool starts with no children."""
+        pool = self._pool
+        return sum(process.is_alive() for process in list(getattr(pool, "_pool", ())))
+
     def worth(self, chunks: int, rows: int) -> bool:
         """Whether a search that reads this much is handed to the workers."""
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
@@ -145,7 +152,9 @@ class Fan(object):
                 self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
-                    self._pool = multiprocessing.get_context("spawn").Pool(self.workers)
+                    self._pool = multiprocessing.get_context("spawn").Pool(
+                        self.workers, initializer=telemetry.attach_worker,
+                        initargs=(telemetry.worker_slots(self.workers),))
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
@@ -157,6 +166,7 @@ class Fan(object):
         return pool, job
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
+        searchguard.check()
         try:
             with self._lock:
                 # What the pool was started with, not what it has now: one whose
@@ -168,9 +178,12 @@ class Fan(object):
             until = time.monotonic() + PATIENCE_SECONDS
             while True:
                 try:
-                    parts = waited.get(max(0.0, min(WATCH_SECONDS, until - time.monotonic())))
+                    delay = max(0.0, min(WATCH_SECONDS, until - time.monotonic()))
+                    parts = waited.get(searchguard.wait_time(delay))
+                    searchguard.check()
                     break
                 except multiprocessing.TimeoutError:
+                    searchguard.check()
                     if self._pool is not pool or _workers_of(pool) != started_with:
                         # A worker process ended while this call waited: it was killed,
                         # or the machine was out of memory. A pool starts another in
@@ -183,6 +196,13 @@ class Fan(object):
                         return None
                     if time.monotonic() >= until:
                         raise
+        except (searchguard.SearchTimeout, searchguard.SearchCancelled):
+            # multiprocessing.Pool cannot cancel a submitted map. Retire it only
+            # while it still owns abandoned work. Other callers observe the pool
+            # change and use their normal complete fallback.
+            if not waited.ready():
+                self._replace(pool)
+            raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
         except Exception:  # noqa: BLE001 - a pool that broke: read the chunks here instead
@@ -281,6 +301,7 @@ def scan(task: Tuple[Any, ...]) -> List[Any]:
     job, formats = _JOB[1]
     out = []
     for path, ordinal, index, inside, within, paged in items:
+        searchguard.check()
         segment = _segment(path, formats)
         out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged,
                                      weigh))
@@ -299,6 +320,7 @@ def page(task: Tuple[bool, List[PageItem]]) -> List[Any]:
         formats = _FORMATS[reference] = Formats(True if reference else None)
     out = []
     for path, ordinal, index, rows in items:
+        searchguard.check()
         segment = _segment(path, formats)
         out.append(search.page_rows(segment, ordinal, index, rows, formats.decode))
     return out
