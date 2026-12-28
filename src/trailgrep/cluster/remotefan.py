@@ -167,6 +167,10 @@ class _Down(Exception):
     """A node did not give an answer that can be used: its chunks go elsewhere."""
 
 
+class _Busy(_Down):
+    """Retry elsewhere on this search. A saturated reader is still alive."""
+
+
 def _seconds(value: Optional[float], variable: str, default: float, least: float) -> float:
     """A number of seconds: `value`, else what the variable says, else the default;
     never less than `least`. A variable that is no number counts as not set."""
@@ -347,7 +351,7 @@ class RemoteFan(object):
         except (OSError, http.client.HTTPException, ValueError):
             return None
         if (not isinstance(said, dict) or said.get("role") != "search"
-                or (readiness and said.get("ready") is False)):
+                or said.get("ok") is False or (readiness and said.get("ready") is False)):
             return None
         try:
             return _Node(name, host, port, secure, int(said.get("workers") or 1))
@@ -714,7 +718,8 @@ class RemoteFan(object):
                             give_up(first)      # not there, and another did its work
                         continue
                     failed.add(node.place)
-                    self._drop(node)
+                    if not isinstance(answer, _Busy):
+                        self._drop(node)
                     if not share.asked:
                         left.extend(share.places)
                 if not waiting:
@@ -810,6 +815,8 @@ class RemoteFan(object):
                                                     call)
         except (OSError, http.client.HTTPException) as err:
             raise _Down("%s: %s: %s" % (node.name, type(err).__name__, err))
+        if status == 429:
+            raise _Busy("reader at capacity")
         if status == 401:
             raise _Down("%s refused the request: it has another cluster key, or its "
                         "clock is more than %d seconds off"
