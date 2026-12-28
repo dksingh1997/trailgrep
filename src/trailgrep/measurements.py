@@ -41,6 +41,7 @@ _COUNTERS = {
 }
 _GAUGES = {"search_active", "search_queued", "storage_inflight"}
 _TIMINGS = {"lock_wait_seconds", "lock_held_seconds",
+            "search_recovery_seconds", "writer_recovery_seconds",
             "search_execution_seconds", "search_queue_wait_seconds",
             "storage_duration_seconds", "storage_wait_seconds"}
 _LOCK = threading.RLock()
@@ -253,6 +254,9 @@ def snapshot(role: str) -> list:
     if role == "planner":
         for outcome in sorted(_SEARCH):
             events.setdefault("search_outcomes_total", {}).setdefault((("outcome", outcome),), 0)
+    recovery = {"planner": "search_recovery_seconds", "writer": "writer_recovery_seconds"}
+    if role in recovery:
+        events.setdefault(recovery[role], {}).setdefault((), [0] * (len(BUCKETS) + 2))
     for kind in sorted(_LOCK_TYPES):
         events.setdefault("lock_refusals_total", {}).setdefault((("lock", kind),), 0)
     for op in sorted(_OPS):

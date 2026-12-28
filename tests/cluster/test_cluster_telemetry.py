@@ -255,3 +255,24 @@ def test_distinct_index_lock_wait_counts_across_process_caches(tmp_path, kind, m
     finally:
         for engine in engines:
             engine.close()
+
+
+def test_writer_recovery_includes_failed_restarts_until_first_ready_progress(monkeypatch):
+    from trailgrep.cluster import writerwatch
+
+    now = [20]
+    monkeypatch.setattr(writerwatch.time, "monotonic", lambda: now[0])
+    progress = writerwatch.Progress(30)
+    progress.touch()
+    assert "writer_recovery_seconds" not in measurements._events
+    progress.failed()
+    now[0] += 4
+    progress.reset()
+    progress.touch(ready=False)
+    progress.failed()
+    progress.reset()
+    assert "writer_recovery_seconds" not in measurements._events
+    now[0] += 3
+    progress.touch()
+    progress.touch()
+    assert measurements._events["writer_recovery_seconds"][()][-2:] == [1, 7]

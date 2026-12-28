@@ -21,7 +21,7 @@ _GAUGES = ("busy_workers", "partitions_held", "pending_receipts", "pending_objec
            "pending_bytes")
 _TIMES = ("last_progress_timestamp_seconds", "last_commit_timestamp_seconds")
 _FIELDS = {key: pos for pos, key in enumerate(
-    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "alive"))}
+    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "alive", "recovery_start"))}
 _COUNT = len(_FIELDS)
 _WIDTH = _COUNT + len(telemetry.BUCKETS) + 1
 
@@ -71,10 +71,20 @@ class Progress:
     def stale(self, now: float) -> bool:
         return bool(self.get("alive") and now >= self.get("deadline"))
 
+    def failed(self) -> None:
+        """The supervisor saw an unexpected death. Keep the first time across failed boots."""
+        if not self.get("recovery_start"):
+            self.set("recovery_start", time.monotonic())
+
     def touch(self, wait: float = 0, ready: bool = True) -> None:
         # Long polling a quiet source or waiting for capacity is intentional.
-        self.set("deadline", time.monotonic() + self.seconds + wait)
+        now = time.monotonic()
+        self.set("deadline", now + self.seconds + wait)
         self.set("ready", int(ready))
+        since = self.get("recovery_start")
+        if ready and since:
+            self.set("recovery_start", 0)
+            telemetry.observe("writer_recovery_seconds", now - since)
         self.set("last_progress_timestamp_seconds", time.time())
 
     def acquired(self) -> None:
