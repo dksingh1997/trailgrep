@@ -167,6 +167,8 @@ def test_cgroup_readings_use_the_container_limit_and_include_children(tmp_path, 
                            "cpu.stat": "usage_usec 9010000\nthrottled_usec 200000\n",
                            "cpu.max": "50000 100000"}.items():
         (group / filename).write_text(text)
+    # Keep the fake cgroup reading out of later tests during the sample TTL.
+    monkeypatch.setattr(telemetry, "pressure", telemetry._Pressure())
     monkeypatch.setattr(telemetry, "_group", lambda: str(group))
     text = _scrape(monkeypatch, "reader", {})
     for name, value in [("memory_current_bytes", "900"), ("memory_limit_bytes", "1000"),

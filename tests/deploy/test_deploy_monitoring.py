@@ -37,6 +37,8 @@ def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypat
         ("cpu.max", "100000 100000"), ("cpu.stat", "usage_usec 60000000"),
     ]:
         (tmp_path / name).write_text(value)
+    # Keep the fake cgroup reading out of later tests during the sample TTL.
+    monkeypatch.setattr(telemetry, "pressure", telemetry._Pressure())
     monkeypatch.setattr(telemetry, "_group", lambda: str(tmp_path))
     from trailgrep.cluster import node_samples
     monkeypatch.setattr(node_samples, "_processes", lambda: {

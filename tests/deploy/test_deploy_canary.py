@@ -40,7 +40,7 @@ def test_probe_indexes_one_synthetic_object_and_finds_it_via_query_api(tmp_path)
         def query(body, timeout):
             assert 0 < timeout <= 10
             result = run_node(settings)
-            assert result["ok"] and result["events"] == 1
+            assert result["ok"] and result["events"] == 1, result.get("errors")
             response = call(app, app.router, "POST", "/v1/query", body, principal=principal)
             assert response.status == 200
             return response.json_body()
