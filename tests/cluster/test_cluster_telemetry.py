@@ -2,13 +2,14 @@
 
 import pytest
 
+from trailgrep import measurements
 from trailgrep.cluster import telemetry
 from trailgrep.server.metrics import DURATION_BUCKETS
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    monkeypatch.setattr(telemetry, "_events", {})
+    monkeypatch.setattr(measurements, "_events", {})
     monkeypatch.delenv(telemetry.TOKEN, raising=False)
     monkeypatch.delenv(telemetry.LISTEN, raising=False)
 
@@ -100,7 +101,7 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
         assert 'trailgrep_storage_duration_seconds_count{operation="head"} 2\n' in text
         assert 'trailgrep_storage_inflight 1' not in text
 
-    before = set(telemetry._groups)
+    before = set(measurements._groups)
     slots = telemetry.worker_slots(1)
     assert slots is not None
     for number, n in ((None, 1), (0, 2)):
@@ -113,7 +114,7 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
     check(3)
     del slots
     gc.collect()
-    assert set(telemetry._groups) == before
+    assert set(measurements._groups) == before
     check(3)
 
 

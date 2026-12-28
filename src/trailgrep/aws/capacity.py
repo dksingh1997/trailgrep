@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from ..cluster import telemetry
+from .. import measurements
 from .http import Request, Response, TransportError
 
 try:
@@ -38,7 +38,7 @@ def _count(change: int) -> None:
     global _inflight
     with _guard:
         _inflight += change
-        telemetry.gauge("storage_inflight", _inflight)
+        measurements.gauge("storage_inflight", _inflight)
 
 
 @functools.lru_cache(maxsize=1)
@@ -96,7 +96,7 @@ def _take(pool: str, deadline: float) -> Callable:
                 else:
                     return functools.partial(os.close, fd)
             time.sleep(min(0.005, max(0, deadline - time.monotonic())))
-    telemetry.inc("storage_rejected_total")
+    measurements.inc("storage_rejected_total")
     raise TransportError("object storage admission timed out")
 
 
@@ -149,7 +149,7 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
     release = _take(pool, deadline)
     admitted = time.monotonic()
     _count(1)
-    telemetry.observe("storage_wait_seconds", admitted - started, {"operation": op})
+    measurements.observe("storage_wait_seconds", admitted - started, {"operation": op})
     settled = False
 
     def finish(ok: bool) -> None:
@@ -159,9 +159,9 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
         settled = True
         release()
         _count(-1)
-        telemetry.inc("storage_requests_total", labels={
+        measurements.inc("storage_requests_total", labels={
             "operation": op, "outcome": "ok" if ok else "error"})
-        telemetry.observe("storage_duration_seconds", time.monotonic() - admitted,
+        measurements.observe("storage_duration_seconds", time.monotonic() - admitted,
                           {"operation": op})
 
     try:
@@ -185,7 +185,7 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
 
 def retry(op: str, sleep: Callable, delay: float) -> None:
     from .. import searchguard
-    telemetry.inc("storage_retries_total", labels={"operation": op})
+    measurements.inc("storage_retries_total", labels={"operation": op})
     remaining = searchguard.remaining()
     if remaining is None:
         sleep(delay)

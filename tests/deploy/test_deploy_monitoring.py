@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from trailgrep import measurements
 from trailgrep.cluster import telemetry
 from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.health.checks import check_engine
@@ -28,7 +29,7 @@ def test_monitoring_keeps_static_expected_targets_and_read_only_credentials():
 
 
 def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypatch):
-    monkeypatch.setattr(telemetry, "_events", {})
+    monkeypatch.setattr(measurements, "_events", {})
     token = "metrics-read-only-test"
     monkeypatch.setenv(telemetry.TOKEN, token)
     for name, value in [
