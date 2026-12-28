@@ -1376,6 +1376,16 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
                         if watch.stats()["writer_partitions_held"]:
                             continue
                         os.kill(worker.pid, signal.SIGSTOP)
+                        # SIGSTOP delivery is asynchronous. A final touch from the
+                        # worker could otherwise overwrite the short test deadline.
+                        while time.monotonic() < until:
+                            pid, status = os.waitpid(worker.pid, os.WUNTRACED | os.WNOHANG)
+                            if pid:
+                                assert os.WIFSTOPPED(status)
+                                break
+                            time.sleep(0.01)
+                        else:
+                            raise AssertionError("worker never acknowledged the stop signal")
                         seen.append(worker.pid)
                         watch.workers[0].set("deadline", time.monotonic() + 1)
                     elif seen and worker.pid != seen[0]:
@@ -1389,7 +1399,8 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
     killer.start()
     report = ingestnode._supervise(settings, stop, watch, context)
     killer.join(5)
-    assert len(set(seen)) == 2 and watch.stalls == report["restarted"] == 1
+    assert len(set(seen)) == 2, (seen, watch.stats(), report.get("errors"))
+    assert watch.stalls == report["restarted"] == 1
     assert report["ok"] and sequences(tmp_path) == wanted
 
 
