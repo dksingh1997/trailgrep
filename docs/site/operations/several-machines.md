@@ -103,8 +103,8 @@ is the same as without nodes.
 | `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | The search nodes, as `http://host:port` addresses separated by commas. A host name that resolves to several addresses stands for all of them |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
 | `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
-| `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once. `0`: never looked at |
-| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered: seconds without another answer before what the slower nodes still owe is also asked of a node that answered. `0`: never |
+| `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once; so is one that missed a single look, once another node has answered for it. `0`: never looked at |
+| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered: seconds without another answer before what the slower nodes still owe is also asked of a node that answered. What a node owes that missed a look is asked of one at once. `0`: never |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` | Server | The processors less one, at most 8 | Worker processes of the server itself. They read when no search node answers |
 | `TRAILGREP_CHUNK_GROUP_VALUES` | Server and every search node | `2048` | The most different values of a filter's fields in a chunk that are checked one by one. A chunk with more is answered through the words of the filter. It changes no answer |
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |

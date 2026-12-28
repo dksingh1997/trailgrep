@@ -28,7 +28,9 @@ What happens when a node fails:
   it waits for whether they are there. One that does not say so `PROBE_MISSES` times
   in a row is given up at once, not when the timeout is over. The nodes are asked
   side by side: a look takes as long as one node may take to say so, however many of
-  them are silent.
+  them are silent. After the first look a node misses, what it owes is also asked of
+  a node that answered, and when that one answers the silent node is given up as
+  well: a search of several rounds does not wait for it in each.
 - It is there and one request of it is stuck or slow (a worker process that hangs, a
   disk that does): when a node has answered and `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS`
   pass without another answer, what is still owed is also asked of a node that
@@ -71,13 +73,15 @@ DEFAULT_TIMEOUT = 120.0
 CONNECT_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT"
 DEFAULT_CONNECT = 3.0
 #: Seconds between two looks at the nodes a search waits for: does each still answer
-#: `/healthz`? One that does not, `PROBE_MISSES` times in a row, is given up. 0: a
-#: node is waited for until the timeout, whatever becomes of it.
+#: `/healthz`? One that does not, `PROBE_MISSES` times in a row, is given up; so is one
+#: that did not once, when another node has answered for it meanwhile. 0: a node is
+#: waited for until the timeout, whatever becomes of it.
 PROBE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS"
 DEFAULT_PROBE = 2.0
 PROBE_MISSES = 2
 #: Seconds without an answer, once a node has given one, before what the others still
-#: owe is also asked of a node that answered. 0: never.
+#: owe is also asked of a node that answered. What a node owes that did not say it is
+#: there is asked of one at once. 0: never.
 HEDGE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS"
 DEFAULT_HEDGE = 5.0
 #: The longest a search sleeps between two looks at its requests, when it has to look.
@@ -206,7 +210,8 @@ class _Call(object):
 class _Share(object):
     """The chunks one node was asked for in a round, and who is asked for them now."""
 
-    def __init__(self, places: List[int]) -> None:
+    def __init__(self, node: _Node, places: List[int]) -> None:
+        self.node = node            # the node that was asked first
         self.places = places        # where the chunks are in the call
         self.asked: set = set()     # the requests for them that are on their way
         self.done = False
@@ -584,7 +589,9 @@ class RemoteFan(object):
 
         While it waits the search looks at its requests every `_TICK`: a node that no
         longer says it is there is given up (`probe`), and what a slow node owes is
-        also asked of one that answered (`hedge`)."""
+        also asked of one that answered (`hedge`). A node that did not say it is there
+        and that another answered for is given up too: a search of several rounds, and
+        the searches after it, would wait for it again in each."""
         pool = self._pool()
         waiting: Dict[Future, Tuple[_Node, _Share, _Call]] = {}
 
@@ -600,9 +607,21 @@ class RemoteFan(object):
             share.asked.discard(future)
             return share
 
+        def give_up(node: _Node) -> None:
+            """The node is not waited for, in this call and in those to come, until a
+            look at the nodes finds it again."""
+            failed.add(node.place)
+            self._drop(node)
+            self.counts["given_up"] += 1
+            for future in [future for future, sent in waiting.items()
+                           if sent[0].place == node.place]:
+                share = forget(future)
+                if not share.asked and not share.done:
+                    left.extend(share.places)
+
         shares = []
         for (node, places), payload in zip(asked, payloads):
-            shares.append(_Share(places))
+            shares.append(_Share(node, places))
             send(node, shares[-1], payload)
         left: List[int] = []
         answered: List[_Node] = []      # the nodes that gave a good answer, the first first
@@ -629,6 +648,10 @@ class RemoteFan(object):
                         last = time.monotonic()
                         for other in list(share.asked):
                             forget(other)       # the same chunks, asked of a second node
+                        first = share.node
+                        if (first.place != node.place and misses.get(first.place)
+                                and first.place not in failed):
+                            give_up(first)      # not there, and another did its work
                         continue
                     failed.add(node.place)
                     self._drop(node)
@@ -646,22 +669,16 @@ class RemoteFan(object):
                             misses.pop(place, None)
                             continue
                         misses[place] = misses.get(place, 0) + 1
-                        if misses[place] < PROBE_MISSES:
-                            continue
-                        # It took the request and is no longer there: not waited for.
-                        failed.add(place)
-                        self._drop(node)
-                        self.counts["given_up"] += 1
-                        for future in [future for future, sent in waiting.items()
-                                       if sent[0].place == place]:
-                            share = forget(future)
-                            if not share.asked:
-                                left.extend(share.places)
+                        if misses[place] >= PROBE_MISSES:
+                            # It took the request and is no longer there: not waited for.
+                            give_up(node)
                     look = time.monotonic() + self.probe
-                if self.hedge and answered and time.monotonic() - last >= self.hedge:
+                if self.hedge and answered:
+                    late = time.monotonic() - last >= self.hedge
                     able = [node for node in answered if node.place not in failed]
                     slow = [share for share in shares
-                            if share.asked and not share.done and not share.hedged]
+                            if share.asked and not share.done and not share.hedged
+                            and (late or misses.get(share.node.place))]
                     for number, share in enumerate(slow if able else []):
                         try:
                             payload = payload_of([items[at] for at in share.places])

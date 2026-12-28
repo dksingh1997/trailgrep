@@ -1373,6 +1373,81 @@ def test_a_node_that_missed_one_look_and_then_answers_is_kept(tmp_path):
         fleet.fan.close()
 
 
+def test_a_node_that_missed_a_look_is_given_up_once_another_answered_for_it(tmp_path):
+    """A frozen node takes requests and says nothing. A search of several rounds would
+    wait in each of them until a second node is asked: the first round that sees it
+    miss a look, and has its chunks from another, gives it up."""
+    fleet = Fleet(tmp_path, probe=0.3, hedge=30)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    fleet.silent.add("a")
+    looks = []
+    alive = fleet.fan._alive
+    fleet.fan._alive = lambda node: looks.append(node.host) or alive(node)
+    try:
+        began = time.monotonic()
+        assert fleet.scan() == [10, 11, 20, 21]
+        # Not after the 30 seconds a slow node is given: one that does not say it is
+        # there is not slow, it is missing, and its chunks are asked of another at once.
+        assert time.monotonic() - began < 5
+        assert fleet.of("b") == [[11, 21], [10, 20]]
+        counts = fleet.fan.counts
+        assert (counts["hedged_chunks"], counts["given_up"], counts["failed"]) == (2, 1, 1)
+        assert (counts["moved_chunks"], counts["local_chunks"]) == (0, 0)
+        assert looks == ["a"], "one missed look and the answer of another were enough"
+        assert fleet.calls["a"][0].given_up is True
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_says_it_is_there_again_is_kept_when_another_answers_for_it(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05, hedge=30)
+    release, there = threading.Event(), threading.Event()
+    looks, seen = [], []
+
+    def alive(node):
+        looks.append(node.host)
+        if len(looks) >= 2:
+            there.set()
+        return len(looks) != 1      # the first look fails, every later one does not
+
+    def other(chunks):
+        seen.append(chunks)
+        if len(seen) == 2:          # the chunks of the node that missed a look ...
+            assert there.wait(20)   # ... which says it is there before they are answered
+
+    fleet.fan._alive = alive
+    fleet.told.update(a=waits(release), b=other)
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        counts = fleet.fan.counts
+        assert counts["hedged_chunks"] == 2 and fleet.of("b") == [[11, 21], [10, 20]]
+        # It was slow and it is there: it stays in the fleet.
+        assert (counts["given_up"], counts["failed"], counts["moved_chunks"]) == (0, 0, 0)
+    finally:
+        release.set()
+        there.set()
+        fleet.fan.close()
+
+
+def test_a_node_that_is_there_is_kept_when_another_answers_for_it(tmp_path):
+    fleet = Fleet(tmp_path, probe=0.05, hedge=0.2)
+    release = threading.Event()
+    fleet.told["a"] = waits(release)
+    looks = []
+    alive = fleet.fan._alive
+    fleet.fan._alive = lambda node: looks.append(node.host) or alive(node)
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        counts = fleet.fan.counts
+        assert looks and counts["hedged_chunks"] == 2
+        assert (counts["given_up"], counts["failed"], counts["moved_chunks"]) == (0, 0, 0)
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
 def test_the_only_node_gone_silent_leaves_the_chunks_to_this_machine(tmp_path):
     fleet = Fleet(tmp_path, hosts=("a",), probe=0.05, hedge=0.05)
     release = threading.Event()
@@ -1585,6 +1660,50 @@ def test_a_node_that_freezes_under_a_search_is_given_up_within_seconds(tmp_path,
         began = time.monotonic()
         assert _same(alone.search([INDEX], BODIES[12]), planner.search([INDEX], BODIES[12]))
         assert time.monotonic() - began < 5 and fan.counts["given_up"] == 1
+    finally:
+        release.set()
+        planner.close()
+        frozen.stop()
+        healthy.stop()
+        alone.close()
+
+
+def test_a_frozen_node_is_waited_for_in_one_round_and_not_in_each(tmp_path, monkeypatch):
+    """With second requests on (the default), the chunks of a frozen node come from
+    another before the node has missed two looks. It is given up all the same: the
+    searches after this one, and the later rounds of this one, do not ask it."""
+    monkeypatch.setenv(remotefan.PROBE_VARIABLE, "0.2")
+    monkeypatch.setenv(remotefan.HEDGE_VARIABLE, "30")
+    monkeypatch.setattr(remotefan, "_HEALTH_TIMEOUT", 0.3)
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    frozen, healthy = Running(root), Running(root)
+    planner = planner_of(root, [frozen.url, healthy.url])
+    release = threading.Event()
+
+    def stuck(*args):
+        release.wait(60)
+        raise RuntimeError("the node was frozen")
+
+    try:
+        assert _same(alone.search([INDEX], BODIES[1]), planner.search([INDEX], BODIES[1]))
+        frozen.node.encoded_answer = stuck
+        frozen.node.health = stuck
+        before = healthy.chunks()
+        began = time.monotonic()
+        assert _same(alone.search([INDEX], BODIES[11]), planner.search([INDEX], BODIES[11]))
+        took = time.monotonic() - began
+        assert took < 15, "the search waited %.1f s for a node that is not there" % (took,)
+        fan = planner._fan
+        assert fan.counts["given_up"] == 1 and fan.counts["local_chunks"] == 0
+        assert healthy.chunks() - before == 12, "the node that is left read every chunk"
+        assert [node.port for node in fan.nodes()] == [healthy.port]
+        asked_twice = fan.counts["hedged_chunks"]
+        for body in (BODIES[12], BODIES[13], BODIES[1]):
+            began = time.monotonic()
+            assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+            assert time.monotonic() - began < 5
+        assert fan.counts["given_up"] == 1 and fan.counts["hedged_chunks"] == asked_twice
     finally:
         release.set()
         planner.close()
