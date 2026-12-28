@@ -23,7 +23,9 @@ merging), `prune.py` and `search.py` (reading).
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import logging
 import contextvars
 import multiprocessing
 import os
@@ -143,6 +145,41 @@ def _renamed(err: EngineError) -> EngineError:
     return EngineError(message, status=err.status, body=err.body)
 
 
+class _Maintenance:
+    """One worker per dedicated writer. Queue at most one follow-up per index."""
+
+    def __init__(self) -> None:
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chunk-maintenance")
+        self._lock = threading.Lock()
+        self._queued: set = set()
+        self._closed = False
+
+    def offer(self, name: str, work: Callable[[str], None]) -> None:
+        with self._lock:
+            if self._closed or name in self._queued:
+                return
+            self._queued.add(name)
+            try:
+                self._pool.submit(self._run, name, work)
+            except Exception:
+                # The batch already has a durable receipt. Never invite a replay.
+                self._queued.discard(name)
+                logging.getLogger(__name__).exception("Cannot schedule maintenance for %s", name)
+
+    def _run(self, name: str, work: Callable[[str], None]) -> None:
+        with self._lock:
+            self._queued.remove(name)
+        try:
+            work(name)
+        except Exception:
+            logging.getLogger(__name__).exception("Background maintenance failed for %s", name)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+        self._pool.shutdown(wait=True)
+
+
 class ChunkEngine(object):
     """The provider. One object serves any number of threads; a copy in another process
     works on the same folder."""
@@ -160,6 +197,7 @@ class ChunkEngine(object):
         self.base = self.root
         self.timeout = timeout
         self.formats = Formats(options.get("reference"))
+        self._maintenance = _Maintenance() if options.get("background_maintenance") else None
         #: `CHECK_VARIABLE`.
         self.check_seconds = min(remote._seconds(options.get("check_seconds"), CHECK_VARIABLE,
                                                  DEFAULT_CHECK_SECONDS), 600.0)
@@ -234,6 +272,7 @@ class ChunkEngine(object):
         self.chunk_bytes = state.get("chunk_bytes") or maintain.CHUNK_BYTES
         self.check_seconds = float(state.get("check_seconds", DEFAULT_CHECK_SECONDS))
         self.formats = Formats(True if state.get("reference") else None)
+        self._maintenance = None
         # A copy in a worker process of an ingest does not start processes of its own.
         self.scan_workers = min(int(state.get("scan_workers") or 0),
                                 fanout.default_workers())
@@ -355,6 +394,8 @@ class ChunkEngine(object):
 
     def close(self) -> None:
         """Stop the worker processes of this engine object, if it started any."""
+        if self._maintenance is not None:
+            self._maintenance.close()
         with self._fan_lock:
             fan, self._fan = self._fan, None
         if fan is not None:
@@ -683,8 +724,18 @@ class ChunkEngine(object):
                 _pending(err, name, uid, totals["ingested"] + totals["rejected"],
                          totals["rejected"])
                 raise
-            self._tidy(folder)
+            if self._maintenance is None:
+                self._tidy(folder)
+            else:
+                self._maintenance.offer(name, self._background_tidy)
         return totals
+
+    def _background_tidy(self, name: str) -> None:
+        # Never hand off the writer's mutable listing or lock state. _tidy still
+        # acquires the normal cross-node maintenance lock before changing anything.
+        folder = (IndexFolder(self.root, name, self.formats) if self.bucket is None
+                  else remote.IndexBucket(self.bucket, name, self.formats))
+        self._tidy(folder)
 
     def resolve(self, name: str, pending: Any) -> Optional[bool]:
         """Find out what became of the events of an `ingest` that failed without

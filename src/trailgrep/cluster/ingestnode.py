@@ -213,6 +213,7 @@ def _open_engine(settings: NodeSettings) -> Any:
     options = dict(settings.options or {})
     if resolve_provider(settings.engine) == "chunk":
         options.setdefault("search_nodes", ())      # a writer asks no reader
+        options.setdefault("background_maintenance", True)
     return open_engine(settings.engine, settings.engine_url, **options)
 
 
@@ -962,6 +963,16 @@ class Claimer(object):
         """Work until nothing is left (`once`) or `stop` is set. Returns what was done:
         objects, events, raw_bytes, failed, bad_records, rejected, changed, parts,
         busy_seconds, errors, and `ok`."""
+        owned = self.engine is None
+        try:
+            return self._run()
+        finally:
+            if owned and self.engine is not None:
+                close = getattr(self.engine, "close", None)
+                if close is not None:
+                    close()
+
+    def _run(self) -> Dict[str, Any]:
         report = _new_report()
         report["owner"] = self.owner
         failures = 0
