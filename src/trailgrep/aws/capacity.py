@@ -44,8 +44,8 @@ def _count(change: int) -> None:
 @functools.lru_cache(maxsize=1)
 def limits() -> dict:
     settings = {}
-    for name, default in (("reads", 32), ("writes", 8)):
-        variable = "TRAILGREP_STORAGE_MAX_" + name.upper()
+    for name, variable, default in (("reads", "TRAILGREP_STORAGE_MAX_READS", 32),
+                                    ("writes", "TRAILGREP_STORAGE_MAX_WRITES", 8)):
         value = os.environ.get(variable, str(default))
         if not value.isdecimal() or not 1 <= int(value) <= 1024:
             raise ValueError("%s must be between 1 and 1024" % variable)

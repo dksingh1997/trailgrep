@@ -20,6 +20,20 @@ PAGE = "operations/configuration.md"
 _VARIABLE = re.compile(r"\bTRAILGREP_[A-Z0-9]+(?:_[A-Z0-9]+)*\b")
 # Variables read outside `server/config.py`, with the module that reads each.
 READ_ELSEWHERE = {
+    "TRAILGREP_CLUSTER_REQUIRE_TLS": "trailgrep/cluster/transport.py",
+    "TRAILGREP_CLUSTER_TLS_CERT": "trailgrep/cluster/transport.py",
+    "TRAILGREP_CLUSTER_TLS_KEY": "trailgrep/cluster/transport.py",
+    "TRAILGREP_READER_MAX_INFLIGHT": "trailgrep/cluster/readerpool.py",
+    "TRAILGREP_READER_MAX_INFLIGHT_BYTES": "trailgrep/cluster/readerpool.py",
+    "TRAILGREP_READER_QUEUE_SIZE": "trailgrep/cluster/readerpool.py",
+    "TRAILGREP_READER_QUEUE_TIMEOUT_MS": "trailgrep/cluster/readerpool.py",
+    "TRAILGREP_READER_TASK_TIMEOUT_SECONDS": "trailgrep/cluster/readerpool.py",
+    "TRAILGREP_NODE_METRICS_LISTEN": "trailgrep/cluster/telemetry.py",
+    "TRAILGREP_INGEST_MIN_FREE_BYTES": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_INGEST_STALL_SECONDS": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_STORAGE_MAX_READS": "trailgrep/aws/capacity.py",
+    "TRAILGREP_STORAGE_MAX_WRITES": "trailgrep/aws/capacity.py",
     "TRAILGREP_COMPLIANCE_DIR": "trailgrep/compliance/packs.py",
     # The chunk engine's own switches: how many processes read chunks, and which of
     # its two file formats it writes. They change no answer, only speed and size.
