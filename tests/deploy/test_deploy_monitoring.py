@@ -7,7 +7,9 @@ from pathlib import Path
 import yaml
 
 from trailgrep.cluster import telemetry
-from trailgrep.server.metrics import Metrics, Sample
+from trailgrep.engine.chunk.engine import ChunkEngine
+from trailgrep.health.checks import check_engine
+from trailgrep.server import App
 
 MONITORING = Path(__file__).resolve().parents[2] / "deploy" / "monitoring"
 
@@ -47,10 +49,15 @@ def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypat
               "scan_cache": {"hits": 1, "misses": 2, "evictions": 3}, "worker_restarts_total": 1}
     writer = dict.fromkeys(node_samples._WRITER, 1)
     writer["writer_batch_duration_seconds"] = ([1] * (len(telemetry.BUCKETS) + 1), 0.001)
-    registry = Metrics()
-    registry.add_collector(telemetry.event_samples)
-    registry.add_collector(lambda: [Sample("trailgrep_engine_up", "gauge", "Up", [({}, 1)])])
-    text = registry.render()
+    engine = ChunkEngine(str(tmp_path / "chunks"), scan_workers=0)
+    app = App({"data_dir": str(tmp_path / "data"), "engine": "chunk"}, engine=engine,
+              route_modules=(), service_modules=(), env={})
+    try:
+        check_engine(app, 1000)
+        text = app.metrics.render()
+        assert "trailgrep_index_last_check_timestamp_seconds 1000\n" in text
+    finally:
+        app.close()
     for role, stats in (("reader", reader), ("writer", writer)):
         node = telemetry.NodeMetrics(role, lambda: stats, lambda: True)
         text += node.response("/metrics", "Bearer " + token)[2].decode()

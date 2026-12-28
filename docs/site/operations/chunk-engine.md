@@ -1145,10 +1145,14 @@ one. The cache is not part of a backup.
   `trailgrep engine repair`. The events of a segment the command gives up are gone.
   When the lost segment came from a merge or a deletion, the segments it had
   replaced are not taken back, even where they are still stored.
-- **The engine check of the health page does not report a damaged index.** The
-  engine still answers and lists the index, so the check stays `ok`; the events of
-  the damaged index are missing from its total. You learn of the damage from a search
-  that fails.
+- **The health survey checks publication metadata.** A missing committed
+  segment or an unresolved receipt can fail this check while the engine still
+  answers. A survey cannot detect every damaged byte. To read through the word
+  index and decode each live chunk, run `trailgrep engine verify --index main --deep`
+  locally against the same engine URL. Omit `--index main` to inspect all listed
+  indexes. This read-only check can generate considerable storage traffic.
+  A failed or empty verification exits with status 1. Preserve source objects,
+  receipts and checkpoints before deciding how to recover.
 - **Old duplicate chunk numbers can still affect paging.** New writes include the
   original segment ID in each chunk number, so two writers drawing the same number
   get different cursors. Existing cursors survive upgrades and compaction. If
