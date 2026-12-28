@@ -278,3 +278,16 @@ def test_writer_recovery_includes_failed_restarts_until_first_ready_progress(mon
     progress.touch()
     progress.touch()
     assert measurements._events["writer_recovery_seconds"][()][-2:] == [1, 7]
+
+
+def test_writer_counts_disconnected_probes_and_keeps_unexpected_errors(monkeypatch):
+    listener = object.__new__(telemetry._Listener)
+    errors = []
+    monkeypatch.setattr(telemetry.NodeServer, "handle_error", lambda *a: errors.append(1))
+    for exc in (BrokenPipeError(), ConnectionResetError(), ValueError()):
+        try:
+            raise exc
+        except Exception:
+            listener.handle_error(None, None)
+    assert errors == [1]
+    assert ("node_scrape_disconnects_total", "counter", {(): 2}) in measurements.snapshot("writer")

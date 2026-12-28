@@ -33,7 +33,8 @@ _LABELS = {
 _COUNTERS = {
     "lock_refusals_total",
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
-    "node_metric_worker_errors_total", "writer_merges_deferred_total",
+    "node_metric_worker_errors_total", "node_scrape_disconnects_total",
+    "writer_merges_deferred_total",
     "writer_chunks_created_total", "writer_segments_created_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
     "search_moved_chunks_total", "search_local_fallback_chunks_total",

@@ -211,6 +211,11 @@ workers survive worker replacement while the parent lives. Worker rows are
 sampled without stopping active processes. They are operational measurements,
 never a substitute for auditing the durable receipts and index.
 
+A timed-out writer probe can disconnect before the node sends its reply.
+`trailgrep_node_scrape_disconnects_total` counts these broken or reset
+connections. Compare the counter with scrape failures and node pressure.
+Other listener exceptions still produce a traceback.
+
 Linux cgroup v2 CPU and memory metrics include the node's children when the node
 has a dedicated cgroup. CPU limits account for quotas and affinity. Memory
 pressure excludes inactive file cache. Network byte counters cover the network

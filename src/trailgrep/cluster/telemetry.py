@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -204,6 +205,14 @@ class _Listener(NodeServer):
     def __init__(self, address: tuple, handler: type):
         self.slots = threading.BoundedSemaphore(8)
         super().__init__(address, handler)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A probe can time out while this node is suspended. Keep the signal
+        # without printing a stack for each disconnected scraper on resume.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            inc("node_scrape_disconnects_total")
+            return
+        super().handle_error(request, client_address)
 
     def process_request(self, request: Any, address: Any) -> None:
         request.settimeout(3)
