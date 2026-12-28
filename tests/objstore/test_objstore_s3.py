@@ -320,3 +320,25 @@ def test_an_answer_with_a_weak_or_quoted_etag_is_the_listed_object():
                                         stream=io.BytesIO(b"data")))
         assert read(store.open("k", etag='"%s"' % info.etag)) == b"data"
 
+
+
+def test_mutable_control_read_restarts_after_failed_resume():
+    from trailgrep.objstore import read_current
+
+    store, server = s3_store()
+    store.put("state", b"new")
+    server.failures.append(Response(200, {"content-length": "20", "etag": '"old"'},
+                                    stream=Dropping(b"old-prefix", 5)))
+    assert read_current(store, "state") == b"new"
+    assert [r.headers.get("Range") for r in gets(server)] == [None, "bytes=5-", None]
+
+
+def test_control_read_is_bounded_on_permanent_short_body(monkeypatch):
+    from trailgrep.objstore import read_current
+
+    store, server = s3_store()
+    server.failures.extend(Response(200, {"content-length": "20"},
+                                    stream=Dropping(b"short", 4)) for i in range(5))
+    with pytest.raises(IncompleteBody):
+        read_current(store, "state")
+    assert len(gets(server)) == 3

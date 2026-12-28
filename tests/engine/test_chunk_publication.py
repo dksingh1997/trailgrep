@@ -699,3 +699,30 @@ def test_recovery_does_not_turn_a_lost_receipt_into_a_void(tmp_path, monkeypatch
     assert not receipt.exists()
     result = count(reader)
     assert result.meta["partial"] and not result.meta["exact"]
+
+
+@pytest.mark.parametrize("misses", [1, 3])
+def test_reservation_visibility_retries_only_the_read(tmp_path, monkeypatch, misses):
+    writer = engine(tmp_path, "a")
+    writer.create_index("t")
+    folder = writer._folder("t")
+    read = writer.bucket.get_tagged
+    attempts = []
+
+    def lag(key):
+        if "added." in key:
+            attempts.append(key)
+            if len(attempts) <= misses:
+                raise FileNotFoundError(key)
+        return read(key)
+
+    monkeypatch.setattr(writer.bucket, "get_tagged", lag)
+    if misses == 3:
+        with pytest.raises(EngineError, match="reservation vanished"):
+            writer.ingest("t", [event(1)])
+        assert not ids(writer)
+    else:
+        writer.ingest("t", [event(1)])
+        assert ids(writer) == ["1"]
+    assert len(attempts) == min(misses + 1, 3)
+    assert len(set(attempts)) == 1

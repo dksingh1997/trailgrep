@@ -189,6 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"ETag": '"%x-%x"' % (size, stat.st_mtime_ns),
                        "Last-Modified": self.date_time_string(stat.st_mtime),
                        "Content-Type": "binary/octet-stream", "Accept-Ranges": "bytes"}
+            match = self.headers.get("If-Match")
+            if match and match.strip() not in ("*", headers["ETag"]):
+                self._refuse(412, "PreconditionFailed", "Object version changed.")
+                return
             status, start, stop = 200, 0, size - 1
             wanted = self.headers.get("Range")
             if wanted and not head:

@@ -194,6 +194,27 @@ def put_if_match(store: Any, key: str, data: bytes, etag: str) -> Optional[bool]
     return conditional(key, data, etag)
 
 
+def read_current(store: Any, key: str) -> bytes:
+    """Read one small mutable control object in full.
+
+    A concurrent checkpoint may replace a broken GET before its range retry.
+    Discard the prefix and reopen from byte zero. A caller that has consumed
+    bytes, or needs a particular version of a source object, must not use this.
+    """
+    from ..aws.s3 import IncompleteBody
+
+    delays = iter((0.02, 0.08))
+    while True:
+        try:
+            with store.open(key) as stream:
+                return stream.read()
+        except IncompleteBody:
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def read_tagged(store: Any, key: str) -> Tuple[bytes, str]:
     """A whole object, and the etag of exactly the object that was read; "" when the
     store does not say (a store of a plugin without the method). It is the etag a

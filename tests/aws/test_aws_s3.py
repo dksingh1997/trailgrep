@@ -382,3 +382,16 @@ def test_presigned_url_and_repr_hold_no_secret():
     assert url.startswith("https://my-bucket.s3.us-east-1.amazonaws.com/logs/a%20b.json?")
     assert "X-Amz-Expires=600" in url and "X-Amz-Date=20261224T120000Z" in url
     assert KEYS.secret_key not in url and KEYS.secret_key not in repr(client)
+
+
+@pytest.mark.parametrize("changed", [{"etag": '"new"'}, {"content-range": "bytes 0-1/3"},
+                                      {"content-length": "1"}])
+def test_broken_resume_cannot_splice_versions_or_ranges(changed):
+    client, server, _ = make()
+    first = {"content-length": "3", "etag": '"one"'}
+    rest = {"content-length": "2", "content-range": "bytes 1-2/3", "etag": '"one"'}
+    server.failures += [Response(200, first, stream=Dropping(b"abc", 1)),
+                        Response(206, dict(rest, **changed), stream=io.BytesIO(b"xy"))]
+    with client.get_object(Bucket="my-bucket", Key="k")["Body"] as body:
+        with pytest.raises(IncompleteBody, match="version or range"):
+            body.read()

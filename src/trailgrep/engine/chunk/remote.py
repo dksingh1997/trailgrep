@@ -2303,9 +2303,18 @@ class IndexBucket(IndexFolder):
         if not created:
             raise EngineError("chunk engine: receipt already exists for %s" % segment_id,
                               status=409)
-        try:
-            data, tag = self.bucket.get_tagged(key)
-        except FileNotFoundError:
+        # The exclusive PUT succeeded. Re-read only: re-creating a missing
+        # marker could undo a concurrent cancellation. A changed marker must
+        # still fail immediately, and publication still requires its exact tag.
+        for delay in (0.0, 0.02, 0.08):
+            if delay:
+                time.sleep(delay)
+            try:
+                data, tag = self.bucket.get_tagged(key)
+                break
+            except FileNotFoundError:
+                continue
+        else:
             raise EngineError("chunk engine: reservation vanished for %s" % segment_id)
         if data != PENDING or not tag:
             raise EngineError("chunk engine: cannot verify reservation for %s" % segment_id)

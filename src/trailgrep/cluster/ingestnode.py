@@ -82,7 +82,7 @@ from urllib.parse import urlsplit
 
 from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
                       compile_rule)
-from ..objstore import ObjectInfo, open_listed, put_if_absent
+from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
@@ -357,8 +357,7 @@ class _PartState(object):
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
         try:
-            with self.store.open(name) as stream:
-                found = json.loads(stream.read().decode("utf-8"))
+            found = json.loads(read_current(self.store, name).decode("utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:
@@ -651,8 +650,7 @@ class Claimer(object):
     def _read_job(self) -> Optional[Dict[str, Any]]:
         """What `job.json` says; None when the job is new."""
         try:
-            with self.state_store.open(self.prefix + "job.json") as stream:
-                found = json.loads(stream.read().decode("utf-8"))
+            found = json.loads(read_current(self.state_store, self.prefix + "job.json").decode("utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:
@@ -1259,8 +1257,7 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
         claimer.state_store, claimer.prefix = _state_store(settings, claimer.engine)
     try:
         # The parts are those the job was started with, whatever was asked for here.
-        with claimer.state_store.open(claimer.prefix + "job.json") as stream:
-            started = json.loads(stream.read().decode("utf-8"))
+        started = json.loads(read_current(claimer.state_store, claimer.prefix + "job.json").decode("utf-8"))
         claimer.epoch = str(started.get("epoch") or "")
         if 1 <= int(started.get("partitions") or 0) <= 4096:
             settings = replace(settings, partitions=int(started["partitions"]))

@@ -461,6 +461,16 @@ class S3Client(object):
             # Only for a whole-object read: ask for the rest of the same version.
             again = self._call("GET", Bucket, Key, ok=(206,), headers={
                 "Range": "bytes=%d-" % (offset,), "If-Match": etag})
+            # Some compatible services ignore If-Match or serve the wrong
+            # range. Never join that response to the previously delivered bytes.
+            meta = self._metadata(again)
+            length = reply["ContentLength"]
+            expected = "bytes %d-%d/%d" % (offset, length - 1, length)
+            if ((meta["ETag"] and meta["ETag"] != etag)
+                    or (meta["ContentRange"] and meta["ContentRange"] != expected)
+                    or meta["ContentLength"] not in (None, length - offset)):
+                again.close()
+                raise IncompleteBody("resumed object version or range changed")
             return again.stream
 
         resumable = Range is None and bool(etag) and reply["ContentLength"] is not None
