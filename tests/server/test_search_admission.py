@@ -133,3 +133,19 @@ def test_planner_capacity_is_scraped_before_the_first_query(tmp_path, monkeypatc
             assert float(line.rsplit(" ", 1)[1]) == expected
     finally:
         app.close()
+
+
+def test_disconnect_poll_is_bounded_and_a_closed_peer_stays_cancelled(monkeypatch):
+    from trailgrep.server import httpd
+
+    now = [100.0]
+    calls = []
+    monkeypatch.setattr(httpd, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(httpd, "_disconnected", lambda sock: calls.append(sock) or len(calls) == 2)
+    check = httpd._watch_disconnect("peer")
+    assert not any(check() for _ in range(10000))
+    assert calls == ["peer"]
+    now[0] += 0.051
+    assert check()
+    now[0] += 1
+    assert check() and len(calls) == 2

@@ -386,6 +386,22 @@ def _disconnected(sock: socket.socket) -> bool:
         return True
 
 
+def _watch_disconnect(sock: socket.socket) -> Callable[[], bool]:
+    """Bound socket polls on hot loops. The execution deadline is checked separately."""
+    next_poll = 0.0
+    gone = False
+
+    def check() -> bool:
+        nonlocal next_poll, gone
+        now = time.monotonic()
+        if not gone and now >= next_poll:
+            next_poll = now + 0.05
+            gone = _disconnected(sock)
+        return gone
+
+    return check
+
+
 class Gateway(object):
     """Everything between the socket and the app, with no socket in it."""
 
@@ -507,7 +523,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         response = None
         try:
             response = gateway.respond(self.command, self.path, _collect_headers(self.headers),
-                                       self.rfile, peer, lambda: _disconnected(self.connection))
+                                       self.rfile, peer, _watch_disconnect(self.connection))
             status = response.status
             if (self.headers.get("Connection") or "").strip().lower() == "close":
                 response.headers.append(("Connection", "close"))  # the caller asked for it
