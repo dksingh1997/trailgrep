@@ -219,7 +219,9 @@ trailgrep: No such index. Nothing is stored at /v1/indexes/nope.
 | 3 | Validation or test failures, from `rules validate`, `rules test` and `doctor` |
 
 A script can tell "the rules are wrong" (3) from "the command line is wrong" (2) and
-from "the server said no" (1). Ctrl-C ends a command with status 130.
+from "the server said no" (1). Ctrl-C ends a command with status 130. `SIGTERM`, which
+`docker stop`, Kubernetes and `systemctl stop` send, does what Ctrl-C does; a command
+that has nothing to finish then ends with status 143.
 
 Add `--debug` to see a Python traceback and the server's log lines. Without it you never
 get a traceback.

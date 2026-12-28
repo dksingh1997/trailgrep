@@ -432,6 +432,23 @@ def test_the_drills_of_the_standard_plan_come_while_the_files_go_in():
             assert at + float(options.get("hold", options.get("back_after", 0.0))) <= at_once
 
 
+def test_a_writer_that_was_told_to_stop_while_it_started_is_a_note(tmp_path):
+    events, answers = a_run()
+    report = judged(tmp_path / "a", change(events, "writers_stopped", states={
+        "writer1": {"running": False, "exit": 143, "restarts": 0},
+        "writer2": {"running": False, "exit": 0, "restarts": 1}}), answers)
+    assert report["passed"] is True
+    assert report["notes"] == ["writer1 was told to stop while it started and left with "
+                               "status 143"]
+    # Any other status, and a writer that is still there, stay failures.
+    for state, text in (({"running": False, "exit": 137}, "left with status 137"),
+                        ({"running": False, "exit": 1}, "left with status 1"),
+                        ({"running": True, "exit": 143}, "still ran")):
+        report = judged(tmp_path / text.replace(" ", "-"), change(
+            events, "writers_stopped", states={"writer1": dict(state, restarts=0)}), answers)
+        assert report["passed"] is False and text in report["hard_failures"][0]
+
+
 def test_a_drill_that_could_not_be_done_is_a_note_and_no_failure(tmp_path):
     events, answers = a_run()
     events = change(events, "drill_end", error="DrillError: docker exec: no such process")

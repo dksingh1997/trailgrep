@@ -1,6 +1,7 @@
 # Spec: command line
 
-Status: v0, 24 Dec 2026. One executable, `trailgrep`, entry point `trailgrep.cli.main:main`.
+Status: v0, 24 Dec 2026. One executable, `trailgrep`, entry point `trailgrep.cli.entry:program`, which runs
+`trailgrep.cli.main:main`.
 Standard library `argparse`. Every command takes `--json` for machine-readable output and
 exits non-zero on failure. The command tree is built in `trailgrep.cli.parser`; when this page
 and the parser disagree, the parser is right. The page generated from the parser, with every
@@ -104,4 +105,10 @@ Times (`--start`, `--end`, `--from`, `--to`, `--since`) accept RFC 3339, epoch s
 `now`, or a relative offset such as `-15m`, `-24h`, `-7d`.
 
 Exit codes: `0` success, `1` failure, `2` bad usage, `3` validation or test failures
-(`rules validate`, `rules test`, `doctor`).
+(`rules validate`, `rules test`, `doctor`), `130` after Ctrl-C, `143` after `SIGTERM`.
+
+`SIGTERM` is what Ctrl-C is, from the first moment of the process
+(`trailgrep.cli.entry`): a command that stops cleanly on Ctrl-C does so on `SIGTERM`
+and returns what it returns then. Without that a command that is the first process of a
+container, which gets no signal it has not asked for, did not stop at all until it had
+set its own way of stopping, and a command that sets none never did.

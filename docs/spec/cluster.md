@@ -335,6 +335,11 @@ A node is told to stop with Ctrl-C or `SIGTERM`. Two things send that signal to 
 process of the node at once and not to the main one alone: a terminal, and
 `systemctl stop` unless the unit says `KillMode=mixed` (the shipped units do).
 
+A node that is told to stop while it still starts, before it has taken a request or a
+part, leaves at once with status 143 (`trailgrep.cli.entry`). In a container it used to
+miss that signal, because the first process of a container gets none it has not asked
+for: it ran on and was killed when its time to stop was over.
+
 - **Ingest node.** Its worker processes ignore both signals. The main process tells
   them to stop; each sends no further request, writes its progress, releases its parts
   and ends. A worker that has not ended after 120 seconds is killed, and what it held

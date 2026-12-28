@@ -2,7 +2,7 @@
 
 import sys
 
-from trailgrep.cli.main import main
+from trailgrep.cli.entry import program
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(program())

@@ -93,6 +93,8 @@ SILENT_SECONDS = 240.0
 SETTLE_SECONDS = 15.0
 #: Seconds between two looks at what every container of the fleet holds in memory.
 MEMORY_SECONDS = 15.0
+#: The status of a node that SIGTERM stopped before it had begun: 128 and the signal.
+STOPPED_AT_START = 143
 _UNITS = {"B": 1, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3, "TB": 1000 ** 4,
           "KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40}
 
@@ -1282,10 +1284,15 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             hard.append("%s was killed for its memory" % (name,))
         elif name.startswith("client") and state.get("exit"):
             hard.append("%s ended with status %s" % (name, state.get("exit")))
-    # A writer that is told to stop writes down how far it got and leaves with 0.
+    # A writer that is told to stop writes down how far it got and leaves with 0. One
+    # that was told while it started has nothing to write down: it leaves with 143
+    # (`trailgrep.cli.entry`), which is no failure and is said.
     for event in by_action["writers_stopped"]:
         for name, state in sorted((event.get("states") or {}).items()):
-            if state.get("exit") or state.get("running"):
+            if state.get("exit") == STOPPED_AT_START and not state.get("running"):
+                notes.append("%s was told to stop while it started and left with status %d"
+                             % (name, STOPPED_AT_START))
+            elif state.get("exit") or state.get("running"):
                 hard.append("%s, told to stop, %s" % (
                     name, "still ran" if state.get("running")
                     else "left with status %s" % (state.get("exit"),)))

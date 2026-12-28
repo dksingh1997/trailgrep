@@ -1,4 +1,5 @@
-"""The entry point of the `trailgrep` command: `trailgrep.cli.main:main`.
+"""One run of the `trailgrep` command: `trailgrep.cli.main:main`. The system starts
+`trailgrep.cli.entry:program`, which calls it.
 
     main(["query", "eventName=ConsoleLogin", "--start", "-1h"]) -> exit status
 

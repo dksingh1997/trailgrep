@@ -195,7 +195,8 @@ alone, and no file is ingested twice.
 
 To add an ingest node, start the same command on another machine. To take one away,
 stop it with Ctrl-C or `SIGTERM`: it writes down how far it got and lets go of its
-parts, and another node goes on at once.
+parts, and another node goes on at once. A node that is told to stop while it still
+starts has nothing to write down and leaves at once with status 143.
 
 A worker process tidies an index on a thread of its own, after the request that
 stored the events has answered: it merges small segments, removes the segments a

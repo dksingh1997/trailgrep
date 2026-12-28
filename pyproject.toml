@@ -15,7 +15,7 @@ parquet = ["pyarrow>=17"]        # read Apache Parquet objects
 bench = ["duckdb>=1.1"]          # the baseline comparison in bench/harness/b5_baselines.py
 
 [project.scripts]
-trailgrep = "trailgrep.cli.main:main"
+trailgrep = "trailgrep.cli.entry:program"
 
 [dependency-groups]
 dev = ["pytest>=7", "ruff>=0.6"]
