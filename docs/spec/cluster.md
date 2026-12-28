@@ -71,7 +71,9 @@ A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
 
 | Request | Signed | Answer |
 |---|---|---|
-| `GET /healthz` | no | `{"ok": true, "role": "search", "workers": N}` |
+| `GET /healthz` | no | `{"ok": true, "role": "search", "workers": N}` with `"ready": false` when new work is unavailable |
+| `GET /readyz` | no | 200 if ready for work, otherwise 503 |
+| `GET /metrics` | bearer token | Read-only Prometheus instrumentation, 401 when disabled or unauthorized |
 | `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns. With `"weigh": true` the aggregation documents of a chunk come with the number of events of each |
 | `POST /v1/page` | yes | For each chunk named in the request, the rows asked for |
 | `GET /v1/stats` | yes | Counters of the node, and of its bucket when it reads one |
@@ -103,8 +105,10 @@ platform or a DNS name of a group of machines is used: nodes that are added to t
 name are used, without a restart.
 
 The server asks every address for `/healthz` every 10 seconds, in the background. A
-node that answers is live and says how many worker processes it has. The chunks of a
-search are split among the live nodes in proportion to their worker processes.
+node that answers is live and says how many worker processes it has. New work
+is split among ready nodes in proportion to their configured worker processes.
+An in-flight health probe ignores temporary admission pressure. HTTP 429 moves
+the rejected share elsewhere for that search without evicting a live reader.
 Concurrent first searches wait for the same discovery. A scan orders the chunks by
 segment name and ordinal for assignment, then restores the planner's order. With a
 stable fleet, appending newer segments usually leaves older chunks on the same node.
@@ -153,7 +157,7 @@ names, which the planner asks for.
 | A node says a segment is gone (a merge replaced it) | An open local file can still serve the search. For a vanished bucket segment the planner refreshes the listing and retries within the same search, with a bounded retry count |
 | A reply omits a requested chunk, page row or required scan data | The planner redistributes the affected share and falls back to a local read if necessary |
 | A node answers with a wrong signature | It counts as failed |
-| The server no longer waits for a node (it gave it up, or the answer of another node came first) and closes the connection | The node finishes what it was reading and has nowhere to send it. It counts that as `hung_up` in `GET /v1/stats` and prints nothing: it is not a fault of the node |
+| The server no longer waits for a node (it gave it up, or the answer of another node came first) and closes the connection | The node observes the disconnect at cooperative checkpoints and releases its reservation. It counts the disconnect as `hung_up` in `GET /v1/stats`. A synchronous read may still have to finish |
 | Nodes are named and the cluster key is missing or shorter than 16 characters | Searches that would use the nodes fail with a message that names both variables |
 
 A node keeps nothing that has to survive it. A node that is started again is used
