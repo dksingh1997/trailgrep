@@ -46,6 +46,7 @@ services:
     command: ["serve"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_DATA_DIR: /var/lib/trailgrep
       TRAILGREP_LISTEN: 0.0.0.0:8280
       TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see cluster.env.example}
@@ -73,6 +74,7 @@ services:
     command: ["node", "search", "--listen", "0.0.0.0:8291"]
     environment:
       <<: *index
+      TRAILGREP_METRICS_TOKEN:
       TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
       # Processes of one node that read chunks. Give a node about as many as it has
       # processors.
