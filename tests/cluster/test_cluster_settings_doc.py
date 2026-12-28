@@ -326,6 +326,29 @@ def test_how_a_bucket_is_read_has_the_defaults_and_ranges_of_the_code():
             assert entry["default"] == default, name
 
 
+def test_connections_to_the_store_have_the_defaults_and_ranges_of_the_code():
+    from trailgrep.aws import pool
+
+    kept = DOC["how_a_bucket_is_read"]["connections_to_the_store"]
+    assert kept["code"] == "src/trailgrep/aws/pool.py"
+    settings = kept["settings"]
+    assert sorted(settings) == sorted([pool.IDLE_CONNECTIONS_VARIABLE,
+                                       pool.IDLE_SECONDS_VARIABLE, pool.AGE_SECONDS_VARIABLE])
+    entry = settings[pool.IDLE_CONNECTIONS_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        pool.DEFAULT_IDLE_CONNECTIONS, [0, pool.MOST_IDLE_CONNECTIONS])
+    entry = settings[pool.IDLE_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        pool.DEFAULT_IDLE_SECONDS, [pool.LEAST_IDLE_SECONDS, pool.MOST_IDLE_SECONDS])
+    entry = settings[pool.AGE_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        pool.DEFAULT_AGE_SECONDS, [pool.LEAST_AGE_SECONDS, pool.MOST_AGE_SECONDS])
+    # What is written there is what an empty environment gives, and the ends hold.
+    assert pool.limits({}) == (16, 4.0, 300.0)
+    assert pool.limits({pool.IDLE_CONNECTIONS_VARIABLE: "999", pool.IDLE_SECONDS_VARIABLE:
+                        "0", pool.AGE_SECONDS_VARIABLE: "0"}) == (256, 0.1, 1.0)
+
+
 def test_the_commit_record_is_the_one_the_code_writes():
     record = DOC["commit_record"]
     assert record["object"].startswith(

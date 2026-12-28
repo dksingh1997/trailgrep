@@ -23,7 +23,8 @@ from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optio
 from urllib.parse import unquote_plus, urlsplit
 
 from .credentials import as_source, aws_host, default_credentials, parse_time, resolve_region
-from .http import Request, Response, Transport, TransportError, urllib_transport
+from .http import Request, Response, Transport, TransportError
+from .pool import pooled_transport
 from .sigv4 import presign_url, sha256_hex, sign_headers, uri_encode
 from .xmlutil import XmlError, children, parse_xml, text
 
@@ -266,7 +267,8 @@ class S3Client(object):
         self.timeout = timeout
         self._credentials = (as_source(credentials) if credentials is not None
                              else default_credentials(region=self.region, environ=environ))
-        self._transport = transport or urllib_transport
+        # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
         self._rand = rand

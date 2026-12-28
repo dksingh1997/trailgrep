@@ -72,6 +72,10 @@ READ_ELSEWHERE = {
     "TRAILGREP_CHUNK_RUN_GAP_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_RUN_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FETCH_THREADS": "trailgrep/engine/chunk/remote.py",
+    # Connections to the store that are kept for the next request, and for how long.
+    "TRAILGREP_BUCKET_IDLE_CONNECTIONS": "trailgrep/aws/pool.py",
+    "TRAILGREP_BUCKET_IDLE_SECONDS": "trailgrep/aws/pool.py",
+    "TRAILGREP_BUCKET_CONNECTION_SECONDS": "trailgrep/aws/pool.py",
     "TRAILGREP_CHUNK_REQUEST_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SECONDS": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SEGMENTS": "trailgrep/engine/chunk/remote.py",

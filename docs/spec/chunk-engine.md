@@ -520,6 +520,21 @@ footers object `<index>/footers.<count>-<crc32>.tgf`, both below.
   `TRAILGREP_CHUNK_FOOTERS_SEGMENTS` (1,024, 0 to 65,535). A value that is no number
   or no size leaves the default, and one outside its range is moved to the nearest
   end.
+- **Connections to the store.** Every request to a bucket opened a connection and
+  closed it until 28 Dec 2026. A process now keeps a connection after an answer whose
+  body was read to its end and uses it for the next request to that host
+  (`trailgrep.aws.pool`, the transport of the S3 client, which Google Cloud Storage
+  uses too, and of the Azure client): up to `TRAILGREP_BUCKET_IDLE_CONNECTIONS` (16, 0
+  to 256; 0 keeps none) for `TRAILGREP_BUCKET_IDLE_SECONDS` (4, 0.1 to 300), and no
+  connection older than `TRAILGREP_BUCKET_CONNECTION_SECONDS` (300, 1 to 86,400), all
+  read at each request. A kept connection is looked at before it is used; a request that
+  fails on one before an answer is sent once more when it is a `GET` or a `HEAD` and
+  is left to the client's own attempts when it is a write. `docs/spec/cluster.md` has
+  the row of the failure table. On Linux the system is asked, after each request on a
+  kept connection, to acknowledge what arrives next at once (`TCP_QUICKACK`): a
+  connection that has gone back and forth holds its acknowledgements back, and a store
+  that writes the head of an answer and a short body apart then waits 40 ms for one
+  (`bench/results/bucket-connections.md`).
 - **Which slices.** A search that needs all of several tokens asks every segment for
   one of them first: the longest, which is taken to be in the fewest chunks
   (`prune.first_of`). Only a segment that holds it is asked for the others. A search

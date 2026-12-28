@@ -23,7 +23,8 @@ from email.utils import formatdate, parsedate_to_datetime
 from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from trailgrep.aws.http import Request, TransportError, urllib_transport
+from trailgrep.aws.http import Request, TransportError
+from trailgrep.aws.pool import pooled_transport
 from trailgrep.aws.s3 import IncompleteBody, StreamingBody, _prepare_body, body_span, rest_of
 from trailgrep.aws.xmlutil import XmlError, parse_xml, text
 
@@ -128,7 +129,8 @@ class AzureBlobClient(object):
             raise ObjectStoreError("an Azure endpoint must be an http or https URL")
         self.max_attempts = max(1, max_attempts)
         self.timeout = timeout
-        self._transport = transport or urllib_transport
+        # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
         self._rand = rand

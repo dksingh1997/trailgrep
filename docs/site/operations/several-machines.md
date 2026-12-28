@@ -243,6 +243,7 @@ so stop every node of a job before you upgrade them.
 | A search node fails in the middle of a search | Its chunks go to the other nodes in the same search. The search does not fail |
 | A search node is frozen, or its machine hangs, while a search waits for it | The search asks it every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2) whether it is there. Its chunks are asked of another node after the first look it misses, and it is given up when that node answers or it misses a second look |
 | A search node is there and slow, or one request of it hangs | After `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5) its chunks are also asked of another node, and of a third when the second is as slow. The first answer is used. The node stays in the list |
+| The store closes a connection that a node kept for its next request | A node looks at a kept connection before it writes to it, and opens a new one when the store has closed it. A read that was written at the same moment is sent once more; a write is tried again as after any failure. No search and no ingest call fails |
 | The connection to the bucket drops while a search reads a part of a segment | The rest of that part is asked for again, of the same version, three times at most. The search does not fail |
 | A worker process of a search node is killed, as the system does to a process that takes too much memory | Under a search, the node reads the chunks of that request itself. The next search gets a new set of worker processes, also when the worker was killed between two searches |
 | Every search node is gone | The worker processes of the server read the chunks. The search is slower and does not fail |
@@ -295,6 +296,10 @@ A node starts as many worker processes as its machine has processors. A worker
 process decodes and filters chunks, or parses and compresses events, and that keeps
 one processor busy. It waits for the bucket in threads of its own, 16 unless
 `TRAILGREP_CHUNK_FETCH_THREADS` says otherwise, so waiting needs no further process.
+Each process keeps the connections of those threads open for the next request, up to
+`TRAILGREP_BUCKET_IDLE_CONNECTIONS` (16) for 4 seconds
+(`TRAILGREP_BUCKET_IDLE_SECONDS`), and opens no connection for a request while one is
+kept.
 
 More processes than processors add nothing. Twice the processors plus one is the usual
 number for processes that mostly wait. It was measured: 29 processes on 14 processors

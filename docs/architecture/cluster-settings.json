@@ -165,6 +165,24 @@
       "TRAILGREP_CHUNK_FETCH_THREADS": {"default": 16, "range": [1, 256], "meaning": "requests to the bucket that one process sends at a time"},
       "TRAILGREP_CHUNK_REQUEST_BYTES": {"default": "1MiB", "default_bytes": 1048576, "range": [0, 1073741824], "meaning": "what one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. Raise it where a request is slow and bytes are cheap"}
     },
+    "connections_to_the_store": {
+      "settings": {
+        "TRAILGREP_BUCKET_IDLE_CONNECTIONS": {"default": 16, "range": [0, 256], "meaning": "connections to one host of the store (Amazon S3, Google Cloud Storage, Azure Blob Storage) that a process keeps open without a request, to use for the next one. 0 keeps none: every request then opens a connection and closes it, as every request did until 28 December 2026. Read at each request. Requests that go through a proxy from the environment keep none"},
+        "TRAILGREP_BUCKET_IDLE_SECONDS": {"default_seconds": 4, "range": [0.1, 300], "meaning": "how long a connection is kept without a request. Keep it below the time after which the store closes a quiet connection: Amazon S3 had closed one after 6 seconds and not after 4 (28 December 2026). Read at each request"},
+        "TRAILGREP_BUCKET_CONNECTION_SECONDS": {"default_seconds": 300, "range": [1, 86400], "meaning": "how old a connection may get. One that is older when its answer has been read is closed and not kept, so a process that is never quiet still asks for the address of the store again. Read at each request"}
+      },
+      "kept": "after an answer whose body was read to its end; a connection whose answer was closed before that, or broke, is closed. One request uses a connection at a time, and there is no bound on the connections in use",
+      "looked_at_before_it_is_used_again": "a kept connection that the store has closed, or that has something to read where nothing was asked, is closed and a new one is opened",
+      "a_request_that_fails_on_a_kept_connection_before_an_answer": {
+        "GET_and_HEAD": "sent once more by the connection layer, on a new connection",
+        "PUT_POST_and_DELETE": "not sent again by the connection layer, which cannot tell whether the store took it; it fails as on a new connection and the client tries again as after any failure (signed anew, with its pauses). A write with a condition (If-None-Match, If-Match) that the store did take is then refused the second time, and the caller reads what is there, as before",
+        "one_that_ran_out_of_time": "not sent again by the connection layer",
+        "the_others_kept_for_that_host": "closed with it, so the next attempt does not meet another of them"
+      },
+      "acknowledgements": "on Linux, after a request is written to a kept connection the system is asked to acknowledge what arrives next at once (TCP_QUICKACK), as it does on a new connection. Without it a store that writes the head of an answer and a short body apart answered an object of 200 bytes in 45 ms and not in 0.3 ms (bench/results/bucket-connections.md)",
+      "a_forked_process": "starts without the connections of its parent",
+      "code": "src/trailgrep/aws/pool.py"
+    },
     "fixed_in_code": {
       "pauses_before_a_small_object_is_read_again_from_its_start_seconds": [0.02, 0.08],
       "is": "a lease, the state of a job, a receipt or a commit record whose read broke and could not be resumed with a range request for the same version is read again from its first byte, with its tag, two more times at most. A file of events is never read this way"
@@ -252,6 +270,7 @@
     "reader_frozen_under_a_search": "the search asks it every TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS whether it is there; its chunks are asked of another reader after the first look it misses, and it is given up when that one answers or it misses a second look",
     "reader_there_and_slow": "after TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS its chunks are also asked of another reader, and of a third when the second is as slow; the first answer is used and the reader stays in the list",
     "worker_process_of_a_reader_killed": "under a search the reader reads the chunks of that request itself; the next search gets a new set of worker processes, also when the worker was killed between two searches",
+    "store_closed_a_connection_that_was_kept": "seen before the next request is written (the connection is looked at first): a new connection is opened and no request is lost. A request that was written at the same moment fails without an answer: a read is sent once more on a new connection, a write is tried again by the client. A store that restarts takes every kept connection with it; the first request after it opens a new one (TRAILGREP_BUCKET_IDLE_CONNECTIONS, TRAILGREP_BUCKET_IDLE_SECONDS)",
     "connection_to_the_bucket_drops_in_the_middle_of_a_chunk": "the rest of that range is asked for again, of the same version (If-Match), three times at most for one body, and each request is tried again as any other; the search does not fail. An answer for another version or another range is refused and never joined to what came before (until 28 December 2026 only a whole object was asked for again, and the search failed)",
     "every_reader_gone": "the server's own worker processes read (TRAILGREP_CHUNK_SCAN_WORKERS >= 2), else the search reads the chunks itself; slower, does not fail",
     "writer_stopped": "writes progress, releases its parts; another writer goes on at once, in the middle of the file",

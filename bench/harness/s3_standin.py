@@ -20,9 +20,10 @@ What it adds to a folder is what makes a bucket slow: every request waits
 `--latency-ms` before its first byte, and bytes pass at `--mb-per-second` per request.
 With both at 0 it answers as fast as the disk. `GET /-/stats` returns the requests and
 bytes it has served as JSON (`missing` counts the answers that an object is not
-there, `refused` every other refusal), and `GET /-/stats?reset=1` starts the count
-again; the count includes the requests of every process, which a single engine object
-cannot see.
+there, `refused` every other refusal, `connections` the connections those requests
+came over: one for each request from a client that keeps none), and
+`GET /-/stats?reset=1` starts the count again; the count includes the requests of every
+process, which a single engine object cannot see.
 
 It listens on 127.0.0.1 only and is not a server to keep data in.
 """
@@ -54,7 +55,7 @@ PIECE = 1 << 20
 _AUTH = re.compile(r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/([^/]+)/aws4_request, ?"
                    r"SignedHeaders=([^,]+), ?Signature=([0-9a-f]+)\Z")
 _COUNTS = ("list", "get", "head", "put", "delete", "missing", "refused", "bytes_out",
-           "bytes_in")
+           "bytes_in", "connections")
 
 
 class Standin(ThreadingHTTPServer):
@@ -106,9 +107,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, {"Content-Type": "application/xml"}, body,
                    head=self.command == "HEAD")
 
+    _counted = False        # whether this connection is in the count
+
     def _signed(self) -> bool:
         """Whether the request carries the signature its headers and address give with
         the keys of this server. Answers the refusal itself."""
+        if not self._counted:
+            # The first request of a connection to the store (not one for the count).
+            self._counted = True
+            self.server.count("connections")
         found = _AUTH.match(self.headers.get("Authorization", ""))
         if found is None:
             self._refuse(403, "AccessDenied", "The request is not signed.")
