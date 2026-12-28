@@ -3023,3 +3023,25 @@ def test_a_folder_that_cannot_be_written_is_read_and_refuses_the_rest(tmp_path, 
     assert chunk.compact("t") >= 1
     assert not compare(fake, chunk, body)
     assert sorted(name for name in os.listdir(folder) if name.endswith(".tmp")) == []
+
+
+def test_unfiltered_count_uses_only_the_current_live_segment_totals(engine, monkeypatch):
+    from trailgrep.engine.chunk import search
+
+    for index in ("a", "b"):
+        engine.create_index(index)
+        load(engine, index, [{"_time": stamp(n), "n": n} for n in range(120)], [60, 60])
+    with monkeypatch.context() as patch:
+        def unexpected(*args):
+            pytest.fail("plain count enumerated the chunks")
+
+        patch.setattr(search, "targets", unexpected)
+        body = {"query": {"match_all": {}}, "size": 0, "track_total_hits": True}
+        first = engine.search(["a", "b"], body)
+        assert first["hits"]["hits"] == []
+        assert first["hits"]["total"] == {"value": 240, "relation": "eq"}
+        load(engine, "a", [{"_time": stamp(200), "n": 200}])
+        engine.compact("a")
+        assert engine.search(["a", "b"], body)["hits"]["total"]["value"] == 241
+    assert engine.search(["a"], dict(body, query=term("n", 3)))["hits"]["total"]["value"] == 1
+    assert len(engine.search(["b"], dict(body, size=3))["hits"]["hits"]) == 3

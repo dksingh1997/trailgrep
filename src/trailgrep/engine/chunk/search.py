@@ -2090,6 +2090,18 @@ def _run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
     """`run`. `weigh`: the aggregation documents are weighed; the answer is then None
     when the counts cannot give it. `declined`: the counts are known not to give it,
     and are not asked."""
+    if plan.size == 0 and not plan.aggs and plan.query == {"match_all": {}}:
+        # These are the live segments in this request's verified view. Each
+        # segment already summed the decoded footer counts when it was opened.
+        # Counting needs neither a sorted list of chunks nor a reader RPC.
+        total = 0
+        for _, segments in sources:
+            for segment in segments:
+                searchguard.check()
+                total += segment.rows
+        response = respond(plan, [], total=total, page=[])
+        response["took"] = max(1, int((time.time() - started) * 1000))
+        return response
     need = need_of(plan.query)
     low, high = time_bounds(plan.query)
     found = targets(sources, need, low, high, token_hash)
