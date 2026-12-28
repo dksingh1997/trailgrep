@@ -31,6 +31,7 @@ class NodeServer(ThreadingHTTPServer):
             from ..server.tls import make_context
 
             self._tls = make_context(cert, key)
+        self.scheme = "https" if self._tls is not None else "http"
         super().__init__(address, handler)
 
     def get_request(self) -> Any:

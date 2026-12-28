@@ -276,6 +276,7 @@ def test_a_search_node_is_started_with_what_the_command_line_says(tmp_path, monk
     started = []
 
     class Listening(object):
+        scheme = "http"
         server_address = ("0.0.0.0", 8291)
 
     def serve(node, host, port, ready):
@@ -313,8 +314,28 @@ def test_a_search_node_is_started_with_what_the_command_line_says(tmp_path, monk
     started[3][0].close()
     assert cli.ok("node", "search", "--json", "--workers", "4", env=keyed).json()["workers"] == 4
     started[4][0].close()
+    Listening.scheme = "https"
+    assert cli.ok("node", "search", "--json", env=keyed).json()["listening"] == "https://127.0.0.1:8291"
+    started[5][0].close()
     keyed["TRAILGREP_CHUNK_SCAN_WORKERS"] = "a few"
     one_error(cli.run("node", "search", env=keyed), 2, "TRAILGREP_CHUNK_SCAN_WORKERS")
+
+
+def test_incomplete_node_tls_closes_the_reader_and_reports_configuration(tmp_path, monkeypatch):
+    closed = []
+    close = searchnode.SearchNode.close
+
+    def remember(node):
+        closed.append(node)
+        close(node)
+
+    monkeypatch.setattr(searchnode.SearchNode, "close", remember)
+    monkeypatch.setenv("TRAILGREP_CLUSTER_REQUIRE_TLS", "1")
+    monkeypatch.delenv("TRAILGREP_CLUSTER_TLS_CERT", raising=False)
+    monkeypatch.delenv("TRAILGREP_CLUSTER_TLS_KEY", raising=False)
+    result = real(tmp_path).run("node", "search", env={"TRAILGREP_CLUSTER_KEY": KEY})
+    one_error(result, 2, "TRAILGREP_CLUSTER_TLS_CERT")
+    assert len(closed) == 1
 
 
 def test_a_port_that_is_taken_is_said(tmp_path, monkeypatch):

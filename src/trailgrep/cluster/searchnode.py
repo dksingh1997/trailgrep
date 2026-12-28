@@ -682,14 +682,14 @@ def serve(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
     """Answer requests until Ctrl-C or SIGTERM, then stop the worker processes."""
     from ..server.httpd import stop_on_terminate
 
-    server = make_server(node, host, port)
-    with stop_on_terminate():
-        try:
-            if ready is not None:
-                ready(server)
-            server.serve_forever(poll_interval=0.5)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
-            node.close()
+    try:
+        with make_server(node, host, port) as server, stop_on_terminate():
+            try:
+                if ready is not None:
+                    ready(server)
+                server.serve_forever(poll_interval=0.5)
+            except KeyboardInterrupt:
+                pass
+    finally:
+        # TLS validation and bind failures also own a live engine.
+        node.close()

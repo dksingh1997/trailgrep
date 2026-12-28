@@ -216,10 +216,13 @@ def node_search(ctx: Context) -> None:
     try:
         node = searchnode.SearchNode(engine, key, workers=workers)
     except ValueError as err:
+        close = getattr(engine, "close", None)
+        if close is not None:
+            close()
         raise UsageError(str(err))
 
     def ready(server: Any) -> None:
-        where = "http://%s:%d" % (host, server.server_address[1])
+        where = "%s://%s:%d" % (server.scheme, host, server.server_address[1])
         said = {"listening": where, "workers": max(1, node.workers), "reads": _address(engine)}
         ctx.emit(said, "Search node on %s: %d worker process%s, reading %s. Ctrl-C stops it."
                  % (where, said["workers"], "" if said["workers"] == 1 else "es",
@@ -231,6 +234,8 @@ def node_search(ctx: Context) -> None:
 
     try:
         searchnode.serve(node, host, port, ready)
+    except ValueError as err:
+        raise UsageError(output.one_line(err))
     except OSError as err:
         raise CliError("The search node cannot listen on %s:%d: %s."
                        % (host, port, err.strerror or err))

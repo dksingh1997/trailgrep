@@ -67,6 +67,7 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
         metrics = telemetry.NodeMetrics("writer", lambda: {}, lambda: True)
         writer = stack.enter_context(metrics.serve())
         for server in (reader, writer):
+            assert server.scheme == "https"
             host, port = server.server_address
             # A client that withholds the TLS handshake must not block accept().
             with socket.create_connection((host, port), timeout=2):
