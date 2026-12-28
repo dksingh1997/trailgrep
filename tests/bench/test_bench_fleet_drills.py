@@ -929,3 +929,19 @@ def test_published_index_requires_complete_verified_answers(tmp_path, defect):
     assert not report["passed"]
     totals = report["summary"]["answers"]
     assert totals["partial"] + totals["errors"] == 1
+
+
+@pytest.mark.parametrize("record,expect", [
+    (dict(query="id", rows=1, matched=1, id_matches=False), "wrong"),
+    (dict(query="id", rows=1, matched=1, id_matches=True), "ok"),
+    (dict(query="id", rows=0, matched=0), "wrong"),
+    (dict(query="id", rows=1, matched=True), "wrong"),
+    (dict(query="word", rows=99, matched=101), "wrong"),
+    (dict(query="word", rows=100, matched=201), "wrong"),
+    (dict(query="word", rows=100, matched=199), "wrong"),
+    (dict(query="word", rows=100, matched=200), "ok"),
+])
+def test_page_counts_and_requested_id_are_checked_after_convergence(record, expect):
+    facts = dict(names={"CreateKeyPair": 200})
+    assert drills.classify(dict(record, at=201, client="one"), facts, 200,
+                           {"one": True}, {}) == expect

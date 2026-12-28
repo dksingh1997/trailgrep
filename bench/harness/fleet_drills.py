@@ -357,7 +357,7 @@ def client(args: Any) -> int:
                 rows = out.records()
                 meta = _meta(out)
                 record.update(seconds=time.perf_counter() - began, rows=len(rows),
-                              partial=bool(meta.get("partial")), exact=meta.get("exact"),
+                              partial=meta.get("partial"), exact=meta.get("exact"),
                               matched=meta.get("matched"))
                 if label.endswith("group"):
                     record["groups"] = [[row.get("eventName"), row.get("n")] for row in rows]
@@ -366,6 +366,10 @@ def client(args: Any) -> int:
                     record["fingerprint"] = hashlib.sha256(text_of.encode()).hexdigest()[:16]
                     if label == "word" and rows and known is None:
                         known = str(rows[0].get("_id"))
+                    if label == "id":
+                        # A new planner after a crash can choose a different ID.
+                        # Check each result against what this process requested.
+                        record["id_matches"] = (len(rows) == 1 and rows[0].get("_id") == known)
                 else:
                     record["n"] = rows[0].get("n") if rows else None
             except Exception as err:  # noqa: BLE001 - every failure is an answer here
@@ -1408,6 +1412,22 @@ def classify(record: Dict[str, Any], facts: Dict[str, Any], complete: Optional[f
     if label.startswith("fresh:"):
         label = label[len("fresh:"):]
     if label in ("word", "id"):
+        if "matched" not in record:  # Older unmonitored runs only saved the page length.
+            return "ok"
+        matched = record["matched"]
+        if (type(matched) is not int or matched < 0 or type(record.get("rows")) is not int
+                or record["rows"] != min(100, matched)):
+            return "wrong"
+        if label == "id":
+            return "ok" if matched == 1 and record.get("id_matches", True) is True else "wrong"
+        expected = facts["names"].get("CreateKeyPair")
+        if expected is not None:
+            if matched > expected:
+                return "wrong"
+            if complete is not None and record["at"] >= complete and matched != expected:
+                if seen_whole.get(who) or record["at"] > complete + CONVERGE_SECONDS:
+                    return "wrong"
+                return "stale"
         return "ok"
     if label == "group":
         got = record.get("groups") or []
