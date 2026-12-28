@@ -291,8 +291,11 @@ class SearchNode(object):
                 # The bucket object the readers of this process share.
                 open_bucket(bucket.spec).install_footers(group, named[0], named[1],
                                                          sorted(wanted[group].items()))
-            warm([(fanout._segment(locator, self.engine.formats), ordinal)
-                  for locator, ordinal in pairs])
+            segments = [(fanout._segment(locator, self.engine.formats), ordinal)
+                        for locator, ordinal in pairs]
+        # Keep strong references to these immutable segments after leaving the
+        # process-wide LRU lock. Network transfers for unrelated scans can overlap.
+        warm(segments)
 
     def _count(self, name: str, amount: Any = 1) -> None:
         with self._count_lock:
