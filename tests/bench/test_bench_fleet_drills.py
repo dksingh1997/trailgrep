@@ -707,3 +707,191 @@ def test_monitoring_gate_fails_on_missing_endpoints_and_unobserved_fault(tmp_pat
     assert not verdict["passed"]
     assert any("missing metric endpoints" in fail for fail in verdict["hard_failures"])
     assert any("paired drills" in fail for fail in verdict["hard_failures"])
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_paired_modes_are_distinct_and_always_observed(tmp_path, monkeypatch, automatic):
+    option = "--paired-auto" if automatic else "--paired"
+    fleet = fleet_of(tmp_path, paired_auto=automatic, readers=2)
+    command = fleet.words("writer1", ["-m", "trailgrep"], restart=True)
+    assert ("--init" in command) is automatic
+    assert pairs(command, "--restart") == ["on-failure"]
+    assert "--init" not in fleet.words("tools", ["-c", "pass"])
+    args = ["run", option, "--raw", fleet.raw, "--oracle", fleet.oracle, "--out", fleet.out,
+            "--phases", "ingest-drills,merge,sweep"]
+    with pytest.raises(SystemExit):
+        drills._parser().parse_args(args + ["--paired" if automatic else "--paired-auto"])
+
+    def stop_before_docker(instance):
+        assert instance.args.monitor
+        raise RuntimeError("test stops before setup")
+
+    monkeypatch.setattr(drills.Fleet, "setup", stop_before_docker)
+    monkeypatch.setattr(drills.Fleet, "teardown", lambda self: None)
+    with pytest.raises(RuntimeError, match="stops before setup"):
+        drills.run(drills._parser().parse_args(args))
+    plan = json.loads((tmp_path / "runs/round1/plan.json").read_text())
+    assert plan["plan"] == option[2:] and plan["monitor"] and not plan["search"]
+    assert plan["ingest"] == [
+        [t, "auto_crash" if automatic else "kill", f"writer{i},reader{i}",
+         {} if automatic else {"back_after": 35}] for i, t in enumerate([20, 145], 1)]
+
+
+@pytest.mark.parametrize("scenario", ["verified", "host", "not-init", "worker", "wrong-command",
+                                      "ambiguous", "pid-reused"])
+def test_auto_signal_only_to_verified_direct_application(monkeypatch, capsys, scenario):
+    from types import SimpleNamespace
+
+    expected = ["-m", "trailgrep", "node", "search", "--workers", "8"]
+    calls, opened = [], []
+    proc = {"1": ["/sbin/docker-init" if scenario != "not-init" else "python"],
+            "8": ["python", *expected], "11": ["python", "-c", "spawn_main"]}
+    if scenario == "wrong-command":
+        proc["8"][-1] = "4"
+    if scenario == "ambiguous":
+        proc["12"] = proc["8"]
+
+    def fake_file(path):
+        _, _, pid, field = path.split("/")
+        if field == "status":
+            worker = scenario == "worker" or (scenario == "pid-reused" and opened)
+            return SimpleNamespace(read_text=lambda: "PPid:\t%d\n" % (7 if worker else 1))
+        return SimpleNamespace(read_bytes=lambda: bytes(1).join(map(os.fsencode, proc[pid]))
+                               + bytes(1))
+
+    def open_pid(pid):
+        opened.append(pid)
+        return 42
+
+    monkeypatch.setattr(drills, "Path", fake_file)
+    monkeypatch.setattr(drills, "os", SimpleNamespace(
+        path=SimpleNamespace(isfile=lambda _: scenario != "host", basename=os.path.basename),
+        getpid=lambda: 17, fsdecode=os.fsdecode, listdir=lambda _: list(proc) + ["self", "17"],
+        pidfd_open=open_pid, close=lambda fd: None))
+    monkeypatch.setattr(drills, "signal", SimpleNamespace(
+        SIGKILL=9, pidfd_send_signal=lambda *args: calls.append(args)))
+    if scenario == "verified":
+        drills._crash_application(expected)
+        assert json.loads(capsys.readouterr().out)["pid"] == 8
+        assert opened == [8] and calls == [(42, 9)]
+    else:
+        with pytest.raises(drills.DrillError):
+            drills._crash_application(expected)
+        assert calls == []
+
+
+def _healthy(restarts):
+    return dict(running=True, exit=0, restarts=restarts, oom_killed=False)
+
+
+def test_auto_crash_executes_in_parallel_then_waits_for_restarts_and_ready(tmp_path, monkeypatch):
+    import threading
+
+    fleet = fleet_of(tmp_path, paired_auto=True, monitor=True)
+    names = ["writer1", "reader1"]
+    fleet.writers = names[:1]
+    fleet._auto_nodes = {name: (letter * 64, ["-m", "trailgrep", "node", role])
+                         for name, letter, role in zip(names, "ab", ("ingest", "search"))}
+    barrier = threading.Barrier(2, timeout=2)
+    calls, events, probes = [], [], []
+    states = {name: iter([_healthy(3), _healthy(3), _healthy(4), _healthy(4)]) for name in names}
+
+    def fake_docker(*words, **kwargs):
+        assert words[0] == "exec" and words[1] in {"a" * 64, "b" * 64}
+        assert words[2:4] == ("python", "-c")
+        calls.append(words[1])
+        barrier.wait()
+        return json.dumps({"pid": 7, "at": 100})
+
+    def probe(*words, **kwargs):
+        assert words[:3] == ("python", "-m", "bench.harness.node_probe")
+        probes.append(json.loads(words[3]))
+        return 0, json.dumps({n: dict(up=True, ready=len(probes) > 1) for n in names})
+
+    monkeypatch.setattr(fleet, "docker", fake_docker)
+    monkeypatch.setattr(fleet, "tool", probe)
+    monkeypatch.setattr(fleet, "state", lambda n: next(states[n]))
+    monkeypatch.setattr(fleet, "mark", lambda action, **kw: events.append((action, kw)))
+    monkeypatch.setattr(drills.time, "sleep", lambda _: None)
+    fleet._auto_crash(names)
+    assert sorted(calls) == ["a" * 64, "b" * 64]
+    assert len(probes) == 2 and probes[0] == {"writer1": "tgd-round1-writer1:8292",
+                                             "reader1": "tgd-round1-reader1:8321"}
+    assert [a for a, _ in events] == ["paired_signals", "paired_recovered"]
+    assert events[0][1]["before"]["writer1"]["restarts"] == 3
+    assert events[1][1]["states"]["reader1"]["restarts"] == 4
+
+
+def _paired_evidence(automatic):
+    from collections import defaultdict
+
+    events = defaultdict(list)
+    events["ingest_start"] = [{"t": 100}]
+    events["ingest_complete"] = [{"t": 300, "skipped": []}]
+    events["writers_again"] = [dict(
+        results={k: dict(ok=True, objects=0, events=0, rc=0) for k in ("again1", "again2")},
+        status=dict(failed=0, partial=0, held=0, left=0, events=100))]
+    events["audit"] = [dict(GOOD_AUDIT, expected=100, label="after_ingest")]
+    plan = dict(plan="paired-auto" if automatic else "paired", monitor=True, writers=2, readers=2)
+    records = [dict(client=name, at=at, seconds=0.2, query="count", n=100, exact=True,
+                    partial=False, verdict="ok")
+               for name in ("client1", "client2") for at in (121, 246, 305)]
+    for offset, kind, target, options in drills._paired_plan(automatic):
+        at = 100 + offset
+        names = target.split(",")
+        state = {n: _healthy(int(automatic)) for n in names}
+        ready = {n: dict(up=True, ready=True) for n in names}
+        events["node_sample"].append(dict(t=at - 5, nodes=ready))
+        events["drill_start"].append(dict(t=at, phase="ingest", target=target, kind=kind,
+                                          options=options))
+        events["drill_end"].append(dict(t=at + (4 if automatic else 36), phase="ingest",
+                                        kind=kind, target=target, states=state, error=None))
+        if automatic:
+            events["paired_signals"].append(dict(t=at + 1, target=target,
+                                                 before={n: _healthy(0) for n in names},
+                                                 signals={n: dict(pid=8, at=at) for n in names}))
+            events["paired_recovered"].append(dict(t=at + 3, target=target, states=state,
+                                                   nodes={n: dict(ready[n]) for n in names}))
+        else:
+            events["node_sample"].append(dict(t=at + 10, nodes={n: dict(up=False) for n in names}))
+            events["node_sample"].append(dict(t=at + 40, nodes=ready))
+    return plan, events, records
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_paired_judgment_needs_each_fault_audit_and_exact_answers(automatic):
+    plan, events, records = _paired_evidence(automatic)
+    hard = []
+    proof = drills._check_pairs(plan, events, records, 100, hard)
+    assert not hard and len(proof) == (2 if automatic else 0)
+    if automatic:
+        assert proof[0]["restarts"]["reader1"] == {"before": 0, "after": 1}
+    for key in ("drill_start", "drill_end", "audit", "node_sample", "writers_again"):
+        altered = events.copy()
+        altered[key] = []
+        failures = []
+        drills._check_pairs(plan, altered, records, 100, failures)
+        assert failures
+    records[-1]["partial"] = True
+    drills._check_pairs(plan, events, records, 100, hard)
+    assert any("exact" in fail for fail in hard)
+
+
+@pytest.mark.parametrize("missing", ["signal", "pid", "restart", "ready", "recovery", "error"])
+def test_auto_proof_fails_closed_even_when_every_node_is_running(missing):
+    plan, events, records = _paired_evidence(True)
+    if missing == "signal":
+        events["paired_signals"].pop()
+    elif missing == "pid":
+        events["paired_signals"][0]["signals"]["reader1"].pop("pid")
+    elif missing == "restart":
+        events["paired_recovered"][0]["states"]["reader1"]["restarts"] = 0
+    elif missing == "ready":
+        events["paired_recovered"][0]["nodes"]["writer1"]["ready"] = False
+    elif missing == "recovery":
+        events["paired_recovered"].pop()
+    else:
+        events["drill_end"][0]["error"] = "restart failed"
+    hard = []
+    drills._check_pairs(plan, events, records, 100, hard)
+    assert hard
