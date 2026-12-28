@@ -571,3 +571,20 @@ mod tests {
         assert_eq!(tg_abi_version(), ABI_VERSION);
     }
 }
+
+/// Unique CRC-32 token keys as little-endian u32s for NUL-separated ASCII leaves.
+///
+/// # Safety
+/// The caller owns a readable input of `len` bytes and a writable output buffer,
+/// released with `tg_buf_free`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_ascii_hashes(data: *const u8, len: usize, out: *mut TgBuf) -> i32 {
+    answer(out, || {
+        // SAFETY: the Python caller holds the immutable bytes for the whole call.
+        let values = unsafe { bytes_at(data, len) };
+        if !values.is_ascii() {
+            return Err(corrupt("non-ASCII input to token hashing"));
+        }
+        Ok(crate::tokens::hashes(values))
+    })
+}

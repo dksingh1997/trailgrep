@@ -210,6 +210,7 @@ class _Library(object):
         self.holders = function("tg_holders", handle, data, size, out)
         self.leaves = function("tg_leaves", handle, data, size, out)
         self.stamps = function("tg_stamps", handle, data, size, out)
+        self.ascii_hashes = later("tg_ascii_hashes", data, size, out)
         self.keys = later("tg_keys", handle, data, size, out)
         self.times = later("tg_times", handle, data, size, out)
         self.top_values = function("tg_top_values", handle, data, size, ctypes.c_int32, out)
@@ -456,6 +457,21 @@ def _numbers(data: Any, code: str = _U32) -> List[int]:
     if _BIG_ENDIAN:
         numbers.byteswap()
     return numbers.tolist()
+
+
+def can_hash_ascii() -> bool:
+    """Older reader libraries have no writer entry point."""
+    return _library().ascii_hashes is not None
+
+
+def ascii_hashes(leaves: List[str]) -> List[int]:
+    """One call per chunk. Embedded NULs and Unicode stay on the Python path."""
+    library = _library()
+    packed = "\x00".join(leaves).encode("ascii")
+    status, data = library.call(library.ascii_hashes, packed, len(packed))
+    if status != _OK or len(data) % 4:
+        raise NativeError("native token hashing failed")
+    return _numbers(data)
 
 
 def _loads(data: Any) -> Any:

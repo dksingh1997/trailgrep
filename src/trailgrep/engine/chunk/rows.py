@@ -129,7 +129,8 @@ _SEEN_LENGTH = 200
 
 
 def _add_all_tokens(texts: List[str], into: Set[str],
-                    seen: Optional[Set[str]] = None) -> List[str]:
+                    seen: Optional[Set[str]] = None,
+                    ascii_batch: Optional[List[str]] = None) -> List[str]:
     """Index each value independently. A pair must never straddle two leaves.
     Folded Unicode copies belong to each row, even when the value repeats."""
     copies = []
@@ -145,6 +146,10 @@ def _add_all_tokens(texts: List[str], into: Set[str],
                 continue
             if len(seen) < _SEEN_LIMIT:
                 seen.add(text)
+        if ascii_batch is not None and "\x00" not in text:
+            if text:
+                ascii_batch.append(text)
+            continue
         found = _ASCII_TOKEN.findall(text.lower())
         if len(text) > _MAX_TOKEN:
             # An over-long token is not indexed but still separates numbers.
@@ -439,7 +444,8 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
 
 def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
             places: Optional[Dict[str, List[int]]] = None,
-            seen: Optional[Set[str]] = None, snapshot: bool = False) -> Optional[Prepared]:
+            seen: Optional[Set[str]] = None, snapshot: bool = False,
+            ascii_batch: Optional[List[str]] = None) -> Optional[Prepared]:
     """The row of an event, or None for an event the engine cannot store (no valid
     `_time`). The event's tokens are added to `tokens`, the kinds of its fields to
     `kinds` (`{path: bits of KIND_BITS}`). With `places` (kept by the caller from one
@@ -482,7 +488,7 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
             texts = derived + [entry for entry in wanted if entry not in have]
             if given is not None and not _only_str(entries):
                 notes.odd = True
-    copies = _add_all_tokens(texts, tokens, seen) + notes.folded
+    copies = _add_all_tokens(texts, tokens, seen, ascii_batch) + notes.folded
     tokens.update(notes.keys)
     # `_long`: what the search engine of the tests reads from the event as it came.
     if notes.long_date and not isinstance(event.get(LONG_FIELD), list):

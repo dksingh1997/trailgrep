@@ -104,6 +104,9 @@ class SegmentWriter(object):
         self._rows: List[Dict[str, Any]] = []
         self._tokens: Set[str] = set()
         self._seen: Set[str] = set()
+        native = self.formats.native
+        self._ascii: Optional[List[str]] = (
+            [] if self.formats.compact and native and native.can_hash_ascii() else None)
         self._types: Dict[str, int] = {}
         self._low: Optional[int] = None
         self._high: Optional[int] = None
@@ -118,7 +121,7 @@ class SegmentWriter(object):
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
         prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen,
-                           self._texts is not None)
+                           self._texts is not None, self._ascii)
         if prepared is None:
             return False
         self._rows.append(prepared.row)
@@ -149,7 +152,10 @@ class SegmentWriter(object):
                          _types_of(self._types, len(rows)))
         token_hash = self.formats.token_hash
         self._chunks.append((info, blob))
-        self._hashes.append(set(token_hash(token) for token in self._tokens))
+        hashes = {token_hash(token) for token in self._tokens}
+        if self._ascii:
+            hashes.update(self.formats.native.ascii_hashes(self._ascii))
+        self._hashes.append(hashes)
         self._start()
         if len(self._chunks) >= self.segment_chunks:
             self._flush()
