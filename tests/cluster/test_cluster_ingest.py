@@ -1381,3 +1381,15 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
     killer.join(5)
     assert len(set(seen)) == 2 and report["restarted"] == 1
     assert report["ok"] and sequences(tmp_path) == wanted
+
+
+def test_stored_job_and_diagnostics_exclude_url_credentials(tmp_path):
+    settings = settings_of(tmp_path, source="az://user:test-secret@logs/p?sig=x-secret",
+                           state="s3://jobs?external_id=second-secret",
+                           options={"authorization": "third-secret"})
+    claimer = Claimer(settings, threading.Event())
+    assert claimer._job()["source"] == "az://logs/p"
+    report = ingestnode.settings_dict(settings)
+    assert "secret" not in json.dumps(report)
+    assert "secret" not in ingestnode.diagnostic(
+        settings, ValueError("could not read %s or %s" % (settings.source, settings.state)))
