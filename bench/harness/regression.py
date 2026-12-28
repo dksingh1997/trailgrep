@@ -1,0 +1,265 @@
+"""Gate repeated full 24 GB Docker metrics and optional fleet drill reports."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import statistics
+from pathlib import Path
+
+EVENTS = 19_392_070
+RAW_BYTES = 23_892_234_520
+FILES = 200
+FIXED_READS = {"known": 1, "bench": 48, "cold": 12, "swept_check": 6, "size": 1,
+               "runwarmer": 6, "varied": 10, "runfresh": 10, "runrepeat": 10}
+FAULTS = {"before_receipt", "published_before_progress"}
+HIGHER_IS_BETTER = {"warm_qps", "ingest_events_s"}
+
+
+class EvidenceError(ValueError):
+    """An incomplete run must never vote in a performance comparison."""
+
+
+def _require(condition, reason):
+    if not condition:
+        raise EvidenceError(reason)
+
+
+def _integer(value, minimum=1):
+    return type(value) is int and value >= minimum
+
+
+def _positive(value):
+    return type(value) in (float, int) and math.isfinite(value) and value > 0
+
+
+def _counts(section, label, zeros=(), **expected):
+    for key, value in {**dict.fromkeys(zeros, 0), **expected}.items():
+        _require(type(section.get(key)) is int and section[key] == value,
+                 f"{label}.{key} must be {value}")
+
+
+def _paired_failures(run):
+    kills = run["kills"]
+    _require(len(kills) == 2 and {k["phase"] for k in kills} == FAULTS,
+             "need both writer failure phases")
+    for k in kills:
+        _require(re.fullmatch(r"writer[0-9]+", k["writer"])
+                 and re.fullmatch(r"reader[0-9]+", k["reader"]), "missing paired kill targets")
+        _counts(k, "kills", writer_exit=137, reader_exit=137)
+        _require(_integer(k["interrupted_scans"]) and _integer(k["overlapping_queries"])
+                 and _integer(k["window_queries"])
+                 and k["overlapping_queries"] <= k["window_queries"]
+                 and _positive(k["replacement_reader_start_s"]), "no in-flight recovery proof")
+        reroutes = k["reroutes"]
+        _require(reroutes and all(r["partial"] is False and r["exact"] is True
+                                  and _integer(r["calls"]) and _integer(r["chunks"], 0)
+                                  for r in reroutes)
+                 and any(r["chunks"] for r in reroutes), "missing or inexact reader reroute")
+
+
+def _reads(run):
+    summary = run["queries"]
+    _counts(summary, "queries", ("errors", "partial", "inexact", "count_mismatches",
+                                 "shape_or_group_mismatches", "unstable_pages"), page_types=13)
+    parts = run["read"]
+    for key, n in FIXED_READS.items():
+        _counts(parts[key], key, n=n)
+    _counts(run["drills"], "drills", n=12)
+    for phase in (run["mixed"], run["drills"], *parts.values()):
+        _counts(phase, "search phase", ("errors", "partial", "inexact"))
+        _require(_integer(phase["n"]), "empty search phase")
+    for phase in parts.values():
+        _require(phase["queries"] and all(_integer(q["n"]) for q in phase["queries"].values())
+                 and sum(q["n"] for q in phase["queries"].values()) == phase["n"],
+                 "incomplete search phase query counts")
+    for key in ("pressure", "runsteady"):
+        phase = parts[key]
+        _require(_positive(phase["seconds"]) and phase["seconds"] >= 60,
+                 "timed search phase shorter than 60 seconds")
+        _require(set(phase["queries"]) == {"count", "id", "recent", "word"},
+                 "incomplete timed query mix")
+    stable = sum(p["n"] for p in parts.values())
+    mixed = run["mixed"]["n"] + run["drills"]["n"]
+    _counts(summary, "queries", stable=stable, in_flight_load=mixed, all=stable + mixed)
+    steady = parts["runsteady"]
+    _require(_positive(steady["qps"]) and _positive(steady["p95_ms"])
+             and math.isclose(steady["qps"], steady["n"] / steady["seconds"],
+                              abs_tol=0.0001, rel_tol=0.00001), "invalid warm search metrics")
+    return steady
+
+
+def _metrics(run):
+    _require(re.fullmatch(r"[a-fA-F0-9]{7,64}", run["commit"]), "invalid revision")
+    cfg = run["config"]
+    workers = cfg["workers_per_reader"]
+    _require(isinstance(workers, list) and len(workers) >= 2 and all(map(_integer, workers))
+             and all(_integer(cfg[key]) for key in ("rows", "writers", "batch",
+                                                    "lease_seconds", "partitions"))
+             and isinstance(cfg["compression"], str) and cfg["compression"],
+             "invalid workload configuration")
+    _require(run["issues"] == [], "benchmark reported issues")
+    _counts(run, "run", ("decreases",))
+    for key in ("status", "restatus"):
+        _counts(run[key], key, ("partial", "left", "held", "failed"),
+                events=EVENTS, raw_bytes=RAW_BYTES, done=FILES)
+    _counts(run["restart"], "restart", ("events", "objects", "failed", "bad_records", "rejected"))
+    _counts(run["id_audit"], "id_audit", ("missing", "extra", "unexpected_files"), expected=EVENTS)
+    _counts(run["field_audit"], "field_audit", ("missing", "extra", "changed"),
+            expected=EVENTS, scanned=EVENTS)
+    required_fields = {"eventID", "eventName", "eventTime", "errorCode"}
+    _require(set(run["field_audit"]["fields"]) >= required_fields,
+             "incomplete field audit")
+    _paired_failures(run)
+    nodes = run["nodes"]["runendstats"]
+    _counts(nodes, "nodes.runendstats", ("failed",))
+    _require(nodes["workers"] == workers and _integer(nodes["scans"]), "reader fleet not restored")
+    steady = _reads(run)
+    write = run["write"]
+    _counts(write, "write", ("call_errors", "rejected"), successful_logged_events=EVENTS)
+    codes = write["writer_codes"]
+    _require(write["completed"] is True and len(codes) == cfg["writers"] + 2
+             and all(_integer(code, 0) and code in (0, 137) for code in codes)
+             and codes.count(137) == 2, "incomplete writer recovery")
+    full = write["full_calls"]
+    _require(_positive(write["events_s"]) and _positive(write["seconds"])
+             and math.isclose(write["events_s"], EVENTS / write["seconds"], rel_tol=0.0001)
+             and _integer(full["n"]) and _integer(write["calls"]["n"])
+             and full["n"] <= write["calls"]["n"] and _positive(full["p95_ms"]),
+             "invalid ingest metrics")
+    live, swept = run["storage"]["live"], run["storage"]["swept"]
+    _counts(live, "storage.live", events=EVENTS)
+    components = [live[k] for k in ("chunks", "token_index", "footers")]
+    _require(all(map(_integer, components)) and sum(components) == live["total"],
+             "incomplete live storage accounting")
+    sizes = swept["bytes"]
+    _require(all(_integer(sizes[k]) for k in ("segments", "auxiliary", "job"))
+             and all(_integer(v, 0) for v in sizes.values())
+             and _integer(live["total"]) and live["total"] <= sizes["segments"]
+             and _integer(swept["total"]) and swept["total"] == sum(sizes.values()),
+             "incomplete post-sweep storage accounting")
+    _require(run["storage"]["additional_pct"] == round(100 * swept["total"] / RAW_BYTES, 5),
+             "inconsistent storage percentage")
+    return {"warm_qps": steady["qps"], "warm_p95_ms": steady["p95_ms"],
+            "ingest_events_s": write["events_s"], "ingest_full_batch_p95_ms": full["p95_ms"],
+            "swept_bytes": swept["total"]}
+
+
+def _drills(report):
+    _require(report["passed"] is True and report["hard_failures"] == [], "drill report failed")
+    _counts(report["truth"], "truth", count=EVENTS)
+    summary = report["summary"]
+    _require(_positive(summary["ingest_seconds"]) and summary["drills_skipped"] == []
+             and summary["tracebacks_in_logs"] == {}, "incomplete drills or logged tracebacks")
+    audits = summary["audits"]
+    _require({a["label"] for a in audits} >= {"after_ingest", "after_merge", "after_sweep"},
+             "missing drill audits")
+    for audit in audits:
+        _counts(audit, "audit", ("missing", "extra", "changed", "rc"), events=EVENTS)
+    _require(report["drills"] and all(d["error"] is None and d["kind"] and d["target"]
+                                     for d in report["drills"]), "missing or failed drill")
+    for window in (summary["answers"], summary["while_ingesting"], summary["search_quiet"],
+                   *report["drills"]):
+        _require(_integer(window["answers"]) and _integer(window["ok"])
+                 and window["ok"] <= window["answers"], "drill window lacks successful searches")
+        _counts(window, "drill window", ("errors", "partial", "wrong", "stale"))
+
+
+def _unique_keys(pairs):
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise EvidenceError("duplicate JSON keys")
+    return document
+
+
+def compare(base, candidate, drills=(), tolerance=5.0):
+    """Validate every file before comparing equal-weight per-run measurements."""
+    if not math.isfinite(tolerance) or not 0 <= tolerance < 100:
+        raise ValueError("tolerance-percent must be finite and in [0, 100)")
+    hard, soft, notes = [], [], []
+    values = {"base": [], "candidate": []}
+    revisions = {"base": [], "candidate": []}
+    seen = set()
+    workload = None
+    for group, files in (("base", base), ("candidate", candidate), ("drills", drills)):
+        if not files and group != "drills":
+            hard.append(f"{group} requires at least one metrics file")
+        for i, path in enumerate(files, 1):
+            label = f"{group}[{i}]"
+            try:
+                raw = Path(path).read_text(encoding="utf-8")
+                run = json.loads(raw, object_pairs_hook=_unique_keys)
+                # A renamed or relabelled report is still the same run.
+                key = json.dumps({k: v for k, v in run.items() if k != "commit"},
+                                 sort_keys=True, allow_nan=False)
+                _require(key not in seen, "duplicate run")
+                seen.add(key)
+                if group == "drills":
+                    _drills(run)
+                    continue
+                metrics = _metrics(run)
+                config = (run["config"], {k: set(v["queries"]) for k, v in run["read"].items()})
+                if workload is None:
+                    workload = config
+                _require(config == workload, "workload differs from first run")
+                values[group].append(metrics)
+                revisions[group].append(run["commit"])
+            except EvidenceError as exc:
+                hard.append(f"{label} {exc}")
+            except KeyError as exc:
+                hard.append(f"{label} missing {exc.args[0]}")
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+                hard.append(f"{label} unreadable or invalid report")
+    if not drills:
+        notes.append("Optional fleet drill reports were not supplied")
+    comparison = {}
+    if not hard:
+        for group, commits in revisions.items():
+            if len(commits) == 1:
+                notes.append(f"{group} has only one run")
+            if len(set(commits)) > 1:
+                notes.append(f"{group} includes multiple revisions")
+        for name in values["base"][0]:
+            a, b = (statistics.median(row[name] for row in values[g]) for g in values)
+            delta = (b - a) / a * 100
+            if not math.isfinite(delta):
+                hard.append(f"{name} invalid numeric range")
+                comparison.clear()
+                soft.clear()
+                break
+            higher = name in HIGHER_IS_BETTER
+            if (-delta if higher else delta) > tolerance + 1e-10:
+                soft.append(f"{name} changed by {delta:+.3f}%")
+            comparison[name] = {"base": round(a, 6), "candidate": round(b, 6),
+                                "delta_pct": round(delta, 5), "higher_is_better": higher}
+    return {"passed": not (hard or soft), "hard_failures": hard, "soft_failures": soft,
+            "notes": notes, "tolerance_percent": tolerance, "revisions": revisions,
+            "drill_reports": len(drills), "metrics": comparison}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("base", "candidate", "drills"):
+        parser.add_argument("--" + name, nargs="+", action="extend", type=Path,
+                            required=name != "drills", default=[])
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--tolerance-percent", type=float, default=5)
+    args = parser.parse_args(argv)
+    inputs = args.base + args.candidate + args.drills
+    if args.out and args.out.resolve() in {p.resolve() for p in inputs}:
+        parser.error("output would overwrite input evidence")
+    try:
+        report = compare(args.base, args.candidate, args.drills, args.tolerance_percent)
+    except ValueError as exc:
+        parser.error(str(exc))
+    rendered = json.dumps(report, indent=2, allow_nan=False)
+    if args.out:
+        args.out.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+    return 2 if report["hard_failures"] else int(not report["passed"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
