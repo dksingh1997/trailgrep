@@ -57,6 +57,7 @@ from concurrent.futures import wait as wait_for
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
+from .. import searchguard
 from ..engine import EngineError
 from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
@@ -185,6 +186,8 @@ class _Call(object):
     """One request on its way, which the search that waits for it can give up."""
 
     def __init__(self) -> None:
+        left = searchguard.remaining()
+        self.deadline = None if left is None else time.monotonic() + left
         self.given_up = False
         self._connection: Any = None
         self._lock = threading.Lock()
@@ -289,6 +292,7 @@ class RemoteFan(object):
         self._nodes: List[_Node] = []
         self._looked = 0.0
         self._first_look = threading.Lock()
+        self._discovery: Optional[Future] = None
         self._lock = threading.Lock()
         self._threads: Optional[ThreadPoolExecutor] = None
         self._lookers: Optional[ThreadPoolExecutor] = None
@@ -356,9 +360,23 @@ class RemoteFan(object):
             # an empty fleet and all start scanning on the planner at once.
             with self._first_look:
                 if not self._looked:
-                    found = self._look()
-                    self._looked = time.monotonic()
-                    return found
+                    if self._discovery is None:
+                        self._discovery = self._pool().submit(self._look)
+                    future = self._discovery
+                else:
+                    future = None
+            if future is not None:
+                # A slow name lookup must not hold all cold callers past their
+                # deadlines. Discovery belongs to the fleet, not to its first caller.
+                while not future.done():
+                    wait_for([future], timeout=searchguard.wait_time(None))
+                searchguard.check()
+                with self._first_look:
+                    if self._discovery is future:
+                        self._discovery = None
+                        if future.exception() is None:
+                            self._looked = time.monotonic()
+                return list(future.result())
         with self._lock:
             due = fresh or time.monotonic() - self._looked >= REFRESH_SECONDS
             kept = list(self._nodes)
@@ -503,6 +521,7 @@ class RemoteFan(object):
         failed: set = set()
         moved = False
         while left:
+            searchguard.check()
             nodes = [node for node in self.nodes() if node.place not in failed]
             if not nodes:
                 break
@@ -549,7 +568,12 @@ class RemoteFan(object):
     def _answer(self, node: _Node, path: str, payload: Any, read: Any, call: _Call) -> Any:
         """What a node says of a share, or the error that makes the share another's."""
         try:
-            return read(self._ask(node, "POST", path, payload, self.timeout, call))
+            timeout = self.timeout
+            if call.deadline is not None:
+                timeout = min(timeout, call.deadline - time.monotonic())
+            if timeout <= 0 or call.given_up:
+                raise _Down("the caller stopped waiting before dispatch")
+            return read(self._ask(node, "POST", path, payload, timeout, call))
         except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
             return err
         except Exception:  # noqa: BLE001 - what a socket that was shut under it raises
@@ -576,8 +600,19 @@ class RemoteFan(object):
             asked = [(lookers.submit(self._alive, node), node) for node in nodes]
         except RuntimeError:        # the threads were stopped: `close` was called
             return set([node.place for node in nodes])
-        done, _ = wait_for([future for future, _ in asked],
-                           timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        pending = {future for future, _ in asked}
+        until = time.monotonic() + 2 * _HEALTH_TIMEOUT + _TICK
+        done: set = set()
+        try:
+            while pending and time.monotonic() < until:
+                ready, pending = wait_for(
+                    pending, timeout=searchguard.wait_time(max(0.0, until - time.monotonic())))
+                done.update(ready)
+            searchguard.check()
+        except (searchguard.SearchCancelled, searchguard.SearchTimeout):
+            for pending_call in pending:
+                pending_call.cancel()
+            raise
         there = set()
         for future, node in asked:
             if future in done:
@@ -645,8 +680,9 @@ class RemoteFan(object):
         look = last + self.probe        # when the nodes are asked next whether they are there
         try:
             while waiting:
-                done, _ = wait_for(list(waiting), timeout=tick if watched else None,
-                                   return_when=FIRST_COMPLETED)
+                delay = searchguard.wait_time(tick if watched else None)
+                done, _ = wait_for(list(waiting), timeout=delay, return_when=FIRST_COMPLETED)
+                searchguard.check()
                 for future in done:
                     if future not in waiting:
                         continue                # given up a moment ago: its twin answered
@@ -753,6 +789,10 @@ class RemoteFan(object):
         body = wire.dumps(payload) if payload is not None else b""
         headers = dict(signing.sign(self.key, method, path, body))
         headers["Content-Type"] = "application/octet-stream"
+        if call is not None and call.deadline is not None:
+            # This can only shorten the reader's local budget. Keep it out of
+            # the immutable chunk/reply cache key.
+            headers["X-Trailgrep-Budget-Ms"] = str(max(1, int(timeout * 1000)))
         self.counts["requests"] += 1
         try:
             status, signature, data = self._request(node.host, node.port, node.secure,

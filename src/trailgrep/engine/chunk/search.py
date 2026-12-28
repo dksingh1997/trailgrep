@@ -59,6 +59,7 @@ from ..fake import (SearchPlan, _Doc, _I64, _INTERVAL, _INTERVAL_MS, _exact_nano
                     _nanos, _tokens, compile_query, page_of, respond)
 from .prune import (ANY, NONE, chunk_mask, first_of, need_of, needles_of, row_candidates,
                     strip_time, time_bounds, tokens_of)
+from ... import searchguard
 from .. import EngineError
 from ...core.flatten import (ALL_FIELD, LONG_FIELD, LONG_VALUE_BYTES, NOT_IN_ALL, RESERVED,
                              _ASCII_LONG_RUN, all_values, is_long_value)
@@ -172,6 +173,7 @@ def targets(sources: Sequence[Source], need: Any, low: Optional[int], high: Opti
                         found[place] = _chunk_mask(segment, part, found[place], token_hash)
     for position, (index, segments) in enumerate(sources):
         for segment, mask in zip(segments, masks[position]):
+            searchguard.check()
             for ordinal in _bits(mask):
                 out.append((index, segment, ordinal, position))
     return out
@@ -1873,6 +1875,7 @@ def _fanned(plan: SearchPlan, body: Dict[str, Any], found: List[Target], fan: An
     best: List[Tuple[int, int, int]] = []       # (milliseconds or seq, place, row)
     full = False
     for place, (count, collected, keys) in zip(places, results):
+        searchguard.check()
         total += count
         if collected is not None and thin is not None:
             thin.absorb(collected[0], collected[1], collected[2], found[place][3],
@@ -2028,6 +2031,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
     (`weighted.compile_aggs`) are collected that way, a few numbers for a chunk and
     not one for each of its events. When a value then turns up that the counts cannot
     answer for, the search is run once more with its events one by one."""
+    searchguard.check()
     started = time.time()
     spec = body.get("aggs", body.get("aggregations", {})) if plan.aggs else None
     weigh = spec is not None and compile_aggs(spec) is not None
@@ -2048,6 +2052,7 @@ def run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
         answer = _run(plan, body, sources, decode, token_hash, fan, started, False, True)
     if answer is None:
         raise EngineError("a search that reads its events one by one gave no answer")
+    searchguard.check()
     return answer
 
 
@@ -2132,6 +2137,7 @@ def _run(plan: SearchPlan, body: Dict[str, Any], sources: Sequence[Source],
                 heapq.heapreplace(edge, key)
 
     for place, (index, segment, ordinal, position) in enumerate(found):
+        searchguard.check()
         if place < passed:
             continue
         info = segment.chunks[ordinal]

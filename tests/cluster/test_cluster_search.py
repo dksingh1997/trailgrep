@@ -1877,3 +1877,46 @@ def test_a_node_whose_workers_were_killed_while_it_was_idle_reads_with_new_ones(
         struck.stop()
         other.stop()
         alone.close()
+
+
+def test_expired_search_stops_waiting_and_abandons_all_shares(tmp_path):
+    from trailgrep import searchguard
+
+    fleet = Fleet(tmp_path)
+    release = threading.Event()
+    fleet.told.update(a=waits(release), b=waits(release))
+    try:
+        with searchguard.budget(0.25):
+            with pytest.raises(searchguard.SearchTimeout):
+                fleet.scan()
+        assert len(fleet.calls) == 2
+        assert all(calls[0].given_up for calls in fleet.calls.values())
+        assert fleet.fan.counts["failed"] == 0
+    finally:
+        release.set()
+        fleet.fan.close()
+
+
+def test_cold_discovery_outlives_short_request_but_is_shared():
+    from trailgrep import searchguard
+
+    fan = remotefan.RemoteFan(["http://reader"], KEY)
+    release = threading.Event()
+    calls = []
+
+    def lookup():
+        calls.append(True)
+        assert release.wait(5)
+        return []
+
+    fan._places = lookup
+    try:
+        with searchguard.budget(0.1):
+            with pytest.raises(searchguard.SearchTimeout):
+                fan.nodes()
+        release.set()
+        assert fan.nodes() == []
+        assert len(calls) == 1
+    finally:
+        release.set()
+        fan.close()
