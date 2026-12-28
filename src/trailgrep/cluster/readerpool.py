@@ -1,0 +1,128 @@
+"""Bound request count and bytes before reading scan bodies into memory."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from collections import deque
+from contextlib import contextmanager
+from typing import Iterator
+
+from .. import searchguard
+from . import telemetry
+
+
+class Busy(Exception):
+    """This reader cannot accept a new share now. Another can answer it."""
+
+
+def _limit(name: str, default: int, least: int, most: int) -> int:
+    variable = "TRAILGREP_READER_" + name
+    text = os.environ.get(variable, "").strip() or str(default)
+    if not text.isascii() or not text.isdigit() or len(text) > 12 or not least <= int(text) <= most:
+        raise ValueError("%s must be between %d and %d" % (variable, least, most))
+    return int(text)
+
+
+class ReaderPool:
+    """FIFO admission to shared chunk workers. Control requests bypass this queue."""
+
+    def __init__(self) -> None:
+        self.capacity = _limit("MAX_INFLIGHT", 8, 1, 256)
+        self.queue_capacity = _limit("QUEUE_SIZE", 32, 0, 1024)
+        self.byte_capacity = _limit("MAX_INFLIGHT_BYTES", 128 << 20, 1, 16 << 30)
+        self.queue_seconds = _limit("QUEUE_TIMEOUT_MS", 1000, 1, 60000) / 1000
+        self.timeout = _limit("TASK_TIMEOUT_SECONDS", 120, 1, 3600)
+        self.closing = threading.Event()
+        self._cv = threading.Condition()
+        self._queue: deque = deque()
+        self._active: dict = {}
+        self._queued_bytes = 0
+        self._bytes = 0
+        self._totals = dict.fromkeys(("completed_total", "failed_total", "rejected_total",
+                                     "timed_out_total", "cancelled_total"), 0)
+
+    def ready(self) -> bool:
+        with self._cv:
+            if self.closing.is_set() or self._bytes + self._queued_bytes >= self.byte_capacity:
+                return False
+            if self._active and time.monotonic() - min(self._active.values()) >= self.timeout:
+                return False
+            return (len(self._active) < self.capacity or len(self._queue) < self.queue_capacity)
+
+    def stats(self) -> dict:
+        with self._cv:
+            now = time.monotonic()
+            return dict(self._totals, active=len(self._active), capacity=self.capacity,
+                        queued=len(self._queue), queue_capacity=self.queue_capacity,
+                        queued_bytes=self._queued_bytes, inflight_bytes=self._bytes,
+                        byte_capacity=self.byte_capacity,
+                        oldest_queued_seconds=now - self._queue[0][1] if self._queue else 0,
+                        oldest_active_seconds=now - min(self._active.values(), default=now))
+
+    def _admit(self, ticket: object, size: int, started: float, pressure: bool) -> float:
+        with self._cv:
+            if (self.closing.is_set() or self._bytes + self._queued_bytes + size > self.byte_capacity
+                    or (pressure and len(self._active) >= max(1, self.capacity // 2))):
+                raise Busy
+            if self._queue or len(self._active) >= self.capacity:
+                if len(self._queue) >= self.queue_capacity:
+                    raise Busy
+                waiting = (ticket, started)
+                self._queue.append(waiting)
+                self._queued_bytes += size
+                try:
+                    while True:
+                        left = started + self.queue_seconds - time.monotonic()
+                        if self.closing.is_set() or left <= 0:
+                            raise Busy
+                        if self._queue[0] == waiting and len(self._active) < self.capacity:
+                            break
+                        self._cv.wait(searchguard.wait_time(left))
+                        searchguard.check()
+                finally:
+                    self._queue.remove(waiting)
+                    self._queued_bytes -= size
+                    self._cv.notify_all()
+            entered = self._active[ticket] = time.monotonic()
+            self._bytes += size
+            return entered
+
+    @contextmanager
+    def request(self, size: int) -> Iterator[None]:
+        ticket = object()
+        started = time.monotonic()
+        entered = None
+        outcome = "failed_total"
+        try:
+            entered = self._admit(ticket, size, started, telemetry.pressure())
+            telemetry.observe("search_queue_wait_seconds", entered - started)
+            yield
+            outcome = "completed_total"
+        except Busy:
+            outcome = "rejected_total"
+            telemetry.inc("search_rejected_total")
+            raise
+        except searchguard.SearchTimeout:
+            outcome = "timed_out_total"
+            raise
+        except searchguard.SearchCancelled:
+            outcome = "cancelled_total"
+            raise
+        finally:
+            with self._cv:
+                self._totals[outcome] += 1
+                if entered is not None:
+                    self._bytes -= size
+                    del self._active[ticket]
+                    self._cv.notify_all()
+            if entered is not None:
+                telemetry.observe("search_execution_seconds", time.monotonic() - entered)
+
+    def stop(self, seconds: float = 3.0) -> None:
+        """Reject new requests, wake queued ones and allow running handlers to stop."""
+        self.closing.set()
+        with self._cv:
+            self._cv.notify_all()
+            self._cv.wait_for(lambda: not self._active, timeout=seconds)

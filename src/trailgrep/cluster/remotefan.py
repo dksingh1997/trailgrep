@@ -62,7 +62,7 @@ from ..engine import EngineError
 from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
 from ..engine.fake import DEFAULT_SIZE
-from . import NODES_VARIABLE, signing, wire
+from . import NODES_VARIABLE, signing, telemetry, wire
 from .searchnode import DEFAULT_PORT, HEALTH_PATH, PAGE_PATH, SCAN_PATH, STATS_PATH
 
 __all__ = ["RemoteFan", "parse_nodes", "TIMEOUT_VARIABLE", "DEFAULT_TIMEOUT",
@@ -337,7 +337,8 @@ class RemoteFan(object):
                     found.append((address, host, port, secure))
         return found
 
-    def _health(self, place: Tuple[str, str, int, bool]) -> Optional[_Node]:
+    def _health(self, place: Tuple[str, str, int, bool],
+                readiness: bool = True) -> Optional[_Node]:
         name, host, port, secure = place
         try:
             status, _, body = self._request(host, port, secure, "GET", HEALTH_PATH, b"", {},
@@ -345,7 +346,8 @@ class RemoteFan(object):
             said = _said(body) if status == 200 else None
         except (OSError, http.client.HTTPException, ValueError):
             return None
-        if not isinstance(said, dict) or said.get("role") != "search":
+        if (not isinstance(said, dict) or said.get("role") != "search"
+                or (readiness and said.get("ready") is False)):
             return None
         try:
             return _Node(name, host, port, secure, int(said.get("workers") or 1))
@@ -406,6 +408,7 @@ class RemoteFan(object):
         with self._lock:
             self._nodes = [kept for kept in self._nodes if kept.place != node.place]
             self.counts["failed"] += 1
+            telemetry.inc("search_remote_failures_total", 1)
 
     # -- what the search code asks ---------------------------------------------------------
 
@@ -548,6 +551,7 @@ class RemoteFan(object):
                 break
             if moved:
                 self.counts["moved_chunks"] += len(left)
+                telemetry.inc("search_moved_chunks_total", len(left))
             idle = [node for node, share in zip(nodes, shares) if not share]
             left = self._round(path, asked, payloads, items, payload_of, read, valid,
                                results, failed, idle)
@@ -556,6 +560,7 @@ class RemoteFan(object):
         if left:
             # No node could: the worker processes of this machine, else the caller.
             self.counts["local_chunks"] += len(left)
+            telemetry.inc("search_local_fallback_chunks_total", len(left))
             got = here([items[at] for at in left])
             if not valid(left, got):
                 return None
@@ -571,7 +576,7 @@ class RemoteFan(object):
             timeout = self.timeout
             if call.deadline is not None:
                 timeout = min(timeout, call.deadline - time.monotonic())
-            if timeout <= 0 or call.given_up:
+            if timeout <= 0:
                 raise _Down("the caller stopped waiting before dispatch")
             return read(self._ask(node, "POST", path, payload, timeout, call))
         except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
@@ -582,7 +587,8 @@ class RemoteFan(object):
             raise
 
     def _alive(self, node: _Node) -> bool:
-        return self._health((node.name, node.host, node.port, node.secure)) is not None
+        # A saturated node still owns the share it accepted earlier.
+        return self._health((node.name, node.host, node.port, node.secure), False) is not None
 
     def _there(self, nodes: List[_Node]) -> Set[Tuple[str, int]]:
         """The places of those of `nodes` that say they are there. They are asked side
@@ -652,6 +658,7 @@ class RemoteFan(object):
         def forget(future: Future) -> _Share:
             node, share, call = waiting.pop(future)
             call.give_up()
+            telemetry.inc("search_abandoned_total")
             share.asked.discard(future)
             return share
 
@@ -755,6 +762,7 @@ class RemoteFan(object):
                             continue
                         share.hedged = True
                         self.counts["hedged_chunks"] += len(share.places)
+                        telemetry.inc("search_hedged_chunks_total", len(share.places))
                         send(others[number % len(others)], share, payload)
                         number += 1
         finally:
@@ -786,6 +794,8 @@ class RemoteFan(object):
         """The results of one signed request. `_Down` when the node cannot be used;
         `Vanished` or `EngineError` when it says what is wrong with the index. `call`:
         what the request can be given up through while it is on its way."""
+        if call is not None and call.given_up:
+            raise _Down("the caller stopped waiting before dispatch")
         body = wire.dumps(payload) if payload is not None else b""
         headers = dict(signing.sign(self.key, method, path, body))
         headers["Content-Type"] = "application/octet-stream"

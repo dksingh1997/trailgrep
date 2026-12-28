@@ -1920,3 +1920,74 @@ def test_cold_discovery_outlives_short_request_but_is_shared():
     finally:
         release.set()
         fan.close()
+
+
+def test_reader_liveness_readiness_read_only_metrics_and_load_shedding(tmp_path, monkeypatch):
+    token = "a-read-only-test-token"
+    monkeypatch.setenv("TRAILGREP_METRICS_TOKEN", token)
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+    try:
+        auth = {"Authorization": "Bearer " + token}
+        assert _request(node, "GET", "/metrics")[0] == 401
+        assert _request(node, "GET", STATS_PATH, headers=auth)[0] == 401
+        assert _request(node, "GET", "/readyz")[0] == 200
+        with node.node.admission.request(1):
+            assert _request(node, "GET", "/readyz")[0] == 503
+            status, _, health = _request(node, "GET", HEALTH_PATH)
+            assert status == 200 and json.loads(health)["ready"] is False
+            payload = wire.dumps(_scan_payload())
+            signature = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+            assert _request(node, "POST", SCAN_PATH, payload, signature)[0] == 429
+            status, _, body = _request(node, "GET", "/metrics", headers=auth)
+            assert status == 200
+            assert b"trailgrep_node_ready" in body and token.encode() not in body
+        assert node.node.stats()["pool"]["rejected_total"] == 1
+        assert _request(node, "GET", "/readyz")[0] == 200
+        assert _request(node, "POST", SCAN_PATH, payload, signature)[0] == 200
+        assert node.node.stats()["last_progress_timestamp_seconds"] > 0
+    finally:
+        node.stop()
+
+
+def test_reader_deadline_unblocks_serialized_work(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        payload = wire.dumps(_scan_payload(1))
+        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+        headers["X-Trailgrep-Budget-Ms"] = "50"
+        with searchnode._SERIAL:
+            assert _request(node, "POST", SCAN_PATH, payload, headers)[0] == 504
+        stats = node.node.stats()
+        assert stats["pool"]["timed_out_total"] == 1
+        assert stats["scan_cache"]["pending"] == stats["pool"]["active"] == 0
+    finally:
+        node.stop()
+
+
+def test_waiting_for_a_shared_scan_respects_own_deadline(tmp_path, monkeypatch):
+    from trailgrep import searchguard
+
+    node = Running(str(tmp_path))
+    entered, finish = threading.Event(), threading.Event()
+
+    def held(body, items, footers, weigh=False):
+        entered.set()
+        assert finish.wait(5)
+        return [[3, None, None]]
+
+    monkeypatch.setattr(node.node, "_scan", held)
+    try:
+        with ThreadPoolExecutor(1) as executor:
+            future = executor.submit(node.node.scan, _scan_payload(0))
+            assert entered.wait(1)
+            try:
+                with searchguard.budget(0.05), pytest.raises(searchguard.SearchTimeout):
+                    node.node.scan(_scan_payload(0))
+            finally:
+                finish.set()
+            assert future.result(timeout=1) == [[3, None, None]]
+            assert node.node.stats()["scan_cache"]["pending"] == 0
+    finally:
+        node.stop()

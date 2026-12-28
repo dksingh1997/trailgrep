@@ -27,6 +27,7 @@ from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 
 from ... import searchguard
+from ...cluster import telemetry
 from .. import EngineError
 
 __all__ = ["Fan", "default_workers", "scan", "page", "WORKERS_VARIABLE",
@@ -103,6 +104,11 @@ class Fan(object):
         #: search, or between two.
         self.replaced = 0
 
+    def alive(self) -> int:
+        """Actual workers. A lazy pool starts with no children."""
+        pool = self._pool
+        return sum(process.is_alive() for process in list(getattr(pool, "_pool", ())))
+
     def worth(self, chunks: int, rows: int) -> bool:
         """Whether a search that reads this much is handed to the workers."""
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
@@ -146,7 +152,9 @@ class Fan(object):
                 self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
-                    self._pool = multiprocessing.get_context("spawn").Pool(self.workers)
+                    self._pool = multiprocessing.get_context("spawn").Pool(
+                        self.workers, initializer=telemetry.attach_worker,
+                        initargs=(telemetry.worker_slots(self.workers),))
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
