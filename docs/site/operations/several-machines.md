@@ -123,9 +123,17 @@ reused answers, `shared` counts requests that joined a scan already running, and
 `misses` counts new scans, all measured in chunks. Check these alongside latency
 for first-time queries. A high hit rate can hide the cost of a cold scan.
 
-Each node retains up to 64 MiB of encoded answers in memory, separate from the
-disk cache above. Allow additional memory for Python objects, active requests
-and workers. Restarting a node clears the in-memory cache.
+Each node keeps up to 64 MiB of per-chunk scan answers. An additional 8 MiB
+stores encoded replies for exact repeats of an entire scan or page request.
+This second cache holds up to 512 replies, each at most 512 KiB. Its
+`reply_cache` counters measure requests, while `scan_cache` counts chunks
+only when the full reply was unavailable. Both report `entries` and `bytes`.
+
+The planner still discovers the live segments for each query. A change to the
+requested segments, rows, order, query or footer version changes the cache key.
+The node authenticates each request and signs each response. A restart clears
+both in-memory caches. Allow separate space for the disk cache, Python objects,
+active requests and workers.
 
 ## Ingest nodes
 

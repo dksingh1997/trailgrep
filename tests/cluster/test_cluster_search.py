@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -689,3 +690,107 @@ def test_concurrent_cold_searches_wait_for_the_same_discovery():
             assert len(calls) == 1
     finally:
         fan.close()
+
+
+def test_exact_reply_is_authenticated_and_signed_for_each_request(tmp_path, monkeypatch):
+    node = Running(str(tmp_path))
+    payload = wire.dumps(_scan_payload(1))
+    calls = []
+
+    def scan(body, items, footers):
+        calls.append(items)
+        return [[1, None, None]]
+
+    monkeypatch.setattr(node.node, "_scan", scan)
+    try:
+        for offset in (0, -10):
+            headers = dict(signing.sign(KEY, "POST", SCAN_PATH, payload, time.time() + offset))
+            status, signature, data = _request(node, "POST", SCAN_PATH, payload, headers)
+            assert status == 200 and wire.loads(data) == {"results": [[1, None, None]]}
+            assert signing.verify_reply(KEY, headers[signing.SIGNATURE_HEADER], 200, data, signature)
+        assert _request(node, "POST", SCAN_PATH, payload)[0] == 401
+        assert len(calls) == 1
+        stats = node.node.stats()
+        assert stats["reply_cache"]["hits"] == 1 and stats["refused"] == 1
+        assert stats["scans"] == stats["chunks"] == 2
+    finally:
+        node.stop()
+
+
+def test_exact_reply_identity_and_failure_recovery(tmp_path, monkeypatch):
+    engine = open_engine("chunk", str(tmp_path), scan_workers=0, search_nodes=())
+    node = SearchNode(engine, KEY)
+    calls = []
+
+    def answer(path, payload):
+        calls.append(path)
+        if len(calls) == 1:
+            return {"error": {"kind": "engine", "message": "retry"}}
+        if len(calls) == 2:
+            return {"results": [[]]}  # Short page, must be retried.
+        if path == SCAN_PATH:
+            return {"results": [[1, None, None]]}
+        return {"results": wire.pack([[({"n": n}, n) for n in payload["items"][0][4]]])}
+
+    monkeypatch.setattr(node, "answer", answer)
+    item = ["tg-fan/one.tgs", 1024, 1, INDEX, [7, 8]]
+    payload = wire.dumps({"items": [item]})
+    try:
+        assert "error" in wire.loads(node.encoded_answer(PAGE_PATH, payload))
+        assert wire.loads(node.encoded_answer(PAGE_PATH, payload)) == {"results": [[]]}
+        complete = node.encoded_answer(PAGE_PATH, payload)
+        assert node.encoded_answer(PAGE_PATH, payload) == complete
+        assert len(calls) == 3
+        for field, value in enumerate(["tg-fan/two.tgs", 42, 2, "other", [8, 7]]):
+            changed = list(item)
+            changed[field] = value
+            node.encoded_answer(PAGE_PATH, wire.dumps({"items": [changed]}))
+        node.encoded_answer(PAGE_PATH, wire.dumps({"items": [item], "footers": {}}))
+        node.encoded_answer(SCAN_PATH, payload)
+        assert len(calls) == 10
+        assert node.stats()["reply_cache"]["hits"] == 1
+        for _ in range(2):
+            assert "error" in wire.loads(node.encoded_answer(SCAN_PATH, b"invalid"))
+    finally:
+        node.close()
+
+
+def test_reply_limits_and_duplicate_fills(monkeypatch):
+    cache = searchnode._Replies()
+    one, two, three = [(SCAN_PATH, bytes([n])) for n in range(3)]
+    monkeypatch.setattr(searchnode, "_REPLY_ENTRIES", 2)
+    monkeypatch.setattr(searchnode, "_REPLY_BYTES", 8)
+    monkeypatch.setattr(searchnode, "_REPLY_ITEM_BYTES", 6)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: cache.put(one, b"one", 1), range(20)))
+    assert cache.stats()["bytes"] == 3
+    cache.put(two, b"two", 1)
+    assert cache.get(one) == (b"one", 1)
+    cache.put(three, b"3", 1)
+    assert cache.get(two) is None and cache.stats()["bytes"] == 4
+    cache.put(two, b"1234567", 1)
+    assert cache.get(two) is None
+    cache.put(two, b"123456", 1)
+    assert cache.get(one) is None and cache.stats()["bytes"] == 7
+
+
+def test_warm_replies_do_not_hide_new_writes_or_a_recreated_index(tmp_path):
+    root = str(tmp_path / "chunks")
+    alone, _ = filled(root)
+    node = Running(root)
+    planner = planner_of(root, [node.url])
+    body = BODIES[2]
+    try:
+        for _ in range(2):
+            assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+        assert node.node.stats()["reply_cache"]["hits"] > 0
+        alone.ingest(INDEX, _events()[:800])
+        assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+        alone.delete_index(INDEX)
+        alone.create_index(INDEX)
+        alone.ingest(INDEX, _events()[-800:])
+        assert _same(alone.search([INDEX], body), planner.search([INDEX], body))
+    finally:
+        planner.close()
+        node.stop()
+        alone.close()

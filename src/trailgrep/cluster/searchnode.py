@@ -62,6 +62,51 @@ _JOBS = itertools.count(1)
 _SCAN_BYTES = 64 << 20
 _SCAN_ENTRIES = 65536
 _SCAN_ITEM_BYTES = 256 << 10
+_REPLY_BYTES = 8 << 20
+_REPLY_ENTRIES = 512
+_REPLY_ITEM_BYTES = 512 << 10
+
+
+class _Replies:
+    """Encoded answers for exact batches of immutable chunks on one node.
+
+    The planner still discovers the live segments and sends every RPC. The key
+    includes the operation and all the wire bytes, including the ordered items,
+    segment identities, row selectors, scan flags, query and footer versions.
+    Store only the reply body. Sign it for the current authenticated request.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.saved: OrderedDict[Tuple[str, bytes], Tuple[bytes, int]] = OrderedDict()
+        self.size = self.hits = self.misses = 0
+
+    def get(self, key: Tuple[str, bytes]) -> Optional[Tuple[bytes, int]]:
+        with self.lock:
+            item = self.saved.get(key)
+            if item is None:
+                self.misses += 1
+            else:
+                self.saved.move_to_end(key)
+                self.hits += 1
+            return item
+
+    def put(self, key: Tuple[str, bytes], data: bytes, chunks: int) -> None:
+        if len(data) > min(_REPLY_BYTES, _REPLY_ITEM_BYTES):
+            return
+        with self.lock:
+            # Another request can have filled this entry while we were reading.
+            if key in self.saved:
+                return
+            self.saved[key] = data, chunks
+            self.size += len(data)
+            while self.size > _REPLY_BYTES or len(self.saved) > _REPLY_ENTRIES:
+                self.size -= len(self.saved.popitem(last=False)[1][0])
+
+    def stats(self) -> Dict[str, int]:
+        with self.lock:
+            return {"hits": self.hits, "misses": self.misses,
+                    "entries": len(self.saved), "bytes": self.size}
 
 
 class _Scans:
@@ -162,6 +207,7 @@ class SearchNode(object):
         self._fan: Optional[fanout.Fan] = None
         self._fan_lock = threading.Lock()
         self._scans = _Scans()
+        self._replies = _Replies()
         self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
                         "busy_seconds": 0.0}
         self._count_lock = threading.Lock()
@@ -295,6 +341,7 @@ class SearchNode(object):
             out: Dict[str, Any] = dict(self._counts)
         out["busy_seconds"] = round(out["busy_seconds"], 3)
         out["scan_cache"] = self._scans.stats()
+        out["reply_cache"] = self._replies.stats()
         out["workers"] = max(1, self.workers)
         out["uptime_seconds"] = round(time.time() - self.started, 1)
         bucket = self.engine.bucket
@@ -305,6 +352,29 @@ class SearchNode(object):
 
             out["bucket"] = open_bucket(bucket.spec).stats()
         return out
+
+    def encoded_answer(self, path: str, body: bytes) -> bytes:
+        """Only called after authenticating a POST. Never reuse errors or signatures."""
+        key = (path, hashlib.sha256(body).digest())
+        hit = self._replies.get(key)
+        if hit is not None:
+            data, chunks = hit
+            self._count("scans" if path == SCAN_PATH else "pages")
+            self._count("chunks", chunks)
+            return data
+        try:
+            payload = wire.loads(body)
+            answer = self.answer(path, payload)
+            data = wire.dumps(answer)
+        except wire.WireError as err:
+            return wire.dumps({"error": {"kind": "wire", "message": str(err)}})
+        results = answer.get("results")
+        if isinstance(results, list) and results and len(results) == len(payload["items"]):
+            if path == SCAN_PATH or (path == PAGE_PATH and all(
+                    isinstance(rows, list) and len(rows) == len(item[4])
+                    for rows, item in zip(results, payload["items"]))):
+                self._replies.put(key, data, len(results))
+        return data
 
     def answer(self, path: str, payload: Any) -> Dict[str, Any]:
         """The answer to a signed request, as `{"results": ...}` or `{"error": ...}`.
@@ -404,12 +474,8 @@ class _Handler(BaseHTTPRequestHandler):
         signature = self._signed("POST", body)
         if signature is None:
             return
-        try:
-            payload = wire.loads(body)
-        except wire.WireError as err:
-            self._reply(signature, {"error": {"kind": "wire", "message": str(err)}})
-            return
-        self._reply(signature, node.answer(self.path, payload))
+        data = node.encoded_answer(self.path, body)
+        self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
 
 
 class _Server(ThreadingHTTPServer):
