@@ -664,3 +664,47 @@ def test_deadline_retires_a_frozen_pool_and_new_work_can_run():
         assert fan._map(again, _part, [43]) == [43]
     finally:
         fan.close()
+
+
+def test_retired_pool_error_cannot_disable_its_replacement(monkeypatch):
+    """A concurrent cancellation can retire this pool just before submission."""
+    fan = fanout.Fan(2)
+    ended = []
+    monkeypatch.setattr(fanout, "_end", ended.append)
+    replacement = object()
+
+    class Retired:
+        def map_async(self, *args):
+            # Model a cancellation and another caller's _begin between the
+            # ownership check and multiprocessing's call to _check_running.
+            with fan._lock:
+                fan._pool = replacement
+            raise ValueError("Pool not running")
+
+    pool = fan._pool = Retired()
+    assert fan._map(pool, _part, [1]) is None
+    assert fan._pool is replacement and fan.workers == 2
+    assert ended == []
+
+
+def test_client_disconnect_during_worker_processing_retires_abandoned_work():
+    import threading
+
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    cancelled = threading.Event()
+    timer = threading.Timer(0.05, cancelled.set)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [12]) == [12]
+        with searchguard.budget(5, cancelled.is_set):
+            timer.start()
+            with pytest.raises(searchguard.SearchCancelled):
+                fan._map(pool, _sleeps, [30.0, 30.0])
+        assert fan.replaced == 1 and fan._pool is None
+        again, _ = fan._begin()
+        assert fan._map(again, _part, [13]) == [13]
+    finally:
+        timer.cancel()
+        fan.close()

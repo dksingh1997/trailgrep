@@ -171,7 +171,9 @@ class Fan(object):
             with self._lock:
                 # What the pool was started with, not what it has now: one whose
                 # worker ended after `_begin` looked is then seen at the first look.
-                started_with = self._members if self._pool is pool else None
+                if self._pool is not pool:
+                    return None
+                started_with = self._members
             if started_with is None:
                 started_with = _workers_of(pool)
             waited = pool.map_async(function, tasks, 1)
@@ -206,8 +208,14 @@ class Fan(object):
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
         except Exception:  # noqa: BLE001 - a pool that broke: read the chunks here instead
-            self.close()
-            self.workers = 0
+            # A concurrent cancellation can retire this pool between _begin
+            # and map_async. Never disable workers belonging to its successor.
+            with self._lock:
+                if self._pool is not pool:
+                    return None
+                self._pool = None
+                self.workers = 0
+            _end(pool)
             return None
         return [result for part in parts for result in part]
 
