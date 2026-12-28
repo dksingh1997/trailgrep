@@ -2056,3 +2056,31 @@ def test_reader_with_metrics_disabled_keeps_probes_but_never_serves_counters(tmp
         assert _request(node, "GET", HEALTH_PATH)[0] == 200
     finally:
         node.stop()
+
+
+@pytest.mark.parametrize("budget", ["", "500"])
+def test_fast_reader_reply_keeps_the_socket_timeout_unless_budget_is_shorter(monkeypatch, budget):
+    import io
+    from types import SimpleNamespace
+
+    from trailgrep.cluster import searchnode
+    from trailgrep.cluster.readerpool import ReaderPool
+
+    # This handler starts with the server's 10 s timeout and a complete request.
+    changes, replies = [], []
+    node = SimpleNamespace(key=KEY, admission=ReaderPool(), encoded_answer=lambda *_: b"{}")
+    handler = object.__new__(searchnode._Handler)
+    handler.server = SimpleNamespace(node=node)
+    handler.connection = SimpleNamespace(gettimeout=lambda: 10.0, settimeout=changes.append)
+    handler.path = SCAN_PATH
+    handler.rfile = io.BytesIO(b"{}")
+    handler.headers = {"Content-Length": "2", "X-Trailgrep-Budget-Ms": budget}
+    handler._signed = lambda *args: "test"
+    handler._send = lambda code, *args: replies.append(code)
+    monkeypatch.setattr(searchnode, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    handler.do_POST()
+    assert replies == [200]
+    if budget:
+        assert len(changes) == 1 and 0 < changes[0] <= 0.5
+    else:
+        assert not changes

@@ -582,7 +582,9 @@ class _Handler(BaseHTTPRequestHandler):
         text = self.headers.get("X-Trailgrep-Budget-Ms", "")
         if text and len(text) <= 10 and text.isascii() and text.isdigit():
             limit = min(limit, max(1, int(text)) / 1000)
-        next_poll = 0.0
+        # The body read below detects a closed connection. Polling beforehand
+        # usually just sees the incoming body of a short cached request.
+        next_poll = time.monotonic() + 0.05
 
         def disconnected() -> bool:
             nonlocal next_poll
@@ -603,8 +605,10 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             with searchguard.budget(limit, cancelled=disconnected), node.admission.request(length):
                 remaining = searchguard.remaining()
-                if remaining:
-                    self.connection.settimeout(min(10.0, remaining))
+                if remaining is not None:
+                    timeout = min(10.0, max(0.001, remaining))
+                    if timeout != self.connection.gettimeout():
+                        self.connection.settimeout(timeout)
                 body = self.rfile.read(length)
                 if len(body) != length:
                     self.close_connection = True
