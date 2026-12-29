@@ -4,6 +4,7 @@ event of a check records."""
 
 import os
 import sys
+import threading
 import time
 
 import pytest
@@ -63,6 +64,50 @@ def finished(env, job_id):
             return job.view()
         time.sleep(0.01)
     raise AssertionError("the check did not end")
+
+
+def test_feed_hunt_waits_for_system_capacity_and_shares_it_with_scheduled_rules(env, monkeypatch):
+    from trailgrep.query import parse
+
+    for i in range(11):
+        env.ok("POST", "/v1/rules", dict(BAD_RULE, id="test.listed-address-%02d" % i),
+               status=201)
+    assert env.service.hunt_workers == 4
+    # Keep the real scoped runner, lookup and engine. A slow read makes all four
+    # hunt workers overlap even on this two-event fixture.
+    engine = env.app.engine
+    original = engine.search
+    lock = threading.Lock()
+    overlap, scheduled = threading.Event(), threading.Event()
+    running = peak = 0
+    calls = []
+
+    def slow(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+            calls.append(threading.current_thread().name)
+            if running == 2:
+                overlap.set()
+        try:
+            assert scheduled.wait(5)
+            time.sleep(0.03)
+            return original(*args, **kwargs)
+        finally:
+            with lock:
+                running -= 1
+
+    monkeypatch.setattr(engine, "search", slow)
+    job_id = env.service.feed_refreshed("bad_ips", added=1)
+    assert overlap.wait(5)
+    scheduled.set()
+    env.service._system_run(parse("eventName=CreateAccessKey"), engine, None, None, 2)
+    view = finished(env, job_id)
+    assert peak == 2
+    assert calls.index(threading.current_thread().name) < 12
+    assert len(view["rules"]) == view["summary"]["would_raise"] == 12
+    assert all(not row["error"] for row in view["rules"])
 
 
 def test_the_tables_that_hold_indicators():
