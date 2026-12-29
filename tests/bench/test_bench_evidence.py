@@ -86,3 +86,42 @@ def test_timed_evidence_never_overwrites_existing_output(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         timed_metrics.main(["--run", str(tmp_path), "--oracle", str(path), "--out", str(path)])
     assert path.read_text() == "original"
+
+
+@pytest.mark.parametrize("observed", [False, True])
+def test_disk_drill_requires_an_observed_writer_enospc(tmp_path, monkeypatch, capsys, observed):
+    """Simulate counters only. Never consume host disk to test the decision."""
+    import sys
+    import types
+
+    fixture = types.ModuleType("test_ingest_support")
+    fixture.cloudtrail_file = lambda events: b""
+    fixture.sample_event = lambda number: {}
+    monkeypatch.setitem(sys.modules, fixture.__name__, fixture)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setenv(disk_pressure.MIN_FREE, "0")
+    monkeypatch.setattr(disk_pressure, "ROOT", tmp_path)
+    monkeypatch.setattr(disk_pressure, "isolated", lambda: True)
+    monkeypatch.setattr(disk_pressure, "_fill", lambda stream: None)
+    monkeypatch.setattr(disk_pressure, "shutil", SimpleNamespace(
+        disk_usage=lambda path: SimpleNamespace(free=1)))
+    answers = iter([dict(ok=ok, events=n) for ok, n in (
+        (True, 100), (False, 0), (False, 0), (True, 100), (True, 0))])
+    monkeypatch.setattr(disk_pressure, "Claimer",
+                        lambda *a, **kw: SimpleNamespace(run=lambda: next(answers)))
+    states = iter([dict(events=100, held=0), dict(events=200, held=0, left=0, failed=0)])
+    monkeypatch.setattr(disk_pressure, "job_status", lambda settings: next(states))
+    monkeypatch.setattr(disk_pressure, "open_engine", lambda *a, **kw: SimpleNamespace(
+        ingest=None, close=lambda: None, verify_index=lambda *a, **kw: dict(events=200, unresolved=[])))
+
+    def inject(ingest, pad, failures):
+        if observed:
+            failures.append(errno.ENOSPC)
+
+    monkeypatch.setattr(disk_pressure, "_full_disk_ingest", inject)
+    if observed:
+        disk_pressure.run()
+        assert json.loads(capsys.readouterr().out)["enospc"] is True
+    else:
+        with pytest.raises(RuntimeError, match="did not encounter ENOSPC"):
+            disk_pressure.run()

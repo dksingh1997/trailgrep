@@ -51,6 +51,7 @@ def test_never_accept_partial_results_even_if_count_is_right():
 
 @pytest.mark.parametrize("name,value", [
     ("--readers", "0"), ("--batch-events", "16001"), ("--duration-seconds", "nan"),
+    ("--max-rss-growth-mib", "100000"), ("--sample-seconds", "4800"),
     ("--sample-seconds", "inf"), ("--window-samples", "0"), ("--max-fd-growth", "-1"),
 ])
 def test_invalid_traffic_or_thresholds_do_not_start(tmp_path, name, value):
@@ -81,7 +82,7 @@ def test_sustained_rss_growth_and_inflated_initial_windows(series):
 
 def test_partial_soak_cannot_pass_by_taking_more_samples():
     trend = soak.Trend(3, 3, {"rss_bytes": 64 << 20})
-    for _ in range(100):
+    for _ in range(480):
         trend.observe({"rss_bytes": 500})
     for requested, elapsed in [(6, 6), (6, 28800), (28800, 28799), (36000, 28800)]:
         assert soak._status(trend, elapsed, requested) == "insufficient_duration"
@@ -107,7 +108,25 @@ def test_saved_soak_needs_completed_continuous_evidence(tmp_path):
     path.write_text(json.dumps(report))
     log = tmp_path / "samples.jsonl"
     log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    report.update(samples_sha256=soak.evidence.checksum(log), started_unix=1000, finished_unix=29801)
+    path.write_text(json.dumps(report))
     assert soak.main(["--out", str(tmp_path), "--verify"]) == 0
+    for changes in ({"samples_sha256": "0" * 64}, {"finished_unix": 1006},
+                    {"limits": dict(limits, rss_bytes=100000 << 20),
+                     "config": dict(args, max_rss_growth_mib=100000)}):
+        path.write_text(json.dumps(dict(report, **changes)))
+        assert not soak.verify(tmp_path)
+    # Resealing a thin or stretched stream cannot make its sampling cadence valid.
+    for spacing, cycle in ((4800, 4800), (60, .1)):
+        count = 28800 // spacing
+        changed = [dict(r, elapsed_seconds=r["sample"] * spacing, cycle_seconds=cycle)
+                   for r in rows[:count]]
+        log.write_text("".join(json.dumps(r) + "\n" for r in changed))
+        path.write_text(json.dumps(dict(report, last_sample=changed[-1], samples=count,
+            totals=dict(batches=2 * count, searches=2 * count, events=256 * count),
+            samples_sha256=soak.evidence.checksum(log))))
+        assert not soak.verify(tmp_path)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
     for change in [dict(status="failed", error_type="KeyboardInterrupt"), dict(samples=479),
                    dict(elapsed_seconds=28799), dict(totals={})]:
         path.write_text(json.dumps(dict(report, **change)))
