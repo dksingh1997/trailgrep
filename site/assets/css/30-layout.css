@@ -215,6 +215,11 @@ html:not(.js) .nav-toggle {
   }
 }
 
+@media (max-width: 23rem) {
+  .header-row:has(.header-login) .brand-name { display: none; }
+  .header-row:has(.header-login) { gap: var(--s-2); }
+}
+
 @media (max-width: 34rem) {
   .header-tools .header-cta,
   .search-open-label,

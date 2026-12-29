@@ -340,6 +340,20 @@ in the app bundle is the local sign-in landscape in `styles/art/`. The public we
 uses that landscape and two additional images from its own assets folder. No
 third-party fonts, image hosts or analytics are needed.
 
+To preview the public landing page and a real sign-in together, start the seeded
+demo and the website in separate terminals from the repository root.
+
+```sh
+PYTHONPATH=src python3 web/dev_server.py --demo --port 8290
+python3 site/build.py --serve --port 8000 --app-url http://127.0.0.1:8290/
+```
+
+Open `http://127.0.0.1:8000/` and select **Sign in**. Use the disposable demo
+credentials printed by the server. A new, empty workspace still opens first-admin
+setup. An existing session goes straight to Home. For a deployed site, pass the
+HTTPS root of your own workspace to `--app-url`. Without a workspace URL the
+public header links to the quick start. Never point a published site at a demo.
+
 To review the flow, run the empty demo first and visit setup at a narrow width.
 Then start the seeded demo, open an example on Home, change its time window, run it,
 and return Home. Check that the search control appears once, that the time window

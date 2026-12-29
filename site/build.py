@@ -36,6 +36,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--pages", default=None, help="marketing pages folder (default: site/pages)")
     parser.add_argument("--bench-results", default=None,
                         help="folder of benchmark result JSON files (default: bench/results)")
+    parser.add_argument("--app-url", default="",
+                        help="link Sign in to your Trailgrep workspace (HTTPS or local loopback)")
     parser.add_argument("--repo-url", default="",
                         help="repository URL; makes the edit-this-page path a link")
     parser.add_argument("--allow-broken-links", action="store_true",
@@ -52,7 +54,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     config = builder.Config(out=args.out, base_url=args.base_url, relative=args.relative,
                             docs_dir=args.docs, pages_dir=args.pages, bench_dir=args.bench_results,
-                            site_url=args.site_url, repo_url=args.repo_url,
+                            site_url=args.site_url, repo_url=args.repo_url, app_url=args.app_url,
                             allow_broken_links=args.allow_broken_links)
     try:
         result = builder.build(config)

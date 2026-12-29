@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from typing import Dict, List, Optional
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from . import brand, checks, components, docslayout, marketing, search
@@ -30,7 +31,8 @@ class Config(object):
     def __init__(self, out: Optional[str] = None, base_url: str = "/", relative: bool = False,
                  docs_dir: Optional[str] = None, pages_dir: Optional[str] = None,
                  assets_dir: Optional[str] = None, bench_dir: Optional[str] = None,
-                 site_url: str = "", repo_url: str = "", allow_broken_links: bool = False) -> None:
+                 site_url: str = "", repo_url: str = "", allow_broken_links: bool = False,
+                 app_url: str = "") -> None:
         self.out = out or os.path.join(HERE, "dist")
         self.base_url = base_url
         self.relative = relative
@@ -40,6 +42,7 @@ class Config(object):
         self.bench_dir = bench_dir or os.path.join(REPO, "bench", "results")
         self.site_url = site_url
         self.repo_url = repo_url
+        self.app_url = app_url
         self.allow_broken_links = allow_broken_links
 
 
@@ -110,6 +113,25 @@ def _robots(urls: Urls) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _workspace_url(value: str) -> str:
+    """Only link to a configured workspace. Keep credentials out of generated pages."""
+    if not value:
+        return ""
+    try:
+        url = urlsplit(value)
+        local = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")
+        if ((url.scheme == "https" or local) and url.hostname and url.port != 0
+                and url.username is None and not url.query and not url.fragment
+                and "\\" not in value and not any(c.isspace() or ord(c) < 32 for c in value)):
+            return value
+    except ValueError:
+        pass
+    raise BuildError("Invalid --app-url", [
+        "Use an HTTPS workspace URL without credentials, query or fragment. "
+        "HTTP is allowed on localhost, 127.0.0.1 and [::1] for local previews."
+    ])
+
+
 def build(config: Config, write: bool = True) -> Result:
     """Build the site. Raises `BuildError` on broken links (unless allowed) and on
     content errors. With `write=False` nothing touches the disk."""
@@ -117,7 +139,7 @@ def build(config: Config, write: bool = True) -> Result:
     result.out = config.out
     urls = Urls(config.base_url, config.relative, config.site_url)
     docs = DocsTree(config.docs_dir).load()
-    ctx = Context(urls, docs, config.repo_url)
+    ctx = Context(urls, docs, config.repo_url, _workspace_url(config.app_url))
 
     assets = _assets(config)
     for name, content in assets.items():

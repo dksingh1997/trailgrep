@@ -21,10 +21,11 @@ def esc(text: object) -> str:
 class Context(object):
     """What templates need: URL rules, the docs tree and build options."""
 
-    def __init__(self, urls: Urls, docs: DocsTree, repo_url: str = "") -> None:
+    def __init__(self, urls: Urls, docs: DocsTree, repo_url: str = "", app_url: str = "") -> None:
         self.urls = urls
         self.docs = docs
         self.repo_url = repo_url.rstrip("/")
+        self.app_url = app_url
 
     def target(self, target: str) -> str:
         """Turn a navigation target into a site path. `doc:<file.md>` names a docs page
@@ -71,14 +72,16 @@ def header(ctx: Context, current: str) -> str:
         '<kbd aria-hidden="true">/</kbd></button>\n'
         '<button class="theme-toggle" type="button" aria-label="Switch between light and '
         'dark theme"><span class="theme-icon" aria-hidden="true"></span></button>\n'
-        '<a class="btn btn-primary btn-small header-cta" href="%(start)s">Get started</a>\n'
+        '<a class="btn btn-primary btn-small %(cta_class)s" href="%(start)s">%(cta_label)s</a>\n'
         '</div>\n</div>\n</header>\n'
     ) % {
         "home": esc(ctx.href("", current)),
         "name": esc(brand.PRODUCT),
         "logo": brand.LOGO_MARK,
         "items": "".join(items),
-        "start": esc(ctx.href("doc:getting-started/index.md", current)),
+        "start": esc(ctx.app_url or ctx.href("doc:getting-started/index.md", current)),
+        "cta_class": "header-login" if ctx.app_url else "header-cta",
+        "cta_label": "Sign in" if ctx.app_url else "Get started",
     }
 
 

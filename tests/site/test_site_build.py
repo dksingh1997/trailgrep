@@ -53,6 +53,32 @@ def test_page_urls_follow_the_source_tree():
     assert "_assets/diagram.svg" in tree.assets and "_assets/diagram.svg" not in tree.pages
 
 
+def test_public_site_without_workspace_links_to_getting_started(built):
+    _, result = built
+    header = page(result, "").find("header")
+    assert header.find("a", class_="header-cta").text == "Get started"
+    assert not header.find("a", class_="header-login")
+
+
+@pytest.mark.parametrize("url", ["https://logs.example.org/trailgrep/", "http://127.0.0.1:8290/"])
+def test_configured_site_links_to_workspace_from_home_and_docs(tmp_path, url):
+    result = lib.build(tmp_path, write=False, app_url=url)
+    for path in ("", "docs/query/"):
+        action = page(result, path).find("a", class_="header-login")
+        assert action.text == "Sign in"
+        assert action.attrs["href"] == url
+
+
+@pytest.mark.parametrize("url", [
+    "javascript:bad()", "//example.org/", "https://user:pass@example.org",
+    "http://example.org/", "http://localhost.example.org", "https://example.org/?token=demo",
+    "https://example.org:bad/", "http://127.0.0.1:100000", "https://example.org/#token",
+])
+def test_site_refuses_unsafe_workspace_links(tmp_path, url):
+    with pytest.raises(builder.BuildError, match="Invalid --app-url"):
+        lib.build(tmp_path, write=False, app_url=url)
+
+
 # -- navigation --------------------------------------------------------------------------
 
 def test_navigation_is_ordered_by_section_then_order(built):
