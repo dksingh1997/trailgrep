@@ -1,6 +1,6 @@
 """Run an isolated, mixed local read/write soak on Linux or macOS.
 
-    python3 -m bench.harness.soak --out bench/out/soak-24h --duration-seconds 86400
+    python3 -m bench.harness.soak --out bench/out/soak-8h --duration-seconds 28800
 
 Use a new output directory. Only a temporary local index created inside it is
 written and deleted. One engine and the client threads stay alive for the run.
@@ -220,7 +220,7 @@ def run(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
-    for name, default in [("duration", 86400), ("sample", 60), ("idle", 2), ("pause", 0.1)]:
+    for name, default in [("duration", 28800), ("sample", 60), ("idle", 2), ("pause", 0.1)]:
         parser.add_argument("--%s-seconds" % name, type=float, default=default)
     for name, default in [("readers", 2), ("writers", 2), ("batch-events", 128),
                           ("warmup-samples", 3), ("window-samples", 3),

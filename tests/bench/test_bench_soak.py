@@ -58,3 +58,11 @@ def test_invalid_traffic_or_thresholds_do_not_start(tmp_path, name, value):
     with pytest.raises(SystemExit):
         soak.main(["--out", str(out), name, value])
     assert not out.exists()
+
+
+def test_default_soak_is_eight_hours_and_can_be_overridden(tmp_path, monkeypatch):
+    durations = []
+    monkeypatch.setattr(soak, "run", lambda args: durations.append(args.duration_seconds))
+    soak.main(["--out", str(tmp_path)])
+    soak.main(["--out", str(tmp_path), "--duration-seconds", "3600"])
+    assert durations == [8 * 3600, 3600]

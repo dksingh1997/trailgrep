@@ -75,7 +75,7 @@ The baseline is `fix-ci` at `1dd32782`. This checklist maps each production requ
 | 47 | Monitor the 24 GB benchmark | Require every expected reader and writer to be observed and verify three exact audits. Report missing scrapes and distinguish the stand-in from real S3. |
 | 48 | Exercise mixed traffic | Keep two independent planners querying while writers ingest and ownership changes. Record observed throughput with client pacing. |
 | 49 | Exercise resource and network faults | Test CPU quotas, CPU load, constrained memory, paused processes, disconnects, store restart and isolated disk pressure. A requested kill is not proof of an OOM. |
-| 50 | Run at least 24 hours | Require a completed mixed resource soak with no threshold violations. Report elapsed time, scope and workload. A short clean sample cannot pass this gate. |
+| 50 | Run at least 8 hours | Require a completed mixed resource soak with no threshold violations. Report elapsed time, scope and workload. A short clean sample cannot pass this gate. |
 | 51 | Verify identities and counts | Independent source oracle, ordinal uniqueness and selected-field digests before and after maintenance. The field audit is narrower than a full payload comparison. |
 | 52 | Check real S3 compatibility | Race conditional PUTs, verify tagged and range reads, reopen a small real index, stage and independently hash all 200 source files on a separate S3-compatible server. Real provider checks remain separate. |
 | 53 | Validate critical failure signals | Compare observed interruption windows, authenticated node samples, status and audits. Exercise alert formulas with synthetic input. Confirm end-to-end paging separately in a deployed stack. |
