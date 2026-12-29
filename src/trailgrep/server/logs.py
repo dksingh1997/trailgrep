@@ -65,7 +65,18 @@ def scrub(text: Any) -> str:
     out = text if isinstance(text, str) else str(text)
     if "tgk_" in out or "pl" in out or "pscim_" in out or "trailgrep_push_" in out:
         out = _OURS.sub(lambda found: "%s_%s" % (found.group(1), HIDDEN), out)
-    out = _BEARER.sub(lambda found: "%s %s" % (found.group(1), HIDDEN), out)
+    def redact_auth(found: Any) -> str:
+        # Keep ordinary prose such as "the basic idea" or "the bearer of".
+        # Bare schemes, authorization headers and token-shaped strings are
+        # always redacted, even for a very short credential.
+        word = found.group().split()[-1]
+        prefix = found.string[max(0, found.start() - 4):found.start()].lower()
+        if (prefix == "the " and found.group(1) in ("basic", "bearer")
+                and word.isalpha() and word.islower() and len(word) <= 6):
+            return found.group()
+        return "%s %s" % (found.group(1), HIDDEN)
+
+    out = _BEARER.sub(redact_auth, out)
     if "://" in out:
         out = _USERINFO.sub(lambda found: "%s%s@" % (found.group(1), HIDDEN), out)
     chunks = []

@@ -341,3 +341,16 @@ def test_exception_rendering_omits_source_local_variables_and_chained_messages()
     assert "marker" not in rendered and "broken:" in rendered
     assert "RuntimeError" in rendered and "test_server_platform_logs.py" not in rendered
     assert "\n" not in logs.render("text", "line one\r\nforged", 12345)
+
+
+def test_prose_and_safe_error_detail_remain_readable():
+    import errno
+    from trailgrep.core.diagnostics import failure_trace
+    text = "the basic idea is simple and the bearer of bad news arrived"
+    assert logs.scrub(text) == text
+    for value in ["authorization: basic abc", "bearer xyz", "authorization: Bearer x"]:
+        assert "[hidden]" in logs.scrub(value)
+    error = OSError(errno.ENOSPC, "secret detail", "/private/customer")
+    report = failure_trace(error)
+    assert "secret" not in report and "private" not in report
+    assert "space" in report.lower()
