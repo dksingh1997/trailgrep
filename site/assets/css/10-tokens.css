@@ -47,10 +47,12 @@
 
   --trace-ink: #111935;
   --trace-rust: #ab4017;
-  --trace-paper: #fff5ee;
-  --trace-filter: none;
-  --logo-shield: #2b50dc;
-  --logo-print: #ffffff;
+  --lake-blend: multiply;
+  --lake-filter: brightness(1.04);
+  --lake-shade: none;
+  --logo-wing: #2b50dc;
+  --logo-body: #111935;
+  --logo-eye: #ffffff;
 
   --font-display: Charter, "Bitstream Charter", Georgia, serif;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
@@ -91,10 +93,12 @@
     color-scheme: dark;
     --trace-ink: #f2f4ff;
     --trace-rust: #ffb296;
-    --trace-paper: #3d261f;
-    --trace-filter: brightness(1.6) saturate(.72);
-    --logo-shield: #93adff;
-    --logo-print: #121c3e;
+    --lake-blend: normal;
+    --lake-filter: saturate(1.15);
+    --lake-shade: linear-gradient(var(--bg), rgba(24, 28, 41, .92) 28%, rgba(15, 33, 78, .52) 78%, rgba(6, 18, 48, .63));
+    --logo-wing: #93adff;
+    --logo-body: #f2f4ff;
+    --logo-eye: #121c3e;
     --bg: #191a1b;
     --surface: #222426;
     --sunken: #282a2c;
@@ -132,10 +136,12 @@
   color-scheme: dark;
   --trace-ink: #f2f4ff;
   --trace-rust: #ffb296;
-  --trace-paper: #3d261f;
-  --trace-filter: brightness(1.6) saturate(.72);
-  --logo-shield: #93adff;
-  --logo-print: #121c3e;
+  --lake-blend: normal;
+  --lake-filter: saturate(1.15);
+  --lake-shade: linear-gradient(var(--bg), rgba(24, 28, 41, .92) 28%, rgba(15, 33, 78, .52) 78%, rgba(6, 18, 48, .63));
+  --logo-wing: #93adff;
+  --logo-body: #f2f4ff;
+  --logo-eye: #121c3e;
   --bg: #191a1b;
   --surface: #222426;
   --sunken: #282a2c;

@@ -17,9 +17,9 @@ test("the app mark matches the site and favicon geometry", async () => {
   const { logoMark } = await import(join(WEB, "components", "icons.js"));
   const mark = logoMark(32);
   const favicon = readFileSync(join(WEB, "favicon.svg"), "utf8");
-  for (const [selector, keys] of [[".logo-shield", ["d"]], [".logo-print", ["d", "stroke-width", "stroke-linecap"]]]) {
-    const shape = mark.querySelector(selector);
-    for (const key of keys) assert.ok(favicon.includes(key + '="' + shape.getAttribute(key) + '"'));
+  for (const part of ["wing", "body", "eye"]) {
+    const shape = mark.querySelector(".logo-" + part);
+    assert.ok(favicon.includes('d="' + shape.getAttribute("d") + '"'));
   }
 });
 

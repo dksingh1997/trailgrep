@@ -89,9 +89,9 @@ def _assets(config: Config) -> Dict[str, bytes]:
         if os.path.isfile(path):
             files["assets/" + name] = _read(path).encode("utf-8")
     files["assets/favicon.svg"] = brand.FAVICON_SVG.encode("utf-8")
-    # The same vector artwork appears on the public homepage and sign-in.
-    with open(os.path.join(REPO, "web", "styles", "art", "fingerprint.svg"), "rb") as image:
-        files["assets/fingerprint.svg"] = image.read()
+    # The same bundled illustration appears on the public homepage and sign-in.
+    with open(os.path.join(REPO, "web", "styles", "art", "lake.jpg"), "rb") as image:
+        files["assets/lake.jpg"] = image.read()
     for filename in ("ice.jpg", "dune.jpg"):
         with open(os.path.join(HERE, "assets", "art", filename), "rb") as image:
             files["assets/" + filename] = image.read()

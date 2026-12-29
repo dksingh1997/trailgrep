@@ -79,13 +79,13 @@ export function icon(name, opts) {
   );
 }
 
-// The shield carries the same fingerprint as the site and standalone favicon.
+// The swift shares its paths with the site and standalone favicon.
 export function logoMark(size = 32) {
   return s(
     "svg",
     { class: "logo-mark", viewBox: "0 0 40 40", width: size, height: size, "aria-hidden": "true", focusable: "false" },
-    s("path", { class: "logo-shield", d: "M20 1.2 36.6 7v10C36.6 26.3 31 33 20 39 9 33 3.4 26.3 3.4 17V7Z" }),
-    s("path", { class: "logo-print", fill: "none", "stroke-width": 2.5,
-      "stroke-linecap": "round", d: "M10 19C10 4 30 4 30 19M11.5 25c5-3 0-12 8.5-12s6.7 12 5 15M16 28c5-6 1-10 4-10s1.5 9-.5 14" }),
+    s("path", { class: "logo-wing", d: "M.4 2.5 22.8 10.7 24 15.5 15.5 21.1Z M.8 14.7 13.3 22.5 9.5 25Z" }),
+    s("path", { class: "logo-body", d: "M.5 34.6 25.8 15.3 27.1 11.8Q28.7 6.7 34.5 9.5L40 11.9 34.8 13.2 30.3 21.4Q29 24 24 24.8L17.3 26 6.3 38.3 9.5 29Z" }),
+    s("path", { class: "logo-eye", d: "M30.1 11.3a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 1 0-2.3 0" }),
   );
 }

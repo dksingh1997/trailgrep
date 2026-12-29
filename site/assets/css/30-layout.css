@@ -38,8 +38,9 @@
   display: block;
 }
 
-.logo-shield { fill: var(--logo-shield); }
-.logo-print { stroke: var(--logo-print); }
+.logo-wing { fill: var(--logo-wing); }
+.logo-body { fill: var(--logo-body); }
+.logo-eye { fill: var(--logo-eye); }
 
 .site-nav {
   flex: 1 1 auto;

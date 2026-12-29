@@ -36,8 +36,9 @@
   --text-on-danger: #ffffff;
 
   /* Trailgrep mark */
-  --logo-shield: #2b50dc;
-  --logo-print: #ffffff;
+  --logo-wing: #2b50dc;
+  --logo-body: #111935;
+  --logo-eye: #ffffff;
 
   /* Accent (interactive) */
   --accent: #274bcf;
@@ -165,8 +166,9 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --logo-shield: #93adff;
-    --logo-print: #121c3e;
+    --logo-wing: #93adff;
+    --logo-body: #f2f4ff;
+    --logo-eye: #121c3e;
     --bg: #191a1b;
     --surface: #222426;
     --surface-2: #2b2d30;
@@ -254,8 +256,9 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --logo-shield: #93adff;
-  --logo-print: #121c3e;
+  --logo-wing: #93adff;
+  --logo-body: #f2f4ff;
+  --logo-eye: #121c3e;
   --bg: #191a1b;
   --surface: #222426;
   --surface-2: #2b2d30;

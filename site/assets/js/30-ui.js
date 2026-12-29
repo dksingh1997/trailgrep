@@ -103,23 +103,12 @@
     headings.forEach(function (heading) { observer.observe(heading); });
   }
 
-  function initTrace() {
-    Array.prototype.forEach.call(doc.querySelectorAll(".pin[data-event]"), function (pin) {
-      var event = doc.getElementById(pin.getAttribute("data-event"));
-      if (!event) { return; }
-      pin.addEventListener("click", function () {
-        event.open = true;
-      });
-    });
-  }
-
   function start() {
     initTheme();
     initToggle(".nav-toggle", "site-nav");
     initToggle(".docs-nav-toggle", "docs-sidebar");
     if (root.SiteKit && root.SiteKit.highlight) { root.SiteKit.highlight.apply(doc); }
     initCopy();
-    initTrace();
     initToc();
     if (root.SiteKit && root.SiteKit.search) { root.SiteKit.search.init(doc); }
   }

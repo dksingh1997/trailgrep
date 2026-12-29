@@ -35,9 +35,9 @@ def test_index_and_assets_are_served_with_the_right_types(app):
     assert b'<script type="module" src="app.js">' in index.body
     assert get(app, "/index.html").body == index.body
     assert get(app, "/app.js").header("Content-Type") == "text/javascript; charset=utf-8"
-    art = get(app, "/styles/art/fingerprint.svg")
-    assert art.status == 200 and art.header("Content-Type") == "image/svg+xml"
-    assert art.body.startswith(b"<svg ") and len(art.body) < 24000
+    art = get(app, "/styles/art/lake.jpg")
+    assert art.status == 200 and art.header("Content-Type") == "image/jpeg"
+    assert art.body.startswith(b"\xff\xd8") and len(art.body) < 240000
     for name in ("ice", "dune"):
         assert get(app, "/styles/art/%s.jpg" % name).status == 404
     assert get(app, "/lib/api.js?v=1").status == 200
@@ -163,10 +163,10 @@ def test_served_code_has_no_other_origin_or_inline_style():
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
             if name.endswith(".css"):
-                # Only the sign-in banner uses the shared fingerprint. Query
+                # Only the sign-in banner uses the shared landscape. Query
                 # suggestions have their own icons and load no raster assets.
                 if name == "pages.css":
-                    banner = 'url("art/fingerprint.svg")'
+                    banner = 'url("art/lake.jpg")'
                     assert text.count(banner) == 1
                     assert banner in text.split(".auth-brand::before {", 1)[1].split("}", 1)[0]
                     text = text.replace(banner, "")
