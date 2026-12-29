@@ -125,9 +125,7 @@ def test_the_ingest_service_runs_a_command_that_parses():
     service = COMPOSE["services"]["ingest"]
     assert service["profiles"] == ["ingest"]
     probe = service["healthcheck"]["test"]
-    assert probe[:3] == ["CMD", "python", "-c"]
-    compile(probe[3], "<ingest readiness probe>", "exec")
-    assert '"/readyz"' in probe[3] and '"127.0.0.1", 8292' in probe[3]
+    assert probe == ["CMD", "python", "/opt/trailgrep/healthcheck.py"]
     assert service["environment"]["TRAILGREP_NODE_METRICS_LISTEN"] == "0.0.0.0:8292"
     assert service["environment"]["TRAILGREP_METRICS_TOKEN"] is None
     assert service["expose"] == ["8292"] and "ports" not in service
@@ -189,3 +187,59 @@ def test_an_ingest_node_is_given_the_time_to_write_down_where_it_stopped():
     unit = parse_unit(lib.read(os.path.join(SYSTEMD, "trailgrep-ingest-node.service")))
     assert values(unit["Service"], "KillSignal") == ["SIGTERM"]
     assert float(values(unit["Service"], "TimeoutStopSec")[0]) > STOP_SECONDS
+
+
+def test_cluster_tls_overlay_protects_private_ports_and_keeps_keys_separate():
+    from trailgrep.cluster import transport
+
+    overlay = yaml.safe_load(lib.read(os.path.join(DOCKER, "docker-compose.cluster-tls.yml")))
+    for role, service in overlay["services"].items():
+        assert filled(COMPOSE["services"][role]["mem_limit"]) == "4g"
+        env = service["environment"]
+        assert env[transport.REQUIRE] == "1"
+        assert all(mount.endswith(":ro") for mount in service["volumes"])
+        paths = {mount.rsplit(":", 2)[1] for mount in service["volumes"]}
+        if role == "trailgrep":
+            assert paths == {env["SSL_CERT_FILE"]}
+            assert filled(env["TRAILGREP_CHUNK_SEARCH_NODES"]) == "https://search:8291"
+        else:
+            assert paths == {env[transport.CERT], env[transport.KEY]}
+    assert set(overlay["services"]) == {"search", "ingest", "trailgrep"}
+
+
+def test_writer_and_reader_health_checks_follow_actual_node_tls(tmp_path, monkeypatch):
+    import importlib.util
+    import shutil
+    import socket
+    import subprocess
+
+    import pytest
+
+    from trailgrep.cluster import telemetry, transport
+
+    if not shutil.which("openssl"):
+        pytest.skip("requires openssl to issue a temporary certificate")
+    spec = importlib.util.spec_from_file_location("node_health", os.path.join(DOCKER, "healthcheck.py"))
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    cert, key = tmp_path / "chain.crt", tmp_path / "private.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                   check=True, capture_output=True, timeout=30)
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", 0))
+        except PermissionError:
+            pytest.skip("loopback sockets disabled")
+        port = sock.getsockname()[1]
+    env = {transport.CERT: str(cert), transport.KEY: str(key), transport.REQUIRE: "1"}
+    listen = "127.0.0.1:%d" % port
+    for name, value in {**env, telemetry.LISTEN: listen}.items():
+        monkeypatch.setenv(name, value)
+    # Even a busy, unready worker is still alive. Both roles should pass this check.
+    monitor = telemetry.NodeMetrics("writer", dict, lambda: False)
+    with monitor.serve() as server:
+        assert server.scheme == "https"
+        assert monitor.response("/readyz")[0] == 503
+        for variable in (telemetry.LISTEN, "TRAILGREP_LISTEN"):
+            assert check.main({**env, variable: "0.0.0.0:%d" % port}) == 0

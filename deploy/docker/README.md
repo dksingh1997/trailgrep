@@ -334,3 +334,40 @@ on the next service discovery refresh. Scaling uses a fixed host capacity.
   `/opt/trailgrep/app/web/index.html` exists in the container.
 - The project's tests ran on Python 3.9.6 only. The image uses Python 3.12; change it with
   `--build-arg PYTHON_VERSION=3.9` if you hit a difference.
+
+## Cluster HTTPS, limits and probes
+
+The following override was checked locally on 29 December 2026. It has not been
+deployed to a cloud. Keep the files outside the checkout and set `CLUSTER_TLS_DIR`
+to an absolute directory. Install the CA chain and public roots in `ca-bundle.pem`,
+and the two service chains and keys as `reader.crt`, `reader.key`, `writer.crt` and
+`writer.key`. The reader certificate must cover the DNS name `search`. Include the
+private DNS names used by your scraper on the respective certificates. Grant UID
+10001 read access to its mounted files. Keep each key private. Use separate keys
+and certificates per machine for a multi-host installation.
+
+```sh
+export CLUSTER_TLS_DIR=/etc/trailgrep/node-tls
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml --profile ingest config --quiet
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster-tls.yml --profile ingest up -d --build
+```
+
+HTTPS discovery treats each certificate name as one reader. The default
+`https://search:8291` reaches the service as a single target. For several
+independently monitored readers, give each replica a stable private DNS name
+covered by its certificate. Set `TLS_READERS` to a comma-separated list of those
+HTTPS URLs. Check that the planner discovers every expected reader.
+
+Use these same two files on every subsequent Compose invocation. Upgrade readers
+and the planner together so their signed request headers agree. This protects
+private node traffic. Protect the public API separately with a TLS proxy.
+Each container starts with a 4 GiB memory limit. Adjust `SERVER_MEMORY`,
+`SEARCH_MEMORY` and `INGEST_MEMORY` for the actual worker counts and available RAM.
+
+All three health checks use `/healthz` for liveness. For HTTPS the local check
+uses loopback without a hostname check and sends no credentials. External
+scrapers must verify the CA and hostname. Check `/readyz` for worker readiness.
+Docker restarts an exited process with `unless-stopped`. A failing health check
+alone only marks it unhealthy. Alert on a sustained failure and use an orchestrator
+with a liveness restart policy or inspect logs before restarting the affected
+container. Never restart a writer solely because it is applying backpressure.

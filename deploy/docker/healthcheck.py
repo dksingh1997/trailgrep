@@ -4,8 +4,8 @@ Exits 0 when the server answers 200, 1 otherwise. Standard library only, so the 
 needs no curl. The address comes from TRAILGREP_LISTEN (default 127.0.0.1:8280); a wildcard
 bind address is replaced by the loopback address.
 
-When TRAILGREP_TLS_CERT and TRAILGREP_TLS_KEY are both set the server speaks HTTPS, and so does
-this check. It does not verify the certificate: the check talks to its own container over
+The API and the two node roles have separate TLS settings. A complete certificate
+and key pair selects HTTPS for the corresponding service. It does not verify the certificate: the check talks to its own container over
 the loopback address, and the certificate names the public host, not 127.0.0.1.
 """
 
@@ -20,9 +20,10 @@ WILDCARDS = ("", "0.0.0.0", "::", "[::]", "*")
 
 
 def tls_on(environ: Dict[str, str]) -> bool:
-    """True when the environment turns on the server's own TLS (both files are named)."""
-    return all((environ.get(name) or "").strip()
-               for name in ("TRAILGREP_TLS_CERT", "TRAILGREP_TLS_KEY"))
+    """Either TLS listener uses the same liveness probe on its own container."""
+    pairs = (("TRAILGREP_TLS_CERT", "TRAILGREP_TLS_KEY"),
+             ("TRAILGREP_CLUSTER_TLS_CERT", "TRAILGREP_CLUSTER_TLS_KEY"))
+    return any(all((environ.get(name) or "").strip() for name in pair) for pair in pairs)
 
 
 def health_url(listen: Optional[str], tls: bool = False) -> str:
@@ -68,7 +69,8 @@ def main(environ: Optional[Dict[str, str]] = None,
          opener: Optional[Callable[..., Any]] = None) -> int:
     environ = os.environ if environ is None else environ
     try:
-        url = health_url(environ.get("TRAILGREP_LISTEN"), tls_on(environ))
+        listen = environ.get("TRAILGREP_NODE_METRICS_LISTEN") or environ.get("TRAILGREP_LISTEN")
+        url = health_url(listen, tls_on(environ))
     except ValueError as error:
         sys.stderr.write("%s\n" % error)
         return 1

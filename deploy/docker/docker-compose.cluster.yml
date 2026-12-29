@@ -11,6 +11,7 @@
 # it has to be a bucket; docs/site/operations/several-machines.md says how each machine
 # is started there.
 #
+# Add -f docker-compose.cluster-tls.yml to enable HTTPS between nodes.
 # Needs Docker Compose v2.20 or later.
 # Status on 26 December 2026: run on one laptop (Docker 28.4, Compose v2.39): one
 # server, two search nodes and two ingest nodes on the shared volume, 400,000 events of
@@ -43,6 +44,7 @@ services:
   # It stays single. It hands the chunks of a large search to the search nodes.
   trailgrep:
     <<: *node
+    mem_limit: ${SERVER_MEMORY:-4g}
     command: ["serve"]
     environment:
       <<: *index
@@ -71,6 +73,7 @@ services:
   # Readers. Each holds nothing but a cache; add and remove them freely.
   search:
     <<: *node
+    mem_limit: ${SEARCH_MEMORY:-4g}
     command: ["node", "search", "--listen", "0.0.0.0:8291"]
     environment:
       <<: *index
@@ -95,6 +98,7 @@ services:
   # them. Started only with `--profile ingest`.
   ingest:
     <<: *node
+    mem_limit: ${INGEST_MEMORY:-4g}
     profiles: ["ingest"]
     command:
       - node
@@ -125,15 +129,8 @@ services:
       - "8292"
     stop_grace_period: 130s
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - >-
-          import http.client;
-          c = http.client.HTTPConnection("127.0.0.1", 8292, timeout=3);
-          c.request("GET", "/readyz");
-          raise SystemExit(int(c.getresponse().status != 200))
+      # Liveness only. Scrape readiness separately during temporary backpressure.
+      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py"]
       interval: 15s
       timeout: 5s
       start_period: 30s
