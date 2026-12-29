@@ -1,5 +1,7 @@
 # Single-tenant P0 verification checklist
 
+See the [measured local results](single-tenant-p0-validation.md) and [per-run evidence](single-tenant-p0-validation.json) for the implementation tested on this branch.
+
 The baseline is `fix-ci` at `1dd32782`. This checklist maps each production requirement to a control and the evidence needed to accept it. A passing local test establishes the tested conditions only. The [three-VM procedure](../harness/three-vm-validation.md) covers the cloud steps that remain operator-run.
 
 ## Data and recovery
