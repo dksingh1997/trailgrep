@@ -105,6 +105,9 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
         assert 'trailgrep_storage_duration_seconds_count{operation="head"} 2\n' in text
         assert 'trailgrep_storage_inflight 1' not in text
 
+    # Finalize pools left by earlier tests before taking a baseline. The
+    # collection below must release this group without counting old garbage.
+    gc.collect()
     before = set(measurements._groups)
     slots = telemetry.worker_slots(1)
     assert slots is not None

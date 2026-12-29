@@ -824,9 +824,43 @@ def test_one_permanently_stuck_worker_is_recovered_when_the_pool_is_idle(monkeyp
     pool = fan._pool = object()
     ended = []
     monkeypatch.setattr(fanout, "_end", ended.append)
+    ticks = iter(range(5))
     monkeypatch.setattr(fanout, "time", SimpleNamespace(
-        monotonic=lambda: 42.0, sleep=lambda _: None))
-    fan._draining[pool] = [(SimpleNamespace(ready=lambda: False), 1, 5.0)]
+        monotonic=lambda: 42.0, sleep=lambda _: next(ticks)))
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: False), 1, 5.0, 42)]
     fan._drain(pool)
     assert fan.replaced == 1 and fan._pool is None and ended == [pool]
     assert pool not in fan._draining
+
+
+def test_every_worker_stranded_is_replaced_even_with_a_waiting_peer():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _sleeps, [.1, .1]) == [.1, .1]
+        with pytest.raises(searchguard.SearchTimeout), searchguard.budget(.5):
+            fan._map(pool, _sleeps, [20.0, 20.0])
+        with searchguard.budget(8):
+            assert fan._map(pool, _part, [1, 2, 3]) == [1, 2, 3]
+        assert fan.replaced == 1 and fan._pool is not pool
+    finally:
+        fan.close()
+
+
+def test_one_healthy_worker_prevents_retirement_even_if_many_batches_expire():
+    from trailgrep import searchguard
+    from types import SimpleNamespace
+
+    fan = fanout.Fan(2)
+    pool = fan._pool = type("Pool", (), {"active_generations": [3, 4]})()
+    fan._running[pool] = 1
+    intervals = iter((False, True))
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: next(intervals)), 55, 0.0, 3)]
+    fan._drain(pool)
+    assert fan._pool is pool and not fan.replaced
+    pool.tickets = [1, 2]
+    with pytest.raises(fanout.EngineError) as error, searchguard.budget(5):
+        fan._map(pool, _part, [7])
+    assert error.value.status == 429

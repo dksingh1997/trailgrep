@@ -90,9 +90,14 @@ def control_requests() -> Iterator[None]:
 
 class _Queue:
     def __init__(self) -> None:
-        self.cv = threading.Condition()
+        self.lock = threading.Lock()
         self.waiters: deque = deque()
         self.offset = os.getpid()
+        self.held: set[int] = set()
+
+    def wake_head(self) -> None:
+        if self.waiters:
+            self.waiters[0].notify()
 
     def attempt(self, pool: str) -> Any:
         if fcntl is None:
@@ -101,6 +106,8 @@ class _Queue:
         limit = limits()[pool]
         for n in range(limit):
             number = (self.offset + n) % limit
+            if number in self.held:
+                continue
             path = os.path.join(_folder(), "%s-%d" % (pool, number))
             fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             try:
@@ -112,7 +119,13 @@ class _Queue:
                 raise
             else:
                 self.offset = number + 1
-                return functools.partial(os.close, fd)
+                self.held.add(number)
+
+                def release() -> None:
+                    self.held.remove(number)
+                    os.close(fd)
+
+                return release
         return None
 
 
@@ -134,9 +147,11 @@ if hasattr(os, "register_at_fork"):
 def _take(pool: str, deadline: float) -> Callable:
     from .. import searchguard
     queue = _queues[pool]
-    ticket = object()
-    backoff = 0.01
-    with queue.cv:
+    # One condition per waiter, all sharing the queue lock. Only the next
+    # eligible thread needs to wake on release or a head change.
+    ticket = threading.Condition(queue.lock)
+    backoff = 0.006
+    with queue.lock:
         queue.waiters.append(ticket)
         try:
             while time.monotonic() < deadline:
@@ -146,19 +161,21 @@ def _take(pool: str, deadline: float) -> Callable:
                     unlock = queue.attempt(pool)
                     if unlock:
                         def release() -> None:
-                            with queue.cv:
+                            with queue.lock:
                                 unlock()
-                                queue.cv.notify_all()
+                                queue.wake_head()
                         return release
                     # Only the head probes cross-process locks. A local release
                     # wakes it immediately, other processes cannot signal this CV.
-                    if fcntl is not None:
+                    if fcntl is not None and len(queue.held) < limits()[pool]:
                         delay = min(delay, backoff)
-                        backoff = min(0.1, backoff * 2)
-                queue.cv.wait(searchguard.wait_time(max(0, delay)))
+                        backoff = min(0.020, backoff * 2)
+                ticket.wait(searchguard.wait_time(max(0, delay)))
         finally:
+            was_head = queue.waiters[0] is ticket
             queue.waiters.remove(ticket)
-            queue.cv.notify_all()
+            if was_head:
+                queue.wake_head()
     measurements.inc("storage_rejected_total")
     raise TransportError("object storage admission timed out")
 

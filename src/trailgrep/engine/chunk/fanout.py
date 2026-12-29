@@ -122,11 +122,13 @@ class _ScanPool(Pool):
 # The parent is the only writer. A new generation can reuse a slot immediately:
 # queued work from the old generation will see a mismatch and skip its batch.
 _TICKETS = None
+_ACTIVITY = None
 
 
-def _attach(slots: Any, tickets: Any) -> None:
-    global _TICKETS
-    measurements.attach_worker(slots)
+def _attach(slots: Any, tickets: Any, active: Any) -> None:
+    global _TICKETS, _ACTIVITY
+    row = measurements.attach_worker(slots)
+    _ACTIVITY = None if row is None else (active, row)
     _TICKETS = tickets
 
 
@@ -146,7 +148,14 @@ def _guarded(args: Tuple[Any, ...]) -> Any:
     if left <= 0:
         raise searchguard.SearchTimeout("scan worker deadline exceeded", status=504)
     with searchguard.budget(left, lambda: _TICKETS[index] != generation):
-        return function(task)
+        if _ACTIVITY is None:
+            return function(task)
+        active, row = _ACTIVITY
+        active[row] = generation
+        try:
+            return function(task)
+        finally:
+            active[row] = 0
 
 
 class Fan(object):
@@ -223,9 +232,11 @@ class Fan(object):
                 try:
                     ctx = multiprocessing.get_context("spawn")
                     tickets = ctx.RawArray("Q", 1024)
+                    active = ctx.RawArray("Q", self.workers)
                     self._pool = _ScanPool(
                         self.workers, context=ctx, initializer=_attach,
-                        initargs=(measurements.worker_slots(self.workers), tickets))
+                        initargs=(measurements.worker_slots(self.workers), tickets, active))
+                    self._pool.active_generations = active
                     self._pool.tickets = tickets
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
@@ -238,7 +249,19 @@ class Fan(object):
         return pool, job
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
+        result = self._map_once(pool, function, tasks)
+        if result is None and getattr(pool, "stranded", False):
+            # Replay the whole read-only job once, never merge a partial result
+            # or renew the caller's deadline. Other failures use serial fallback.
+            searchguard.check()
+            replacement, _ = self._begin()
+            if replacement is not None:
+                return self._map_once(replacement, function, tasks)
+        return result
+
+    def _map_once(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
         searchguard.check()
+        generation = 0
         remaining = searchguard.remaining()
         ticket = None
         waited = None
@@ -288,10 +311,9 @@ class Fan(object):
                     if time.monotonic() >= until:
                         raise
         except (searchguard.SearchTimeout, searchguard.SearchCancelled):
-            # Invalidate just this job. If all workers stay blocked in abandoned
-            # native calls past a grace period, retire only an otherwise idle pool.
+            # Invalidate only this generation. Running peers remain eligible.
             if waited is not None and not waited.ready():
-                self._abandon(pool, waited, len(tasks))
+                self._abandon(pool, waited, len(tasks), generation)
             raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
@@ -314,12 +336,12 @@ class Fan(object):
                     del self._running[pool]
         return [result for part in parts for result in part]
 
-    def _abandon(self, pool: Any, result: Any, count: int) -> None:
+    def _abandon(self, pool: Any, result: Any, count: int, generation: int) -> None:
         with self._lock:
             if pool is not self._pool:
                 return
             jobs = self._draining.setdefault(pool, [])
-            jobs.append((result, count, time.monotonic()))
+            jobs.append((result, count, time.monotonic(), generation))
             if len(jobs) > 1:
                 return
         threading.Thread(target=self._drain, args=(pool,), daemon=True,
@@ -336,14 +358,18 @@ class Fan(object):
                 if self._pool is not pool or not jobs:
                     del self._draining[pool]
                     return
-                if pool in self._running:
-                    continue
                 now = time.monotonic()
-                # Even one uninterruptible native call can hold a worker and
-                # its outstanding result forever. Give a partly usable pool
-                # longer to drain, then recover it when no peer is using it.
-                if (sum(n for _, n, t in jobs if now - t >= 1.0) < self.workers
-                        and all(now - t < 30.0 for _, _, t in jobs)):
+                if pool in self._running:
+                    # A large abandoned batch may occupy only one worker. Never
+                    # infer saturation from its size when peers are waiting.
+                    overdue = {g for _, _, t, g in jobs if g and now - t >= 1.0}
+                    active = getattr(pool, "active_generations", ())
+                    if len(active) != self.workers or not all(g in overdue for g in active):
+                        continue
+                    pool.stranded = True
+                elif (sum(n for _, n, t, _ in jobs if now - t >= 1.0) < self.workers
+                      and all(now - t < 30.0 for _, _, t, _ in jobs)):
+                    # Give one stranded worker a longer grace period at idle.
                     continue
                 del self._draining[pool]
                 self._pool = None

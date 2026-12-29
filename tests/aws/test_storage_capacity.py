@@ -199,3 +199,69 @@ def test_fifo_waiters_cannot_be_overtaken(bound):
     for worker in workers:
         worker.join(5)
     assert order == list(range(4))
+
+
+def test_short_body_releases_once_and_reports_the_truncation(bound, monkeypatch):
+    from trailgrep import measurements
+
+    monkeypatch.setattr(measurements, "_events", {})
+    before = {name: values for name, _, values in measurements.snapshot("reader")}
+    assert before["storage_rejected_total"][()] == 0
+    response = capacity.send(Request("GET", "https://unused.test/path"),
+                             lambda _: Response(200, {"Content-Length": "9"},
+                                                stream=io.BytesIO(b"short")))
+    with pytest.raises(TransportError, match="admission"):
+        call()
+    assert response.stream.read() == b"short"
+    response.close()
+    after = {name: values for name, _, values in measurements.snapshot("reader")}
+    assert after["storage_rejected_total"][()] == 1
+    assert after["storage_requests_total"] == {(("operation", "get"), ("outcome", "error")): 1}
+    assert after["storage_inflight"][()] == 0
+
+
+def _read_in_process(folder, pipe):
+    import time
+    capacity._folder = lambda: folder
+    release = capacity._take("reads", time.monotonic() + 5)
+    try:
+        pipe.send("holding")
+        assert pipe.poll(5)
+        pipe.recv()
+    finally:
+        release()
+        pipe.close()
+
+
+@pytest.mark.skipif(capacity.fcntl is None, reason="POSIX cross-process permits")
+def test_cross_process_contention_and_handoff(bound, tmp_path, monkeypatch):
+    import multiprocessing
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+
+    monkeypatch.setattr(capacity, "_folder", lambda: str(tmp_path))
+    ctx = multiprocessing.get_context("spawn")
+    parent, child = ctx.Pipe()
+    proc = ctx.Process(target=_read_in_process, args=(str(tmp_path), child))
+    proc.start()
+    child.close()
+    try:
+        assert parent.poll(10) and parent.recv() == "holding"
+        with pytest.raises(TransportError, match="admission"):
+            call()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            def acquire():
+                release = capacity._take("reads", time.monotonic() + 4)
+                release()
+            peers = [executor.submit(acquire) for _ in range(2)]
+            parent.send("release")
+            for peer in peers:
+                peer.result(timeout=5)
+        proc.join(5)
+        assert proc.exitcode == 0
+    finally:
+        parent.close()
+        if proc.is_alive():
+            proc.terminate()
+        proc.join(5)
+        proc.close()
