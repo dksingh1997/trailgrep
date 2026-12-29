@@ -207,6 +207,7 @@ class NodeSettings:
         writerlimits.batch_limit(self.workers, self.batch_bytes)
         writerlimits.reserve()
         writerlimits.stall_seconds()
+        writerlimits.pressure_wait()
 
 
 def partition_of(key: str, partitions: int) -> int:
@@ -1194,6 +1195,7 @@ class Claimer(object):
         failures = 0        # passes in a row that did not go through
         unsettled = 0       # those of them that failed with the lease held
         gave_up = False
+        paused_until = None
         try:
             self.open()
             self.monitor.touch()
@@ -1215,6 +1217,8 @@ class Claimer(object):
             except Exception as err:  # noqa: BLE001 - a store or an engine that failed
                 report["errors"].append("%s: %s" % (type(err).__name__, err))
                 outcome = _FAILED
+            if outcome != "paused":
+                paused_until = None
             if outcome == _WORKED:
                 failures = unsettled = 0
             elif outcome in (_FAILED, _LOST):
@@ -1233,12 +1237,17 @@ class Claimer(object):
                 self.stop.wait(wait)
             elif outcome == "paused":
                 self.monitor.inc("pressure_pauses_total")
-                self.monitor.touch(RETRY_SECONDS, ready=False)
+                delay = RETRY_SECONDS
                 if self.settings.once:
-                    report["errors"].append("writer under resource pressure, retry this job")
-                    gave_up = True
-                    break
-                self.stop.wait(RETRY_SECONDS)
+                    if paused_until is None:
+                        paused_until = time.monotonic() + writerlimits.pressure_wait()
+                    delay = min(delay, paused_until - time.monotonic())
+                    if delay <= 0:
+                        report["errors"].append("writer under resource pressure, retry this job")
+                        gave_up = True
+                        break
+                self.monitor.touch(delay, ready=False)
+                self.stop.wait(delay)
             elif outcome == _BUSY:
                 self.monitor.touch(WAIT_SECONDS)
                 self.stop.wait(WAIT_SECONDS)

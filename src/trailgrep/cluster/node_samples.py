@@ -31,6 +31,7 @@ _DISK = {
     "available_bytes": lambda s: s.f_bavail * s.f_frsize,
     "total_bytes": lambda s: s.f_blocks * s.f_frsize,
     "free_inodes": lambda s: s.f_favail,
+    "total_inodes": lambda s: s.f_files,
 }
 
 
@@ -61,9 +62,8 @@ def application(role: str, stats: Mapping[str, Any]) -> list[Sample]:
     out = []
     if role == "writer":
         values.update((name, stats.get(name)) for name in _WRITER)
-        for key in ("writer_batch_duration_seconds", "writer_time_to_search_seconds"):
-            if key in stats:
-                out.append(_histogram(key, stats[key]))
+        if "writer_batch_duration_seconds" in stats:
+            out.append(_histogram("writer_batch_duration_seconds", stats["writer_batch_duration_seconds"]))
     elif role == "reader":
         for key in ("scans", "pages", "chunks", "refused", "failed", "hung_up", "busy_seconds"):
             values["reader_" + key + "_total"] = stats.get(key)

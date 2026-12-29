@@ -1269,6 +1269,7 @@ def test_a_pressured_writer_yields_without_holding_a_part(tmp_path, monkeypatch,
     wanted = fill(tmp_path, objects=3)
     settings = settings_of(tmp_path)
     with monkeypatch.context() as pressured:
+        pressured.setenv("TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS", "0")
         if pressure == "memory":
             pressured.setattr(telemetry, "pressure", lambda: True)
         else:
@@ -1438,3 +1439,26 @@ def test_worker_watchdog_uses_one_clock_across_fresh_interpreters(monkeypatch):
     assert not child.stale(writerwatch.shared_time())
     boot[0] += 30
     assert not watch.ready() and child.stale(writerwatch.shared_time())
+
+
+def test_once_writer_resumes_after_transient_pressure(tmp_path, monkeypatch):
+    from trailgrep.cluster import telemetry
+    wanted = fill(tmp_path, objects=3)
+    settings = settings_of(tmp_path)
+    samples = iter([True, True])
+    monkeypatch.setattr(telemetry, "pressure", lambda: next(samples, False))
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.01)
+    report = Claimer(settings, threading.Event()).run()
+    assert report["ok"] and sequences(tmp_path) == wanted
+    assert job_status(settings)["held"] == 0
+
+
+def test_merge_backlog_overrides_cpu_but_never_disk_reserve(monkeypatch):
+    from trailgrep.cluster import writerlimits
+    monkeypatch.setenv("TRAILGREP_MERGE_FORCE_SEGMENTS", "5")
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: True)
+    monkeypatch.setattr(writerlimits, "disk_full", lambda *a: False)
+    assert writerlimits.defer_merge(None, 128, 4)
+    assert not writerlimits.defer_merge(None, 128, 5)
+    monkeypatch.setattr(writerlimits, "disk_full", lambda *a: True)
+    assert writerlimits.defer_merge(None, 128, 99)

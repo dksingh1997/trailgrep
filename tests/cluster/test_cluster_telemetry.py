@@ -74,9 +74,13 @@ def test_pressure_excludes_reclaimable_file_cache_and_requires_sustained_cpu(mon
         cpu.update(nr_throttled=i * 18, nr_periods=i * 20, throttled_usec=i * 1500000)
         assert pressure() == (i == 6)
     now[0] += 2
+    assert pressure()  # one quiet observation does not flip the state
+    now[0] += 2
     assert not pressure()
     memory[2] = 0
     assert not pressure()  # cached
+    now[0] += 2
+    assert not pressure()
     now[0] += 2
     assert pressure()
 
@@ -291,3 +295,28 @@ def test_writer_counts_disconnected_probes_and_keeps_unexpected_errors(monkeypat
             listener.handle_error(None, None)
     assert errors == [1]
     assert ("node_scrape_disconnects_total", "counter", {(): 2}) in measurements.snapshot("writer")
+
+
+def test_unlimited_cgroup_uses_host_available_memory(monkeypatch):
+    monkeypatch.setattr(telemetry, "_file", lambda fn: {
+        "/proc/meminfo": "MemTotal: 10000 kB\nMemAvailable: 2000 kB",
+        "/cg/memory.max": "max", "/cg/memory.current": "50",
+    }.get(fn, ""))
+    assert telemetry._memory("/cg") == (8000 * 1024, 10000 * 1024, 0)
+
+
+@pytest.mark.parametrize("periods,count,lost,gap", [
+    (20, 19, 900000, 2), (20, 10, 2000000, 2), (0, 1, 2000000, 2),
+    (20, 20, 9000000, 7),
+])
+def test_cpu_pressure_requires_fresh_valid_sustained_samples(monkeypatch, periods, count, lost, gap):
+    now = [2]
+    cpu = {}
+    monkeypatch.setattr(telemetry, "_memory", lambda _: (0, 0, 0))
+    monkeypatch.setattr(telemetry, "_pairs", lambda _: cpu)
+    monkeypatch.setattr(telemetry.time, "monotonic", lambda: now[0])
+    pressure = telemetry._Pressure()
+    for n in range(10):
+        now[0] += gap
+        cpu.update(nr_periods=n * periods, nr_throttled=n * count, throttled_usec=n * lost)
+        assert not pressure()

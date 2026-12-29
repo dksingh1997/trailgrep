@@ -61,6 +61,17 @@ def _memory(group: str) -> tuple[int, int, int]:
     current = _file(os.path.join(group, "memory.current"))
     limit = _file(os.path.join(group, "memory.max"))
     passive = _pairs(os.path.join(group, "memory.stat")).get("inactive_file", 0)
+    if not limit.isdigit() or int(limit) == 0:
+        # With no cgroup limit, use one consistent host view. MemAvailable
+        # already includes reclaimable cache, so do not subtract it twice.
+        host = {}
+        for line in _file("/proc/meminfo").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                host[parts[0]] = int(parts[1]) * 1024
+        if "MemTotal:" in host and "MemAvailable:" in host:
+            total = host["MemTotal:"]
+            return max(0, total - host["MemAvailable:"]), total, 0
     return (int(current) if current.isdigit() else 0,
             int(limit) if limit.isdigit() else 0, passive)
 
@@ -73,6 +84,14 @@ class _Pressure:
     """
 
     def __init__(self) -> None:
+        from .limits import number as _number
+        self.memory = _number("TRAILGREP_PRESSURE_MEMORY_PERCENT", 90, 10, 100) / 100
+        self.periods = _number("TRAILGREP_PRESSURE_CPU_PERCENT", 80, 1, 100) / 100
+        self.lost = _number("TRAILGREP_PRESSURE_CPU_LOST_MS", 500, 1, 60000) * 1000
+        self.duration = _number("TRAILGREP_PRESSURE_CPU_SECONDS", 10, 1, 3600)
+        self.memory_high = False
+        self.memory_previous = False
+        self.clear = 0
         self.lock = threading.Lock()
         self.next = 0.0
         self.previous = None
@@ -95,12 +114,26 @@ class _Pressure:
                 if self.previous:
                     at, old_count, old_periods, old_lost = self.previous
                     stressed = (0 < now - at <= 6 and periods > old_periods and
-                                count - old_count >= (periods - old_periods) * 0.8 and
-                                lost - old_lost >= 500000 * (now - at))
+                                count - old_count >= (periods - old_periods) * self.periods and
+                                lost - old_lost >= self.lost * (now - at))
                 self.previous = now, count, periods, lost
-                self.since = (self.since or now) if stressed else None
-                self.high = ((limit > 0 and used - passive >= 0.9 * limit)
-                             or (self.since is not None and now - self.since >= 10))
+                if not stressed:
+                    self.since = None
+                elif self.since is None:
+                    self.since = now
+                over = limit > 0 and used - passive >= self.memory * limit
+                if over and self.memory_previous:
+                    self.memory_high = True
+                elif not limit or used - passive < (self.memory - 0.05) * limit:
+                    self.memory_high = False
+                self.memory_previous = over
+                if self.memory_high or (self.since is not None and now - self.since >= self.duration):
+                    self.high = True
+                    self.clear = 0
+                else:
+                    self.clear += 1
+                    if self.clear >= 2:
+                        self.high = False
                 self.next = now + 2
             return self.high
         finally:

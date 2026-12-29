@@ -19,6 +19,7 @@ Label values are bounded by the caller: routes are labelled by their pattern
 
 import math
 import threading
+from ..measurements import BUCKETS
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = ["Metrics", "Sample", "CONTENT_TYPE", "DURATION_BUCKETS", "METRICS",
@@ -28,7 +29,7 @@ __all__ = ["Metrics", "Sample", "CONTENT_TYPE", "DURATION_BUCKETS", "METRICS",
 PATH = "/metrics"
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+DURATION_BUCKETS = BUCKETS
 #: The most label sets one metric keeps. Past it new sets are counted under
 #: `{overflow="true"}` so a bug in a caller cannot grow memory without bound.
 MAX_SERIES = 5000

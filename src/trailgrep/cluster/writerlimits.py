@@ -13,21 +13,12 @@ import tempfile
 from typing import Any, Iterable
 
 from . import telemetry
+from .limits import number as _number
+
 
 MAX_INPUT = "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES"
 MIN_FREE = "TRAILGREP_INGEST_MIN_FREE_BYTES"
 STALL = "TRAILGREP_INGEST_STALL_SECONDS"
-
-
-def _number(name: str, default: int, low: int, high: int) -> int:
-    text = os.environ.get(name, "").strip()
-    try:
-        value = int(text) if text else default
-    except ValueError:
-        value = -1
-    if not low <= value <= high:
-        raise ValueError("%s must be between %d and %d" % (name, low, high))
-    return value
 
 
 def batch_limit(workers: int, requested: int) -> int:
@@ -36,6 +27,10 @@ def batch_limit(workers: int, requested: int) -> int:
 
 def stall_seconds() -> int:
     return _number(STALL, 600, 3, 86400)
+
+
+def pressure_wait() -> int:
+    return _number("TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS", 60, 0, 3600)
 
 
 def reserve() -> int:
@@ -74,8 +69,9 @@ def disk_full(destination: Any, state: Any, anticipated: int) -> bool:
     return False
 
 
-def defer_merge(folder: Any, bytes_in: int) -> bool:
-    if telemetry.pressure() or disk_full(folder, None, bytes_in):
+def defer_merge(folder: Any, bytes_in: int, segments: int = 0) -> bool:
+    limit = _number("TRAILGREP_MERGE_FORCE_SEGMENTS", 256, 2, 1000000)
+    if (segments < limit and telemetry.pressure()) or disk_full(folder, None, bytes_in):
         telemetry.inc("writer_merges_deferred_total")
         return True
     return False

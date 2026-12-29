@@ -24,7 +24,8 @@ _LABELS = {
     "lock_wait_seconds": {"lock": _LOCK_TYPES},
     "lock_held_seconds": {"lock": _LOCK_TYPES},
     "lock_refusals_total": {"lock": _LOCK_TYPES},
-    "storage_requests_total": {"operation": _OPS, "outcome": {"ok", "error"}},
+    "storage_requests_total": {"operation": _OPS, "outcome": {
+        "ok", "error", "not_found", "conditional", "client_error", "server_error", "aborted"}},
     "storage_retries_total": {"operation": _OPS},
     "storage_wait_seconds": {"operation": _OPS},
     "storage_duration_seconds": {"operation": _OPS},
@@ -256,6 +257,8 @@ def snapshot(role: str) -> list:
     # A rate can see the first failed request only if a zero baseline exists.
     if role in ("reader", "writer"):
         events.setdefault("node_tls_handshake_failures_total", {}).setdefault((), 0)
+    if role in ("reader", "planner"):
+        events.setdefault("search_rejected_total", {}).setdefault((), 0)
     if role == "planner":
         for kind in ("new", "reused"):
             events.setdefault("search_reader_connections_total", {}).setdefault((("kind", kind),), 0)

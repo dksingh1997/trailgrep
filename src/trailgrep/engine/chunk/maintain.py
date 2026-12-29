@@ -555,7 +555,7 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
         if len(group) > 1 or (force and _untidy(group[0])):
             # Finish each atomic replacement before yielding. The caller
             # still seals and sweeps the index when an automatic merge waits.
-            if not force and defer_merge(folder, sum(segment.size for segment in group)):
+            if not force and defer_merge(folder, sum(segment.size for segment in group), len(live)):
                 break
             _merge(folder, group)
             done += 1
