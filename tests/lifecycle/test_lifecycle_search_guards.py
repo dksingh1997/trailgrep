@@ -71,7 +71,7 @@ def test_incomplete_visibility_checks_refuse_deletion(app, api, monkeypatch, pos
 
 
 @pytest.mark.parametrize("damage", [
-    {"unacknowledged": True}, {"partial": True}, {"hits": {}},
+    {"unacknowledged": True}, {"partial": True}, {"approximate": True}, {"hits": {}},
     {"hits": {"total": {"value": 0, "relation": "gte"}}},
 ])
 def test_partial_raw_count_never_proves_no_matches(app, api, life, monkeypatch, damage):
@@ -91,3 +91,22 @@ def test_incomplete_zero_cannot_end_a_pending_deletion(app, api, life, monkeypat
         assert life.deletions.tick() == {"applied": 0, "pending": 1, "requeued": 0}
         assert life.deletions.any_pending()
     assert life.deletions.tick()["applied"] == 1
+
+
+@pytest.mark.parametrize("rows", [None, [], [[]], [[0], [0]], [[0, 1]]])
+@pytest.mark.parametrize("position", [1, 2])
+def test_missing_or_ambiguous_count_never_authorizes_deletion(app, api, monkeypatch, rows, position):
+    calls = []
+    query = app.query
+
+    def malformed(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == position:
+            return SimpleNamespace(meta={"exact": True}, rows=rows)
+        return query(*args, **kwargs)
+
+    monkeypatch.setattr(app, "query", malformed)
+    response = ask(api)
+    assert response.status == 409 and b"count_unavailable" in response.body
+    assert len(calls) == position
+    assert not app.engine.delete_tasks("main")

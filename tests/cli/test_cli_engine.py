@@ -590,16 +590,23 @@ def test_verify_reports_missing_publication_receipt(tmp_path, monkeypatch):
         engine.close()
 
 
-def test_verify_accepts_empty_inventory_and_never_prints_storage_urls(tmp_path, monkeypatch):
+@pytest.mark.parametrize("error, diagnostic", [
+    (PermissionError, "access denied"),
+    (FileNotFoundError, "Missing index data"),
+    (OSError, "Storage read failed"),
+    (trailgrep.engine.EngineError, "Index verification failed"),
+])
+def test_verify_accepts_empty_inventory_and_never_prints_storage_urls(
+        tmp_path, monkeypatch, error, diagnostic):
     cli, engine = chunk_cli(tmp_path, batches=0)
     try:
         def fail(*args, **kwargs):
-            raise PermissionError("https://user:never-print-this@bucket.example/secret-object")
+            raise error("https://user:never-print-this@bucket.example/secret-object")
 
         monkeypatch.setattr(engine, "verify_index", fail)
         for flags in ((), ("--json",)):
             result = cli.run("engine", "verify", *flags)
-            assert result.code == 1 and "access denied" in result.out
+            assert result.code == 1 and diagnostic in result.out
             assert "never-print-this" not in result.out + result.err
             assert "secret-object" not in result.out + result.err
         monkeypatch.setattr(engine, "list_indexes", lambda: [])
