@@ -1354,15 +1354,21 @@ def test_writer_export_matches_confirmed_batches_and_no_object_names(tmp_path, m
 
 @pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="requires POSIX process suspension")
 def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_path, monkeypatch):
-    import multiprocessing
     from trailgrep.cluster import writerwatch
     monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, "2")
+    monkeypatch.setenv("TRAILGREP_INGEST_STALL_SECONDS", "5")
     wanted = fill(tmp_path, objects=2)
     settings = settings_of(tmp_path, workers=1, once=False, interval=0.1, lease_seconds=3.0)
-    context = multiprocessing.get_context("spawn")
-    # Normal startup and publishing have a generous timeout. Tighten the
-    # deadline only once we have actually frozen the successfully idle child.
-    watch = writerwatch.Watch(1, 60, context)
+    # Observe the real supervisor without shortening a live worker's deadline.
+    watches = []
+    original = writerwatch.Watch
+
+    def observe(*args, **kwargs):
+        watch = original(*args, **kwargs)
+        watches.append(watch)
+        return watch
+
+    monkeypatch.setattr(writerwatch, "Watch", observe)
     stop = threading.Event()
     seen = []
 
@@ -1371,14 +1377,15 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
             until = time.monotonic() + 45
             while time.monotonic() < until:
                 for worker in _workers():
+                    watch = watches[0]
                     if not watch.ready():
                         continue
                     if not seen and watch.stats()["writer_events_committed_total"] == len(wanted):
                         if watch.stats()["writer_partitions_held"]:
                             continue
                         os.kill(worker.pid, signal.SIGSTOP)
-                        # SIGSTOP delivery is asynchronous. A final touch from the
-                        # worker could otherwise overwrite the short test deadline.
+                        # Verify the process actually stopped. Only the supervisor
+                        # can replace it once its configured deadline expires.
                         while time.monotonic() < until:
                             pid, status = os.waitpid(worker.pid, os.WUNTRACED | os.WNOHANG)
                             if pid:
@@ -1388,7 +1395,6 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
                         else:
                             raise AssertionError("worker never acknowledged the stop signal")
                         seen.append(worker.pid)
-                        watch.workers[0].set("deadline", writerwatch.shared_time() + 1)
                     elif seen and worker.pid != seen[0]:
                         seen.append(worker.pid)
                         return
@@ -1398,8 +1404,10 @@ def test_a_frozen_single_watch_worker_is_replaced_without_manual_restart(tmp_pat
 
     killer = threading.Thread(target=freeze, daemon=True)
     killer.start()
-    report = ingestnode._supervise(settings, stop, watch, context)
+    report = run_node(settings, stop)
     killer.join(5)
+    watch, = watches
+    assert watch.workers[0].seconds == 5
     assert len(set(seen)) == 2, (seen, watch.stats(), report.get("errors"))
     assert watch.stalls == report["restarted"] == 1
     assert report["ok"] and sequences(tmp_path) == wanted
