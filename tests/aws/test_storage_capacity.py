@@ -117,6 +117,39 @@ def test_real_pooled_transport_honours_permits_and_explicit_lease_reserve(bound,
     assert capacity._inflight == 0
 
 
+def test_renewer_uses_reserved_capacity_while_writes_are_full(bound, monkeypatch):
+    from trailgrep.objstore.lease import Renewer
+
+    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_WRITES", "1")
+    reports = []
+
+    class Lease:
+        seconds = 3
+        valid_until = 3
+
+        def clock(self):
+            return 1
+
+        def renew(self):
+            call("PUT").close()
+            return True
+
+    keeper = Renewer(Lease(), reports.append)
+    steps = iter((False, True))
+    monkeypatch.setattr(keeper._done, "wait", lambda timeout: next(steps))
+    held = call("PUT")
+    try:
+        with pytest.raises(TransportError, match="admission"):
+            call("PUT")
+        keeper._run()
+        assert reports == ["lease_renewals_total"]
+        with pytest.raises(TransportError, match="admission"):
+            call("PUT")
+    finally:
+        held.close()
+    assert capacity._inflight == 0
+
+
 def test_read_failure_and_early_close_release_once(bound, monkeypatch):
     class Broken(io.BytesIO):
         def read(self, size=-1):
@@ -136,6 +169,9 @@ def test_read_failure_and_early_close_release_once(bound, monkeypatch):
     second.close()
     third = call()
     assert third.stream.read() == b"abcde"
+    # Response.close() suppresses OS errors. A repeat read must also be safe
+    # after EOF, before close and without a second permit release.
+    assert third.stream.read() == b""
     third.close()
     assert outcomes == ["error", "aborted", "ok"] and capacity._inflight == 0
 

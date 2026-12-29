@@ -20,6 +20,15 @@ PAGE = "operations/configuration.md"
 _VARIABLE = re.compile(r"\bTRAILGREP_[A-Z0-9]+(?:_[A-Z0-9]+)*\b")
 # Variables read outside `server/config.py`, with the module that reads each.
 READ_ELSEWHERE = {
+    "TRAILGREP_STORAGE_MAX_CONTROL": "trailgrep/aws/capacity.py",
+    "TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT": "trailgrep/server/admission.py",
+    "TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS": "trailgrep/server/admission.py",
+    "TRAILGREP_PRESSURE_MEMORY_PERCENT": "trailgrep/cluster/telemetry.py",
+    "TRAILGREP_PRESSURE_CPU_PERCENT": "trailgrep/cluster/telemetry.py",
+    "TRAILGREP_PRESSURE_CPU_LOST_MS": "trailgrep/cluster/telemetry.py",
+    "TRAILGREP_PRESSURE_CPU_SECONDS": "trailgrep/cluster/telemetry.py",
+    "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": "trailgrep/cluster/writerlimits.py",
+    "TRAILGREP_MERGE_FORCE_SEGMENTS": "trailgrep/cluster/writerlimits.py",
     "TRAILGREP_CLUSTER_REQUIRE_TLS": "trailgrep/cluster/transport.py",
     "TRAILGREP_CLUSTER_TLS_CERT": "trailgrep/cluster/transport.py",
     "TRAILGREP_CLUSTER_TLS_KEY": "trailgrep/cluster/transport.py",

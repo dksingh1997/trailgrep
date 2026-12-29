@@ -2243,6 +2243,8 @@ def test_real_busy_reader_stays_live_and_does_not_force_a_serial_scan(tmp_path, 
     fan = remotefan.RemoteFan([node.url], KEY, root=str(tmp_path))
     try:
         target = fan.nodes()[0]
+        # Active searches and idle keep-alives must leave control connections.
+        assert node.server._max_connections >= 1 + node.server._keep_limit + 8
         with node.node.admission.request(1):
             assert _request(node, "GET", HEALTH_PATH)[0] == 200
             assert _request(node, "GET", "/readyz")[0] == 503
@@ -2270,11 +2272,20 @@ def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkey
     def capture(host, port, secure, method, path, body, headers, timeout, *args, **kw):
         observed.append((int(headers["X-Trailgrep-Budget-Ms"]), timeout))
         return 504, None, b""
+    asked = []
+    ask = fan._ask
+
+    def checked_ask(node, method, path, payload, timeout, call=None):
+        asked.append(timeout)
+        return ask(node, method, path, payload, timeout, call)
+
+    monkeypatch.setattr(fan, "_ask", checked_ask)
     monkeypatch.setattr(fan, "_request", capture)
     with searchguard.budget(0.5):
         call = remotefan._Call()
         assert call.deadline is not None
         assert isinstance(fan._answer(target, SCAN_PATH, {}, lambda x: x, call), remotefan._Busy)
+    assert 0 < asked[0] <= 0.5
     assert 0 < observed[0][0] <= 500 and 0 < observed[0][1] <= 0.5
     fan.close()
 
@@ -2293,15 +2304,19 @@ def test_discovery_and_liveness_differ_on_readiness(monkeypatch, ok, ready, aliv
 def test_reader_loss_starts_recovery_timing_at_failure(tmp_path, monkeypatch):
     from trailgrep import measurements
     monkeypatch.setattr(measurements, "_events", {})
+    from types import SimpleNamespace
+    now = [100.0]
+    monkeypatch.setattr(remotefan, "time", SimpleNamespace(monotonic=lambda: now[0]))
     fleet = Fleet(tmp_path)
+
     def lost(_):
-        time.sleep(0.15)
+        now[0] += 20.0
         raise remotefan._Down("lost")
     fleet.told["a"] = lost
     try:
         assert fleet.scan() == [10, 11, 20, 21]
         count, elapsed = measurements._events["search_recovery_seconds"][()][-2:]
-        assert count == 1 and 0 <= elapsed < 0.14
+        assert count == 1 and elapsed == 0
     finally:
         fleet.fan.close()
 
