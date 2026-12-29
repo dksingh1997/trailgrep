@@ -83,6 +83,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import evidence as provenance
+
 __all__ = ["FIELDS", "fingerprint", "describe", "prepare", "truth", "judge", "plan_of",
            "INGEST_PLAN", "SEARCH_PLAN", "SMOKE_INGEST_PLAN", "SMOKE_SEARCH_PLAN",
            "AWAY_INGEST_PLAN", "AWAY_SEARCH_PLAN", "settings_of", "main"]
@@ -807,7 +809,8 @@ class Fleet(object):
         self.start("tools", ["-c", "import time; time.sleep(10**7)"])
         for number, name in enumerate(self.readers, 1):
             self.start_reader(name, number)
-        self.wait_readers(60)
+        if not self.wait_readers(60):
+            raise DrillError("reader fleet did not become healthy")
 
     def start_reader(self, name: str, number: int) -> None:
         words = ["node", "search", "--listen", "0.0.0.0:%d" % (READER_PORT + number,),
@@ -911,15 +914,40 @@ class Fleet(object):
 
     def drill(self, phase: str, kind: str, target: str, options: Dict[str, Any]) -> None:
         """One line of a plan, with what it took and whether it could be done."""
-        self.mark("drill_start", phase=phase, kind=kind, target=target, options=options)
+        names = self.targets(target)
+        self.mark("drill_start", phase=phase, kind=kind, target=target, options=options,
+                  targets=names)
+        recovered = {}
         error = None
         try:
-            getattr(self, "_" + kind)(self.targets(target), **options)
+            replacement = getattr(self, "_" + kind)(names, **options)
+            if kind == "replace":
+                names = replacement
+            if getattr(self.args, "monitor", False) and kind != "auto_crash":
+                recovered = self._wait_targets(names)
         except Exception as err:  # noqa: BLE001 - the plan goes on, the report says it
             # Docker timeout exceptions can contain the full environment.
             error = type(err).__name__
         self.mark("drill_end", phase=phase, kind=kind, target=target, error=error,
-                  states={name: self.state(name) for name in self.targets(target)})
+                  states={name: self.state(name) for name in names}, recovered=recovered)
+
+    def _wait_targets(self, names: List[str]) -> dict:
+        # Store and planner recovery are checked via live client queries and Docker.
+        targets = {k: v for k, v in self._metric_targets().items() if k in names}
+        if not targets:
+            return {}
+        until = time.monotonic() + 90
+        while time.monotonic() < until:
+            try:
+                rc, body = self.tool("python", "-m", "bench.harness.node_probe",
+                                     json.dumps(targets), timeout=10)
+                found = json.loads(body) if rc == 0 else {}
+                if all(_ready(found.get(name, {})) for name in targets):
+                    return found
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(.5)
+        raise DrillError("node readiness did not recover")
 
     def _names(self, names: List[str]) -> List[str]:
         return [self.prefix + name for name in names]
@@ -986,16 +1014,25 @@ class Fleet(object):
         raise DrillError("missing automatic restarts or readiness after 90 seconds")
 
     def _restart(self, names: List[str]) -> None:
+        before = {name: self._inspect(name, ".State.StartedAt") for name in names}
         self.docker("restart", "--time", "10", *self._names(names))
+        for name in names:
+            if not before[name] or self._inspect(name, ".State.StartedAt") == before[name]:
+                raise DrillError("restart did not change the container start time")
+
+    def _inspect(self, name: str, field: str) -> str:
+        return self.docker("inspect", "--format", "{{" + field + "}}", self.prefix + name)
 
     def _rolling(self, names: List[str], between: float = 12.0) -> None:
         for name in names:
-            self.docker("restart", "--time", "10", self.prefix + name)
+            self._restart([name])
             time.sleep(between)
 
     def _pause(self, names: List[str], hold: float = 30.0) -> None:
         self.docker("pause", *self._names(names))
         try:
+            if not all(self._inspect(n, ".State.Paused") == "true" for n in names):
+                raise DrillError("pause was not observed")
             time.sleep(hold)
         finally:
             # A node that was killed meanwhile is no longer frozen: that is no error.
@@ -1006,6 +1043,9 @@ class Fleet(object):
         for name in names:
             self.docker("update", "--cpus", "%g" % (cpus,), self.prefix + name)
         try:
+            if not all(self._inspect(n, ".HostConfig.NanoCpus") == str(round(cpus * 1e9))
+                       for n in names):
+                raise DrillError("CPU limit did not change")
             time.sleep(hold)
         finally:
             for name in names:
@@ -1053,6 +1093,10 @@ class Fleet(object):
         for name in names:
             self.docker("network", "disconnect", self.network, self.prefix + name)
         try:
+            for name in names:
+                networks = self._inspect(name, "json .NetworkSettings.Networks")
+                if not networks or self.network in json.loads(networks):
+                    raise DrillError("network disconnect was not observed")
             time.sleep(hold)
         finally:
             for name in names:
@@ -1112,7 +1156,8 @@ class Fleet(object):
         if held() <= before:
             raise DrillError("no reader entered the stall hook")
 
-    def _replace(self, names: List[str]) -> None:
+    def _replace(self, names: List[str]) -> List[str]:
+        replacements = []
         for name in names:
             self.docker("kill", self.prefix + name)
             self.keep_log(name)
@@ -1120,7 +1165,12 @@ class Fleet(object):
             with self._lock:
                 self.writers.remove(name)
                 self.made.remove(name)
-            self.mark("replaced", who=name, by=self.start_writer())
+            if self.state(name).get("missing") is not True:
+                raise DrillError("replaced writer is still present")
+            new = self.start_writer()
+            replacements.append(new)
+            self.mark("replaced", who=name, by=new)
+        return replacements
 
     # -- the phases ------------------------------------------------------------------------
 
@@ -1250,7 +1300,8 @@ class Fleet(object):
         self.mark("search_quiet_end")
         for kind, target, options in plan:
             self.drill("search", kind, target, options)
-            self.wait_readers(90)
+            if not self.wait_readers(90):
+                raise DrillError("reader fleet did not recover after " + kind)
             time.sleep(SETTLE_SECONDS)
         self.mark("search_end")
 
@@ -1392,6 +1443,29 @@ def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
             [line for line in search if line[0] in wanted])
 
 
+def _runtime(fleet: Fleet) -> dict:
+    args = fleet.args
+    try:
+        image = json.loads(fleet.docker("image", "inspect", "--format",
+                                        "{{json .}}", args.image))
+        image_id = image["Id"]
+        if not re.fullmatch("sha256:[0-9a-f]{64}", image_id):
+            raise DrillError("missing immutable image ID")
+        if args.code == "tree":
+            revision = provenance.checkout(fleet.tree)
+        else:
+            labels = image["Config"].get("Labels") or {}
+            revision = labels.get("org.opencontainers.image.revision")
+        if not provenance.revision(revision) or (args.revision and args.revision != revision):
+            raise DrillError("revision does not match measured checkout or image label")
+        args.image = image_id
+        return dict(commit=revision, image_id=image_id,
+                    library_sha256=(provenance.checksum(args.library)
+                                    if args.library and args.code == "tree" else None))
+    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
+        raise DrillError("cannot resolve a clean measured tree, image or library") from exc
+
+
 def run(args: Any) -> int:
     ingest_plan, search_plan = only_kinds(*plan_of(args.plan, args.seed), kinds=args.only)
     given = settings_of(getattr(args, "set", None))
@@ -1405,28 +1479,22 @@ def run(args: Any) -> int:
         args.monitor = True
         plan_name = "paired-auto" if automatic else "paired"
         ingest_plan, search_plan = _paired_plan(automatic), []
-    revision = getattr(args, "revision", None)
-    if not revision and args.code == "tree":
-        try:
-            revision = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
-                text=True, stderr=subprocess.DEVNULL).strip()
-        except (OSError, subprocess.CalledProcessError):
-            revision = None
-    if not revision or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise DrillError("provide a full --revision for an image or exported checkout")
-    os.makedirs(args.out)
     fleet = Fleet(args)
+    runtime = _runtime(fleet)
+    revision = runtime["commit"]
+    os.makedirs(args.out)
     fleet.environment()         # refuses a setting of the harness before anything starts
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": plan_name, "commit": revision, "merge_kills": args.merge_kills,
+        json.dump({"plan": plan_name, **runtime, "merge_kills": args.merge_kills,
                    "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only,
                    "set": _public_settings(given),
                    "ingest": ingest_plan,
                    "search": search_plan, "phases": phases, "code": args.code,
                    "image": args.image, "writers": args.writers, "readers": args.readers},
                   out, indent=1)
+    root = Path(fleet.out)
+    fleet.mark("revision", commit=revision, plan_sha256=provenance.checksum(root / "plan.json"))
     try:
         fleet.setup()
         done = fleet.ingest_phase(ingest_plan if "ingest-drills" in phases else [])
@@ -1448,6 +1516,11 @@ def run(args: Any) -> int:
         fleet.mark("run_end")
     finally:
         fleet.teardown()
+    if _runtime(fleet) != runtime:
+        raise DrillError("runtime changed during benchmark")
+    inputs = provenance.capture(root, "plan.json", fleet.manifest)
+    with (root / "capture.json").open("x") as out:
+        json.dump(inputs, out, sort_keys=True)
     report = judge(fleet.out, fleet.manifest)
     print(json.dumps({key: report[key] for key in ("passed", "hard_failures", "summary")},
                      indent=1))
@@ -1613,8 +1686,10 @@ def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list)
             hard.append("missing or unsuccessful paired drill for " + target)
             continue
         end = matching[0]
-        if not _window(records, start["t"], end["t"])["ok"]:
-            hard.append("no successful search during paired fault " + target)
+        for client in ("client1", "client2"):
+            own = [r for r in records if r.get("client") == client]
+            if not _window(own, start["t"], end["t"])["ok"]:
+                hard.append("no successful search during paired fault " + target + " by " + client)
         for name in target.split(","):
             if not _running(end.get("states", {}).get(name, {})):
                 hard.append("paired node did not return running " + name)
@@ -1644,7 +1719,7 @@ def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list)
             new = back.get("states", {}).get(name, {})
             if (type(signal_info.get("pid")) is not int or signal_info["pid"] <= 1
                     or type(signal_info.get("at")) not in (float, int)
-                    or not 0 < signal_info["at"] < float("inf")
+                    or not start["t"] - .25 <= signal_info["at"] <= sent["t"] + .25
                     or not _running(old) or not _running(new)
                     or new["restarts"] != old["restarts"] + 1
                     or end.get("states", {}).get(name, {}).get("restarts") != new["restarts"]
@@ -1655,17 +1730,24 @@ def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list)
         if len(entry["restarts"]) == 2:
             stamps = [sent["signals"][n]["at"] for n in target.split(",")]
             entry["signal_skew_seconds"] = round(abs(stamps[0] - stamps[1]), 4)
+            if entry["signal_skew_seconds"] > min(1, delay) or delay > 90:
+                hard.append("paired signals or recovery outside timing budget " + target)
         evidence.append(entry)
     return evidence
 
 
 def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: list) -> None:
     """Reconstruct the requested run independently of the recorded outcomes."""
-    if not re.fullmatch("[0-9a-f]{40}", plan["commit"]):
+    if not provenance.revision(plan["commit"]):
         hard.append("missing tested revision")
     phases = set(plan["phases"])
     if not phases <= {"ingest-drills", "search", "merge", "sweep"}:
         hard.append("unknown phase")
+    if plan["plan"] == "standard" and (
+            plan["only"] or plan["monitor"] is not True
+            or phases != {"ingest-drills", "merge", "search", "sweep"}
+            or plan["merge_kills"] != [3.0, 9.0]):
+        hard.append("standard requires all monitored phases, drills and both merge kills")
     if plan["plan"] in ("paired", "paired-auto"):
         ingest, search = _paired_plan(plan["plan"] == "paired-auto"), []
     else:
@@ -1712,6 +1794,15 @@ def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: l
                    for item in again["results"].values())):
         hard.append("incomplete writer replay")
     complete, end = events["ingest_complete"][0], events["run_end"][0]["t"]
+    if (not math.isfinite(complete["seconds"]) or complete["seconds"] <= 0 or
+            abs(complete["t"] - stamps[0] - complete["seconds"]) > .25):
+        hard.append("ingest timing does not match the recorded events")
+    for start in events["drill_start"]:
+        if start["phase"] == "ingest" and not stamps[0] <= start["t"] < complete["t"]:
+            hard.append("fault outside ingestion")
+        if start["phase"] == "search" and not (
+                events["search_quiet_end"][0]["t"] <= start["t"] < events["search_end"][0]["t"]):
+            hard.append("fault outside search")
     if complete.get("skipped") != []:
         hard.append("incomplete ingest drill schedule")
     for who in ("client1", "client2", "client3") if "search" in phases else ("client1", "client2"):
@@ -1723,6 +1814,59 @@ def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: l
             hard.append(who + " did not verify the final count")
         if "search" in phases and not any(events["search_start"][0]["t"] <= r["at"] <= end for r in own):
             hard.append(who + " has no verified search coverage")
+
+
+def _fleet_health(plan, events, hard):
+    """Check the last known health of every member, including replacement writers."""
+    samples = events["node_sample"]
+    readers = {"reader%d" % n for n in range(1, plan["readers"] + 1)}
+    writers = {"writer%d" % n for n in range(1, plan["writers"] + 1)}
+    for replacement in events["replaced"]:
+        writers.remove(replacement["who"])
+        writers.add(replacement["by"])
+    stopped = events["stopped"][0]["states"]
+    shutdown = events["writers_stopped"][0]
+    if set(shutdown["states"]) != writers:
+        hard.append("missing or unexpected writers at shutdown")
+    for name in readers | writers:
+        state = stopped.get(name, {})
+        if name in readers:
+            if not _running(state):
+                hard.append("reader not running at teardown " + name)
+            end = events["run_end"][0]["t"]
+        else:
+            if state != shutdown["states"].get(name) or state.get("running") is not False:
+                hard.append("writer did not exit cleanly " + name)
+            end = shutdown["t"]
+        restarts = state.get("restarts")
+        if type(restarts) is not int or not 0 <= restarts <= 3:
+            hard.append("unexpected restart count for " + name)
+        if not any(end - 30 <= point["t"] <= end and _ready(point["nodes"].get(name, {}))
+                   for point in samples):
+            hard.append("no recent readiness before shutdown " + name)
+    if not _running(stopped.get("store", {})):
+        hard.append("store not running at teardown")
+
+
+def _check_recovered(start, end, plan, events, hard):
+    kind, target = start["kind"], start["target"]
+    names = set(target.split(","))
+    if target in ("readers", "writers"):
+        names = {target[:-1] + str(i + 1) for i in range(plan[target])}
+    if target == "writers" or kind == "replace":
+        for replacement in events["replaced"]:
+            if replacement["t"] <= end["t"] and replacement["who"] in names:
+                names.remove(replacement["who"])
+                names.add(replacement["by"])
+        if kind == "replace" and names == {target}:
+            hard.append("no verified replacement " + target)
+    if set(end["states"]) != names or not all(_running(s) for s in end["states"].values()):
+        hard.append("drill target not running after " + target)
+    if kind != "auto_crash":
+        for name in names:
+            if name.startswith(("writer", "reader")) and not _ready(
+                    end.get("recovered", {}).get(name, {})):
+                hard.append("missing post-fault readiness for " + name)
 
 
 def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
@@ -1788,8 +1932,21 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         hard.append("malformed or misattributed client evidence")
     try:
         _check_plan(plan, by_action, records, manifest, hard)
+        if plan.get("monitor"):
+            _fleet_health(plan, by_action, hard)
     except (KeyError, TypeError, ValueError, DrillError, IndexError):
         hard.append("missing or invalid plan or phase evidence")
+    root = Path(out)
+    inputs = {}
+    try:
+        inputs = provenance.capture(root, "plan.json", manifest)
+        revision, = by_action["revision"]
+        if (revision["commit"] != plan["commit"]
+                or revision["plan_sha256"] != inputs["files"]["plan.json"]
+                or inputs != json.loads((root / "capture.json").read_text())):
+            hard.append("capture or revision has changed")
+    except (KeyError, OSError, ValueError):
+        hard.append("missing capture checksums or measured revision")
     # An index lookup failure is never a startup exception after publication.
     if plan.get("monitor") or by_action["index_ready"]:
         for record in records:
@@ -1911,6 +2068,14 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             item = {"phase": event["phase"], "kind": event["kind"], "target": event["target"],
                     "options": begun.get("options"), "error": event.get("error"),
                     "seconds": round(event["t"] - begun["t"], 1), "states": event.get("states")}
+            if plan.get("monitor"):
+                _check_recovered(begun, event, plan, by_action, hard)
+                item["ready"] = sorted(event.get("recovered", {}))
+            duration = event["t"] - begun["t"]
+            options = begun["options"]
+            minimum = options.get("hold", options.get("back_after", options.get("between", 0)))
+            if duration < max(.01, minimum - .05):
+                hard.append("drill shorter than requested " + event["target"])
             item.update(_window(records, begun["t"], event["t"] + SETTLE_SECONDS))
             if "error" not in event or event["error"] is not None or not item["ok"]:
                 hard.append("the drill %s on %s could not be done as planned: %s"
@@ -1941,13 +2106,27 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if firsts and all(first is not None for first in firsts):
             converged = round(max(firsts) - complete, 1)
     traces: Dict[str, int] = {}
+    writer_errors = {}
     for name in sorted(os.listdir(logs)):
         if name.endswith((".log", ".err")):
             with open(os.path.join(logs, name), errors="replace") as stream:
-                count = stream.read().count("Traceback (most recent call last)")
+                text = stream.read()
+                count = text.count("Traceback (most recent call last)")
+                # Structured writer output may contain several reports after restarts.
+                # Never copy exception text or paths into the public summary.
+                if re.fullmatch(r"writer[0-9]+[.]log", name):
+                    errors = len(re.findall(r'"errors"\s*:\s*\[\s*(?![\s\]])', text))
+                    if errors:
+                        writer_errors[name] = errors
             if count:
                 traces[name] = count
+    if writer_errors:
+        hard.append("writer reported one or more errors")
+    if traces:
+        hard.append("tracebacks in container logs")
     summary = {
+        "writer_error_reports": writer_errors,
+        "merge_kills": [e.get("after") for e in by_action["merge_killed"]],
         "node_samples": len(samples),
         "paired_recovery": recovery,
         "ingest_seconds": by_action["ingest_complete"][0]["seconds"] if complete else None,
@@ -1967,8 +2146,9 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     }
     report = {"passed": not hard, "hard_failures": hard, "notes": notes, "summary": summary,
               "commit": plan.get("commit"), "plan": plan.get("plan"),
-              "truth": facts, "drills": drills}
-    return report
+              "phases": plan.get("phases"), "only": plan.get("only"),
+              "monitor": plan.get("monitor"), "truth": facts, "drills": drills}
+    return provenance.seal(report, inputs)
 
 
 # --------------------------------------------------------------------------- the command line
@@ -1996,7 +2176,7 @@ def _parser() -> argparse.ArgumentParser:
                        help="scrape every expected node on the isolated Docker network")
     fleet.add_argument("--tag", default=None, help="in the names of the containers")
     fleet.add_argument("--image", default="trailgrep:local")
-    fleet.add_argument("--revision", help="full commit of an image or exported checkout")
+    fleet.add_argument("--revision", help="assert expected checkout SHA or OCI image revision")
     fleet.add_argument("--code", choices=("tree", "image"), default="tree",
                        help="the nodes run this checkout, or what the image has")
     fleet.add_argument("--tree", default=None, help="the checkout (default: this one)")
