@@ -15,18 +15,28 @@
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.5;
 }
 
 .table th,
 .table td {
   height: var(--table-row-h, var(--row-h));
-  padding: 0 var(--s-3);
+  padding: 0 var(--s-4);
+  vertical-align: middle;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
   border-bottom: 1px solid var(--border);
+}
+
+.table .table-narrow {
+  padding-inline: var(--s-2);
+}
+
+.table td.mono {
+  font-size: var(--fs-sm);
 }
 
 .table td.num,
@@ -41,7 +51,7 @@
   z-index: 2;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 650;
   box-shadow: inset 0 -1px 0 var(--border);
 }

@@ -95,7 +95,6 @@ export function render(ctx) {
       rows: SEVERITIES.map((severity) => ({ severity })),
       rowKey: (r) => r.severity,
       virtual: false,
-      rowHeight: 36,
       columns: [
         { key: "severity", label: "Severity", primary: true, minWidth: 120, render: (r) => titleCase(r.severity) },
         { key: "acknowledge", label: "Acknowledge within", width: 160, render: (r) => shown(targetOf(data, "targets", r.severity, "acknowledge")) },

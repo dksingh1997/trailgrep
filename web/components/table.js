@@ -8,6 +8,17 @@ import { printable } from "../lib/safe.js";
 import { icon } from "./icons.js";
 
 const VIRTUAL_ABOVE = 80;
+const DEFAULT_ROW_HEIGHT = 48;
+
+// A column shared with other flexible columns still needs room for its heading.
+// Cap the allowance so a long field path cannot create a huge horizontal canvas.
+function readingWidth(column) {
+  return column.minWidth || Math.max(column.align === "right" ? 104 : 148, Math.min(240, String(column.label || "").length * 8 + 48));
+}
+
+function narrow(column) {
+  return column.width && column.width < 94 && !column.primary;
+}
 
 function cellValue(column, row) {
   if (column.value) return column.value(row);
@@ -61,7 +72,7 @@ export function fitColumns(columns, room) {
 
 export function table(opts) {
   const o = Object.assign({}, opts);
-  const rowHeight = o.rowHeight || 32;
+  const rowHeight = o.rowHeight || DEFAULT_ROW_HEIGHT;
   let columns = o.columns || [];
   let visible = o.visible ? o.visible.slice() : null;
   let sort = o.sort || null;
@@ -117,16 +128,22 @@ export function table(opts) {
     const shown = shownColumns();
     const primary = shown.find((column) => column.primary) || null;
     let fixed = 0;
+    let flexible = 0;
+    let widest = 0;
     for (const column of shown) {
       const col = h("col");
       const width = column === primary ? null : column.width || (primary ? DEFAULT_COLUMN_WIDTH : null);
       if (width) {
         col.style.setProperty("width", width + "px");
         fixed += width;
+      } else if (!primary) {
+        flexible += 1;
+        widest = Math.max(widest, readingWidth(column));
       }
       colgroup.appendChild(col);
       const sorted = sort && sort.key === column.key ? sort.dir : null;
       const th = h("th", { scope: "col", class: column.align === "right" ? "num" : null, "aria-sort": sorted ? (sorted === "asc" ? "ascending" : "descending") : column.sortable ? "none" : null });
+      if (narrow(column)) th.classList.add("table-narrow");
       if (column.sortable) {
         th.appendChild(
           h(
@@ -152,7 +169,9 @@ export function table(opts) {
       }
       headRow.appendChild(th);
     }
-    const least = primary ? fixed + (primary.minWidth || PRIMARY_MIN_WIDTH) : 0;
+    // With fixed table layout the browser divides spare room equally. Ensure
+    // horizontal scrolling stays in the table before any free column collapses.
+    const least = fixed + (primary ? primary.minWidth || PRIMARY_MIN_WIDTH : flexible * widest);
     tableEl.style.setProperty("min-width", least ? least + "px" : "0");
     // For checks: what the table needs with every column, and with the optional ones gone.
     const chosen = chosenColumns();
@@ -172,13 +191,14 @@ export function table(opts) {
     }
     for (const column of shownColumns()) {
       const td = h("td", { class: [column.align === "right" ? "num" : null, column.mono ? "mono" : null].filter(Boolean).join(" ") || null });
+      if (narrow(column)) td.classList.add("table-narrow");
       const out = column.render ? column.render(row, index) : undefined;
       if (out !== undefined && out !== null && typeof out === "object" && typeof out.nodeType === "number") {
         td.appendChild(out);
       } else {
         const text = printable(out === undefined ? cellValue(column, row) : out);
         td.textContent = text;
-        if (text.length > 24) td.title = text.length > 600 ? text.slice(0, 600) + "\u2026" : text;
+        if (text.length > 0) td.title = text.length > 600 ? text.slice(0, 600) + "\u2026" : text;
       }
       tr.appendChild(td);
     }

@@ -174,7 +174,6 @@ function keysDialog(ctx, account, changed) {
         rows: items,
         rowKey: (k) => k.id,
         virtual: false,
-        rowHeight: 40,
         columns: [
           { key: "name", label: "Name", primary: true, minWidth: 120 },
           { key: "prefix", label: "Starts with", mono: true, width: 100, render: (k) => (k.prefix || "") + "\u2026" },
@@ -280,7 +279,7 @@ export function render(ctx) {
           ]),
       },
     ];
-    return h("div", { class: "stack" }, manage ? null : notice("Your role can view service accounts. Creating or changing one needs the permission users:manage.", { tone: "info" }), table({ label: "Service accounts", rows: items, columns, rowKey: (a) => a.id, virtual: false, rowHeight: 44 }), h("p", { class: "muted small" }, ABOUT));
+    return h("div", { class: "stack" }, manage ? null : notice("Your role can view service accounts. Creating or changing one needs the permission users:manage.", { tone: "info" }), table({ label: "Service accounts", rows: items, columns, rowKey: (a) => a.id, virtual: false }), h("p", { class: "muted small" }, ABOUT));
   }
 
   return settingsPage(ctx, "service-accounts", { actions: manage ? [button({ label: "Create a service account", icon: "plus", variant: "primary", onClick: create })] : [] }, () => {

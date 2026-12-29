@@ -300,13 +300,14 @@ a.home-step-label {
 .home-bill {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.55;
   margin-bottom: var(--s-3);
 }
 
 .home-bill th,
 .home-bill td {
-  padding: var(--s-2);
+  padding: var(--s-3) var(--s-4);
   border-bottom: 1px solid var(--border);
   text-align: left;
   font-weight: 400;

@@ -36,20 +36,21 @@ test("a 10,000 row table draws a window of rows and keeps the scroll height hone
   await tick(5);
   const drawn = () => tbl.querySelectorAll("tr[data-index]");
   const heights = () => tbl.querySelectorAll("tr.table-spacer td").map((td) => parseInt(td.style.getPropertyValue("height"), 10));
-  assert.equal(drawn().length, 24, "a screenful plus overscan, not 10,000");
+  assert.equal(tbl.style.getPropertyValue("--table-row-h"), "48px");
+  assert.equal(drawn().length, 19, "a screenful plus overscan, not 10,000");
   assert.equal(drawn()[0].dataset.index, "0");
   assert.equal(tbl.querySelector("table").getAttribute("aria-rowcount"), "10001", "assistive technology is told the real size");
   assert.equal(drawn()[3].getAttribute("aria-rowindex"), "5");
-  assert.deepEqual(heights(), [(10000 - 24) * 32]);
+  assert.deepEqual(heights(), [(10000 - 19) * 48]);
 
-  tbl.scrollTop = 160032;
+  tbl.scrollTop = (5000 + 1) * 48;
   fire(tbl, "scroll");
   await tick(5);
-  assert.equal(drawn().length, 32);
+  assert.equal(drawn().length, 27);
   assert.equal(drawn()[0].dataset.index, "4992");
   assert.equal(textOf(drawn()[8]), "row 5000" + String(5000 % 97));
-  assert.deepEqual(heights(), [4992 * 32, (10000 - 5024) * 32]);
-  assert.equal(heights()[0] + heights()[1] + drawn().length * 32, 10000 * 32);
+  assert.deepEqual(heights(), [4992 * 48, (10000 - 5019) * 48]);
+  assert.equal(heights()[0] + heights()[1] + drawn().length * 48, 10000 * 48);
 
   tbl.scrollTop = 1e9;
   fire(tbl, "scroll");
@@ -517,4 +518,19 @@ test("menus move with arrows, skip disabled items and close on choice or a press
   anchor.click();
   anchor.click();
   assert.equal(overlays().children.length, 0, "the button toggles");
+});
+
+test("narrow tables keep flexible headings readable and respect explicit row sizing", () => {
+  reset();
+  const grid = mount(C.table({
+    label: "Activity",
+    columns: [{ key: "name", label: "Account identifier" }, { key: "event", label: "Event" }, { key: "id", label: "ID", width: 64 }],
+    rows: [{ name: "example", event: "session.start", id: 23 }],
+    rowHeight: 56,
+  }));
+  const min = parseInt(grid.querySelector("table").style.getPropertyValue("min-width"), 10);
+  assert.ok(min >= 64 + 2 * 160);
+  assert.equal(grid.style.getPropertyValue("--table-row-h"), "56px");
+  assert.equal(grid.querySelectorAll("td.table-narrow").length, 1);
+  assert.equal(grid.querySelectorAll("th.table-narrow").length, 1);
 });

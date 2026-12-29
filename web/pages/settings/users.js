@@ -195,7 +195,7 @@ export function render(ctx) {
           ]),
       });
     }
-    return h("div", { class: "stack" }, h("p", { class: "muted small", role: "status" }, items.length + " users, " + items.filter((u) => u.status === "active").length + " active" + (withMfa ? (without ? ". " + without + (without === 1 ? " person signs" : " people sign") + " in with a password and no second step" : ". Everyone who signs in with a password has two-step sign-in on") : "")), table({ label: "Users", rows: items, columns, rowKey: (u) => u.id, virtual: false, rowHeight: 40 }));
+    return h("div", { class: "stack" }, h("p", { class: "muted small", role: "status" }, items.length + " users, " + items.filter((u) => u.status === "active").length + " active" + (withMfa ? (without ? ". " + without + (without === 1 ? " person signs" : " people sign") + " in with a password and no second step" : ". Everyone who signs in with a password has two-step sign-in on") : "")), table({ label: "Users", rows: items, columns, rowKey: (u) => u.id, virtual: false }));
   }
 
   return settingsPage(ctx, "users", { actions: manage ? [button({ label: "Invite a user", icon: "plus", variant: "primary", onClick: () => inviteDialog(ctx, roles, reload) })] : [] }, () => {

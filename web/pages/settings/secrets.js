@@ -95,7 +95,6 @@ export function render(ctx) {
               rows: keys,
               rowKey: (k) => k.key_id,
               virtual: false,
-              rowHeight: 36,
               columns: [
                 { key: "key_id", label: "Key id", primary: true, mono: true, minWidth: 120 },
                 { key: "state", label: "This key is", width: 140, render: (k) => badge(stateOf(k.state).label, { tone: stateOf(k.state).tone }), value: (k) => k.state },
@@ -114,7 +113,6 @@ export function render(ctx) {
               rows: items,
               rowKey: (i) => i.kind + "/" + i.id + "/" + i.path,
               virtual: false,
-              rowHeight: 36,
               columns: [
                 { key: "name", label: "Where", primary: true, minWidth: 160, render: (i) => (i.name || i.id) + " (" + String(i.kind).replace(/_/g, " ") + ")" },
                 { key: "path", label: "Field", mono: true, width: 160 },

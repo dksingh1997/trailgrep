@@ -163,7 +163,7 @@
   --nav-w-narrow: 4.25rem;
   --topbar-h: 4rem;
   --control-h: 2.25rem;
-  --row-h: 2rem;
+  --row-h: 3rem;
 }
 
 @media (prefers-color-scheme: dark) {

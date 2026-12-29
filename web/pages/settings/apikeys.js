@@ -130,7 +130,6 @@ export function render(ctx) {
             rows: items,
             rowKey: (k) => k.id,
             virtual: false,
-            rowHeight: 40,
             columns: [
               { key: "name", label: "Name", primary: true, minWidth: 160, render: (k) => (k.service_account ? h("span", { class: "row" }, h("span", null, k.name), badge("Service account", { tone: "info", title: "This key belongs to a service account, not to a person" })) : k.name) },
               { key: "prefix", label: "Starts with", mono: true, width: 110, render: (k) => (k.prefix || "") + "\u2026" },

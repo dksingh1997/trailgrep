@@ -358,13 +358,14 @@
 .search-detail-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  line-height: 1.55;
   table-layout: fixed;
 }
 
 .search-detail-table th,
 .search-detail-table td {
-  padding: var(--s-1) var(--s-2);
+  padding: var(--s-3);
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: top;

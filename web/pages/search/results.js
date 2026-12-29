@@ -33,7 +33,7 @@ function timeText(value) {
 function eventColumn(key) {
   const column = { key, label: key, sortable: true, value: (event) => leafOf(event, key) };
   if (key === "_time" || key === "_ingest_time") {
-    column.width = 190;
+    column.width = 216;
     column.render = (event) => timeText(leafOf(event, key));
   }
   return column;

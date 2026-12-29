@@ -448,19 +448,20 @@
 .window-result table {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 
 .window-result th,
 .window-result td {
-  padding: var(--s-2) var(--s-4);
+  padding: var(--s-3) var(--s-5);
   border-bottom-color: var(--win-line);
   color: var(--win-ink);
   white-space: nowrap;
 }
 
 .window-result thead th {
-  color: var(--win-muted);
+  color: var(--win-ink);
+  background: var(--win-bar);
   letter-spacing: 0.04em;
   text-transform: none;
 }
