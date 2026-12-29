@@ -1,0 +1,37 @@
+---
+title: "How to review a GitLab pipeline changed by a coding agent"
+description: "Trace an agent's CI change through the job that ran, the user who triggered it and the target project's job token permissions."
+order: 320
+---
+
+# How to review a GitLab pipeline changed by a coding agent
+
+A coding agent opens a merge request to speed up the billing tests. One new job downloads a prebuilt test database from a private project called `fixtures`. The agent's account has no access to that project. Can a maintainer safely run the pipeline?
+
+Check who will trigger the job and what the target project allows before you click Run. GitLab supplies a running job with a `CI_JOB_TOKEN`. Its access depends in part on the triggering user's permissions. A maintainer can give the same script a different result from the one the agent saw.
+
+## Read the job that will run
+
+Open the proposed commit and follow the `include` entries in `.gitlab-ci.yml`. Inspect the merged configuration and any scripts it calls. A short edit that changes a template reference can replace the entire download step. Check which jobs the rules select for a merge request, a push and a scheduled pipeline.
+
+For the billing change, write down the source project, artifact path and destination directory. Then look at what the job uploads. If it publishes the whole working directory as a debugging artifact, anyone who can download that artifact might get a copy of the test database.
+
+## Check access from the receiving end
+
+In `fixtures`, inspect **Settings > CI/CD > Job token permissions**. Check whether the allowlist admits `billing` directly or through a group. Verify that the triggering user may read the artifact and that the job token permits the requested operation. An allowlist entry alone grants the user no new role.
+
+If the pipeline already ran, save the job ID, commit SHA, triggering user and job trace. The target project's job token authentication log can corroborate access from the source project. To establish which file arrived, look for the download response and compare the file's checksum with the expected artifact.
+
+## A failed token request can mislead a reviewer
+
+Use [GitLab audit events](../ingestion/sources/gitlab-audit.md) to check administrative activity around the run. Substitute your group and project paths.
+
+```query
+_type=gitlab:audit details.entity_path=("example-org" "example-org/billing")
+| sort created_at
+| table created_at, id, details.entity_path, details.author_name, ecs.event.action, ecs.event.outcome
+```
+
+The samples show a project archive and a failed attempt to create a **group access token**. Neither event answers whether a job downloaded the database. GitLab issues the job token separately. Trailgrep's group collector also skips the separate project audit endpoint, so check the scope of your feed before drawing conclusions from an empty search.
+
+For the first run, use an isolated project with synthetic test data and no deployment credentials. Restrict published artifacts to the test report. If a launcher loads secrets before the job starts, [check which vault items it gives the runner](1password-agent-vault.md). Have a maintainer review the exact CI revision before running it with broader access, and [record who approved it](ai-agent-audit-logs.md) alongside the pipeline ID.

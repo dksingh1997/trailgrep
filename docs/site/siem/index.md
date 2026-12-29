@@ -10,6 +10,52 @@ A sign-in succeeded. An alert fired. An AI assistant says the activity looks rou
 
 Start with [what a SIEM does](what-is-siem.md), then follow the same account through a [security incident response exercise](security-incident-response.md). You can run the searches on [Trailgrep's fictional demo data](../getting-started/demo-data.md) without connecting a production account.
 
+## AI agent security by connector
+
+Start with the system that can confirm the action. An agent's conversation might say it sent an email. The mailbox audit can identify the sender, and a message trace can show which recipients received it.
+
+To check a new connector, use two harmless test records. Let the agent read one and deny access to the other. Run both requests from the same worker, then find the authorization decisions in the logs. Record the delay before each event becomes searchable. If the connector records only successes, choose a second place to verify denials before using a quiet dashboard as evidence.
+
+### Code, deployments and endpoints
+
+| Connector | What to check |
+|---|---|
+| GitHub | [Which private repositories could the coding agent read?](github-coding-agent-access.md) |
+| GitLab | [Review the permissions of a pipeline an agent changed](gitlab-agent-pipeline.md) |
+| Kubernetes | [Distinguish a denied request from an open exec session](kubernetes-agent-permissions.md) |
+| AWS Lambda | [Separate a slow start from a tool timeout](lambda-agent-tools.md) |
+| Windows Sysmon | [Trace a PowerShell process to a desktop assistant](windows-ai-agent-processes.md) |
+
+### Messages, documents and data
+
+| Connector | What to check |
+|---|---|
+| Slack | [Find out what an AI app could read in a private channel](slack-ai-app-access.md) |
+| Notion | [Recheck inherited access after a page moves](notion-ai-connector.md) |
+| Google Drive | [Investigate a file shared outside the organization](google-drive-ai-sharing.md) |
+| Microsoft 365 | [Trace an email from draft to delivery](microsoft-365-agent-mail.md) |
+| Snowflake | [Identify the columns behind an assistant's answer](snowflake-ai-query-audit.md) |
+
+### Identity, secrets and remote access
+
+| Connector | What to check |
+|---|---|
+| Okta | [Verify OAuth grants and test revocation](okta-ai-oauth-grants.md) |
+| Microsoft Entra | [Investigate a new credential on an agent identity](entra-agent-credentials.md) |
+| 1Password | [Match vault item retrieval to actual use](1password-agent-vault.md) |
+| Teleport | [Supervise a remote session and reconcile its commands](teleport-ai-sessions.md) |
+| Tailscale | [Test network isolation from the agent's host](tailscale-agent-network.md) |
+
+### Model requests and cloud infrastructure
+
+| Connector | What to check |
+|---|---|
+| OpenAI | [Identify who changed the key an agent uses](openai-agent-key-audit.md) |
+| Amazon Bedrock | [Count streaming calls without counting their completions twice](bedrock-agent-cloudtrail.md) |
+| Vertex AI | [Find missing Gemini requests in Google Cloud audit logs](vertex-ai-audit-logs.md) |
+| Amazon GuardDuty | [Check a warning about an EC2 worker's credentials](guardduty-agent-credentials.md) |
+| Cloudflare | [Determine whether an export request reached the application](cloudflare-ai-agent-requests.md) |
+
 ## Investigate a security alert
 
 | What happened? | Where to start |
