@@ -33,10 +33,10 @@ test("an administrator opens the app: shell, Home, navigation and the global sea
   assert.equal(document.querySelector("nav").getAttribute("aria-label"), "Main");
   assert.deepEqual(document.querySelectorAll(".nav-item").map((a) => a.getAttribute("href")), ["#/", "#/search", "#/alerts", "#/detections", "#/connections", "#/entities", "#/dashboards", "#/library", "#/settings"]);
 
-  // The top bar: workspace, global search, time range, health, theme, account.
+  // The top bar: workspace, time range, health, theme, account.
   const topbar = document.querySelector(".topbar");
   assert.equal(textOf(topbar.querySelector(".topbar-workspace")), "Example Corp");
-  assert.equal(textOf(topbar.querySelector(".timepicker-trigger")), "Time range: Last 24 hours");
+  assert.equal(textOf(app.main().querySelector(".home-composer .timepicker-trigger")), "Time range: Last 24 hours");
   const health = topbar.querySelector(".health-link");
   assert.match(health.getAttribute("aria-label"), /^System health: .+/);
   assert.match(textOf(health), /Healthy|Degraded|Down/, "the health state is a word, not only a dot");
@@ -58,11 +58,13 @@ test("an administrator opens the app: shell, Home, navigation and the global sea
   assert.equal(globalThis.localStorage.getItem("trailgrep.theme"), null);
 
   // "/" focuses the global search; it offers a search and, for an IP address, the entity.
-  const box = topbar.querySelector('input[type="search"]');
+  const composer = app.main().querySelector(".home-composer");
+  const box = composer.querySelector('input[type="search"]');
+  assert.equal(document.querySelectorAll(".topbar-search").length, 1);
   key(document.body, "/");
   same(document.activeElement, box);
   type(box, "198.51.100.14");
-  const options = () => topbar.querySelectorAll('[role="option"]').map((li) => textOf(li));
+  const options = () => composer.querySelectorAll('[role="option"]').map((li) => textOf(li));
   assert.deepEqual(options(), ["Search events for 198.51.100.14", "Open ip 198.51.100.14"]);
   assert.equal(box.getAttribute("aria-expanded"), "true");
   type(box, "det");
@@ -71,6 +73,8 @@ test("an administrator opens the app: shell, Home, navigation and the global sea
   key(box, "Enter");
   await app.until(() => app.title() === "Detections \u00b7 Trailgrep", "the Detections page");
   assert.equal(app.hash(), "#/detections");
+  same(topbar.querySelector('input[type="search"]'), box);
+  assert.ok(topbar.querySelector(".timepicker-trigger"));
   assert.deepEqual(app.currentNav(), ["Detections"]);
   assert.equal(app.sent("GET", "/v1/home").length, 1);
 
@@ -308,4 +312,44 @@ test("the pre-paint script applies a stored theme choice and survives blocked st
   assert.equal(run(() => {}), null, "no choice: the system theme applies through CSS");
   assert.equal(run((w) => w.localStorage.setItem("trailgrep.theme", "<script>")), null, "only the two known values are used");
   assert.equal(run((w) => Object.defineProperty(w, "localStorage", { get() { throw new Error("blocked"); } })), null, "blocked storage is not an error");
+});
+
+test("Home examples are editable and only run on submit, and the rail keeps accessible names", async (t) => {
+  const app = await boot(t);
+  const { document } = app;
+  await app.until(() => app.main() && app.main().querySelector(".home-composer input"), "Home search");
+  const rail = document.querySelector(".rail-button");
+  rail.click();
+  assert.equal(rail.getAttribute("aria-expanded"), "false");
+  assert.equal(globalThis.localStorage.getItem("trailgrep.rail"), "small");
+  assert.deepEqual(app.nav(), NAV);
+  rail.click();
+  assert.equal(rail.getAttribute("aria-expanded"), "true");
+  assert.equal(globalThis.localStorage.getItem("trailgrep.rail"), "wide");
+  const entry = document.querySelector(".home-composer input");
+  const submit = document.querySelector(".composer-go");
+  submit.click();
+  same(document.activeElement, entry);
+  const queries = ["* | stats count() as events by _type", "error", "* | head 20"];
+  const presets = document.querySelectorAll(".composer-example");
+  assert.equal(presets.length, queries.length);
+  for (const [i, preset] of presets.entries()) {
+    preset.click();
+    assert.equal(entry.value, queries[i]);
+    same(document.activeElement, entry);
+  }
+  assert.equal(app.sent("POST", "/v1/query").length, 0);
+  type(entry, "errorCode:* | stats count() by eventName");
+  submit.click();
+  await app.until(() => app.title() === "Search \u00b7 Trailgrep", "Search");
+  const q = new URLSearchParams(app.hash().split("?")[1]);
+  assert.equal(q.get("q"), "errorCode:* | stats count() by eventName");
+  assert.equal(q.get("start"), "-24h");
+  assert.equal(q.get("end"), "now");
+  assert.equal(document.querySelector(".composer-go").hidden, true);
+  app.go("#/");
+  await app.until(() => app.main().querySelector(".home-composer input"), "Home again");
+  same(document.querySelector(".home-composer input"), entry);
+  assert.equal(entry.value, "");
+  assert.deepEqual(a11yProblems(document), []);
 });

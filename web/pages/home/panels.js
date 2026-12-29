@@ -338,7 +338,7 @@ export function month(data, ctx) {
   const note = d.note ? h("p", { class: "muted small home-month-note" }, d.note) : !priced ? h("p", { class: "muted small home-month-note" }, "Set a price table in Settings to see an amount.") : d.complete === false ? h("p", { class: "muted small home-month-note" }, "Some indexes have no rate, so the total leaves them out.") : null;
   // The server's note explains its own formula; without one, the general rule is shown.
   const formula = d.note ? null : h("p", { class: "home-formula" }, "Amount = the base fee of the price table, when it has one, + GB ingested × the rate for the index's retention. Queries, users, rules and alerts are not metered.");
-  return card("month", "This month", h("div", null, tiles, note, lines.length ? table : null, formula), { meta: d.month || "", action: ctx.can("usage:read") ? more("Usage", ctx.href("/settings/usage")) : null });
+  return card("month", "This month", h("div", null, tiles, note, lines.length ? h("div", { class: "home-bill-scroll", role: "region", "aria-label": "Monthly usage table", tabindex: "0" }, table) : null, formula), { meta: d.month || "", action: ctx.can("usage:read") ? more("Usage", ctx.href("/settings/usage")) : null });
 }
 
 // An audit event's outcome is success, failure or denied. Success is the normal case and

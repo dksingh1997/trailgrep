@@ -23,14 +23,13 @@
 
 .settings-group-title {
   color: var(--text-2);
-  font-size: var(--fs-sm);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-lg);
+  letter-spacing: -0.01em;
 }
 
 .settings-home .settings-cards {
-  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
 }
 
 .settings-main {

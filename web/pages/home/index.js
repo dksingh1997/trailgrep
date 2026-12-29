@@ -57,7 +57,6 @@ export function render(ctx) {
   let current = ctx;
   let loaded = false;
   let timer = null;
-  const me = ctx.store.get("me");
   const updated = h("span", { class: "home-updated", role: "status" }, "");
   const refresh = iconButton({ icon: "refresh", label: "Refresh", onClick: () => load() });
   const grid = h("div", { class: "home-grid" }, loadingCards());
@@ -67,7 +66,12 @@ export function render(ctx) {
   const el = h(
     "div",
     { class: "page home" },
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", null, "Home"), h("p", { class: "muted small" }, me && me.workspace ? me.workspace.name : "")), h("div", { class: "page-actions" }, updated, refresh)),
+    // The shell docks its one search control here for roles that can run queries.
+    h("div", { class: "home-search", hidden: true },
+      h("p", { class: "home-question" }, "What are you investigating?"),
+      h("div", { class: "home-composer" }),
+    ),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", null, "Workspace overview")), h("div", { class: "page-actions" }, updated, refresh)),
     demo.el,
     grid,
   );

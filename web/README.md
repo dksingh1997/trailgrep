@@ -325,3 +325,23 @@ See every component live at `#/dev/components`.
   is prefixed by area (`home-`, `search-`).
 - Product name is `Trailgrep` everywhere. Sentence case for headings and buttons.
 - Files stay small: about 400 lines at most. Split by responsibility.
+
+## Search and landing screens
+
+Home docks the same search box and time picker used by the header on every other page.
+Press `/` outside a field to focus it. A suggestion fills the box so you can inspect or edit
+the query before pressing Enter or the arrow. An ingest-only role gets page navigation
+in the header and no query suggestions. Desktop navigation can collapse to icons. The
+preference lives in `trailgrep.rail` in the browser and works for the current session
+when storage is unavailable.
+
+The light and dark themes share their accent and mark with the public site. The three
+decorative images in `styles/art/` ship with the app and are copied by the site builder.
+The app serves them locally under its existing content security policy. No third-party
+fonts, image hosts or analytics are needed. Keep each JPEG below 240,000 bytes. The
+website and web tests allow only those known covers.
+
+To review the flow, run the empty demo first and visit setup at a narrow width.
+Then start the seeded demo, open an example on Home, change its time window, run it,
+and return Home. Check that the search control appears once, that the time window
+survives, and that light, dark, collapsed and expanded navigation remain usable.

@@ -43,6 +43,7 @@
 
 .alerts-kit-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-1);
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--s-4);
@@ -132,6 +133,11 @@
 
 .alerts-filter-status {
   align-self: flex-end;
+  max-width: 100%;
+}
+
+.alerts-filter-status .segmented {
+  flex-wrap: wrap;
 }
 
 .alerts-chips {
