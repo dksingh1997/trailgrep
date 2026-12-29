@@ -1306,3 +1306,78 @@ def test_resolving_one_file_settles_the_whole_shared_receipt(tmp_path, monkeypat
     (tmp_path / "moved").rename(missing)
     assert run(settings, clock=clock)["ok"]
     assert sequences(tmp_path) == wanted
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_bad_advisory_checkpoint_needs_an_authoritative_leased_read(tmp_path, monkeypatch, held):
+    expected = fill(tmp_path, objects=2)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["ok"]
+    before = state_files(tmp_path)
+    claimer = Claimer(settings, threading.Event(), engine=engine)
+    claimer.open()
+    part = claimer._part(0)
+    owner = ingestnode.Lease(claimer.state_store, part, "other", seconds=60)
+    if held:
+        assert owner.take()
+    read = ingestnode.read_current
+    calls = []
+
+    def race(store, key):
+        if key.endswith(".state.json"):
+            calls.append(key)
+            if len(calls) == 1:
+                return b'{"files":'
+        return read(store, key)
+
+    monkeypatch.setattr(ingestnode, "read_current", race)
+    report = ingestnode._new_report()
+    try:
+        result = claimer._pass(report)
+        assert result == (ingestnode._BUSY if held else ingestnode._WORKED)
+        assert len(calls) == (1 if held else 2)
+        assert claimer.monitor.get("checkpoint_rechecks_total") == 1
+        assert not claimer._known
+        assert not report["errors"] and report["events"] == 0
+    finally:
+        if held:
+            owner.release()
+    assert state_files(tmp_path) == before
+    assert numbers(engine) == expected
+    assert run(settings, engine)["events"] == 0
+
+
+@pytest.mark.parametrize("damaged", [b"", b'{"files":', b'{"files":42}', b"\xff"])
+def test_unreadable_checkpoint_under_lease_still_stops_the_writer(tmp_path, damaged):
+    expected = fill(tmp_path, objects=1)
+    engine = FakeEngine()
+    settings = apart(tmp_path, partitions=1)
+    assert run(settings, engine)["ok"]
+    name, = state_files(tmp_path)
+    with open(os.path.join(job_folder(tmp_path), "parts", name), "wb") as f:
+        f.write(damaged)
+    claimer = Claimer(settings, threading.Event(), engine=engine)
+    claimer.open()
+    with pytest.raises(ValueError, match="state of an ingest job cannot be read"):
+        claimer._pass(ingestnode._new_report())
+    assert claimer.monitor.get("checkpoint_rechecks_total") == 1
+    assert claimer.monitor.get("checkpoint_failures_total") == 1
+    assert state_files(tmp_path) == {name: damaged}
+    assert numbers(engine) == expected
+
+
+def test_bad_checkpoint_diagnostics_never_include_provider_details_or_content(monkeypatch):
+    state = part_state(None, 1)
+
+    def failed(store, key):
+        raise ValueError("sensitive-provider-details")
+
+    monkeypatch.setattr(ingestnode, "read_current", failed)
+    with pytest.raises(ValueError, match="storage ValueError") as problem:
+        state._read("part")
+    assert "sensitive" not in str(problem.value)
+    monkeypatch.setattr(ingestnode, "read_current", lambda store, key: b"sensitive")
+    with pytest.raises(ValueError, match="JSONDecodeError, 9 bytes") as problem:
+        state._read("part")
+    assert "sensitive" not in str(problem.value)
