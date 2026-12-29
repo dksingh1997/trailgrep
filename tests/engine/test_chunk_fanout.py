@@ -708,3 +708,59 @@ def test_client_disconnect_during_worker_processing_retires_abandoned_work():
     finally:
         timer.cancel()
         fan.close()
+
+
+def _busy_scan(pipe):
+    import time
+
+    pipe.send("started")
+    time.sleep(30)
+    pipe.send("orphan continued")
+
+
+def _reader_with_busy_child(pipe):
+    # Exercise the very same spawn factory that starts pooled scan workers.
+    context = multiprocessing.get_context("spawn")
+    worker = fanout._ScanPool.Process(context, target=_busy_scan, args=(pipe,))
+    worker.start()
+    pipe.close()
+    worker.join()
+
+
+def test_killing_a_reader_stops_a_busy_scan_without_waiting_for_its_result():
+    context = multiprocessing.get_context("spawn")
+    read, write = context.Pipe(duplex=False)
+    reader = context.Process(target=_reader_with_busy_child, args=(write,))
+    try:
+        reader.start()
+        write.close()
+        assert read.poll(15) and read.recv() == "started"
+        reader.kill()
+        reader.join(5)
+        assert not reader.is_alive()
+        # Only the worker holds the write end. It must exit long before the
+        # 30-second scan would have returned a result to its dead parent.
+        assert read.poll(5)
+        with pytest.raises(EOFError):
+            read.recv()
+    finally:
+        read.close()
+        write.close()
+        if reader.is_alive():
+            reader.kill()
+            reader.join(5)
+
+
+def test_live_reader_still_receives_broken_pipe_errors(monkeypatch):
+    from types import SimpleNamespace
+
+    # Do not start an orphan watcher in this test process.
+    monkeypatch.setattr(fanout.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: SimpleNamespace(
+        join=lambda timeout: None, is_alive=lambda: True))
+
+    def broken():
+        raise BrokenPipeError("still attached")
+
+    with pytest.raises(BrokenPipeError, match="still attached"):
+        fanout._while_reader_lives(broken)

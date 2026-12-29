@@ -24,6 +24,8 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from functools import partial
+from multiprocessing.pool import Pool
 from typing import Any, Dict, List, Optional, Tuple
 
 from ... import searchguard
@@ -81,6 +83,40 @@ def default_workers() -> int:
     if getattr(main, "__spec__", None) is None:
         return 0
     return max(0, min(MAX_WORKERS, (os.cpu_count() or 1) - 1))
+
+
+def _while_reader_lives(target: Any, *args: Any, **kwargs: Any) -> None:
+    """Do not leave a read-only scan running when its parent is killed."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        raise RuntimeError("a scan worker must have a parent")
+
+    def watch() -> None:
+        # The spawn sentinel identifies this parent even if its PID is reused.
+        # Waiting on it also works during a long scan or a blocked queue read.
+        parent.join()
+        os._exit(1)  # No caller, no writes to flush, and shared locks may be orphaned.
+
+    threading.Thread(target=watch, name="trailgrep-reader-parent", daemon=True).start()
+    try:
+        target(*args, **kwargs)
+    except BrokenPipeError:
+        # The queue can lose its reader just before the sentinel is signalled.
+        # Preserve the exception if the reader is still there. Task exceptions
+        # themselves are handled by multiprocessing and returned to the caller.
+        parent.join(0.25)
+        if parent.is_alive():
+            raise
+        raise SystemExit(1) from None
+
+
+class _ScanPool(Pool):
+    @staticmethod
+    def Process(ctx: Any, *args: Any, **kwargs: Any) -> Any:  # noqa: N802
+        # Wrap the pool worker, including the send of its result. A task-level
+        # check alone misses a crash between finishing a scan and delivery.
+        kwargs["target"] = partial(_while_reader_lives, kwargs["target"])
+        return ctx.Process(*args, **kwargs)
 
 
 class Fan(object):
@@ -152,8 +188,9 @@ class Fan(object):
                 self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
-                    self._pool = multiprocessing.get_context("spawn").Pool(
-                        self.workers, initializer=measurements.attach_worker,
+                    self._pool = _ScanPool(
+                        self.workers, context=multiprocessing.get_context("spawn"),
+                        initializer=measurements.attach_worker,
                         initargs=(measurements.worker_slots(self.workers),))
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
