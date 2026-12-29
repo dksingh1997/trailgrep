@@ -1,0 +1,53 @@
+---
+title: "Privileged access audits for production changes"
+description: "Connect a production change to an approval and a privileged session, then find actions that lack a matching session record."
+order: 100
+---
+
+# Privileged access audits for production changes
+
+Start with the change on the target system and work backward. Find the session that made it, then use the session's request ID to retrieve the approval. Check who was allowed to do what, on which resource and for how long. A matching account name and an open approval window leave room for another operator or an automated job to have made the change.
+
+## Two administrators, one shared account
+
+Consider an illustrative audit of a database setting changed at 10:17 UTC. Both administrators had permission to use the same maintenance account on the same host.
+
+| Evidence | First administrator | Second administrator |
+| --- | --- | --- |
+| Approved work | Inspect replication lag | Change the replication timeout |
+| Approval window | 10:00 to 10:30 | 10:10 to 10:40 |
+| Privileged session | A | B |
+| Database connection recorded by the gateway | 71 | 83 |
+
+Suppose the database audit log records a successful timeout change on connection 71. The gateway maps that connection to session A. The first administrator's approval covered inspection only. The second administrator had approval for that change and used connection 83.
+
+Report the action under session A and flag the mismatch in scope. Attaching the approval whose wording best matches the change would conceal the exception.
+
+That conclusion depends on the gateway mapping. Verify that the connection ID belongs to the same database instance and session lifetime. A server restart may allow an ID to be reused. If all you have is the shared account and the timestamp, keep both sessions open as candidates and check for scheduled jobs using the account.
+
+## What to export from a privileged access manager
+
+For CyberArk or another privileged access management system, inspect an approved export before choosing the fields to join. The gateway and the target may assign different session IDs. Look for a record that pairs them.
+
+- **Approval.** Keep the request ID, requester, approver, permitted action, target, decision and validity period. Check for an early revocation.
+- **Session.** Keep the request ID, operator, privileged account, gateway session ID, destination and opening and closing times.
+- **Target.** Keep the change ID, connection or session reference, resource, operation, result and timestamp. Verify that the operation completed.
+
+Use the clock offset recorded for each system when comparing events near an expiry boundary. Keep credentials, bearer tokens, sensitive configuration values and session recordings out of the general search index. [Redact sensitive fields](../transform/redaction.md) before indexing and inspect a sample of the result.
+
+## Find changes with no matching session
+
+This Trailgrep example assumes you've mapped sanitized [custom JSON exports](../ingestion/custom-sources.md) to a shared `session_id` using a verified gateway mapping. The field names and `record_kind` values below are illustrative. Choose a time range that includes the start of any session still active when the change occurred.
+
+```query
+_type=custom:json record_kind=target_change
+| join type=anti {{
+    _type=custom:json record_kind=pam_session session_id:*
+    | stats count() by session_id
+  }} on session_id
+| table _time, change_id, target, session_id
+```
+
+Each returned change needs a closer look. Check for a missing identifier, an earlier session start, a delayed export or a separate automation path before flagging a bypass. If the result is empty, verify that the first line alone returns the expected changes. Matching every session still leaves the scope of each approval to check.
+
+Trailgrep's [join](../query/joins.md) takes the first matching row on the right. Before adding an operator's name to a report, check that each session ID resolves to one operator and request in the selected scope. Leave access decisions, session enforcement and credential rotation in the privileged access manager.

@@ -1,0 +1,46 @@
+---
+title: "SIEM logging guide for finding missing security events"
+description: "Choose security logs for an account takeover investigation and find missing, duplicated or late events when dashboard totals look correct."
+order: 30
+---
+
+# SIEM logging guide for finding missing security events
+
+At noon the failed sign-in chart falls to zero. The help desk is still taking calls from people who are locked out. Which one do you believe?
+
+Start with a less selective search. Count *all* sign-in records over the same period, including successes and records with no outcome. A quiet account, a broken export and a changed field can all produce an empty chart. They need different repairs.
+
+## What should a SIEM log?
+
+Choose a question you might have to answer on a bad day. For an account takeover, you need to connect an authentication attempt to a session and then to actions in an application. Here's a small collection plan for that investigation.
+
+| Question | Records to keep | Detail that's easy to lose |
+|---|---|---|
+| Did the sign-in succeed? | Authentication, MFA and session events | Which step the outcome describes |
+| Did access change? | Group membership, role grants and revocations | The person making the change and the affected account |
+| What was read or changed? | Application and object access logs | Resource ID, operation and result |
+| Could the SIEM see it in time? | Delivery receipts, parser errors and arrival times | Original event time alongside arrival time |
+
+Keep the producer's event ID and account or tenant identifier where available. A unique ID in one account may be reused in another. Keep passwords, bearer tokens and session cookies out of the records.
+
+## Four records in, four records out, one still missing
+
+Suppose an identity service exported events A, B, C and D between 11:00 and noon UTC. At 12:05 the SIEM returns A, B, B and C. The row count balances. D is missing and B appears twice.
+
+At 12:12, D arrives with an event time of 11:58. Your search for the original hour now finds all four IDs, plus the duplicate. A scheduled rule checking five minutes of activity every five minutes would miss D. It was absent at noon and too old for the next run.
+
+Use a fixed time interval and compare IDs at each handoff. If D appears in the exported file, check the collector receipt. If it reached the collector, look for a rejected record. If it's indexed, compare the parsed timestamp and the field names with the filter on the chart. Record the delay before deciding how far back a scheduled rule should look.
+
+## Check an identity feed in Trailgrep
+
+Try this on the last 14 days of the [demo data](../getting-started/demo-data.md). On a live feed, set the time picker to the interval you're investigating.
+
+```query
+_type=okta:system
+| stats count() as events, dc(uuid) as ids by eventType
+| sort -events
+```
+
+If the event count exceeds the distinct ID count, inspect a few records for a missing or repeated `uuid`. Equal counts tell you nothing about IDs that never arrived. You'll need the export for that comparison.
+
+For a larger gap, [compare both exports by event ID](siem-migration-reconciliation.md). If every event type stops together, inspect [connection health](../ingestion/source-health.md). If one type disappears, check the original payload and [rejected records](../ingestion/rejected-records.md) before arranging a replay. Replaying the same file through an unchanged parser can leave you with exactly the same hole.

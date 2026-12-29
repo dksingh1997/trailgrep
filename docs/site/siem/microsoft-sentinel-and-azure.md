@@ -1,0 +1,54 @@
+---
+title: "Why Entra sign-ins go missing in Microsoft Sentinel"
+description: "Find an Entra sign-in using Microsoft Sentinel, check the event category and compare the result with an Azure storage export."
+order: 120
+---
+
+# Why Entra sign-ins go missing in Microsoft Sentinel
+
+Start with the sign-in's category in Microsoft Entra ID. For an interactive user sign-in, check that the Microsoft Sentinel workspace receives `SignInLogs`, then search its `SigninLogs` table without a failure filter. An Azure Activity Log connection can show subscription changes even when the workspace has no sign-in data.
+
+## Find the attempt before counting failures
+
+In Entra, open a known sign-in and copy its UTC time, correlation ID, application and user ID. Confirm that you're searching the workspace for the right tenant. Set a time range around the attempt and run this KQL query in Sentinel, replacing the sample correlation ID.
+
+```kusto
+SigninLogs
+| where CorrelationId == "6e3a7b2d-9f4c-4d8e-8b21-3c4d5e6f7a81"
+| project TimeGenerated, UserId, AppDisplayName, IPAddress, ResultType, ResultDescription
+| order by TimeGenerated asc
+```
+
+If several rows share the correlation ID, compare each application's name, user ID and time with the Entra record. Once you've found the attempt, add your alert's filters one at a time. The first filter that drops the row tells you which field to inspect.
+
+If there's no row, try a wider interval and check for other sign-ins from that tenant. A blank table points you toward the connector, workspace access or delivery. When other users appear, recheck the event category. Non-interactive users, service principals and managed identities have separate sign-in categories.
+
+## Two failures from one IP address
+
+In Trailgrep's sample Azure export, `203.0.113.80` appears on two failures less than two minutes apart. A search for failed passwords by IP could easily group them together.
+
+| Time in UTC | Category | Identity and result |
+| --- | --- | --- |
+| 12:21:40 | `SignInLogs` | `alice@example.com` tried Exchange Online. Code `50126` indicates an invalid username or password. |
+| 12:23:05 | `ServicePrincipalSignInLogs` | `ci-deployer` tried Azure Key Vault. Code `7000215` indicates an invalid client secret. |
+
+The first row belongs in a user sign-in investigation. For the second, check the deployment's credential configuration. A search limited to interactive users should return only the first attempt.
+
+## Compare the storage export with Sentinel
+
+If you also archive sign-ins to Azure Blob Storage, connect the relevant [Entra sign-in containers](../ingestion/sources/azure-signin.md) to Trailgrep. Use the same UTC interval and inspect the individual rows.
+
+```query
+_type=azure:signin ecs.event.outcome=failure
+| table _time, category, correlationId, ecs.user.name, ecs.source.ip, ecs.error.code
+```
+
+Trailgrep reads a standard hourly `PT1H.json` blob once the hour has ended and ten more minutes have passed. For example, a record written to the 12:00 UTC blob at 12:21 becomes eligible for collection at 13:10. That wait applies to this storage reader. Check Sentinel's delivery separately.
+
+For a count by identity, use the same filter with an aggregation.
+
+```query
+_type=azure:signin ecs.event.outcome=failure | stats count() by ecs.user.name | sort -count
+```
+
+Trailgrep treats a nonzero `resultType` as a failure. Some codes indicate an interruption such as a prompt for more information. Check the code and description before calling every row a rejected password. These queries expect the storage export. A [Microsoft Graph connection](../ingestion/sources/entra-signin.md) uses `entra:signin`, and [Azure resource activity](../ingestion/sources/azure-activity.md) uses `azure:activity`.
