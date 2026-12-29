@@ -21,7 +21,7 @@
   gap: var(--s-2);
   color: var(--ink);
   font-size: var(--text-lg);
-  font-weight: 720;
+  font-weight: 500;
   letter-spacing: -0.02em;
   text-decoration: none;
 }
@@ -102,7 +102,7 @@
   min-height: 2.25rem;
   padding: 0 var(--s-3);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: 2rem;
   background: var(--surface);
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -224,20 +224,20 @@ html:not(.js) .nav-toggle {
 }
 
 @media (max-width: 34rem) {
-  .header-cta,
+  .header-tools .header-cta,
   .search-open-label,
   .search-open kbd {
     display: none;
   }
 
-  .search-open {
+  .header-tools .search-open {
     min-width: 2.25rem;
     width: 2.25rem;
     padding: 0;
     justify-content: center;
   }
 
-  .search-open::before {
+  .header-tools .search-open::before {
     content: "";
     width: 0.7rem;
     height: 0.7rem;
@@ -300,38 +300,97 @@ html:not(.js) .nav-toggle {
   line-height: 1.55;
 }
 
-/* Hero: ruled paper behind the headline, a query window beside it. */
-
+/* Keep the documentation search first, with a working example below it. */
 .hero {
-  position: relative;
-  padding-block: clamp(2.5rem, 6vw, 5rem) clamp(3rem, 7vw, 5.5rem);
+  padding-block: clamp(2rem, 5vw, 4rem) var(--s-7);
   border-bottom: 1px solid var(--line);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent 1.6875rem,
-    var(--rule) 1.6875rem,
-    var(--rule) 1.75rem
-  );
 }
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: clamp(2rem, 5vw, 4rem);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-6);
+  justify-items: center;
+}
+
+.hero-intro {
+  max-width: 52rem;
+  text-align: center;
+}
+
+.hero-intro .eyebrow, .hero-intro .hero-actions { justify-content: center; }
+.hero-intro .eyebrow::before { display: none; }
+.hero-intro .lead, .hero-intro .hero-note { margin-inline: auto; }
+
+.hero-intro .hero-search {
+  width: min(100%, 40rem);
+  min-height: 4.25rem;
+  margin: 0 auto var(--s-5);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-5);
+  border-radius: 1.5rem;
+  box-shadow: var(--shadow);
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+.hero-arrow {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-xl);
+}
+
+.hero-landscape {
+  width: 100%;
+  height: clamp(11rem, 24vw, 20rem);
+  border-radius: var(--radius-lg);
+  object-fit: cover;
+}
+
+.hero-grid .window {
+  width: min(100%, 51rem);
+  min-width: 0;
+  margin-top: clamp(-8rem, -9vw, -4rem);
+  position: relative;
+}
+
+.illustrated-intro {
+  display: flow-root;
+}
+
+.intro-cover {
+  float: right;
+  width: 34%;
+  margin: 0 0 var(--s-4) var(--s-6);
+  border-radius: var(--radius-lg);
+  object-fit: cover;
+  aspect-ratio: 16 / 10;
+  height: auto;
+}
+
+@media (max-width: 44rem) {
+  .intro-cover {
+    float: none;
+    width: 100%;
+    max-height: 10rem;
+    margin: 0 0 var(--s-5);
+  }
 }
 
 .hero h1 {
   margin-bottom: var(--s-4);
   font-size: var(--text-hero);
-  font-weight: 720;
+  font-weight: 500;
   line-height: 1.05;
   letter-spacing: -0.032em;
 }
 
 .hero .lead {
-  max-width: 36rem;
+  max-width: 42rem;
   margin-bottom: var(--s-5);
 }
 
@@ -356,13 +415,6 @@ html:not(.js) .nav-toggle {
 .page-hero {
   padding-block: clamp(2.5rem, 6vw, 4.5rem) clamp(2rem, 4vw, 3rem);
   border-bottom: 1px solid var(--line);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent 1.6875rem,
-    var(--rule) 1.6875rem,
-    var(--rule) 1.75rem
-  );
 }
 
 .page-hero h1 {
@@ -377,12 +429,6 @@ html:not(.js) .nav-toggle {
 
 .page-hero .hero-actions {
   margin: var(--s-5) 0 0;
-}
-
-@media (max-width: 56rem) {
-  .hero-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* Footer */

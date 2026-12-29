@@ -8,9 +8,9 @@
   min-height: 2.75rem;
   padding: 0 var(--s-5);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 2rem;
   font-size: var(--text-md);
-  font-weight: 620;
+  font-weight: 550;
   line-height: 1.2;
   text-decoration: none;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -411,14 +411,14 @@
   --code-line: var(--win-line);
   --muted: var(--win-muted);
   --tok-kw: #d6a4f0;
-  --tok-str: #7fe0c3;
+  --tok-str: #89dbfa;
   --tok-num: #f2b470;
-  --tok-com: #8c9a96;
+  --tok-com: #a1acb7;
   --tok-fn: #8cbcf5;
   --tok-field: #e6cf8a;
-  --tok-op: #b3c0bc;
+  --tok-op: #bfc8ce;
   --tok-var: #f59ab5;
-  --focus: #74e4c6;
+  --focus: #a0e6ff;
   box-shadow: var(--shadow);
 }
 

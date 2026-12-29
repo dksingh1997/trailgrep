@@ -86,6 +86,10 @@ def _assets(config: Config) -> Dict[str, bytes]:
         if os.path.isfile(path):
             files["assets/" + name] = _read(path).encode("utf-8")
     files["assets/favicon.svg"] = brand.FAVICON_SVG.encode("utf-8")
+    # Ship the same local art in the app wheel and in standalone static exports.
+    for filename in ("valley.jpg", "ice.jpg", "dune.jpg"):
+        with open(os.path.join(REPO, "web", "styles", "art", filename), "rb") as image:
+            files["assets/" + filename] = image.read()
     return files
 
 

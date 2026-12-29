@@ -98,7 +98,17 @@ def test_no_logos_testimonials_awards_or_invented_statistics(result):
     for path in MARKETING + ["404.html"]:
         main = main_of(result, path)
         assert not banned.search(main.text), "%s: %s" % (path, banned.search(main.text))
-        assert main.find("img") is None, "%s has an image" % path
+        # Only the three decorative, bundled covers are allowed. No customer logos,
+        # tracking pixels, remote assets or promotional text in alternative labels.
+        covers = {"": "valley.jpg", "product/": "ice.jpg", "use-cases/": "dune.jpg"}
+        images = main.find_all("img")
+        assert len(images) == int(path in covers), path
+        for image in images:
+            asset = "assets/" + covers[path]
+            assert image.attrs.get("src") == "/" + asset
+            assert image.attrs.get("alt") == "" and "srcset" not in image.attrs
+            assert result.files[asset].startswith(b"\xff\xd8")
+            assert len(result.files[asset]) < 240000
         assert main.find("blockquote") is None, "%s has a quotation" % path
 
 

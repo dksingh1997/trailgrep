@@ -6,16 +6,20 @@ path: /
 ---
 <section class="hero">
 <div class="wrap hero-grid">
-<div>
+<div class="hero-intro">
 <p class="eyebrow">Open source, self-hosted, pre-release</p>
 <h1>A data lake for security events.</h1>
 <p class="lead">Your security logs stay as ordinary files in object storage you own. Trailgrep builds a search index beside them, answers people and AI agents through one query language, and runs detections as the data arrives.</p>
+<button class="search-open hero-search" type="button" aria-haspopup="dialog" aria-controls="search-dialog">
+<span>Search Trailgrep guides and queries</span><span aria-hidden="true" class="hero-arrow">↑</span>
+</button>
 <div class="hero-actions">
 <a class="btn btn-primary" href="@doc:getting-started/index.md">Read the quick start</a>
 <a class="btn btn-secondary" href="@/product/">Take the product tour</a>
 </div>
 <p class="hero-note">Pre-release software. It has been built and tested on one machine and is not yet production-hardened.</p>
 </div>
+<img class="hero-landscape" src="@/assets/valley.jpg" width="1600" height="533" alt="">
 <div class="window" role="group" aria-label="An example query and its result">
 {{ code query "Who is creating credentials, and from how many addresses?" }}
 _type=aws:cloudtrail eventName:(CreateAccessKey CreateLoginProfile) not errorCode:*
