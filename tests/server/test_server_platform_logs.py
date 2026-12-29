@@ -348,7 +348,8 @@ def test_prose_and_safe_error_detail_remain_readable():
     from trailgrep.core.diagnostics import failure_trace
     text = "the basic idea is simple and the bearer of bad news arrived"
     assert logs.scrub(text) == text
-    for value in ["authorization: basic abc", "bearer xyz", "authorization: Bearer x"]:
+    for value in ["authorization: basic abc", "bearer xyz", "authorization: Bearer x",
+                  "the bearer longlowercase", "the bearer aBc", "the bearer a3x"]:
         assert "[hidden]" in logs.scrub(value)
     error = OSError(errno.ENOSPC, "secret detail", "/private/customer")
     report = failure_trace(error)

@@ -30,21 +30,47 @@ def test_all_scheduled_runners_share_the_server_gate(tmp_path, monkeypatch):
 
     monkeypatch.setattr("trailgrep.server.scoped.run_scoped", blocking)
     try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             running = pool.submit(first, *args)
             try:
                 assert entered.wait(5)
-                with pytest.raises(searchguard.SearchBusy) as busy:
-                    second(*args)
-                assert busy.value.status == 429
+                waiting = pool.submit(second, *args)
+                gate = app.system_search_admission
+                with gate.condition:
+                    assert gate.condition.wait_for(lambda: len(gate.queue) == 1, timeout=1)
+                assert not waiting.done()
                 with app.search_admission.slot("interactive", None):
                     assert app.search_admission.active == 1
             finally:
                 release.set()
             assert running.result(timeout=5) == "complete"
-        assert second(*args) == "complete"
+            assert waiting.result(timeout=5) == "complete"
     finally:
         app.close()
+
+
+def test_queue_is_bounded_and_clears_expired_and_cancelled_waiters(monkeypatch):
+    monkeypatch.setenv("TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT", "1")
+    gate = SystemAdmission({})
+    with gate.slot():
+        with searchguard.budget(0.025), pytest.raises(searchguard.SearchTimeout) as late:
+            with gate.slot():
+                pytest.fail("cannot enter while busy")
+        assert late.value.status == 504
+        assert not gate.queue and gate.active == 1
+        with searchguard.budget(2, cancelled=lambda: bool(gate.queue)):
+            with pytest.raises(searchguard.SearchCancelled):
+                with gate.slot():
+                    pytest.fail("cancelled while waiting")
+        assert not gate.queue and gate.active == 1
+        monkeypatch.setattr(gate, "max_waiters", 0)
+        with pytest.raises(searchguard.SearchBusy) as full:
+            with gate.slot():
+                pytest.fail("queue cap ignored")
+        assert full.value.status == 429
+    with gate.slot():
+        assert gate.active == 1
+    assert not gate.queue and gate.active == 0
 
 
 def test_late_results_and_memory_limits_release_the_slot(tmp_path, monkeypatch):

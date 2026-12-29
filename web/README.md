@@ -336,8 +336,8 @@ preference lives in `trailgrep.rail` in the browser and works for the current se
 when storage is unavailable.
 
 Home uses a chart, warning and clock icon for its query suggestions. Sign-in shares
-the local fingerprint drawing in `styles/art/` with the public homepage. The photos on
-the product and use-case pages stay out of the app bundle. No
+the local illustration in `styles/art/` with the public homepage. The additional
+generated illustrations on the product and use-case pages stay out of the app bundle. No
 third-party fonts, image hosts or analytics are needed.
 
 To preview the public landing page and a real sign-in together, start the seeded

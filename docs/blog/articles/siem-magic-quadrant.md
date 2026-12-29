@@ -1,4 +1,4 @@
-# How to use a SIEM Magic Quadrant in a buying decision
+# How to evaluate SIEM vendor rankings before a purchase
 
 A vendor sends a link announcing its position in a Gartner Magic Quadrant for security information and event management. Someone adds the vendor to the shortlist. What goes in the next column of the spreadsheet?
 

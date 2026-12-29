@@ -16,8 +16,9 @@ from trailgrep.cluster.searchnode import SearchNode, make_server
 from trailgrep.engine import open_engine
 
 
-def test_strict_planner_rejects_plaintext_and_credentials(monkeypatch):
-    monkeypatch.setenv(transport.REQUIRE, "1")
+@pytest.mark.parametrize("enabled", ["1", "yes", "on", "true"])
+def test_strict_planner_rejects_plaintext_and_credentials(monkeypatch, enabled):
+    monkeypatch.setenv(transport.REQUIRE, enabled)
     assert remotefan.parse_nodes("https://one") == ["https://one"]
     for url in ["http://one", "https://one http://two", "https://user:secret@one",
                 "https://one?token=secret", "https://one#secret"]:
@@ -88,6 +89,22 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
             with contextlib.closing(http.client.HTTPSConnection(host, port, timeout=2)) as conn:
                 with pytest.raises(ssl.SSLCertVerificationError):
                     conn.request("GET", "/healthz")
+        # A listener at its connection cap has two slots for short TLS refusals.
+        # Hold both to prove that exhaustion closes further connections promptly.
+        with monkeypatch.context() as patch:
+            patch.setattr(writer, "_max_connections", 0)
+            with writer._tls_refusals, writer._tls_refusals:
+                with contextlib.closing(http.client.HTTPSConnection(
+                        *writer.server_address, timeout=2, context=trust)) as refused:
+                    with pytest.raises((ConnectionError, ssl.SSLError)):
+                        refused.request("GET", "/healthz")
+            with contextlib.closing(http.client.HTTPSConnection(
+                    *writer.server_address, timeout=2, context=trust)) as retry:
+                retry.request("GET", "/healthz")
+                response = retry.getresponse()
+                assert response.status == 503 and response.getheader("Retry-After") == "1"
+                response.read()
+
         # Repeat signed work on the trusted TLS listener with the real client.
         monkeypatch.setenv("SSL_CERT_FILE", str(cert))
         monkeypatch.setattr(node, "encoded_answer", lambda *_: wire.dumps({"results": [1]}))

@@ -125,7 +125,7 @@ def test_the_ingest_service_runs_a_command_that_parses():
     service = COMPOSE["services"]["ingest"]
     assert service["profiles"] == ["ingest"]
     probe = service["healthcheck"]["test"]
-    assert probe == ["CMD", "python", "/opt/trailgrep/healthcheck.py"]
+    assert probe == ["CMD", "python", "/opt/trailgrep/healthcheck.py", "writer"]
     assert service["environment"]["TRAILGREP_NODE_METRICS_LISTEN"] == "0.0.0.0:8292"
     assert service["environment"]["TRAILGREP_METRICS_TOKEN"] is None
     assert service["expose"] == ["8292"] and "ports" not in service
@@ -242,4 +242,5 @@ def test_writer_and_reader_health_checks_follow_actual_node_tls(tmp_path, monkey
         assert server.scheme == "https"
         assert monitor.response("/readyz")[0] == 503
         for variable in (telemetry.LISTEN, "TRAILGREP_LISTEN"):
-            assert check.main({**env, variable: "0.0.0.0:%d" % port}) == 0
+            role = "writer" if variable == telemetry.LISTEN else "reader"
+            assert check.main({**env, variable: "0.0.0.0:%d" % port}, role=role) == 0

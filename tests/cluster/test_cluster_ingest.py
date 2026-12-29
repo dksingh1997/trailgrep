@@ -1470,3 +1470,25 @@ def test_merge_backlog_overrides_cpu_but_never_disk_reserve(monkeypatch):
     assert not writerlimits.defer_merge(None, 128, 5)
     monkeypatch.setattr(writerlimits, "disk_full", lambda *a: True)
     assert writerlimits.defer_merge(None, 128, 99)
+
+
+def test_once_writer_gets_a_fresh_pressure_budget_after_work(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    wanted = fill(tmp_path, objects=1, per_object=3)
+    clock = Clock()
+    pauses = []
+    stop = threading.Event()
+
+    def wait(delay):
+        pauses.append(delay)
+        clock.now += delay
+
+    pressure = iter([True, False, True, False])
+    monkeypatch.setattr(ingestnode.telemetry, "pressure", lambda: next(pressure, False))
+    monkeypatch.setattr(ingestnode.writerlimits, "pressure_wait", lambda: 2)
+    monkeypatch.setattr(ingestnode, "time", SimpleNamespace(monotonic=clock, time=clock))
+    monkeypatch.setattr(stop, "wait", wait)
+    report = Claimer(one_part(tmp_path), stop, clock=clock).run()
+    assert pauses == [2, 2]
+    assert report["ok"] and sequences(tmp_path) == wanted

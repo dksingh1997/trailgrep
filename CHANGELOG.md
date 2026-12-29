@@ -43,7 +43,9 @@ First public version. Everything below is new.
 - Scheduled detections have a separate pool. Configure
   `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` (default 2, range 1–256) and
   `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` (default 120, range 1–3600).
-  A busy or timed-out window is retried on the next scheduler tick.
+  Scheduled rules, feed hunts and stream checks wait in arrival order for a
+  permit. Up to 64 searches may wait. The deadline covers waiting and execution.
+  A busy or timed-out scheduled window is retried on the next scheduler tick.
 
 - A piped query language compiled to the engine, with aggregations pushed down where the
   engine can answer them and a row verifier where it cannot. Results say when they are

@@ -2,7 +2,7 @@
 
 The old system says 1,002 events. The replacement says 1,002. The change window ends in twenty minutes. Is that enough evidence to switch?
 
-Start with the investigation you most need to preserve. A team moving from QRadar, LogRhythm, FortiSIEM, Exabeam, ManageEngine Log360 or SolarWinds Security Event Manager will have different dependencies. The same reconciliation method can expose what the migration missed.
+Start with the investigation you most need to preserve. Each SIEM has its own field mappings, retention settings and saved searches. The same reconciliation method can expose what the migration missed.
 
 ## Trace a detection back to its inputs
 

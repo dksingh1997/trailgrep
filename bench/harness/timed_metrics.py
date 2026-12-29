@@ -1,6 +1,6 @@
 """Recompute metrics.json from a paired-kill timed capture, never from paced drill rates.
 
-Input is read-only. Nothing from the query payload, bucket, or application log
+Existing captures are read-only. Optionally wrap a fresh controller with --record. Nothing from the query payload, bucket, or application log
 is copied to the result. See regression.md for the recording contract.
 """
 
@@ -10,10 +10,14 @@ import argparse
 import collections
 import json
 import math
+import os
+import subprocess
+import time
 import re
 import statistics
 from pathlib import Path
 
+from . import evidence
 from . import regression as gate
 
 
@@ -79,12 +83,42 @@ def _check_answers(parts, source):
     return len(pages)
 
 
+def record(root: Path, oracle: Path, tree: Path, command: list[str]) -> None:
+    """Run the lab controller against a clean checkout and bind inputs at recording time."""
+    source = _load(oracle.read_text())
+    commit = evidence.checkout(tree)
+    root.mkdir(parents=True, exist_ok=False)
+    (root / "revision").write_text(commit + "\n")
+    event = dict(action="revision", commit=commit, t=time.time(), oracle=evidence.digest(source))
+    events = root / "events.jsonl"
+    events.write_text(json.dumps(event) + "\n")
+    subprocess.run(command, cwd=tree, check=True, env=dict(
+        os.environ, PYTHONPATH=os.pathsep.join([str(tree.resolve() / "src"), str(tree.resolve())]),
+        TRAILGREP_CAPTURE_DIR=str(root.resolve()), TRAILGREP_ORACLE_FILE=str(oracle.resolve())))
+    if evidence.checkout(tree) != commit or _load(oracle.read_text()) != source:
+        raise gate.EvidenceError("checkout or inventory changed during recording")
+    with (root / "capture.json").open("x") as stream:
+        json.dump(evidence.capture(root, "revision", source), stream, sort_keys=True)
+
+
+def _capture(root, source, events):
+    commit = (root / "revision").read_text().strip()
+    inputs = evidence.capture(root, "revision", source)
+    gate._require(evidence.revision(commit) and events and events[0].get("action") == "revision"
+                  and sum(e.get("action") == "revision" for e in events) == 1
+                  and events[0]["commit"] == commit and events[0]["oracle"] == inputs["oracle"]
+                  and _load((root / "capture.json").read_text()) == inputs,
+                  "mismatched timed capture or revision")
+    return commit, inputs
+
+
 def analyze(root: Path, oracle: Path) -> dict:
     source = _load(oracle.read_text())
     gate._counts(source, "oracle", events=gate.EVENTS, files=gate.FILES, raw_bytes=gate.RAW_BYTES,
                  source_sha256_matches=gate.FILES)
     log = root / "logs"
     events = _rows(root / "events.jsonl")
+    commit, inputs = _capture(root, source, events)
     codes = {e["role"]: e["rc"] for e in events if e["action"] == "exit"}
 
     def one(action, role=None):
@@ -165,13 +199,16 @@ def analyze(root: Path, oracle: Path) -> dict:
         row = data(name, True)
         return {key: row[key] for key in ("done", "failed", "partial", "left", "raw_bytes", "events", "held")}
 
-    report = dict(commit=(root / "revision").read_text().strip(), issues=[], decreases=0, config=cfg,
+    identity = data("verify")[-1]
+    fields = _rows(log / "verified_fields.out")[-1]
+    report = dict(commit=commit, issues=[], decreases=0, config=cfg,
                   status=status("status"), restatus=status("restatus"), restart=replay,
                   mixed=_perf(mixed), drills=_perf(drills), read={k: _perf(v) for k, v in parts.items()},
                   nodes=dict(runendstats=nodes), kills=kills, write=write, queries=totals, storage=storage,
-                  id_audit=data("verify")[-1], field_audit=_rows(log / "verified_fields.out")[-1])
+                  id_audit={k: identity[k] for k in ("expected", "missing", "extra", "unexpected_files")},
+                  field_audit={k: fields[k] for k in ("expected", "scanned", "missing", "extra", "changed", "fields")})
     gate._metrics(report)
-    return report
+    return evidence.seal(report, inputs)
 
 
 def main(argv=None):
@@ -179,12 +216,20 @@ def main(argv=None):
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--oracle", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--tree", type=Path, default=Path.cwd())
+    parser.add_argument("--record", nargs=argparse.REMAINDER,
+                        help="run a trusted timed controller in the measured checkout")
     args = parser.parse_args(argv)
     try:
+        if args.record is not None:
+            if not args.record:
+                parser.error("--record requires a controller command")
+            record(args.run, args.oracle, args.tree, args.record)
         encoded = json.dumps(analyze(args.run, args.oracle), allow_nan=False, sort_keys=True, indent=2)
         with args.out.open("x", encoding="utf-8") as stream:
             stream.write(encoded + "\n")
-    except (OSError, ValueError, IndexError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+    except (OSError, ValueError, IndexError, KeyError, TypeError, ArithmeticError, AttributeError,
+            subprocess.CalledProcessError) as exc:
         parser.error("cannot validate fresh timed evidence (%s)" % type(exc).__name__)
     return 0
 

@@ -27,7 +27,7 @@ The baseline is `fix-ci` at `1dd32782`. This checklist maps each production requ
 | 12 | Act on memory pressure | Subtract inactive file pages from cgroup usage. Defer work on high working set or sustained CPU throttling. The container must expose meaningful limits. |
 | 13 | Enforce query deadlines | Propagate a monotonic time budget across admission, discovery, node calls, warmup, worker waits and query stages. A synchronous native operation may complete before the next check. |
 | 14 | Release abandoned work | Monitor disconnects without consuming pipelined requests. Cancel pending work, close remote calls and bound outstanding prefetch. TLS transport checks cannot detect every application-level half-close. |
-| 15 | Protect disk space | Check data, state and scratch volumes before claiming or merging. The disposable 32 MiB disk drill reaches ENOSPC and verifies deferral, recovery and no replay. |
+| 15 | Protect disk space | Check data, state and scratch volumes before claiming or merging. The historical 32 MiB drill checked deferral, recovery and replay. Its writer ENOSPC flag was a constant. Rerun the updated drill for measured evidence. |
 | 16 | Bound retries | Use timed admission, deadline-aware retry delays and bounded backoff. A watched job deliberately continues retrying recoverable failures. |
 | 17 | Limit maintenance under load | Defer background merges under pressure, retain lease fencing and verify the live index through interrupted compaction and sweep. |
 

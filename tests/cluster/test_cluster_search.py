@@ -2073,8 +2073,8 @@ def test_fast_reader_reply_keeps_the_socket_timeout_unless_budget_is_shorter(mon
     handler.connection = SimpleNamespace(gettimeout=lambda: 10.0, settimeout=changes.append)
     handler.path = SCAN_PATH
     handler.rfile = io.BytesIO(b"{}")
-    handler.headers = {"Content-Length": "2", "X-Trailgrep-Budget-Ms": budget}
-    handler._signed = lambda *args: "test"
+    handler.headers = dict(signing.sign(KEY, "POST", SCAN_PATH, b"{}", budget=budget))
+    handler.headers["Content-Length"] = "2"
     handler._send = lambda code, *args: replies.append(code)
     monkeypatch.setattr(searchnode, "time", SimpleNamespace(monotonic=lambda: 1.0))
     handler.do_POST()
@@ -2105,10 +2105,10 @@ def test_buffered_reader_flushes_while_the_request_still_owns_capacity():
     handler.path = SCAN_PATH
     handler.request_version = "HTTP/1.1"
     handler.requestline = "POST /v1/scan HTTP/1.1"
-    handler.headers = {"Content-Length": "2"}
+    handler.headers = dict(signing.sign(KEY, "POST", SCAN_PATH, b"{}"))
+    handler.headers["Content-Length"] = "2"
     handler.rfile = io.BytesIO(b"{}")
     handler.wfile = Output()
-    handler._signed = lambda *_: "test"
     handler.do_POST()
     assert len(flushed) == 1 and flushed[0][0] == 1 and flushed[0][1].endswith(b"\r\n\r\nverified")
     assert pool.stats()["active"] == 0
@@ -2195,25 +2195,204 @@ def test_reader_spare_sockets_are_bounded_and_closed_on_shutdown(tmp_path, monke
         node.stop()
 
 
-def test_unsigned_slow_body_cannot_charge_admission_or_linger(tmp_path, monkeypatch):
+@pytest.mark.parametrize("prefix", [b"GET /health", b"GET /healthz HTTP/1.1\r\nX-Info: "])
+def test_reader_request_line_and_headers_cannot_extend_their_deadline(tmp_path, monkeypatch, prefix):
     monkeypatch.setenv("TRAILGREP_READER_TASK_TIMEOUT_SECONDS", "1")
-    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
-    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
     node = Running(str(tmp_path))
     try:
-        with socket.create_connection(("127.0.0.1", node.port), timeout=3) as slow:
-            slow.sendall(b"POST /v1/scan HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5000\r\n\r\nx")
-            for _ in range(4):
-                time.sleep(0.21)
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as slow:
+            slow.sendall(prefix)
+            assert _settled(lambda: len(node.server._pending) == 1, seconds=.5)
+            for _ in range(3):
+                time.sleep(.21)
                 slow.sendall(b"x")
-                pool = node.node.admission
-                assert pool.stats()["active"] == pool.stats()["inflight_bytes"] == 0
-                assert _request(node, "GET", "/readyz")[0] == 200
-            payload = wire.dumps(_scan_payload())
-            signed = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
-            assert _request(node, "POST", SCAN_PATH, payload, signed)[0] == 200
-            slow.settimeout(0.7)
+            # The last byte did not buy another second.
+            assert _settled(lambda: not node.server._claimed, seconds=.8)
+            assert slow.recv(1) == b""
+            assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        node.stop()
+
+
+def test_many_incomplete_headers_cannot_crowd_out_planner_or_probes(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "8")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "32")
+    node = Running(str(tmp_path))
+    connections = []
+    try:
+        for _ in range(56):
+            peer = socket.create_connection(("127.0.0.1", node.port), timeout=2)
+            connections.append(peer)
+            peer.sendall(b"POST /v1/scan HTTP/1.1\r\nX-Info: ")
+        assert _settled(lambda: node.node.stats()["refused"] >= 16, seconds=2)
+        assert 0 < len(node.server._pending) <= node.server._peer_limit
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+        assert _request(node, "GET", "/readyz")[0] == 200
+        payload = wire.dumps(_scan_payload())
+        signed = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+        assert _request(node, "POST", SCAN_PATH, payload, signed)[0] == 200
+    finally:
+        for peer in connections:
+            peer.close()
+        node.stop()
+    assert not node.server._pending
+
+
+def test_incomplete_headers_leave_probe_capacity_with_signed_work_in_flight(tmp_path, monkeypatch):
+    # One active and eight queued requests occupy all nine slots outside
+    # this server's per-peer limit. Incomplete headers must give way first.
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "12")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_TIMEOUT_MS", "10000")
+    monkeypatch.setattr(searchnode.telemetry, "pressure", lambda: False)
+    node = Running(str(tmp_path))
+    monkeypatch.setattr(node.node, "encoded_answer", lambda path, body: b"complete")
+    work, slow = [], []
+    server = node.server
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"{}")
+        for _ in range(9):
+            work.append(socket.create_connection(("127.0.0.1", node.port), timeout=3))
+            _send_reader_headers(work[-1], headers, 2)
+        assert _settled(lambda: node.node.admission.stats()["queued"] == 8, seconds=1)
+        for _ in range(server._peer_limit):
+            slow.append(socket.create_connection(("127.0.0.1", node.port), timeout=3))
+            slow[-1].sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+        assert _settled(lambda: len(server._pending) + node.node.stats()["refused"] >= len(slow),
+                        seconds=1)
+        assert _settled(lambda: len(server._claimed) <= server._max_connections - 4, seconds=.5)
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+        assert _request(node, "GET", "/readyz")[0] == 200
+        for peer in work:
+            peer.sendall(b"{}")
+        for peer in work:
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.read() == b"complete"
+    finally:
+        for peer in work + slow:
+            peer.close()
+        node.stop()
+
+
+def test_reader_caps_header_bytes_and_closes_unnegotiated_connections(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            peer.sendall(b"GET /healthz HTTP/1.1\r\nX-Info: " + b"x" * (32 << 10) + b"\r\n\r\n")
+            try:
+                assert peer.recv(1) == b""
+            except ConnectionResetError:
+                pass
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            peer.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.will_close
+            response.read()
+            assert peer.recv(1) == b""
+    finally:
+        node.stop()
+
+
+def _send_reader_headers(sock, headers, length, extra=""):
+    text = "POST /v1/scan HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n" % length
+    text += "".join("%s: %s\r\n" % item for item in headers.items())
+    sock.sendall((text + extra + "\r\n").encode("ascii"))
+
+
+@pytest.mark.parametrize("invalid", ["unsigned", "no-digest", "other-key", "altered-digest"])
+def test_unsigned_body_refused_before_read_or_admission(tmp_path, monkeypatch, invalid):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT_BYTES", "1024")
+    node = Running(str(tmp_path))
+    try:
+        key = OTHER_KEY if invalid == "other-key" else KEY
+        headers = dict(signing.sign(key, "POST", SCAN_PATH, b"{}"))
+        if invalid == "unsigned":
+            headers.clear()
+        elif invalid == "no-digest":
+            del headers[signing.BODY_HEADER]
+        elif invalid == "altered-digest":
+            headers[signing.BODY_HEADER] = "0" * 64
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as slow:
+            _send_reader_headers(slow, headers, searchnode.MAX_REQUEST_BYTES)
+            # Send none of the 64 MiB body. Requiring an immediate authentication
+            # error also proves the reader did not first reserve capacity (429).
+            response = http.client.HTTPResponse(slow)
+            response.begin()
+            assert response.status == 401 and response.will_close
+            response.read()
+            assert slow.recv(1) == b""
+        stats = node.node.admission.stats()
+        assert stats["active"] == stats["inflight_bytes"] == stats["rejected_total"] == 0
+        payload = wire.dumps(_scan_payload())
+        signed = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+        assert _request(node, "POST", SCAN_PATH, payload, signed)[0] == 200
+    finally:
+        node.stop()
+
+
+@pytest.mark.parametrize("extra", [
+    "Transfer-Encoding: chunked", "Transfer-Encoding:", "Content-Length: 2",
+    signing.TIME_HEADER + ": 1", signing.SIGNATURE_HEADER + ": x",
+    signing.BODY_HEADER + ": x", "X-Trailgrep-Reuse: 1", "X-Trailgrep-Budget-Ms: 20",
+])
+def test_ambiguous_headers_are_rejected_before_admission(tmp_path, extra):
+    node = Running(str(tmp_path))
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"{}", budget="500", reuse="1")
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            _send_reader_headers(peer, headers, 2, extra + "\r\n")
+            assert b"400" in peer.recv(500)
+        assert not node.node.admission.stats()["active"]
+    finally:
+        node.stop()
+
+
+def test_signed_slow_body_is_charged_until_its_deadline_and_then_released(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT_BYTES", "5000")
+    node = Running(str(tmp_path))
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"x" * 5000, budget="750")
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as slow:
+            _send_reader_headers(slow, headers, 5000)
+            pool = node.node.admission
+            assert _settled(lambda: pool.stats()["inflight_bytes"] == 5000, seconds=.5)
+            assert _request(node, "GET", HEALTH_PATH)[0] == 200
+            assert _request(node, "POST", SCAN_PATH, b"x" * 5000, dict(headers))[0] == 429
+            for _ in range(3):
+                time.sleep(.1)
+                slow.sendall(b"x")
             assert b"504" in slow.recv(500)
+        stats = pool.stats()
+        assert stats["active"] == stats["inflight_bytes"] == 0
+        assert stats["timed_out_total"] == 1
+    finally:
+        node.stop()
+
+
+def test_waiting_for_signed_body_consumes_the_search_deadline(tmp_path, monkeypatch):
+    from trailgrep import searchguard
+
+    node = Running(str(tmp_path))
+    observed = []
+
+    def answer(*args):
+        observed.append(searchguard.remaining())
+        return b"{}"
+
+    monkeypatch.setattr(node.node, "encoded_answer", answer)
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"{}", budget="2000")
+        with socket.create_connection(("127.0.0.1", node.port), timeout=3) as peer:
+            _send_reader_headers(peer, headers, 2)
+            assert _settled(lambda: node.node.admission.stats()["inflight_bytes"] == 2, seconds=1)
+            time.sleep(.1)
+            peer.sendall(b"{}")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.read() == b"{}"
+        assert len(observed) == 1 and 0 < observed[0] < 1.95
     finally:
         node.stop()
 
@@ -2264,14 +2443,15 @@ def test_real_busy_reader_stays_live_and_does_not_force_a_serial_scan(tmp_path, 
         node.stop()
 
 
-def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkeypatch):
+@pytest.mark.parametrize("status", [429, 503, 504])
+def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkeypatch, status):
     from trailgrep import searchguard
     fan = remotefan.RemoteFan(["http://reader"], KEY)
     target = remotefan._Node("reader", "reader", 80, False, 1)
     observed = []
     def capture(host, port, secure, method, path, body, headers, timeout, *args, **kw):
         observed.append((int(headers["X-Trailgrep-Budget-Ms"]), timeout))
-        return 504, None, b""
+        return status, None, b""
     asked = []
     ask = fan._ask
 
@@ -2321,6 +2501,41 @@ def test_reader_loss_starts_recovery_timing_at_failure(tmp_path, monkeypatch):
         fleet.fan.close()
 
 
+@pytest.mark.parametrize("phase", ["dispatch", "encode", "receive"])
+def test_planner_deadline_does_not_mark_a_reader_down(monkeypatch, phase):
+    from types import SimpleNamespace
+
+    clock = [20.]
+    monkeypatch.setattr(remotefan, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    fan = remotefan.RemoteFan(["http://reader"], KEY)
+    target = remotefan._Node("reader", "reader", 80, False, 1)
+    call = remotefan._Call()
+    call.deadline = clock[0] if phase == "dispatch" else clock[0] + .5
+    encoded = []
+    sent = []
+
+    def encode(payload):
+        encoded.append(payload)
+        if phase == "encode":
+            clock[0] += 1
+        return b"{}"
+
+    def request(*args, **kwargs):
+        sent.append(True)
+        clock[0] += 1
+        raise socket.timeout()
+
+    monkeypatch.setattr(wire, "dumps", encode)
+    monkeypatch.setattr(fan, "_request", request)
+    try:
+        answer = fan._answer(target, SCAN_PATH, {}, lambda x: x, call)
+        assert isinstance(answer, remotefan._Busy)
+        assert bool(encoded) == (phase != "dispatch")
+        assert bool(sent) == (phase == "receive")
+    finally:
+        fan.close()
+
+
 def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
     node = Running(str(tmp_path))
     fan = remotefan.RemoteFan([node.url], KEY)
@@ -2330,10 +2545,24 @@ def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
             return fan._ask(target, "POST", SCAN_PATH, _scan_payload(), 2, remotefan._Call())
         assert invoke() == []
         connection = next(iter(fan._idle.values()))[2]
+        from trailgrep import searchguard
+        original = searchnode._Handler.do_POST
+        budgets = []
+
+        def record(handler):
+            budgets.append(int(handler.headers["X-Trailgrep-Budget-Ms"]))
+            return original(handler)
+
         def stale(*args, **kwargs):
+            budgets.append(int(kwargs["headers"]["X-Trailgrep-Budget-Ms"]))
+            time.sleep(.03)
             raise ConnectionResetError("stale")
+
+        monkeypatch.setattr(searchnode._Handler, "do_POST", record)
         monkeypatch.setattr(connection, "request", stale)
-        assert invoke() == []
+        with searchguard.budget(2):
+            assert invoke() == []
+        assert len(budgets) == 2 and 0 < budgets[1] < budgets[0] <= 2000
         assert connection.sock is None and fan.counts["failed"] == 0
     finally:
         fan.close()

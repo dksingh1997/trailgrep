@@ -340,3 +340,14 @@ def test_image_installs_no_optional_dependency_group_by_default():
     finally:
         sys.path.pop(0)
     assert (store.bucket, store.prefix, store.endpoint) == ("trailgrep", "collect/", "http://minio:9000")
+
+
+@pytest.mark.parametrize("role", ["planner", "reader", "writer"])
+def test_health_scheme_depends_only_on_the_listeners_own_pair(role):
+    module = load_healthcheck()
+    node = {"TRAILGREP_CLUSTER_TLS_CERT": "node.crt", "TRAILGREP_CLUSTER_TLS_KEY": "node.key"}
+    api = {"TRAILGREP_TLS_CERT": "api.crt", "TRAILGREP_TLS_KEY": "api.key"}
+    assert module.tls_on(node, role) == (role != "planner")
+    assert module.tls_on(api, role) == (role == "planner")
+    assert module.tls_on({**node, **api}, role)
+    assert not module.tls_on({}, role)

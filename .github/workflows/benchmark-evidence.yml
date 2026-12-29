@@ -2,13 +2,12 @@ name: Benchmark evidence
 on:
   workflow_dispatch:
     inputs:
-      evidence_run_id:
-        description: Run ID containing the trailgrep-benchmark-evidence artifact
+      evidence_bundle:
+        description: Aggregate evidence from the trusted lab's benchmark_bundle export
         type: string
         required: true
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
@@ -18,33 +17,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Validate run ID
-        env:
-          RUN_ID: ${{ inputs.evidence_run_id }}
-        run: '[[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]'
-      - uses: actions/download-artifact@v4
-        with:
-          name: trailgrep-benchmark-evidence
-          path: ${{ runner.temp }}/evidence
-          run-id: ${{ inputs.evidence_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Check measured revisions, recovery evidence and performance
+      - name: Check merge base, candidate, recovery evidence and performance
         env:
           PYTHONPATH: src
+          EVIDENCE_BUNDLE: ${{ inputs.evidence_bundle }}
+          BASE_REF: origin/${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/evidence"
-          python3 - "$evidence" <<'PY'
-          import json, os, pathlib, sys
-          root = pathlib.Path(sys.argv[1])
-          candidates = list(root.glob("candidate/*/metrics.json"))
-          if not candidates or any(json.loads(p.read_bytes())["commit"] != os.environ["GITHUB_SHA"]
-                                   for p in candidates):
-              raise SystemExit("Evidence does not cover this revision")
-          PY
-          python3 -m bench.harness.regression \
-            --base "$evidence"/base/*/metrics.json \
-            --candidate "$evidence"/candidate/*/metrics.json \
-            --drills "$evidence"/drills/*/report.json \
-            --out "$RUNNER_TEMP/comparison.json"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m bench.harness.benchmark_bundle \
+            --base-ref "$BASE_REF" --out "$RUNNER_TEMP/comparison"
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: trailgrep-benchmark-evidence
+          path: ${{ runner.temp }}/comparison
+          if-no-files-found: error

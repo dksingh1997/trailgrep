@@ -25,27 +25,50 @@ def outcome(meta: Mapping[str, Any]) -> str:
 
 
 class SystemAdmission:
-    """A dedicated pool for scheduled searches. Busy work retries on the next tick."""
+    """FIFO for system reads. Waiting and execution consume one shared deadline."""
+
+    # Two simultaneous 16-worker hunts plus room for scheduled and stream reads.
+    max_waiters = 64
 
     def __init__(self, config: Mapping[str, Any]) -> None:
-        limit = number("TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT", 2, 1, 256)
+        self.limit = number("TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT", 2, 1, 256)
         self.seconds = number("TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS", 120, 1, 3600)
-        self.permits = threading.BoundedSemaphore(limit)
+        self.condition = threading.Condition()
+        self.active = 0
+        self.queue = []  # type: list
         self.max_bytes = config.get("search_max_aggregation_bytes",
                                     SETTINGS["search_max_aggregation_bytes"][1])
         self.max_groups = config.get("search_max_buckets", SETTINGS["search_max_buckets"][1])
 
+    def _enter(self) -> None:
+        with self.condition:
+            if self.queue or self.active >= self.limit:
+                if len(self.queue) >= self.max_waiters:
+                    raise searchguard.SearchBusy("System search queue is full.", status=429)
+                ticket = object()
+                self.queue.append(ticket)
+                try:
+                    while self.queue[0] is not ticket or self.active >= self.limit:
+                        self.condition.wait(searchguard.wait_time(None))
+                    searchguard.check()
+                finally:
+                    self.queue.remove(ticket)
+                    self.condition.notify_all()
+            self.active += 1
+
     @contextmanager
     def slot(self) -> Iterator[None]:
-        if not self.permits.acquire(blocking=False):
-            raise searchguard.SearchBusy("System search capacity is busy.", status=429)
-        try:
-            with searchguard.budget(self.seconds), searchlimits.budget(self.max_bytes,
-                                                                      self.max_groups):
-                yield
-                searchguard.check()
-        finally:
-            self.permits.release()
+        with searchguard.budget(self.seconds):
+            self._enter()
+            try:
+                with searchlimits.budget(self.max_bytes, self.max_groups):
+                    searchguard.check()
+                    yield
+                    searchguard.check()
+            finally:
+                with self.condition:
+                    self.active -= 1
+                    self.condition.notify_all()
 
 
 class Admission:

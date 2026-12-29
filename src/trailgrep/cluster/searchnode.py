@@ -30,6 +30,7 @@ The /v1 endpoints require the cluster signature (`signing.py`).
 from __future__ import annotations
 
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -510,12 +511,65 @@ class SearchNode(object):
         self.engine.close()
 
 
+class _ReaderInput(io.RawIOBase):
+    """One deadline for the request line and all headers, even on a reused socket."""
+
+    def __init__(self, connection: socket.socket) -> None:
+        self.connection = connection
+        self.until = 0.0
+        self.left = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        if self.until:
+            remaining = self.until - time.monotonic()
+            if remaining <= 0 or self.left <= 0:
+                raise socket.timeout("reader header limit exceeded")
+            self.connection.settimeout(remaining)
+            size = self.connection.recv_into(buffer, min(self.left, len(buffer)))
+            self.left -= size
+            return size
+        return self.connection.recv_into(buffer)
+
+
+class _BodyMismatch(Exception):
+    """The signed digest did not match the bytes on the wire."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "trailgrep-node"
     disable_nagle_algorithm = True
     wbufsize = 16384
     sys_version = ""
+
+    def setup(self) -> None:
+        super().setup()
+        # Keep one buffered stream across headers and body so bytes arriving
+        # with the last header are not lost. Limit every underlying receive.
+        self.rfile.close()
+        self._input = _ReaderInput(self.connection)
+        self.rfile = io.BufferedReader(self._input)
+        self._first = True
+
+    def handle_one_request(self) -> None:
+        seconds = self.server.connection_timeout if self._first else 1.0
+        self._input.until = time.monotonic() + seconds
+        self._input.left = 32 << 10
+        super().handle_one_request()
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        if self._first and not self.server.headers_ready(self.connection):
+            self.close_connection = True
+            return False  # the incomplete connection was retired under pressure
+        self._first = False
+        self._input.until = 0.0
+        self.connection.settimeout(10.0)
+        return True
 
     def log_message(self, *args: Any) -> None:    # the node keeps counts, not a log
         return
@@ -531,25 +585,24 @@ class _Handler(BaseHTTPRequestHandler):
         # Only negotiate short reuse for authenticated work. Refuse to hold
         # a socket idle once it could displace active requests or probes.
         reuse = status == 200 and signature is not None and self.headers.get(REUSE) == "1"
-        if reuse:
-            if self.server.keep(self.connection):
-                self.send_header(REUSE, "1")
-            else:
-                self.send_header("Connection", "close")
+        if reuse and self.server.keep(self.connection):
+            self.send_header(REUSE, "1")
+        else:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
         self.wfile.flush()
         if reuse and not self.close_connection:
             self.connection.settimeout(1)
 
-    def _signed(self, method: str, body: bytes) -> Optional[str]:
+    def _signed(self, method: str, digest: str) -> Optional[str]:
         """The signature of the request when it is good, else None after a 401."""
         node: SearchNode = self.server.node     # type: ignore[attr-defined]
         signature = self.headers.get(signing.SIGNATURE_HEADER)
-        if not signing.verify(node.key, method, self.path, body,
-                              self.headers.get(signing.TIME_HEADER), signature,
-                              budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
-                              reuse=self.headers.get(REUSE, "")):
+        if not signing.verify_digest(node.key, method, self.path, digest,
+                                     self.headers.get(signing.TIME_HEADER), signature,
+                                     budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
+                                     reuse=self.headers.get(REUSE, "")):
             node._count("refused")
             self._send(401, b"not signed with the cluster key\n")
             return None
@@ -576,7 +629,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(status, data, kind=kind)
             return
         if self.path == STATS_PATH:
-            signature = self._signed("GET", b"")
+            signature = self._signed("GET", hashlib.sha256(b"").hexdigest())
             if signature is not None:
                 self._reply(signature, {"results": node.stats()})
             return
@@ -588,11 +641,11 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if (self.headers.get("Transfer-Encoding") or
+        if ("Transfer-Encoding" in self.headers or
                 (hasattr(self.headers, "get_all") and any(
                     len(self.headers.get_all(name, [])) > 1 for name in
                     ("Content-Length", signing.SIGNATURE_HEADER, signing.TIME_HEADER,
-                     REUSE, "X-Trailgrep-Budget-Ms")))):
+                     signing.BODY_HEADER, REUSE, "X-Trailgrep-Budget-Ms")))):
             self.close_connection = True
             self._send(400, b"ambiguous request headers\n")
             return
@@ -600,33 +653,17 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(413, b"the request is too large\n")
             return
+        digest = self.headers.get(signing.BODY_HEADER, "")
+        signature = self._signed("POST", digest)
+        if signature is None:
+            self.close_connection = True
+            return
         limit = float(node.admission.timeout)
         text = self.headers.get("X-Trailgrep-Budget-Ms", "")
         if text and len(text) <= 10 and text.isascii() and text.isdigit():
             limit = min(limit, max(1, int(text)) / 1000)
-        # read1 performs at most one underlying read. Recalculate the socket
-        # timeout after *each* read so trickling bytes cannot renew the deadline.
-        # No unauthenticated peer may occupy a search slot or its byte budget.
         until = time.monotonic() + limit
         try:
-            data_in = bytearray()
-            while len(data_in) < length:
-                left = until - time.monotonic()
-                if left <= 0:
-                    raise searchguard.SearchTimeout("reader body deadline", status=504)
-                timeout = min(10.0, left)
-                if timeout != self.connection.gettimeout():
-                    self.connection.settimeout(timeout)
-                block = self.rfile.read1(min(length - len(data_in), 65536))
-                if not block:
-                    raise searchguard.SearchCancelled("incomplete request")
-                data_in.extend(block)
-            body = bytes(data_in)
-            del data_in
-            signature = self._signed("POST", body)
-            if signature is None:
-                self.close_connection = True
-                return
             from ..server.httpd import _disconnected
             next_poll = time.monotonic() + 0.05
 
@@ -645,9 +682,19 @@ class _Handler(BaseHTTPRequestHandler):
                 raise searchguard.SearchTimeout("reader deadline", status=504)
             with searchguard.budget(left, cancelled=disconnected), node.admission.request(length):
                 searchguard.check()
+                # Charge the declared length before reading, even when the body
+                # is interrupted or turns out not to match the signed digest.
+                body = self._read_body(length, until)
+                if hashlib.sha256(body).hexdigest() != digest:
+                    raise _BodyMismatch
+                searchguard.check()
                 data = node.encoded_answer(self.path, body)
                 searchguard.check()
                 self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
+        except _BodyMismatch:
+            self.close_connection = True
+            node._count("refused")
+            self._send(401, b"body does not match the signed request\n")
         except Busy:
             self.close_connection = True
             self._send(429, b"reader busy\n")
@@ -658,21 +705,73 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             node._count("hung_up")
 
+    def _read_body(self, length: int, until: float) -> bytes:
+        # read1 performs at most one underlying read. A trickle of data must
+        # never renew the deadline, including time spent in the reader queue.
+        data = bytearray()
+        while len(data) < length:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise searchguard.SearchTimeout("reader body deadline", status=504)
+            timeout = min(10.0, left)
+            if timeout != self.connection.gettimeout():
+                self.connection.settimeout(timeout)
+            try:
+                block = self.rfile.read1(min(length - len(data), 65536))
+            except socket.timeout as exc:
+                raise searchguard.SearchTimeout("reader body timeout", status=504) from exc
+            if not block:
+                raise searchguard.SearchCancelled("incomplete request")
+            data.extend(block)
+        return bytes(data)
+
 
 class _Server(NodeServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
 
-    connection_timeout = 10
-
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
         self.node = node
+        self.connection_timeout = min(3, node.admission.timeout)
         # Leave room for probes and signed stats when the search queue is full.
         limit = node.admission.capacity + node.admission.queue_capacity
+        self._pending: Dict[Any, str] = {}
+        self._peer_limit = max(4, min(64, limit))
         self._keepers: set = set()
         self._keep_limit = min(8, node.admission.capacity)
         super().__init__(address, _Handler, max_connections=limit + 8 + self._keep_limit)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        # Bound unfinished TLS handshakes and first headers per source and in
+        # total. Retire the oldest incomplete peer to let a planner or probe
+        # behind the same NAT make progress. Never evict an admitted request.
+        peer = client_address[0]
+        evicted = None
+        with self._slot_lock:
+            if len(self._pending) >= self._peer_limit:
+                same = [conn for conn, ip in self._pending.items() if ip == peer]
+                if len(same) >= self._peer_limit:
+                    evicted = same[0]
+            # Signed work, keepalives and handshakes all consume the same
+            # transport slots. Leave room to accept probes while a retired
+            # handler exits, but only retire peers still waiting for headers.
+            if evicted is None and self._pending and len(self._claimed) >= self._max_connections - 4:
+                evicted = next(iter(self._pending))
+            if evicted is not None:
+                del self._pending[evicted]
+            self._pending[request] = peer
+        if evicted is not None:
+            self.node._count("refused")
+            try:
+                evicted.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        super().process_request(request, client_address)
+
+    def headers_ready(self, request: Any) -> bool:
+        with self._slot_lock:
+            return self._pending.pop(request, None) is not None
 
     def keep(self, request: Any) -> bool:
         with self._slot_lock:
@@ -685,6 +784,7 @@ class _Server(NodeServer):
 
     def close_request(self, request: Any) -> None:
         with self._slot_lock:
+            self._pending.pop(request, None)
             self._keepers.discard(request)
         super().close_request(request)
 
@@ -692,7 +792,8 @@ class _Server(NodeServer):
         # Closing the listening socket alone leaves accepted connections open.
         with self._slot_lock:
             self._keep_limit = 0
-            sockets = list(self._keepers)
+            sockets = list(self._keepers) + list(self._pending)
+            self._pending.clear()
             self._keepers.clear()
         for sock in sockets:
             try:

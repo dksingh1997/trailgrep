@@ -19,11 +19,13 @@ DEFAULT_LISTEN = "127.0.0.1:8280"
 WILDCARDS = ("", "0.0.0.0", "::", "[::]", "*")
 
 
-def tls_on(environ: Dict[str, str]) -> bool:
-    """Either TLS listener uses the same liveness probe on its own container."""
-    pairs = (("TRAILGREP_TLS_CERT", "TRAILGREP_TLS_KEY"),
-             ("TRAILGREP_CLUSTER_TLS_CERT", "TRAILGREP_CLUSTER_TLS_KEY"))
-    return any(all((environ.get(name) or "").strip() for name in pair) for pair in pairs)
+def tls_on(environ: Dict[str, str], role: str = "planner") -> bool:
+    """Only credentials for the probed listener determine the scheme."""
+    if role not in ("planner", "reader", "writer"):
+        raise ValueError("health role must be planner, reader or writer")
+    pair = (("TRAILGREP_TLS_CERT", "TRAILGREP_TLS_KEY") if role == "planner"
+            else ("TRAILGREP_CLUSTER_TLS_CERT", "TRAILGREP_CLUSTER_TLS_KEY"))
+    return all((environ.get(name) or "").strip() for name in pair)
 
 
 def health_url(listen: Optional[str], tls: bool = False) -> str:
@@ -66,11 +68,15 @@ def check(url: str, opener: Optional[Callable[..., Any]] = None, timeout: float 
 
 
 def main(environ: Optional[Dict[str, str]] = None,
-         opener: Optional[Callable[..., Any]] = None) -> int:
+         opener: Optional[Callable[..., Any]] = None, role: Optional[str] = None) -> int:
     environ = os.environ if environ is None else environ
     try:
-        listen = environ.get("TRAILGREP_NODE_METRICS_LISTEN") or environ.get("TRAILGREP_LISTEN")
-        url = health_url(listen, tls_on(environ))
+        metrics = environ.get("TRAILGREP_NODE_METRICS_LISTEN")
+        listener = role or ("writer" if metrics else "planner")
+        listen = metrics if listener == "writer" else environ.get("TRAILGREP_LISTEN")
+        if listener == "writer" and not listen:
+            return 1
+        url = health_url(listen, tls_on(environ, listener))
     except ValueError as error:
         sys.stderr.write("%s\n" % error)
         return 1
@@ -78,4 +84,4 @@ def main(environ: Optional[Dict[str, str]] = None,
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(role=sys.argv[1] if len(sys.argv) > 1 else None))

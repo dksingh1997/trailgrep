@@ -6989,7 +6989,8 @@
   },
   "supporting_checks": {
     "disk": {
-      "enospc": true,
+      "enospc": null,
+      "enospc_evidence": "The historical drill assigned true without observing a writer error.",
       "paused": 0,
       "resumed": 100,
       "replay": 0,

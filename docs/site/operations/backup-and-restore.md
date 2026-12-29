@@ -324,9 +324,11 @@ exit code. Save the output and the Git revision when recording a rehearsal.
 
 | Check | Expected evidence |
 |---|---|
-| A real partition writer stops after three batches of 32 events. It finishes one source file and checkpoints partway through the next. | `snapshot_events` is 96 |
+| A real partition writer saves a copy after 32 events and stops again at 96. It finishes one source file and checkpoints partway through the next. | `snapshot_events` is 96 |
 | All handles are closed. The backup, verify and restore functions used by the CLI copy a SQLite database containing a saved query. The drill separately copies the entire chunk index, receipts and writer state into clean directories and checks every file against a SHA-256 inventory. | `databases` is 1 and `index_files` is positive |
 | Three disposable copies have a changed database byte, a changed segment byte of the same length, or a missing checkpoint. | `damaged_copies_rejected` lists `metadata`, `segment` and `checkpoint`. The CLI's backup code rejects damaged metadata. The drill's independent inventory check rejects index damage. |
+| Seven copies lose some or all of their job progress or mix the 32-event and 96-event snapshots. | `progress_copies_rejected` lists all seven. The writer returns `StaleJob` with no writes and the drill rechecks every existing event ID. |
+| A copy omits the lease but keeps the complete index and job. | The next three writer runs ingest 32, 15 and zero events, with all 143 original events present exactly once. |
 | A new engine opens the restored index. Each event's source fields and internal ID match. The restored saved query returns the exact counts by event name and a filtered query counts only GetUser events. | All 96 original events are present with no partial, approximate or timed-out results. |
 | One more source file arrives. A fresh writer resumes from the copied checkpoint. The drill checks each event and repeats both queries. | `resumed_events` is 58, comprising 47 pending events and 11 new ones. `verified_events` is 154. |
 | Another restart reads no completed objects. The original stopped index and pristine snapshot still match their inventories. | `replayed_on_restart` is 0 |
@@ -340,6 +342,24 @@ inputs available under their original identities. Retain the checksums in separa
 trusted storage. Restore into empty, isolated destinations and compare inventories
 before starting any process. Recheck event identities and queries before allowing
 writers to resume, then compare new and old IDs again after a second restart.
+
+For partition writers on receipt-enabled chunk indexes, preserve the
+`ingested.*` objects **inside the index** as well. Each links one part to the
+last segment it checkpointed, even if you keep `--state` in a different store.
+The provisional record written before a receipt and the settled record written
+afterward can name the same segment. Keep the recorded phase intact. A settled
+job cannot resume from a provisional index snapshot. When an established part
+loses its progress, or its saved publication disagrees with the index, the writer
+stops with `StaleJob`. Restore both stores from the
+same verified snapshot. Using `--forget` to bypass this check can duplicate all
+the events already present in the index.
+
+A stopped copy with intact progress can resume even if the lease object was
+omitted. Leave live leases alone. Restart all writers on the same release.
+Older snapshots that predate these records gain protection for each part on
+its next receipt checkpoint. If both the index-side record and all progress
+are absent, the writer cannot distinguish a damaged restore from a new job.
+Keep the independent inventory and verify it before starting writers.
 
 This rehearsal covers a consistent local snapshot of the partition writer and the
 built-in chunk engine. It does not exercise a live copy, an older database against a

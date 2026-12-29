@@ -27,6 +27,11 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.details = details
+        # Both capacity rejections and per-caller rate limits include a wait
+        # in the JSON error. Expose that same hint to HTTP retry clients.
+        retry = details.get("retry_after")
+        if isinstance(retry, int) and not isinstance(retry, bool) and retry > 0:
+            self.retry_after = retry
 
     def to_dict(self) -> Dict[str, Any]:
         error: Dict[str, Any] = {"code": self.code, "message": self.message}
@@ -73,7 +78,6 @@ class ApiError(Exception):
                   "Too many requests: the limit is %d per minute. Wait %d second%s and "
                   "try again." % (limit, retry_after, "" if retry_after == 1 else "s"),
                   retry_after=int(retry_after), limit=int(limit), bucket=bucket)
-        err.retry_after = int(retry_after)  # `Response.error` sends it as Retry-After
         return err
 
 

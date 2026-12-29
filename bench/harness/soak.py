@@ -36,7 +36,11 @@ from typing import Any
 from trailgrep import searchguard
 from trailgrep.engine import open_engine
 
+from . import evidence
+
 MIN_SOAK_SECONDS = 8 * 3600
+MAX_GAP_SECONDS = 120
+MAX_LIMITS = {"rss_bytes": 64 << 20, "fds": 4, "threads": 2, "disk_bytes": 4 << 20, "files": 4}
 
 
 def _process() -> tuple[int, int, int]:
@@ -125,6 +129,8 @@ def _status(trend: Trend, elapsed: float, requested: float) -> str:
         return "insufficient_samples"
     if requested < MIN_SOAK_SECONDS or elapsed < requested:
         return "insufficient_duration"
+    if trend.count < math.ceil(requested / MAX_GAP_SECONDS):
+        return "insufficient_samples"
     return "passed"
 
 
@@ -209,7 +215,10 @@ def verify(out: Path) -> bool:
         if (report["status"] != "passed" or "error_type" in report or limits != report["limits"]
                 or args.window_samples < 3 or args.warmup_samples < 0 or args.batch_events < 1
                 or not math.isfinite(args.duration_seconds) or not math.isfinite(report["elapsed_seconds"])
-                or any(type(n) is not int or n < 0 for n in limits.values())):
+                or any(type(n) is not int or not 0 <= n <= MAX_LIMITS[k] for k, n in limits.items())
+                or report["samples_sha256"] != evidence.checksum(out / "samples.jsonl")
+                or not math.isclose(report["finished_unix"] - report["started_unix"],
+                                    report["elapsed_seconds"], abs_tol=2)):
             return False
         trend = Trend(args.warmup_samples, args.window_samples, limits)
         totals = dict(events=0, searches=0, batches=0)
@@ -220,7 +229,10 @@ def verify(out: Path) -> bool:
                 traffic, idle = row["traffic"], row["idle"]
                 if (row["sample"] != trend.count + 1
                         or not elapsed < row["elapsed_seconds"] <= report["elapsed_seconds"]
-                        or not 0 < row["cycle_seconds"] <= row["elapsed_seconds"] - elapsed + 0.01
+                        or row["elapsed_seconds"] - elapsed > MAX_GAP_SECONDS
+                        or row["cycle_seconds"] <= 0
+                        or not math.isclose(row["cycle_seconds"], row["elapsed_seconds"] - elapsed,
+                                            abs_tol=2)
                         or any(type(traffic[k]) is not int or traffic[k] <= 0 for k in totals)
                         or traffic["events"] != traffic["batches"] * args.batch_events
                         or any(type(idle[k]) is not int or idle[k] < 0 for k in limits)
@@ -230,6 +242,7 @@ def verify(out: Path) -> bool:
                 for key in totals:
                     totals[key] += traffic[key]
         return (_status(trend, elapsed, args.duration_seconds) == "passed"
+                and report["elapsed_seconds"] - elapsed <= MAX_GAP_SECONDS
                 and report["samples"] == trend.count and report["totals"] == totals
                 and report["worst_growth"] == trend.worst and report["violations"] == []
                 and report["last_sample"] == row)
@@ -257,6 +270,7 @@ def run(args: argparse.Namespace) -> int:
             try:
                 report.update(reader=engine.reader, writer=engine.writer)
                 started = time.monotonic()
+                report["started_unix"] = time.time()
                 while not trend.count or time.monotonic() - started < args.duration_seconds:
                     begin = time.monotonic()
                     left = args.duration_seconds - (begin - started)
@@ -283,7 +297,14 @@ def run(args: argparse.Namespace) -> int:
         raise
     finally:
         report["elapsed_seconds"] = time.monotonic() - started
+        report["finished_unix"] = time.time()
+        if (out / "samples.jsonl").is_file():
+            report["samples_sha256"] = evidence.checksum(out / "samples.jsonl")
         _report(out, report)
+        if report["status"] == "passed" and not verify(out):
+            report["status"] = "failed"
+            report["error_type"] = "InconsistentCapture"
+            _report(out, report)
     print(json.dumps(report, sort_keys=True))
     return {"passed": 0, "failed": 1, "insufficient_samples": 2, "insufficient_duration": 2}[report["status"]]
 
@@ -315,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
             invalid = value < least
         if invalid:
             parser.error("invalid --%s" % name.replace("_", "-"))
+    if any(value > MAX_LIMITS[key] for key, value in _limits(args).items()):
+        parser.error("growth limits cannot exceed the standard soak budget")
+    if args.sample_seconds + args.idle_seconds >= MAX_GAP_SECONDS:
+        parser.error("leave room for cleanup in every 120-second sampling interval")
     if args.window_samples < 3:
         parser.error("use at least three idle samples per window")
     if args.readers + args.writers > 64 or args.batch_events > 16000:

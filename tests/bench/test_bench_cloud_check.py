@@ -105,13 +105,19 @@ def test_per_answer_verification_is_stricter_than_ingest_coverage(case, at, chan
 @pytest.mark.parametrize("key,value", [("extra", 1), ("missing", 1), ("changed", 1),
                                        ("events", 9), ("expected", 9), ("missing", False),
                                        ("segments", 0), ("found_by_id", None), ("rc", 1)])
-def test_audit_is_mandatory_and_matches_oracle(case, key, value):
+def test_audit_is_mandatory_and_matches_oracle(case, key, value, tmp_path):
+    case["logs"].append(_log(tmp_path / "two", [dict(r, client="second") for r in _rows()]))
+    assert cloud_check.check(**case)["passed"]
     _save(case["audit"], dict(json.loads(case["audit"].read_text()), **{key: value}))
-    assert not cloud_check.check(**case)["audit_passed"]
+    verdict = cloud_check.check(**case)
+    assert not verdict["passed"] and not verdict["audit_passed"]
+    assert any("event audit" in reason for reason in verdict["hard_failures"])
 
 
 @pytest.mark.parametrize("fault", [(58, 61), (63, 67), (114, 120), (80, 70), (70, float("nan"))])
-def test_every_client_must_answer_before_during_and_after_each_fault(case, fault):
+def test_every_client_must_answer_before_during_and_after_each_fault(case, fault, tmp_path):
+    case["logs"].append(_log(tmp_path / "two", [dict(r, client="second") for r in _rows()]))
+    assert cloud_check.check(**case)["passed"]
     case["failures"].append(fault)
     assert not cloud_check.check(**case)["passed"]
 

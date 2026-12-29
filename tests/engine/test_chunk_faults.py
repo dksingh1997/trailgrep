@@ -944,10 +944,12 @@ def test_an_index_that_lost_a_segment_does_not_answer_with_the_rest(place, monke
     monkeypatch.setattr(store, "SEAL_SECONDS", 0)
     engine = place.open()
     engine.create_index("t")
-    for number in (1, 2):
-        engine.ingest("t", [event(number)])
+    # A fast filesystem can publish both segments in the same millisecond.
+    # Their random suffixes do not identify which one contains event 1.
+    engine.ingest("t", [event(1)])
+    lost, = place.segment_files()
+    engine.ingest("t", [event(2)])
     assert len(place.records()) == 1 and len(place.records()[0].segments) == 2
-    lost = sorted(place.segment_files())[0]
     os.unlink(lost)
     name = os.path.basename(lost)[:-len(".tgs")]
     count = {"size": 0, "track_total_hits": True, "query": {"match_all": {}}}

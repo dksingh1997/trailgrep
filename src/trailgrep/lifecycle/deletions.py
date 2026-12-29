@@ -425,7 +425,8 @@ class Deletions(object):
 
         def visible_count(caller: Any) -> int:
             rows = verified(caller, counting).rows
-            if not rows or len(rows) != 1 or not rows[0]:
+            if (not isinstance(rows, (list, tuple)) or len(rows) != 1
+                    or not isinstance(rows[0], (list, tuple)) or len(rows[0]) != 1):
                 raise conflict("No exact count was returned. Nothing was deleted.",
                                "count_unavailable")
             return _whole(rows[0][0])

@@ -54,9 +54,9 @@ services:
       TRAILGREP_SECRET_KEY: ${TRAILGREP_SECRET_KEY:?set TRAILGREP_SECRET_KEY in .env, see cluster.env.example}
       TRAILGREP_ADMIN_API_KEY: ${TRAILGREP_ADMIN_API_KEY:?set TRAILGREP_ADMIN_API_KEY in .env, see cluster.env.example}
       TRAILGREP_CLUSTER_KEY: ${TRAILGREP_CLUSTER_KEY:?set TRAILGREP_CLUSTER_KEY in .env, see cluster.env.example}
-      # The name `search` resolves to every container of the service below, and the
-      # server uses all of them. It looks again every 10 seconds, so `--scale search=N`
-      # needs no restart.
+      # Plain HTTP discovery refreshes every address for search every 10 seconds.
+      # HTTPS preserves the certificate name. Set TLS_READERS to one unique
+      # certificate-valid URL per replica when using the TLS overlay.
       TRAILGREP_CHUNK_SEARCH_NODES: http://search:8291
       # Worker processes of the server itself: they read when no search node answers.
       TRAILGREP_CHUNK_SCAN_WORKERS: ${SERVER_WORKERS:-2}
@@ -89,6 +89,8 @@ services:
       TRAILGREP_LISTEN: 0.0.0.0:8291
     volumes:
       - index-data:/srv/trailgrep-index
+    healthcheck:
+      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "reader"]
     expose:
       - "8291"
     deploy:
@@ -130,7 +132,7 @@ services:
     stop_grace_period: 130s
     healthcheck:
       # Liveness only. Scrape readiness separately during temporary backpressure.
-      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py"]
+      test: ["CMD", "python", "/opt/trailgrep/healthcheck.py", "writer"]
       interval: 15s
       timeout: 5s
       start_period: 30s

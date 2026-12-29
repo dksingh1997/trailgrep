@@ -67,7 +67,13 @@ a process starts, by the server and by every search node, and changes no answer.
 
 ### 2.2 The interface
 
-A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
+A node listens for HTTP on `--listen` (default `127.0.0.1:8291`). Keep this port on a
+private network. Allow only planners and authorized health and monitoring probes.
+The reader caps connections waiting for TLS or their first headers per source IP
+and globally. Under pressure it closes the oldest unfinished connection to leave
+room for new work. The request line and headers share a 32 KiB limit and a deadline
+of three seconds or the reader task timeout, whichever is shorter. Reused sockets
+have one second for the next request line and headers.
 
 | Request | Signed | Answer |
 |---|---|---|
@@ -90,7 +96,11 @@ unpickled. A request body may be at most 64 MiB.
 
 A signed request carries `X-Trailgrep-Time` (epoch seconds) and
 `X-Trailgrep-Signature`. HMAC-SHA256 covers the version, method, path, time
-and SHA-256 of the body. Requests with `X-Trailgrep-Budget-Ms` or
+and SHA-256 of the body. On POST the planner also sends this digest as
+`X-Trailgrep-Content-SHA256`. The reader first authenticates the digest and headers,
+then reserves capacity for the declared number of bytes before reading the body.
+It compares the received body to that digest before decoding it or accessing the
+reply cache. Readers reject a POST without this header. Requests with `X-Trailgrep-Budget-Ms` or
 `X-Trailgrep-Reuse` use version `v2` and cover both header values. Requests
 without either header use `v1`. Upgrade the planner and readers together. A node refuses a request whose time is more
 than 300 seconds from its own clock. The answer is signed over the signature of the
@@ -207,18 +217,34 @@ or folder every node sees):
 ```text
 _ingest/<job>/job.json                          the settings of the job, and the index it writes into
 _ingest/<job>/parts/p0007.lease.0000000003      who holds part 7 (generation 3)
-_ingest/<job>/parts/p0007.g<number>.state.json  per file of part 7: done, or how far, as the holder of lease <number> wrote it
+_ingest/<job>/parts/p0007.g<number>.state.json  progress of part 7 at this generation
+_ingest/<job>/parts/p0007.g<number>.checkpoint.<epoch>  witness for the saved state
 ```
 
-Each holder of a part writes a state object of its own, named with the number of its
-lease, and no other. What the part has got to is what all of its state objects say
-together: for each file the furthest that any holder wrote down. A write of a former
+A holder writes its own state object. Its generation is normally the lease number.
+If an offline restore omitted the lease and reset numbering, the holder uses one
+more than the highest surviving state generation. For each file, the furthest
+recorded offset across all the state objects counts. A write of a former
 holder that arrives late therefore cannot take back what the next holder wrote. A
 holder removes the state objects it read once its own holds all they said. This is
 version 2 of the state (`STATE_VERSION`), of 26 Dec 2026. Version 1 kept one object,
 `p0007.state.json`, for a part. This release goes on with a job of version 1 and makes
 it one of version 2; a release that wrote version 1 refuses a job of version 2. So
 every node of a job runs the same release.
+
+The chunk writer also keeps an independent record under the index itself,
+`<index id>/ingested.<index tag>.<hex job name>.p0007.g<number>`. This stores the
+job epoch and the latest segment ID for one part. The writer first checkpoints
+the pending receipt with its previous and proposed publication IDs, then saves
+the proposed ID with a `pending/` prefix in the index, then allows the engine
+to publish. The ordinary receipt protocol resolves the offsets. Before writing
+settled offsets, the writer replaces the provisional index record with the
+settled ID. This costs one additional small write per settled publication.
+A provisional record is accepted only with a matching unresolved receipt.
+A settled checkpoint requires a settled record with the same ID. A mismatch
+stops that part with `StaleJob`, including when all its files look complete.
+After writing its own record the holder can remove earlier generations.
+`--forget` clears the job’s records and allows an intentional replay.
 
 The events themselves go where every ingest goes: each request to the engine becomes
 one segment object `<index id>/<id>.tgs`. Writers take no lock for that: a segment has

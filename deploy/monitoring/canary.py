@@ -84,13 +84,17 @@ def measure(source, query, timeout, clock=time.monotonic, sleep=time.sleep):
         source.put(key, (json.dumps(event) + "\n").encode())
     except Exception:
         raise ProbeFailure("upload") from None
+    elapsed = None
     try:
-        return _wait(query, body, started, deadline, clock, sleep)
+        elapsed = _wait(query, body, started, deadline, clock, sleep)
+        return elapsed
     finally:
         try:
             source.delete(key)
         except Exception:
-            raise ProbeFailure("cleanup") from None
+            # Cleanup is a warning. Never let it replace a failed investigation.
+            if elapsed is not None:
+                raise ProbeFailure("cleanup") from None
 
 
 def _wait(query, body, started, deadline, clock, sleep):
@@ -99,7 +103,7 @@ def _wait(query, body, started, deadline, clock, sleep):
     while clock() < deadline:
         try:
             result = query(body, max(0.001, deadline - clock()))
-        except (ConnectionError, TimeoutError, http.client.IncompleteRead):
+        except (OSError, http.client.IncompleteRead):
             result = None
         except Exception:
             raise ProbeFailure("query") from None

@@ -289,7 +289,7 @@ The address of a service with no engine named is refused. The shipped deploy fil
   <tr><td>The server dies</td><td>Searches and detections stop until it is back. Writers go on.</td><td>a standby server on the same data directory</td></tr>
 </table>
 <p class="note">Processes on each node: readers <code>--workers</code> (0 to 64), writers <code>--workers</code> (1 to 64),
-server <code>TRAILGREP_CHUNK_SCAN_WORKERS</code>. They are processes, not threads. A reader serves one request at a time.
+server <code>TRAILGREP_CHUNK_SCAN_WORKERS</code>. They are processes, not threads. A reader admits up to eight concurrent requests by default (<code>TRAILGREP_READER_MAX_INFLIGHT</code>).
 Without <code>--workers</code> a node starts one process for each processor of its machine, at most 64, unless
 <code>TRAILGREP_CHUNK_SCAN_WORKERS</code> (reader) or <code>TRAILGREP_INGEST_WORKERS</code> (writer) is set in its
 environment. The server's own default is the processors less one, at most 8.</p>

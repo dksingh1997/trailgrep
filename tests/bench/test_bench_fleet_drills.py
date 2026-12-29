@@ -9,6 +9,7 @@ import os
 
 import pytest
 
+from bench.harness import evidence
 from bench.harness import fleet_drills as drills
 from bench.harness import s3_standin
 
@@ -366,6 +367,9 @@ def judged(tmp_path, events, answers, logs=None):
                 phases=["search", "merge", "sweep"], ingest=ingest, search=search,
                 merge_kills=[], commit="a" * 40)
     (out / "plan.json").write_text(json.dumps(plan))
+    with (out / "events.jsonl").open("a") as stream:
+        print(json.dumps(dict(t=90, action="revision", commit=plan["commit"],
+                              plan_sha256=evidence.checksum(out / "plan.json"))), file=stream)
     text = "".join(json.dumps(line) + "\n" for line in answers)
     (out / "logs" / "client1.jsonl").write_text(text)
     if answers:
@@ -376,6 +380,7 @@ def judged(tmp_path, events, answers, logs=None):
                 "".join(json.dumps(line) + "\n" for line in extra))
     for name, said in (logs or {}).items():
         (out / "logs" / name).write_text(said)
+    (out / "capture.json").write_text(json.dumps(evidence.capture(out, "plan.json", MANIFEST)))
     report = drills.judge(str(out), MANIFEST)
     assert json.loads((out / "report.json").read_text()) == json.loads(json.dumps(report))
     return report
@@ -383,8 +388,7 @@ def judged(tmp_path, events, answers, logs=None):
 
 def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tmp_path):
     events, answers = a_run()
-    trace = "Traceback (most recent call last):\n  x\n"
-    report = judged(tmp_path, events, answers, logs={"store.log": trace * 2, "ok.log": "fine"})
+    report = judged(tmp_path, events, answers, logs={"ok.log": "fine"})
     assert report["passed"] is True and report["hard_failures"] == [] and not report["notes"]
     summary = report["summary"]
     assert summary["ingest_seconds"] == 100.0
@@ -395,7 +399,7 @@ def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tm
     assert summary["search_quiet"]["answers"] == 3 and summary["search_quiet"]["errors"] == 0
     assert [audit["label"] for audit in summary["audits"]] == ["after_ingest", "after_merge", "after_sweep"]
     assert summary["restarts"] == {"writer1": 2}
-    assert summary["tracebacks_in_logs"] == {"store.log": 2}
+    assert summary["tracebacks_in_logs"] == {}
     assert summary["most_memory_bytes"] == {}
     (drill,) = report["drills"]
     assert (drill["kind"], drill["target"], drill["seconds"]) == ("kill", "reader1", 10.0)
@@ -739,6 +743,7 @@ def test_paired_modes_are_distinct_and_always_observed(tmp_path, monkeypatch, au
         assert instance.args.monitor
         raise RuntimeError("test stops before setup")
 
+    monkeypatch.setattr(drills, "_runtime", lambda instance: {"commit": "f" * 40})
     monkeypatch.setattr(drills.Fleet, "setup", stop_before_docker)
     monkeypatch.setattr(drills.Fleet, "teardown", lambda self: None)
     with pytest.raises(RuntimeError, match="stops before setup"):
@@ -1036,3 +1041,160 @@ def test_truncated_event_stream_replaces_old_verdict(tmp_path):
     (out / "events.jsonl").write_text('{"action":')
     assert not drills.judge(str(out), MANIFEST)["passed"]
     assert json.loads((out / "report.json").read_text())["passed"] is False
+
+@pytest.mark.parametrize("filename,text,key", [
+    ("reader3.log", "Traceback (most recent call last):\n" * 2, "tracebacks_in_logs"),
+    ("writer6.log", '{"ok": true, "errors": [\n "private file"]}', "writer_error_reports"),
+])
+def test_report_refuses_container_errors_without_copying_them(tmp_path, filename, text, key):
+    report = judged(tmp_path, *a_run(), logs={filename: text})
+    assert not report["passed"] and report["summary"][key][filename] > 0
+    assert "private file" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("defect", ["plan", "client", "events", "oracle", "revision"])
+def test_rejudging_cannot_relabel_or_change_recorded_inputs(tmp_path, defect):
+    root = tmp_path / "run"
+    assert judged(tmp_path, *a_run())["passed"]
+    manifest = MANIFEST.copy()
+    if defect == "plan":
+        path = root / "plan.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), commit="d" * 40)))
+    elif defect == "oracle":
+        manifest["denied"] = 77
+    elif defect == "revision":
+        path = root / "events.jsonl"
+        path.write_text(path.read_text().replace("a" * 40, "b" * 40))
+        # Even recomputing the capture checksums must not fix a conflicting revision.
+        (root / "capture.json").write_text(json.dumps(evidence.capture(root, "plan.json", manifest)))
+    else:
+        path = root / ("events.jsonl" if defect == "events" else "logs/client2.jsonl")
+        path.write_text(path.read_text().replace(":", ": ", 1))
+    assert not drills.judge(str(root), manifest)["passed"]
+
+
+def test_unusable_revision_is_refused_independently_of_checksums():
+    from collections import defaultdict
+    events, answers = a_run()
+    grouped = defaultdict(list)
+    for item in events:
+        grouped[item["action"]].append(item)
+    ingest, search = drills.only_kinds(*drills.plan_of("smoke", 1), kinds="kill")
+    plan = dict(plan="smoke", seed=1, only="kill", writers=1, readers=1, monitor=False,
+                phases=["search", "merge", "sweep"], ingest=ingest, search=search,
+                merge_kills=[], commit="0" * 40)
+    failures = []
+    drills._check_plan(plan, grouped, [dict(r, verdict="ok") for r in answers], MANIFEST, failures)
+    assert "missing tested revision" in failures
+
+
+@pytest.mark.parametrize("defect", ["missing", "dead", "restarts", "early", "last sample"])
+def test_all_members_must_be_ready_at_shutdown(defect):
+    from collections import defaultdict
+    plan = dict(readers=2, writers=1)
+    states = dict(writer1=dict(_healthy(0), running=False), reader1=_healthy(0),
+                  reader2=_healthy(0), store=_healthy(0))
+    nodes = {name: dict(up=True, ready=True) for name in states}
+    events = defaultdict(list, stopped=[dict(states=states)],
+                         writers_stopped=[dict(t=150, states={"writer1": states["writer1"]})],
+                         run_end=[dict(t=200)], node_sample=[dict(t=145, nodes=nodes),
+                                                              dict(t=199, nodes=nodes)])
+    failures = []
+    drills._fleet_health(plan, events, failures)
+    assert not failures
+    if defect == "missing":
+        del states["writer1"]
+    elif defect == "dead":
+        states["reader2"]["running"] = False
+    elif defect == "restarts":
+        states["writer1"]["restarts"] = 40
+    elif defect == "last sample":
+        events["node_sample"].append(dict(t=200, nodes=dict(nodes, reader2=dict(up=False))))
+    else:
+        events["node_sample"][-1]["t"] = 146
+    drills._fleet_health(plan, events, failures)
+    assert failures
+
+
+def test_post_fault_probe_must_confirm_the_actual_target():
+    start = dict(kind="replace", target="writer3")
+    end = dict(t=52, states=dict(writer7=_healthy(0)))
+    events = dict(replaced=[dict(who="writer3", by="writer7", t=51)])
+    hard = []
+    drills._check_recovered(start, end, {}, events, hard)
+    assert hard
+    end["recovered"] = dict(writer7=dict(up=True, ready=True))
+    hard.clear()
+    drills._check_recovered(start, end, {}, events, hard)
+    assert not hard
+
+
+@pytest.mark.parametrize("defect", ["one idle client", "both idle", "skew"])
+def test_a_paired_fault_requires_two_live_clients_and_close_signals(defect):
+    plan, events, records = _paired_evidence(True)
+    if defect == "skew":
+        events["paired_signals"][0]["signals"]["reader1"]["at"] += 600
+    else:
+        records = [r for r in records if r["at"] != 121 or
+                   (r["client"] == "client2" and defect == "one idle client")]
+    errors = []
+    drills._check_pairs(plan, events, records, 100, errors)
+    assert errors
+
+
+def test_stall_hook_must_actually_hold_a_scan(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path)
+    os.makedirs(fleet.control)
+    monkeypatch.setattr(fleet, "docker", lambda *a, **kw: "no scan reached")
+    with pytest.raises(drills.DrillError, match="no reader entered"):
+        fleet._stall(fleet.readers[-1:], hold=0)
+
+
+def test_search_phase_aborts_if_waiting_for_readers_fails(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, quiet_seconds=0)
+    for name in ("mark", "start_client", "drill", "wait_readers"):
+        monkeypatch.setattr(fleet, name, lambda *a, **kw: False)
+    with pytest.raises(drills.DrillError, match="did not recover"):
+        fleet.search_phase([("pause", "reader2", {})])
+
+
+def test_measured_checkout_and_image_are_bound_to_runtime(tmp_path, monkeypatch):
+    fleet = fleet_of(tmp_path, image="tag", revision="a" * 40, library=None)
+    image_id = "sha256:" + "d" * 64
+    monkeypatch.setattr(fleet, "docker", lambda *args: json.dumps({"Id": image_id}))
+    monkeypatch.setattr(evidence, "checkout", lambda path: "a" * 40 if path == fleet.tree else None)
+    assert drills._runtime(fleet)["image_id"] == fleet.args.image == image_id
+    fleet.args.revision = "f" * 40
+    with pytest.raises(drills.DrillError, match="revision does not match"):
+        drills._runtime(fleet)
+
+@pytest.mark.parametrize("kind", ["pause", "starve", "disconnect", "restart", "rolling", "replace"])
+def test_unapplied_standard_fault_is_refused_even_after_a_successful_docker_command(
+        tmp_path, monkeypatch, kind):
+    fleet = fleet_of(tmp_path)
+    fleet.limits["writer1"] = (2, "4g")
+    monkeypatch.setattr(fleet, "keep_log", lambda name: None)
+    monkeypatch.setattr(fleet, "docker", lambda *args, **kwargs: {
+        "{{.State.Paused}}": "false", "{{.HostConfig.NanoCpus}}": "2000000000",
+        "{{json .NetworkSettings.Networks}}": json.dumps({fleet.network: {}}),
+        "{{.State.StartedAt}}": "unchanged", "kill": "writer1"}.get(
+            args[2] if args[0] == "inspect" else args[0], "true 0 0 false"))
+    fleet.writers.append("writer1")
+    fleet.made.append("writer1")
+    with pytest.raises(drills.DrillError):
+        getattr(fleet, "_" + kind)(["writer1"])
+
+
+@pytest.mark.parametrize("phase,missing", [("ingest", "client1"), ("search", "client3"),
+                                            ("search", "client2")])
+def test_each_planner_must_answer_around_standard_faults(phase, missing):
+    begin = dict(phase=phase, target="client2" if phase == "search" else "writer3", t=100)
+    end = dict(t=130)
+    data = {name: [dict(at=132 if name == begin["target"] else 106, seconds=.1, verdict="ok")]
+            for name in ("client1", "client2", "client3")}
+    failures = []
+    drills._client_coverage(begin, end, data, failures)
+    assert not failures
+    del data[missing]
+    drills._client_coverage(begin, end, data, failures)
+    assert failures and missing in failures[0]

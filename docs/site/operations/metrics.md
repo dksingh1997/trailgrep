@@ -193,7 +193,10 @@ Use these repository files to configure an independent monitoring host.
 2. Provide the raw token in `/etc/prometheus/trailgrep.token`, readable only by
    Prometheus. Install its CA bundle at `/etc/prometheus/trailgrep-ca.pem`
    and replace the sample Alertmanager address. Set the expected counts in
-   `TrailgrepInventoryMissing` to match the intended inventory. Keep the
+   `TrailgrepInventoryMissing` to match the intended inventory. The three-VM
+   example expects one planner, three readers and three writers. For default
+   Compose with ingestion active, set both replica counts to two in the rule
+   and its summary, then list each replica separately in the scrape targets. Keep the
    `integrity_survey: enabled` label only on planners running the survey job. Merge the
    jobs and rule file reference into an existing installation if appropriate.
 3. Check with `promtool check config prometheus.yml` and
@@ -225,7 +228,10 @@ Other listener exceptions still produce a traceback.
 Linux cgroup v2 CPU and memory metrics include the node's children when the node
 has a dedicated cgroup. CPU limits account for quotas and affinity. Memory
 pressure excludes inactive file cache. With no finite cgroup memory limit
-the fallback uses host memory. A service limit gives a better per-node signal. Network byte counters cover the network
+both `trailgrep_node_memory_current_bytes` and
+`trailgrep_node_memory_working_set_bytes` report host usage calculated from
+MemTotal minus MemAvailable. Other services on that VM can trigger memory
+alerts and load shedding. Set a finite per-service memory limit for isolation. Network byte counters cover the network
 namespace. Summed process RSS can double count shared pages. Each FD limit
 applies per process, so the alert compares the busiest process to that limit.
 Disk space is collected for local configured index, cache, temporary and API
@@ -317,6 +323,9 @@ monitor and the writer must see the same files.
    replacing the target with that proxy. Verify the job is up and
    `trailgrep_canary_last_attempt_timestamp_seconds` advances. Then add
    `canary.rules.yml` to `rule_files`, check the configuration and reload.
+   A failed source deletion after a successful check raises a cleanup warning.
+   Transport failures, including DNS and TLS errors, retry until the deadline.
+   Investigate an unavailable API separately from a successful query with zero matches.
    The result label distinguishes configuration, upload, API, availability,
    timeout, incomplete answers, duplicates and cleanup failures.
    The timing gauge measures the first exact match. A second observation

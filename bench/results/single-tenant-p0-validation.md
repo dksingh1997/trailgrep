@@ -142,7 +142,7 @@ These are in-process native engine measurements on macOS. The latest window pred
 | Native Rust | 60 tests passed |
 | Revised soak configuration | All 10 focused tests passed, including the eight-hour default and override |
 | Monitoring | Prometheus configuration, 17 main rules, three optional canary rules and alert test fixtures passed promtool |
-| Disk pressure | 32 MiB disposable filesystem reached ENOSPC. Zero events while paused, 100 after space returned, 200 final, zero replay and zero held leases |
+| Disk pressure | The historical 32 MiB drill did not measure ENOSPC inside a writer. Zero events while paused, 100 after space returned, 200 final, zero replay and zero held leases |
 | Offline restore | Restored 96 snapshot events, resumed 47 pending and accepted 11 new events. Rejected injected damage to metadata, segment and checkpoint copies |
 
 Core suites excluded the live tests, which ran separately. Both core runs reported a regex FutureWarning for a nested set in an enrichment test. The counts overlap across configurations. Quickwit was not exercised as a live service. This validation targets the built-in single-tenant engine.

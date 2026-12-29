@@ -506,3 +506,33 @@ def test_listing_decode_cache_has_a_fixed_byte_limit():
     client, _, _ = make(lambda request: Response(200, body=doc))
     assert client.list_objects_v2(Bucket="my-bucket")["KeyCount"] == 0
     assert client._decoded_listing is None
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_search_retry_after_stops_within_budget_and_counts_attempts(monkeypatch, cancel):
+    from types import SimpleNamespace
+    from trailgrep import measurements, searchguard
+    from trailgrep.aws import capacity
+
+    # Exercise the real S3 loop and counter, advancing only the search clock.
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(capacity, "time", clock)
+    monkeypatch.setattr(searchguard, "time", clock)
+    monkeypatch.setattr(measurements, "_events", {})
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    server = FakeS3()
+    server.failures.extend([Response(503, {"retry-after": "7"}, b"") for _ in range(3)])
+    client = S3Client(transport=server, sleep=sleep, clock=Clock(), rand=lambda: 1.0,
+                      credentials=KEYS, region="us-east-1", environ={"HOME": "/nonexistent"})
+    expected = searchguard.SearchCancelled if cancel else searchguard.SearchTimeout
+    with pytest.raises(expected), searchguard.budget(1, lambda: cancel and now[0] >= .25):
+        client.get_object(Bucket="my-bucket", Key="k")
+    assert now[0] == (.25 if cancel else 1.0)
+    assert len(server.requests) == 1
+    series = {name: values for name, _, values in measurements.snapshot("reader")}
+    assert series["storage_retries_total"][(("operation", "get"),)] == 1
+    assert sum(series["storage_retries_total"].values()) == 1

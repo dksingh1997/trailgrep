@@ -7,10 +7,11 @@ import json
 import math
 import re
 import statistics
+import subprocess
 from collections import Counter
 from pathlib import Path
 
-from . import fleet_drills
+from . import evidence, fleet_drills
 
 EVENTS = 19_392_070
 RAW_BYTES = 23_892_234_520
@@ -95,7 +96,7 @@ def _reads(run):
 
 
 def _metrics(run):
-    _require(re.fullmatch(r"[a-f0-9]{40}", run["commit"]), "invalid revision")
+    _require(evidence.revision(run["commit"]), "invalid revision")
     cfg = run["config"]
     workers = cfg["workers_per_reader"]
     _require(isinstance(workers, list) and len(workers) >= 2 and all(map(_integer, workers))
@@ -103,6 +104,8 @@ def _metrics(run):
                                                     "lease_seconds", "partitions"))
              and isinstance(cfg["compression"], str) and cfg["compression"],
              "invalid workload configuration")
+    _require(cfg["writers"] == 6 and cfg["batch"] == 16000 and cfg["partitions"] == 64
+             and cfg["lease_seconds"] == 30, "unexpected timed recorder layout")
     _require(run["issues"] == [], "benchmark reported issues")
     _counts(run, "run", ("decreases",))
     for key in ("status", "restatus"):
@@ -154,6 +157,8 @@ def _drills(report):
     _require(report["passed"] is True and report["hard_failures"] == [], "drill report failed")
     _counts(report["truth"], "truth", count=EVENTS)
     summary = report["summary"]
+    _require(report.get("monitor") is True and report.get("only") == ""
+             and summary.get("writer_error_reports") == {}, "incomplete or unmonitored run")
     _require(_positive(summary["ingest_seconds"]) and summary["drills_skipped"] == []
              and summary["tracebacks_in_logs"] == {}, "incomplete drills or logged tracebacks")
     audits = summary["audits"]
@@ -165,12 +170,30 @@ def _drills(report):
                                      for d in report["drills"]), "missing or failed drill")
     windows = [summary["answers"], summary["while_ingesting"], *report["drills"]]
     _require(_integer(summary.get("node_samples")) and
-             re.fullmatch(r"[a-f0-9]{40}", str(report.get("commit", ""))),
+             evidence.revision(report.get("commit")),
              "missing node monitoring or drill revision")
     convergence = summary["seconds_until_every_client_saw_every_event"]
     _require(type(convergence) in (float, int) and 0 <= convergence <= fleet_drills.CONVERGE_SECONDS,
              "missing or late client convergence")
     if report.get("plan") == "standard":
+        _require(report.get("phases") == ["ingest-drills", "merge", "search", "sweep"]
+                 and summary.get("merge_kills") == [3, 9],
+                 "missing standard phases or merge kills")
+        for drill in report["drills"]:
+            nodes = drill.get("states") or {}
+            _require(nodes and all(fleet_drills._running(s) and s["restarts"] <= 3
+                                   for s in nodes.values()), "missing running drill target")
+            ready = {n for n in nodes if n.startswith(("reader", "writer"))}
+            _require(ready == set(drill.get("ready", [])), "incomplete post-fault readiness")
+            names = drill["target"].split(",")
+            if drill["target"] == "readers":
+                names = ["reader1", "reader2", "reader3"]
+            elif drill["target"] == "writers":
+                names = ["writer%d" % i for i in range(1, 7)]
+            elif drill["kind"] == "replace":
+                names = ["writer7"]
+            _require(set(nodes) == set(names), "recovery proof names wrong targets")
+
         def key(phase, kind, target, options):
             return phase, kind, target, json.dumps(options, sort_keys=True)
 
@@ -183,7 +206,9 @@ def _drills(report):
     elif report.get("plan") == "paired-auto" and all(
             d["kind"] == "auto_crash" and d.get("phase") == "ingest" and d["options"] == {}
             for d in report["drills"]):
-        _require(summary["search_quiet"] is None, "unexpected automatic drill window")
+        _require(summary["search_quiet"] is None
+                 and report.get("phases") == ["ingest-drills", "merge", "sweep"]
+                 and summary.get("merge_kills") == [], "unexpected automatic drill phases")
         # The automatic pair plan exercises the whole ingest with two live
         # clients. It has no separate search-only phase.
         expected = {"writer1,reader1", "writer2,reader2"}
@@ -193,7 +218,8 @@ def _drills(report):
                  and _integer(summary["node_samples"]), "incomplete automatic pair proof")
         for pair in proof:
             delay, skew = pair["seconds_to_ready"], pair["signal_skew_seconds"]
-            _require(_positive(delay) and type(skew) in (float, int) and 0 <= skew <= delay
+            _require(_positive(delay) and delay <= 90 and type(skew) in (float, int)
+                     and 0 <= skew <= min(1, delay)
                      and set(pair["restarts"]) == set(pair["target"].split(",")),
                      "invalid paired recovery timing or targets")
             for info in pair["restarts"].values():
@@ -214,14 +240,46 @@ def _unique_keys(pairs):
     return document
 
 
-def compare(base, candidate, drills=(), tolerance=5.0):
+def _revisions(base_ref):
+    root = Path(__file__).resolve().parents[2]
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+
+    try:
+        head = git("rev-parse", "HEAD")
+        if base_ref is None:
+            remotes = git("for-each-ref", "--format=%(refname)", "refs/remotes/*/main").splitlines()
+            if "refs/remotes/origin/main" in remotes:
+                base_ref = "refs/remotes/origin/main"
+            elif len(remotes) > 1:
+                raise EvidenceError("specify --base-ref when multiple remotes track main")
+            else:
+                base_ref = remotes[0] if remotes else "refs/heads/main"
+        ref = git("rev-parse", "--verify", "--end-of-options", base_ref + "^{commit}")
+        base = git("merge-base", head, ref)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise EvidenceError("cannot resolve the candidate and its merge base") from exc
+    _require(evidence.revision(head) and evidence.revision(base) and head != base,
+             "need distinct candidate and merge base commits")
+    return {"base": base, "candidate": head, "drills": head}
+
+
+def compare(base, candidate, drills=(), tolerance=5.0, *, base_ref=None):
     """Validate every file before comparing equal-weight per-run measurements."""
-    if not math.isfinite(tolerance) or not 0 <= tolerance < 100:
-        raise ValueError("tolerance-percent must be finite and in [0, 100)")
+    if not math.isfinite(tolerance) or not 0 <= tolerance <= 5:
+        raise ValueError("tolerance-percent must be finite and in [0, 5]")
     hard, soft, notes = [], [], []
+    try:
+        expected = _revisions(base_ref)
+    except EvidenceError as exc:
+        hard.append(str(exc))
+        expected = {}
     values = {"base": [], "candidate": []}
     revisions = {"base": [], "candidate": []}
     seen = set()
+    captures = set()
     workload = None
     durations = {"pressure": [], "runsteady": []}
     drill_plans = set()
@@ -234,8 +292,12 @@ def compare(base, candidate, drills=(), tolerance=5.0):
             try:
                 raw = Path(path).read_text(encoding="utf-8")
                 run = json.loads(raw, object_pairs_hook=_unique_keys)
+                _require(evidence.verified(run), "missing or invalid capture checksum")
+                _require(run["capture_sha256"] not in captures, "repeated source capture")
+                captures.add(run["capture_sha256"])
                 # A renamed or relabelled report is still the same run.
-                key = json.dumps({k: v for k, v in run.items() if k != "commit"},
+                key = json.dumps({k: v for k, v in run.items()
+                                  if k not in ("commit", "report_sha256", "capture_sha256")},
                                  sort_keys=True, allow_nan=False)
                 _require(key not in seen, "duplicate run")
                 seen.add(key)
@@ -271,6 +333,8 @@ def compare(base, candidate, drills=(), tolerance=5.0):
     for group, commits in revisions.items():
         if len(set(commits)) > 1:
             hard.append(f"{group} includes multiple revisions")
+        elif commits and commits[0] != expected.get(group):
+            hard.append(f"{group} does not match the measured Git comparison range")
     if set(revisions["base"]) & set(revisions["candidate"]):
         hard.append("base and candidate must be distinct revisions")
     for phase, seconds in durations.items():
@@ -308,13 +372,15 @@ def main(argv=None):
         parser.add_argument("--" + name, nargs="+", action="extend", type=Path,
                             required=name != "drills", default=[])
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--base-ref", help="Git ref used to find HEAD's merge base")
     parser.add_argument("--tolerance-percent", type=float, default=5)
     args = parser.parse_args(argv)
     inputs = args.base + args.candidate + args.drills
     if args.out and args.out.resolve() in {p.resolve() for p in inputs}:
         parser.error("output would overwrite input evidence")
     try:
-        report = compare(args.base, args.candidate, args.drills, args.tolerance_percent)
+        report = compare(args.base, args.candidate, args.drills, args.tolerance_percent,
+                         base_ref=args.base_ref)
     except ValueError as exc:
         parser.error(str(exc))
     rendered = json.dumps(report, indent=2, allow_nan=False)

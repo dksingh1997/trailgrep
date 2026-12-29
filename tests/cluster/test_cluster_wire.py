@@ -111,11 +111,18 @@ def test_a_request_is_signed_for_what_it_is():
     for change in ({"key": b"another-key-for-the-tests"}, {"method": "GET"},
                    {"path": "/v1/page"}, {"body": b"bodY"}, {"stamp": "1001"},
                    {"signature": signature[:-1] + "0" if signature[-1] != "0" else "1"},
-                   {"signature": None}, {"stamp": None}, {"stamp": "soon"},
+                   {"signature": None}, {"signature": "ø"}, {"stamp": None}, {"stamp": "soon"},
                    {"now": 1000 + signing.WINDOW_SECONDS + 1},
                    {"now": 1000 - signing.WINDOW_SECONDS - 1}):
         assert not signing.verify(**dict(good, **change)), change
     assert signing.verify(**dict(good, now=1000 + signing.WINDOW_SECONDS))
+
+
+def test_signature_time_is_bounded_even_when_the_signature_itself_is_correct():
+    stamp = 10**16
+    headers = signing.sign(KEY, "POST", "/v1/scan", b"body", moment=stamp)
+    assert not signing.verify(KEY, "POST", "/v1/scan", b"body", headers[signing.TIME_HEADER],
+                              headers[signing.SIGNATURE_HEADER], now=stamp)
 
 
 def test_an_answer_is_signed_for_its_request():
@@ -127,6 +134,7 @@ def test_an_answer_is_signed_for_its_request():
     assert not signing.verify_reply(b"another-key-for-the-tests", "request-signature", 200,
                                     b"answer", signature)
     assert not signing.verify_reply(KEY, "request-signature", 200, b"answer", None)
+    assert not signing.verify_reply(KEY, "request-signature", 200, b"answer", "ø")
 
 
 def test_the_key_of_the_environment():

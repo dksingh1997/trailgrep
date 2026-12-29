@@ -8,8 +8,12 @@ exactly one revision and the other side a different revision.
 
 ## Build the timed evidence
 
-The offline producer reads an existing paired-kill timed capture. It neither
-starts Docker nor estimates throughput from the paced fleet clients. Keep
+Use a clean, separate Git worktree for each measured revision. Run the
+comparison from the candidate checkout. The baseline must be its merge base
+with the tracking branch `origin/main`, the sole remote tracking `main`,
+or local `main` in a repository with no such remote ref. Use `--base-ref`
+to name a different target explicitly. The controller
+runs timed requests separately from the paced fleet clients. Keep the
 original captures private. Use an independent source inventory containing
 `files`, `raw_bytes`, `events`, `source_sha256_matches`, `create`, `denied`
 and `groups` (the top ten event names mapped to counts). The first four values
@@ -18,8 +22,21 @@ must be 200, 23892234520, 19392070 and 200.
 ```sh
 export PYTHONPATH="$PWD/src:$PWD"
 python3 -m bench.harness.timed_metrics \
-  --run "$capture" --oracle "$verified_source" --out "$capture/metrics.json"
+  --run "$capture" --oracle "$verified_source" --out "$capture/metrics.json" \
+  --tree "$measured_checkout" --record "$lab_controller"
 ```
+
+Supply a trusted timed controller as `lab_controller`. The wrapper runs
+it inside the measured checkout and passes absolute paths in
+`TRAILGREP_CAPTURE_DIR` and `TRAILGREP_ORACLE_FILE`. The controller must
+append events to the existing `events.jsonl` and create `logs/` under
+that directory. The wrapper records the checkout SHA and oracle digest
+before launching the controller and checks the worktree again on exit.
+It writes `capture.json` with SHA-256 checksums of the event log, revision,
+inventory and every log file. To recompute the report from those inputs,
+omit `--record` and use a fresh output path. Historical recordings without
+these checksums cannot certify a revision. The original lab controller
+itself is external and is required for new timed measurements.
 
 The capture contains a `revision` file, controller `events.jsonl` and `logs/`.
 Keep command start, exit, kill request, kill, restart, inventory and completion
@@ -34,7 +51,6 @@ and `runsteady` phase. Multi-client filenames have zero-based suffixes, for
 example `runsteady0.out`. The recorder layout uses six writers, batches of
 16,000, 64 partitions and 30-second leases. The producer validates outcomes,
 recomputes latencies and rates, and refuses to overwrite existing evidence.
-The capture controller for the historical runs is external to this repository.
 
 ## Compare the two revisions
 
@@ -50,14 +66,34 @@ python3 -m bench.harness.regression \
   --out bench/out/comparison.json
 ```
 
-To run the same gate in CI, make the three directories under `evidence/`
-available at the root of a same-repository Actions artifact named
-`trailgrep-benchmark-evidence`. Dispatch the **Benchmark evidence** workflow
-at the candidate SHA and supply the numeric ID of the run that produced the
-artifact. It downloads only that artifact and fails on revision mismatch,
-missing evidence, correctness failures or performance regressions. This is
-a manual evidence check. Normal pull requests run the gate's regression tests
-without needing the private data. Never upload raw capture logs or source data.
+## Export a private run for a manual CI comparison
+
+On the trusted recording host, keep one directory per raw capture under
+`base/`, `candidate/` and `drills/`. Place the timed inventory at
+`inventory.json` and the fleet oracle at `manifest.json` beside these
+three directories. The export replays each raw capture and ignores existing
+summary files. It refuses to promote a directory of fixtures or summaries.
+
+```sh
+python3 -m bench.harness.benchmark_bundle --captures bench/out/evidence \
+  --out bench/out/dispatch
+```
+
+Inspect `aggregates.json` locally before sharing. It contains query families,
+aggregate timing and recovery details. Keep the local logs, bucket contents
+and source inventory private. The generated `dispatch.json` is compressed
+and encoded, **not encrypted**. Use the value of `evidence_bundle` as the
+manual workflow input at the measured candidate ref. The export enforces a
+64,000-character limit. For larger series run the full gate locally.
+
+The **Benchmark evidence** workflow checks out the candidate with full
+history. It recomputes the merge base against the repository's default
+branch and checks all report digests before scoring. The workflow produces
+`trailgrep-benchmark-evidence` with aggregates and a comparison for the
+same dispatch. There is no dependence on a caller-supplied artifact ID.
+The checksums detect changed evidence. They cannot authenticate an
+untrusted recording host or operator. Only dispatch bundles from trusted
+measurements. Ordinary pull requests exercise the gate with unit tests.
 
 ## Reading the verdict
 
@@ -70,7 +106,7 @@ without needing the private data. Never upload raw capture logs or source data.
 Every run has equal weight. The gate takes the median of each per-run metric,
 including the median of the reported p95s. It reports the signed percentage
 change relative to the baseline. The default allows up to 5% degradation in the median. An individual candidate run more than twice this threshold worse than the baseline median also fails.
-Use `--tolerance-percent` only when declaring a different threshold in advance.
+Use `--tolerance-percent` to tighten this threshold. Values above 5 are rejected.
 
 | Measurement | Source | Regression |
 | --- | --- | --- |
@@ -103,8 +139,11 @@ change in the additional storage percentage.
   wrong or partial results, and complete ingest, merge and sweep audits.
   The automatic paired crash plan has no quiet search phase. It must instead
   show both monitored pairs recovering, all four restart counts advancing
-  once, and successful searches throughout. Any logged traceback fails this
-  comparison, even if the fleet harness records a successful recovery.
+  once, and successful searches from both clients in each fault window.
+  Each tested node must recover and be ready near shutdown. A container
+  traceback or a nonempty writer error list fails the run. The standard
+  plan requires all phases, monitoring and both merge interruptions.
+  Partial runs cannot certify the standard plan.
 
 The gate detects identical reports even if the revision is changed. It cannot
 prove run isolation or independence from aggregate JSON, authenticate the
@@ -119,6 +158,12 @@ down, such as `copy-00/file.json.gz`. Set `RAW` to that directory. Keep the
 independent source manifest and digests outside the test bucket. For the
 reference workload, check 19,392,070 events and 23,892,234,520 expanded bytes
 before starting. Reserve capacity for both the input and temporary segments.
+Keep the checkout clean and unchanged until the last container exits. The
+harness records the runtime image ID and any mounted native library digest,
+binds the plan to a revision event and hashes the raw evidence into
+`capture.json`. Retain this file when rerunning `report`. For image-only
+mode the OCI label `org.opencontainers.image.revision` must identify the
+measured commit. An explicit `--revision` only asserts the detected SHA.
 
 The following Bash session builds the current checkout once. To run offline
 with a matching local image, set `image` to its tag and skip the build. The library copied from the
@@ -185,7 +230,11 @@ python3 -m bench.harness.soak --out bench/out/soak-8h --verify
 ```
 
 Preserve both `report.json` and `samples.jsonl`. Only a completed run of at
-least eight hours with sufficient windows qualifies. The verifier replays
+least eight hours with sufficient windows qualifies. Allow at most 120
+seconds between samples including cleanup. At eight hours at least 240
+samples are required. The verifier checks the sample checksum, elapsed
+wall time and cycle durations. The maximum growth budgets are 64 MiB RSS,
+4 file descriptors, 2 threads, 4 MiB on disk and 4 files. The verifier replays
 each sample, checks traffic totals and compares the growth verdict with the
 final report. Stopping a longer job after eight hours leaves failed evidence.
 The RSS check measures growth from the first idle sample and the lowest

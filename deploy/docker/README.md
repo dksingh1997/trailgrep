@@ -337,6 +337,10 @@ on the next service discovery refresh. Scaling uses a fixed host capacity.
 
 ## Cluster HTTPS, limits and probes
 
+Keep the reader port (8291) private. Allow only the planner and trusted probes
+and scrapers to connect. TLS and request authentication complement this network
+restriction. Upgrade planners and readers together for the signed body digest.
+
 The following override was checked locally on 29 December 2026. It has not been
 deployed to a cloud. Keep the files outside the checkout and set `CLUSTER_TLS_DIR`
 to an absolute directory. Install the CA chain and public roots in `ca-bundle.pem`,

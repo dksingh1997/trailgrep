@@ -138,8 +138,8 @@ def worker_slots(count: int) -> Optional[_WorkerSlots]:
         return None
 
 
-def attach_worker(slots: Optional[_WorkerSlots], number: Optional[int] = None) -> None:
-    """The writer can reuse its exact row. Scan workers claim a vacant row."""
+def attach_worker(slots: Optional[_WorkerSlots], number: Optional[int] = None) -> Optional[int]:
+    """Return the exclusive row number or None when instrumentation is unavailable."""
     global _worker
     if slots is None:
         return
@@ -158,6 +158,7 @@ def attach_worker(slots: Optional[_WorkerSlots], number: Optional[int] = None) -
             rows[start + _LAYOUT[name, ()][0]] = 0
         rows[start] = os.getpid()
         _worker = rows, start
+        return start // _STRIDE
     finally:
         slots.lock.release()
 
@@ -255,6 +256,7 @@ def snapshot(role: str) -> list:
     for rows in groups:
         _combine(events, rows)
     # A rate can see the first failed request only if a zero baseline exists.
+    events.setdefault("storage_rejected_total", {}).setdefault((), 0)
     if role in ("reader", "writer"):
         events.setdefault("node_tls_handshake_failures_total", {}).setdefault((), 0)
     if role in ("reader", "planner"):

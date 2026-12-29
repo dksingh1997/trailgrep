@@ -16,7 +16,7 @@ jobs:
         run: |
           set -eu
           promtool() {
-            docker run --rm --network none --read-only -v "$PWD:/rules:ro" -w /rules \
+            docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD:/rules:ro" -w /rules \
               --entrypoint /bin/promtool prom/prometheus:v2.55.1 "$@"
           }
           promtool check config --syntax-only prometheus.yml

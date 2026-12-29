@@ -105,6 +105,9 @@ def test_worker_counts_survive_replacements_without_retaining_stale_gauges(monke
         assert 'trailgrep_storage_duration_seconds_count{operation="head"} 2\n' in text
         assert 'trailgrep_storage_inflight 1' not in text
 
+    # Finalize pools left by earlier tests before taking a baseline. The
+    # collection below must release this group without counting old garbage.
+    gc.collect()
     before = set(measurements._groups)
     slots = telemetry.worker_slots(1)
     assert slots is not None
@@ -301,6 +304,7 @@ def test_unlimited_cgroup_uses_host_available_memory(monkeypatch):
     monkeypatch.setattr(telemetry, "_file", lambda fn: {
         "/proc/meminfo": "MemTotal: 10000 kB\nMemAvailable: 2000 kB",
         "/cg/memory.max": "max", "/cg/memory.current": "50",
+        "/cg/memory.stat": "inactive_file 17",
     }.get(fn, ""))
     assert telemetry._memory("/cg") == (8000 * 1024, 10000 * 1024, 0)
 
@@ -320,3 +324,17 @@ def test_cpu_pressure_requires_fresh_valid_sustained_samples(monkeypatch, period
         now[0] += gap
         cpu.update(nr_periods=n * periods, nr_throttled=n * count, throttled_usec=n * lost)
         assert not pressure()
+
+
+def test_memory_pressure_clears_only_after_a_five_point_drop(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("TRAILGREP_PRESSURE_MEMORY_PERCENT", "90")
+    values = iter([91, 92, 87, 87, 84, 84])
+    times = iter(range(0, 12, 2))
+    monkeypatch.setattr(telemetry, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(telemetry, "_group", lambda: "/fixture")
+    monkeypatch.setattr(telemetry, "_memory", lambda _: (next(values), 100, 0))
+    monkeypatch.setattr(telemetry, "_pairs", lambda _: {})
+    pressure = telemetry._Pressure()
+    assert [pressure() for _ in range(6)] == [False, True, True, True, True, False]
