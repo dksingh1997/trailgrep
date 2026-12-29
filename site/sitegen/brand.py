@@ -7,8 +7,7 @@ PRODUCT = "Trailgrep"
 TAGLINE = "An open-source data lake for security events"
 COMPARISON_DATE = "24 December 2026"
 
-# Both surfaces ship the same SVG. Inline it here so the theme can colour
-# the two slopes independently, including when the site overrides the OS theme.
+# Inline the app favicon so the shield and print follow the chosen site theme.
 FAVICON_SVG = (Path(__file__).resolve().parents[2] / "web" / "favicon.svg").read_text(encoding="utf-8")
 LOGO_MARK = FAVICON_SVG.strip().replace(
     '<svg ', '<svg class="logo-mark" width="34" height="34" aria-hidden="true" focusable="false" ', 1

@@ -94,6 +94,9 @@ def test_dark_theme_is_the_same_whether_chosen_or_from_the_system(css):
 
 
 TEXT_PAIRS = [
+    ("--trace-ink", "--bg"), ("--trace-ink", "--surface"),
+    ("--trace-rust", "--trace-paper"), ("--trace-rust", "--accent-soft"),
+    ("--logo-print", "--logo-shield"),
     ("--ink", "--bg"), ("--ink", "--surface"), ("--ink", "--sunken"),
     ("--ink-2", "--bg"), ("--ink-2", "--surface"), ("--ink-2", "--sunken"),
     ("--muted", "--bg"), ("--muted", "--surface"), ("--muted", "--sunken"),

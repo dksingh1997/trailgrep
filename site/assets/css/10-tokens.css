@@ -14,13 +14,13 @@
   --line: #e1e1df;
   --line-strong: #b0b4b7;
   --field-border: #69757c;
-  --accent: #006983;
-  --accent-hover: #00546c;
+  --accent: #274bcf;
+  --accent-hover: #1939ab;
   --accent-ink: #ffffff;
-  --accent-soft: #ddf1f8;
+  --accent-soft: #ebeffd;
   --signal: #a2450a;
   --signal-soft: #f9ead9;
-  --focus: #006983;
+  --focus: #274bcf;
   --rule: rgba(22, 26, 30, 0.055);
   --shadow: 0 1px 2px rgba(22, 26, 30, 0.06), 0 8px 24px rgba(22, 26, 30, 0.06);
 
@@ -45,9 +45,12 @@
   --win-line: #333941;
   --win-accent: #80dcfa;
 
-  --logo-ridge: #142f43;
-  --logo-slope: #007da3;
-  --logo-sun: #20a8d6;
+  --trace-ink: #111935;
+  --trace-rust: #ab4017;
+  --trace-paper: #fff5ee;
+  --trace-filter: none;
+  --logo-shield: #2b50dc;
+  --logo-print: #ffffff;
 
   --font-display: Charter, "Bitstream Charter", Georgia, serif;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
@@ -80,15 +83,18 @@
   --radius: 12px;
   --radius-lg: 18px;
   --wrap: 72.5rem;
-  --header-h: 3.75rem;
+  --header-h: 4.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --logo-ridge: #e0eef7;
-    --logo-slope: #53c3e9;
-    --logo-sun: #98e2ff;
+    --trace-ink: #f2f4ff;
+    --trace-rust: #ffb296;
+    --trace-paper: #3d261f;
+    --trace-filter: brightness(1.6) saturate(.72);
+    --logo-shield: #93adff;
+    --logo-print: #121c3e;
     --bg: #191a1b;
     --surface: #222426;
     --sunken: #282a2c;
@@ -98,13 +104,13 @@
     --line: #383c40;
     --line-strong: #474e55;
     --field-border: #89939a;
-    --accent: #80dcfa;
-    --accent-hover: #a0e6ff;
+    --accent: #a1b7ff;
+    --accent-hover: #c5d1ff;
     --accent-ink: #0c2029;
-    --accent-soft: #123442;
+    --accent-soft: #242d45;
     --signal: #f2a95b;
     --signal-soft: #33240f;
-    --focus: #a0e6ff;
+    --focus: #c5d1ff;
     --rule: rgba(232, 237, 235, 0.045);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
     --code-bg: #1b1d20;
@@ -124,9 +130,12 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --logo-ridge: #e0eef7;
-  --logo-slope: #53c3e9;
-  --logo-sun: #98e2ff;
+  --trace-ink: #f2f4ff;
+  --trace-rust: #ffb296;
+  --trace-paper: #3d261f;
+  --trace-filter: brightness(1.6) saturate(.72);
+  --logo-shield: #93adff;
+  --logo-print: #121c3e;
   --bg: #191a1b;
   --surface: #222426;
   --sunken: #282a2c;
@@ -136,13 +145,13 @@
   --line: #383c40;
   --line-strong: #474e55;
   --field-border: #89939a;
-  --accent: #80dcfa;
-  --accent-hover: #a0e6ff;
+  --accent: #a1b7ff;
+  --accent-hover: #c5d1ff;
   --accent-ink: #0c2029;
-  --accent-soft: #123442;
+  --accent-soft: #242d45;
   --signal: #f2a95b;
   --signal-soft: #33240f;
-  --focus: #a0e6ff;
+  --focus: #c5d1ff;
   --rule: rgba(232, 237, 235, 0.045);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
   --code-bg: #1b1d20;

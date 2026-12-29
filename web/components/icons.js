@@ -79,14 +79,13 @@ export function icon(name, opts) {
   );
 }
 
-// The trail between the two slopes stays open at small sizes. Keep the shapes
-// in sync with favicon.svg, which the static site also uses for its wordmark.
+// The shield carries the same fingerprint as the site and standalone favicon.
 export function logoMark(size = 32) {
   return s(
     "svg",
     { class: "logo-mark", viewBox: "0 0 40 40", width: size, height: size, "aria-hidden": "true", focusable: "false" },
-    s("path", { class: "logo-ridge", d: "M1.9 31.2 16.5 6.6a2 2 0 0 1 3.5 0l5.7 9.7c-9.9 1.4-14.4 4.4-10.3 7.5 3.7 2.8-3.2 6.8-10.3 9.5H3.2a1.4 1.4 0 0 1-1.3-2.1Z" }),
-    s("path", { class: "logo-slope", d: "M13.3 33.3c7.5-3.5 10.8-6.8 6.8-10-3.3-2.6 2.6-4.3 9.1-5.3l8.9 13.1a1.4 1.4 0 0 1-1.2 2.2Z" }),
-    s("circle", { class: "logo-sun", cx: 31, cy: 9.5, r: 4.3 }),
+    s("path", { class: "logo-shield", d: "M20 1.2 36.6 7v10C36.6 26.3 31 33 20 39 9 33 3.4 26.3 3.4 17V7Z" }),
+    s("path", { class: "logo-print", fill: "none", "stroke-width": 2.5,
+      "stroke-linecap": "round", d: "M10 19C10 4 30 4 30 19M11.5 25c5-3 0-12 8.5-12s6.7 12 5 15M16 28c5-6 1-10 4-10s1.5 9-.5 14" }),
   );
 }

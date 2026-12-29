@@ -68,7 +68,7 @@ def header(ctx: Context, current: str) -> str:
         '<nav id="site-nav" class="site-nav" aria-label="Main">\n<ul>%(items)s</ul>\n</nav>\n'
         '<div class="header-tools">\n'
         '<button class="search-open" type="button" aria-haspopup="dialog" '
-        'aria-keyshortcuts="/"><span class="search-open-label">Search</span>'
+        'aria-label="Search documentation" aria-keyshortcuts="/"><span class="search-open-label">Search</span>'
         '<kbd aria-hidden="true">/</kbd></button>\n'
         '<button class="theme-toggle" type="button" aria-label="Switch between light and '
         'dark theme"><span class="theme-icon" aria-hidden="true"></span></button>\n'

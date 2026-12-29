@@ -89,10 +89,9 @@ def _assets(config: Config) -> Dict[str, bytes]:
         if os.path.isfile(path):
             files["assets/" + name] = _read(path).encode("utf-8")
     files["assets/favicon.svg"] = brand.FAVICON_SVG.encode("utf-8")
-    # Only the landscape is also used on sign-in. The two marketing covers
-    # stay out of the app wheel and the authenticated workspace.
-    with open(os.path.join(REPO, "web", "styles", "art", "valley.jpg"), "rb") as image:
-        files["assets/valley.jpg"] = image.read()
+    # The same vector artwork appears on the public homepage and sign-in.
+    with open(os.path.join(REPO, "web", "styles", "art", "fingerprint.svg"), "rb") as image:
+        files["assets/fingerprint.svg"] = image.read()
     for filename in ("ice.jpg", "dune.jpg"):
         with open(os.path.join(HERE, "assets", "art", filename), "rb") as image:
             files["assets/" + filename] = image.read()

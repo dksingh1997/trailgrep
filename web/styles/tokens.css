@@ -36,24 +36,23 @@
   --text-on-danger: #ffffff;
 
   /* Trailgrep mark */
-  --logo-ridge: #142f43;
-  --logo-slope: #007da3;
-  --logo-sun: #20a8d6;
+  --logo-shield: #2b50dc;
+  --logo-print: #ffffff;
 
   /* Accent (interactive) */
-  --accent: #006983;
-  --accent-hover: #00546c;
-  --accent-soft: #ddf1f8;
-  --focus: #006983;
+  --accent: #274bcf;
+  --accent-hover: #1939ab;
+  --accent-soft: #ebeffd;
+  --focus: #274bcf;
 
   /* Navigation rail: a quiet surface with a tinted selection */
   --nav-bg: #f2f2f0;
   --nav-text: #424749;
   --nav-text-dim: #5d6266;
   --nav-hover: #e8e9e9;
-  --nav-active: #dceef6;
-  --nav-active-text: #004c63;
-  --nav-mark: #006983;
+  --nav-active: #e7edff;
+  --nav-active-text: #173a9c;
+  --nav-mark: #274bcf;
   --nav-border: #e5e5e3;
 
   /* Status: text and mark colours. Always shown with a shape and a word. */
@@ -166,9 +165,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --logo-ridge: #e0eef7;
-    --logo-slope: #53c3e9;
-    --logo-sun: #98e2ff;
+    --logo-shield: #93adff;
+    --logo-print: #121c3e;
     --bg: #191a1b;
     --surface: #222426;
     --surface-2: #2b2d30;
@@ -180,17 +178,17 @@
     --text-2: #c5c8cd;
     --text-3: #abb2b8;
     --text-on-accent: #0c2029;
-    --accent: #80dcfa;
-    --accent-hover: #a0e6ff;
-    --accent-soft: #123442;
-    --focus: #a0e6ff;
+    --accent: #a1b7ff;
+    --accent-hover: #c5d1ff;
+    --accent-soft: #242d45;
+    --focus: #c5d1ff;
     --nav-text: #d6d9dc;
     --nav-text-dim: #abb2ba;
-    --nav-active-text: #e6f6fc;
-    --nav-mark: #80dcfa;
+    --nav-active-text: #e6ecff;
+    --nav-mark: #a1b7ff;
     --nav-bg: #151617;
     --nav-hover: #26292c;
-    --nav-active: #193745;
+    --nav-active: #242f4b;
     --nav-border: #313437;
     --ok: #007da2;
     --ok-text: #7ed6fa;
@@ -256,9 +254,8 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --logo-ridge: #e0eef7;
-  --logo-slope: #53c3e9;
-  --logo-sun: #98e2ff;
+  --logo-shield: #93adff;
+  --logo-print: #121c3e;
   --bg: #191a1b;
   --surface: #222426;
   --surface-2: #2b2d30;
@@ -270,17 +267,17 @@
   --text-2: #c5c8cd;
   --text-3: #abb2b8;
   --text-on-accent: #0c2029;
-  --accent: #80dcfa;
-  --accent-hover: #a0e6ff;
-  --accent-soft: #123442;
-  --focus: #a0e6ff;
+  --accent: #a1b7ff;
+  --accent-hover: #c5d1ff;
+  --accent-soft: #242d45;
+  --focus: #c5d1ff;
   --nav-text: #d6d9dc;
   --nav-text-dim: #abb2ba;
-  --nav-active-text: #e6f6fc;
-  --nav-mark: #80dcfa;
+  --nav-active-text: #e6ecff;
+  --nav-mark: #a1b7ff;
   --nav-bg: #151617;
   --nav-hover: #26292c;
-  --nav-active: #193745;
+  --nav-active: #242f4b;
   --nav-border: #313437;
   --ok: #007da2;
   --ok-text: #7ed6fa;

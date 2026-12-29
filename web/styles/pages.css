@@ -433,14 +433,35 @@ a.home-step-label {
 }
 
 .auth-brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--s-5);
+  padding-inline: var(--inset);
+  min-height: 6rem;
+  background: var(--accent-soft);
   letter-spacing: -0.045em;
   display: flex;
   align-items: center;
   gap: var(--s-2);
   font-weight: 650;
-  font-size: 1.1875rem;
-  margin-bottom: var(--s-5);
+  font-size: 1.25rem;
 }
+
+.auth-brand::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 48%;
+  z-index: -1;
+  background-image: url("art/fingerprint.svg");
+  background-size: 19rem auto;
+  background-position: left 43%;
+  mask-image: linear-gradient(90deg, transparent, black 55%);
+  opacity: .75;
+}
+
+.auth-card .btn-primary { border-radius: .65rem; }
 
 .auth-card .input,
 .auth-card .btn:not(.btn-sm, .btn-icon) {
@@ -830,18 +851,6 @@ a.home-step-label {
 .home .page-head { align-items: center; padding: 0; }
 .home h1 { font-size: 1.55rem; }
 .home-card-head { flex-wrap: wrap; }
-
-.auth-brand { flex-wrap: wrap; }
-.auth-brand::before {
-  content: "";
-  background-image: url("art/valley.jpg");
-  flex: 0 0 calc(100% + 2 * var(--inset));
-  height: clamp(5rem, 14vh, 8rem);
-  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--s-4);
-  background-size: cover;
-  background-position: center;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-}
 
 @media (max-width: 40rem) {
   .composer-example { min-height: 2.75rem; padding-inline: var(--s-3); }

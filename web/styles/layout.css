@@ -48,9 +48,8 @@
   flex: 0 0 auto;
 }
 
-.logo-ridge { fill: var(--logo-ridge); }
-.logo-slope { fill: var(--logo-slope); }
-.logo-sun { fill: var(--logo-sun); }
+.logo-shield { fill: var(--logo-shield); }
+.logo-print { stroke: var(--logo-print); }
 
 .nav-list {
   display: flex;

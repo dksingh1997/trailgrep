@@ -100,14 +100,21 @@ def test_no_logos_testimonials_awards_or_invented_statistics(result):
         assert not banned.search(main.text), "%s: %s" % (path, banned.search(main.text))
         # Only the three decorative, bundled covers are allowed. No customer logos,
         # tracking pixels, remote assets or promotional text in alternative labels.
-        covers = {"": "valley.jpg", "product/": "ice.jpg", "use-cases/": "dune.jpg"}
+        covers = {"": "fingerprint.svg", "product/": "ice.jpg", "use-cases/": "dune.jpg"}
         images = main.find_all("img")
         assert len(images) == int(path in covers), path
         for image in images:
             asset = "assets/" + covers[path]
             assert image.attrs.get("src") == "/" + asset
             assert image.attrs.get("alt") == "" and "srcset" not in image.attrs
-            assert result.files[asset].startswith(b"\xff\xd8")
+            if asset.endswith(".svg"):
+                import xml.etree.ElementTree as ET
+                art = ET.fromstring(result.files[asset])
+                assert art.tag == "{http://www.w3.org/2000/svg}svg"
+                assert all(el.tag.rsplit("}", 1)[-1] not in ("image", "script", "foreignObject")
+                           for el in art.iter())
+            else:
+                assert result.files[asset].startswith(b"\xff\xd8")
             assert len(result.files[asset]) < 240000
         assert main.find("blockquote") is None, "%s has a quotation" % path
 
@@ -327,6 +334,39 @@ def test_every_query_shown_on_the_site_parses():
     rule = yaml.safe_load([text for name, text in page_code_blocks("yaml") if "query:" in text][0])
     parser.parse(rule["query"])
     assert rule["id"] and rule["severity"] in ("info", "low", "medium", "high", "critical")
+
+
+def test_fingerprint_links_match_the_example_query_results(result):
+    query = pytest.importorskip("trailgrep.query")
+    from trailgrep.engine.fake import FakeEngine
+
+    home = main_of(result, "")
+    targets = [a.attrs["data-event"] for a in home.find_all("a", class_="pin")]
+    rows = home.find("div", class_="case-panel").find_all("details")
+    assert targets == [row.attrs["id"] for row in rows] == ["identity", "list-secrets", "secret-read"]
+    calls = ("GetCallerIdentity", "ListSecrets", "GetSecretValue", "GetSecretValue")
+    events = []
+    for i, call in enumerate(calls):
+        suffix = "other" if i == 3 else "build-agent"
+        event = {
+            "_id": str(i), "_type": "aws:cloudtrail",
+            "_time": "2026-01-01T09:41:%02dZ" % (2, 4, 5, 6)[i],
+            "userIdentity.arn": "arn:aws:sts::111122223333:assumed-role/ci/" + suffix,
+            "eventName": call,
+        }
+        if i == 2:
+            event["errorCode"] = "AccessDenied"
+        events.append(event)
+    engine = FakeEngine()
+    engine.create_index("sample")
+    engine.ingest("sample", list(reversed(events)))
+    text, = (text for name, text in page_code_blocks("query") if name == "index.html")
+    found = query.execute(query.parse(text), engine, None, None)
+    assert len(found.rows) == len(rows)
+    for (when, call, error), row in zip(found.rows, rows):
+        summary = row.find("summary")
+        assert summary.find("time").text == when[11:19]
+        assert [item.text for item in summary.find_all("span")] == [call, error or "Success"]
 
 
 def test_commands_shown_on_the_site_are_in_the_cli_spec():

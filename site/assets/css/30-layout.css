@@ -1,4 +1,7 @@
-/* Header, navigation, page bands, hero and footer. */
+/* Header, navigation, page bands and footer. */
+
+.site-header .wrap, .site-footer .wrap { max-width: 78rem; }
+.site-header .btn { border-radius: .65rem; }
 
 .site-header {
   position: sticky;
@@ -11,7 +14,7 @@
 .header-row {
   display: flex;
   align-items: center;
-  gap: var(--s-5);
+  gap: clamp(1rem, 4vw, 4rem);
   min-height: var(--header-h);
 }
 
@@ -19,8 +22,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  color: var(--ink);
-  font-size: 1.1875rem;
+  color: var(--trace-ink);
+  font-size: 1.35rem;
   font-weight: 650;
   letter-spacing: -0.045em;
   text-decoration: none;
@@ -35,9 +38,8 @@
   display: block;
 }
 
-.logo-ridge { fill: var(--logo-ridge); }
-.logo-slope { fill: var(--logo-slope); }
-.logo-sun { fill: var(--logo-sun); }
+.logo-shield { fill: var(--logo-shield); }
+.logo-print { stroke: var(--logo-print); }
 
 .site-nav {
   flex: 1 1 auto;
@@ -46,7 +48,6 @@
 .site-nav ul {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -62,7 +63,7 @@
   border-radius: var(--radius-sm);
   color: var(--ink-2);
   font-size: var(--text-sm);
-  font-weight: 560;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -107,9 +108,21 @@
   color: var(--ink);
 }
 
-.search-open {
-  min-width: 9.5rem;
-  justify-content: space-between;
+.header-tools .btn { background: var(--trace-ink); color: var(--bg); }
+.header-tools .btn:hover { background: var(--accent); color: var(--accent-ink); }
+.header-tools .theme-toggle, .header-tools .search-open {
+  border-radius: .55rem;
+  border-color: transparent;
+  background: transparent;
+}
+.header-tools .search-open:hover, .header-tools .theme-toggle:hover { background: var(--sunken); }
+.header-tools .search-open::before {
+  content: "";
+  width: .8rem;
+  height: .8rem;
+  border: 1.6px solid currentColor;
+  border-radius: 50%;
+  box-shadow: .34rem .34rem 0 -.297rem currentColor;
 }
 
 /* Search and the theme toggle need JavaScript; without it they are not shown. */
@@ -167,6 +180,11 @@ html:not(.js) .nav-toggle {
   top: 5px;
 }
 
+@media (max-width: 71rem) {
+  .header-tools .search-open-label, .header-tools .search-open kbd { display: none; }
+  .header-tools .search-open { width: 2.25rem; padding: 0; justify-content: center; }
+}
+
 @media (max-width: 62rem) {
   .header-row {
     flex-wrap: wrap;
@@ -215,33 +233,26 @@ html:not(.js) .nav-toggle {
   }
 }
 
-@media (max-width: 23rem) {
-  .header-row:has(.header-login) .brand-name { display: none; }
-  .header-row:has(.header-login) { gap: var(--s-2); }
+@media (max-width: 52rem) {
+  :root { --header-h: 4rem; }
+}
+
+@media (max-width: 37rem) {
+  .site-header .brand { font-size: 1.16rem; }
 }
 
 @media (max-width: 34rem) {
-  .header-tools .header-cta,
-  .search-open-label,
-  .search-open kbd {
-    display: none;
-  }
+  .header-tools .header-cta { display: none; }
+}
 
-  .header-tools .search-open {
-    min-width: 2.25rem;
-    width: 2.25rem;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .header-tools .search-open::before {
-    content: "";
-    width: 0.7rem;
-    height: 0.7rem;
-    border: 2px solid currentColor;
-    border-radius: 50%;
-    box-shadow: 0.38rem 0.38rem 0 -0.28rem currentColor;
-  }
+@media (max-width: 24rem) {
+  .header-row { gap: .3rem; }
+  .site-header .brand { font-size: 1.05rem; gap: .25rem; }
+  .site-header .logo-mark { width: 1.75rem; height: 1.75rem; }
+  .header-tools { gap: 0; }
+  .header-tools .theme-toggle, .header-tools .search-open { width: 2rem; }
+  .header-tools .btn { padding-inline: .6rem; }
+  .nav-toggle { width: 2.1rem; }
 }
 
 /* Bands: full-width page sections. */
@@ -297,64 +308,6 @@ html:not(.js) .nav-toggle {
   line-height: 1.55;
 }
 
-/* Keep the documentation search first, with a working example below it. */
-.hero {
-  padding-block: clamp(2rem, 5vw, 4rem) var(--s-7);
-  border-bottom: 1px solid var(--line);
-}
-
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-6);
-  justify-items: center;
-}
-
-.hero-intro {
-  max-width: 52rem;
-  text-align: center;
-}
-
-.hero-intro .eyebrow, .hero-intro .hero-actions { justify-content: center; }
-.hero-intro .eyebrow::before { display: none; }
-.hero-intro .lead, .hero-intro .hero-note { margin-inline: auto; }
-
-.hero-intro .hero-search {
-  width: min(100%, 40rem);
-  min-height: 4.25rem;
-  margin: 0 auto var(--s-5);
-  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-5);
-  border-radius: 1.5rem;
-  box-shadow: var(--shadow);
-  font-size: var(--text-md);
-  text-align: left;
-}
-
-.hero-arrow {
-  display: grid;
-  place-items: center;
-  flex: 0 0 2.5rem;
-  height: 2.5rem;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: var(--text-xl);
-}
-
-.hero-landscape {
-  width: 100%;
-  height: clamp(11rem, 24vw, 20rem);
-  border-radius: var(--radius-lg);
-  object-fit: cover;
-}
-
-.hero-grid .window {
-  width: min(100%, 51rem);
-  min-width: 0;
-  margin-top: clamp(-8rem, -9vw, -4rem);
-  position: relative;
-}
-
 .illustrated-intro {
   display: flow-root;
 }
@@ -376,19 +329,6 @@ html:not(.js) .nav-toggle {
     max-height: 10rem;
     margin: 0 0 var(--s-5);
   }
-}
-
-.hero h1 {
-  margin-bottom: var(--s-4);
-  font-size: var(--text-hero);
-  font-weight: 500;
-  line-height: 1.05;
-  letter-spacing: -0.032em;
-}
-
-.hero .lead {
-  max-width: 42rem;
-  margin-bottom: var(--s-5);
 }
 
 .hero-actions {
