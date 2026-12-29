@@ -1486,6 +1486,26 @@ def test_small_segments_are_merged_unasked_once_enough_have_gathered(tmp_path, f
     assert check_token_index(folder, events) == len(events)
 
 
+def test_automatic_merge_uses_live_backlog_to_override_pressure(tmp_path, formats, monkeypatch):
+    from trailgrep.cluster import writerlimits
+
+    folder = new_folder(tmp_path, formats)
+    limit = maintain.COMPACT_AT + 1
+    monkeypatch.setenv("TRAILGREP_MERGE_FORCE_SEGMENTS", str(limit))
+    monkeypatch.setattr(writerlimits.telemetry, "pressure", lambda: True)
+    monkeypatch.setattr(writerlimits, "disk_full", lambda *args: False)
+    events = plain_events(limit)
+    for event in events[:-1]:
+        write(folder, [event])
+    assert maintain.wants_merge(folder.live())
+    assert maintain.compact(folder) == 0  # pressure, below the hard limit
+    write(folder, events[-1:])
+    assert len(folder.live()) == limit
+    assert maintain.compact(folder) == 1
+    assert len(folder.live()) == 1
+    assert sorted(ids_of(folder)) == sorted(event["_id"] for event in events)
+
+
 def test_a_merge_joins_small_chunks_and_leaves_large_ones_alone(tmp_path, formats, monkeypatch):
     monkeypatch.setattr(maintain, "CHUNK_ROWS", 20)
     monkeypatch.setattr(maintain, "SMALL_CHUNK", 10)
