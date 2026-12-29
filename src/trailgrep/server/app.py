@@ -116,6 +116,7 @@ class App(object):
         elif not isinstance(config, config_module.Config):
             config = config_module.from_mapping(config)
         self.config = config
+        self.system_search_admission = admission.SystemAdmission(config)
         self._clock = clock or time.time
         self._log = log
         self._log_lock = threading.Lock()

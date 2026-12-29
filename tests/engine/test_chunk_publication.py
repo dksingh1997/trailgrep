@@ -146,6 +146,8 @@ def test_a_missing_receipt_is_not_an_exact_zero(tmp_path):
     reader = engine(tmp_path, "two")
     raw = search(reader)
     assert raw["partial"] and raw["hits"]["total"] == {"value": 0, "relation": "gte"}
+    with pytest.raises(EngineError, match="exactly"):
+        reader.count_delete_query("t", "*")
     for result in (count(reader), execute(parse("_index=t"), reader, None, None)):
         assert result.meta["partial"] and not result.meta["exact"]
         assert "receipt" in " ".join(result.meta["notes"])

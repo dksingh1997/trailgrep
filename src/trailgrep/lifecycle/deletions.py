@@ -61,6 +61,7 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..engine import EngineError
+from ..engine.contract import exact_total
 from ..query import QueryError, ast
 from ..queryapi.errors import QueryApiError, bad_request, conflict, forbidden
 from ..queryapi.timerange import resolve_range, rfc3339
@@ -98,11 +99,6 @@ _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined 
 def _system() -> Any:
     from ..auth import Principal
     return Principal.system()
-
-
-def _count(found: Any) -> int:
-    total = ((found or {}).get("hits") or {}).get("total")
-    return int(total.get("value") if isinstance(total, dict) else total or 0)
 
 
 def _refused(err: BaseException) -> bool:
@@ -300,7 +296,7 @@ class Deletions(object):
             compiled = compile_engine_filter(self.node(text), caps)
             found = engine.search(list(others), {"size": 0, "track_total_hits": True,
                                                  "query": compiled.es_query})
-            nothing = _count(found) == 0   # a superset when the filter is not exact
+            nothing = exact_total(found) == 0   # a superset when the filter is not exact
         except (EngineError, QueryError):
             nothing = False
         self._harmless[key] = (now + HARMLESS_SECONDS, nothing)
@@ -355,7 +351,7 @@ class Deletions(object):
                     [engine_name], {"size": 0, "track_total_hits": True,
                                     "query": {"terms": {"_long": list(compiled.long_fields)}}},
                     start, end)
-                if _count(long_values) == 0:
+                if exact_total(long_values) == 0:
                     compiled = plain
         if not compiled.exact:
             why = "; ".join(compiled.notes) or "part of it is checked after the engine"
@@ -369,8 +365,8 @@ class Deletions(object):
         except Untranslatable as err:
             raise bad_request("This filter cannot be written as a delete task for the search "
                               "engine (%s). %s" % (err, _SHAPE), "query", "unsupported_filter")
-        ours = _count(engine.search([engine_name], {"size": 0, "track_total_hits": True,
-                                                    "query": compiled.es_query}, start, end))
+        body = {"size": 0, "track_total_hits": True, "query": compiled.es_query}
+        ours = exact_total(engine.search([engine_name], body, start, end))
         refused, differs = None, None
         # The time range can be written in more than one way and it is not known which
         # the engine reads: the first one all three counts agree on is the one to use.
@@ -410,22 +406,39 @@ class Deletions(object):
         scan = dataclasses.replace(parsed, indexes=(public,))
         counting = format_query(scan) + " | stats count() as n"
         source = getattr(request, "source", "api")
-        whole = app.query(_system(), counting, start, end, source=source)
-        seen = app.query(request, counting, start, end, source=source)
-        if whole.meta.get("partial") or seen.meta.get("partial"):
-            raise conflict("The matching events could not be counted in full, so nothing was "
-                           "deleted. Narrow the time range with `start` and `end`.",
-                           "count_unavailable")
-        count = int((whole.rows or [[0]])[0][0] or 0)
-        mine = int((seen.rows or [[0]])[0][0] or 0)
+
+        def verified(caller: Any, text: str, limit: int = 100) -> Any:
+            # Retry only the read that was refused or timed out. Replaying the
+            # enclosing request could submit a deletion twice.
+            try:
+                result = app.query(caller, text, start, end, limit=limit, source=source)
+            except Exception as err:
+                if getattr(err, "status", None) not in (429, 504):
+                    raise
+                time.sleep(1.0 if err.status == 429 else 0.1)
+                result = app.query(caller, text, start, end, limit=limit, source=source)
+            if any(result.meta.get(key) for key in ("partial", "unacknowledged", "approximate")):
+                raise conflict("The matching events could not be counted in full, so nothing was "
+                               "deleted. Narrow the time range with `start` and `end`.",
+                               "count_unavailable")
+            return result
+
+        def visible_count(caller: Any) -> int:
+            rows = verified(caller, counting).rows
+            if not rows or len(rows) != 1 or not rows[0]:
+                raise conflict("No exact count was returned. Nothing was deleted.",
+                               "count_unavailable")
+            return _whole(rows[0][0])
+
+        count = visible_count(_system())
+        mine = visible_count(request)
         if mine != count:
             raise forbidden("Your role does not show you every event this filter matches (%d "
                             "of %d), so you cannot delete them. A restriction filter or a "
                             "data scope hides the rest." % (mine, count), index=public)
         samples = []  # type: List[Dict[str, Any]]
         if count:
-            samples = app.query(request, format_query(scan), start, end, limit=SAMPLE,
-                                source=source).events or []
+            samples = verified(request, format_query(scan), limit=SAMPLE).events or []
         return count, samples[:SAMPLE], scan
 
     def _copies(self, scan: Any, start: Optional[int], end: int, count: int) -> Dict[str, Any]:

@@ -35,6 +35,7 @@ import time
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
+from ..contract import exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
 from . import fanout, maintain, remote, search
@@ -1173,7 +1174,7 @@ class ChunkEngine(object):
         _, asked = self._selection(name, query, start, end, within)
         found = self.search([name], {"size": 0, "track_total_hits": True, "query": asked},
                             start, end)
-        return int(found["hits"]["total"]["value"])
+        return exact_total(found)
 
 
 def _check_days(days: Any) -> None:

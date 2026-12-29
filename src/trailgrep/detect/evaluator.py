@@ -90,12 +90,14 @@ the same inputs give the same detections, with the same ids.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import dataclasses
 import fnmatch
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from trailgrep.engine.contract import EngineError, exact_total
 from trailgrep.query import ast, run_stages
 
 from .aggregate import GroupBy, StatsPlan
@@ -296,6 +298,7 @@ class Evaluator(object):
         max_scan=..., lookups=..., now=...)` returning a `Result`. The service passes
         `systemquery.system_runner(app)`, which leaves out the events of pending
         deletions. Without one the engine is asked directly.
+    system_admission: shared scheduler limits for the raw stream completeness checks.
     builtin_indexes: names of indexes that a rule reads only when it names them and
         that are not written through the stream matcher (the server's own indexes).
         They are left out when what the matcher was fed is compared with the engine.
@@ -311,12 +314,13 @@ class Evaluator(object):
                  catch_up_budget: Optional[float] = None, state: Any = None,
                  mutes: Any = None, clock: Optional[Callable[[], float]] = None,
                  run_query: Optional[Callable[..., Any]] = None,
-                 builtin_indexes: Iterable[str] = ()) -> None:
+                 builtin_indexes: Iterable[str] = (), system_admission: Any = None) -> None:
         if mode not in (None, "scheduled"):
             raise ValueError("mode must be None or 'scheduled'")
         self.store = store
         self.engine = engine
         self.run_query = run_query
+        self.system_admission = system_admission
         self.deliverer = deliverer
         self.lookups = lookups
         self.mode = mode
@@ -632,25 +636,38 @@ class Evaluator(object):
         body = {"size": 0, "track_total_hits": True, "query": {"match_all": {}},
                 "aggs": {"minutes": {"date_histogram": {"field": "_time",
                                                         "fixed_interval": "1m"}}}}
+        slot = self.system_admission.slot if self.system_admission else contextlib.nullcontext
         try:
             self.fed_checks += 1
-            self._names = [name for name in sorted(self.engine.list_indexes())
-                           if name not in self.builtin_indexes]
+            with slot():
+                self._names = [name for name in sorted(self.engine.list_indexes())
+                               if name not in self.builtin_indexes]
             wanted: Set[str] = set()
             for rule in rules:
                 wanted.update(self._rule_indexes(rule))
             for name in sorted(wanted):
                 self.fed_checks += 1
-                found = self.engine.search([name], body, first * 60, last * 60)
+                with slot():
+                    found = self.engine.search([name], body, first * 60, last * 60)
+                    total = exact_total(found)
                 buckets = ((found.get("aggregations") or {}).get("minutes") or {}) \
-                    .get("buckets") or []
+                    .get("buckets")
+                if not isinstance(buckets, list):
+                    raise EngineError("the engine did not return the stream histogram")
                 fed = self.matcher.fed(name, first, last)
                 more: Dict[int, int] = {}
+                measured = 0
                 for bucket in buckets:
-                    held = int(bucket.get("doc_count") or 0)
+                    held = bucket.get("doc_count")
+                    if isinstance(held, bool) or not isinstance(held, int) or held < 0:
+                        raise EngineError("the engine returned an invalid stream bucket count")
                     at = int(bucket["key"]) // 60000
-                    if first <= at < last and held > fed.get(at, 0):
-                        more[at] = held - fed.get(at, 0)
+                    if first <= at < last:
+                        measured += held
+                        if held > fed.get(at, 0):
+                            more[at] = held - fed.get(at, 0)
+                if measured != total:
+                    raise EngineError("the stream histogram does not cover every matching event")
                 grown = self.matcher.mark_unfed(name, first, last, more)
                 if grown:
                     self._grown[name] = grown
@@ -1035,7 +1052,7 @@ class Evaluator(object):
         "nothing" only among the events it read. Such a window is not evaluated: what
         it did find is raised, the rule gets an error and the window is tried again."""
         meta = getattr(result, "meta", None)
-        if not isinstance(meta, dict) or not meta.get("partial"):
+        if not isinstance(meta, dict) or not (meta.get("partial") or meta.get("unacknowledged")):
             return None
         notes = " ".join(str(note) for note in meta.get("notes") or () if note)
         return ("the search for this window stopped before it had read every matching "

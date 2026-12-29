@@ -86,6 +86,10 @@ def system_runner(app: Any) -> Optional[Callable[..., Any]]:
     context = getattr(getattr(app, "access", None), "context", None)
     if not callable(context):
         return None
+    from trailgrep.server.admission import SystemAdmission
+    gate = getattr(app, "system_search_admission", None)
+    if gate is None:  # An embedded app can supply access without the server's admission gates.
+        gate = SystemAdmission(getattr(app, "config", {}) or {})
     pending = PendingDeletions(app)
     held: List[Any] = []
 
@@ -99,8 +103,9 @@ def system_runner(app: Any) -> Optional[Callable[..., Any]]:
             max_scan: int = 200000, lookups: Any = None, now: Any = None) -> Any:
         from trailgrep.query import execute, parse
         from trailgrep.server.scoped import run_scoped
-        return run_scoped(query, engine, scope(), execute, start, end, limit=limit,
-                          max_scan=max_scan, lookups=lookups, now=now, parse=parse,
-                          exclusions=pending.exclusions())
+        with gate.slot():
+            return run_scoped(query, engine, scope(), execute, start, end, limit=limit,
+                              max_scan=max_scan, lookups=lookups, now=now, parse=parse,
+                              exclusions=pending.exclusions())
 
     return run

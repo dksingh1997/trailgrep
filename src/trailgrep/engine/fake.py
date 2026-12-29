@@ -75,6 +75,7 @@ import uuid
 from .. import searchlimits
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .contract import exact_total
 from . import (DEFAULT_PROFILE, INDEX_NAME, INDEX_PREFIX, MAX_PAGE, PROFILES, EngineError,
                IndexCaps, caps_for, has_column, weakest_caps, with_time_range)
 from ..core.flatten import (ALL_FIELD, LONG_FIELD, all_values, flatten, is_long_value,
@@ -1481,7 +1482,7 @@ class FakeEngine(object):
             asked = {"bool": {"filter": [within, asked]}}
         found = self.search([name], {"size": 0, "track_total_hits": True, "query": asked},
                             start, end)
-        return int(found["hits"]["total"]["value"])
+        return exact_total(found)
 
     def commit_timeout(self, name: str) -> float:
         """Like `QuickwitEngine.commit_timeout`. The fake makes events searchable at

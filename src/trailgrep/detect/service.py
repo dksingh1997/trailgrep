@@ -208,7 +208,8 @@ class DetectService(object):
                                    catch_up_seconds=float(catch_up_seconds),
                                    catch_up_windows=int(catch_up_windows),
                                    catch_up_budget=float(catch_up_budget),
-                                   run_query=self._system_run, builtin_indexes=builtin)
+                                   run_query=self._system_run, builtin_indexes=builtin,
+                                   system_admission=getattr(app, "system_search_admission", None))
         self._restore_runs()
         self.overrides: Dict[str, Dict[str, Any]] = {}
         self.mutes = MuteSet()

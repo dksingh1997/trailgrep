@@ -33,6 +33,18 @@ First public version. Everything below is new.
 
 ### Search
 
+- All callers of `app.query` now share a default of eight concurrent searches per API
+  process and a 30-second deadline including queue time. This covers exports, dashboards,
+  deletion checks, compliance evidence and audit-log searches. On HTTP 429, follow
+  `Retry-After`. On HTTP 504, narrow the time range or raise `search_timeout_seconds`
+  if the workload needs it. Tune capacity with `search_max_concurrent`.
+- Deletion verification retries a refused or timed-out read once. It requires complete
+  counts and never retries the deletion itself as part of that check.
+- Scheduled detections have a separate pool. Configure
+  `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` (default 2, range 1–256) and
+  `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` (default 120, range 1–3600).
+  A busy or timed-out window is retried on the next scheduler tick.
+
 - A piped query language compiled to the engine, with aggregations pushed down where the
   engine can answer them and a row verifier where it cannot. Results say when they are
   approximate or partial, and `explain` says beforehand what a query will cost.

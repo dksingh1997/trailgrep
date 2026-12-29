@@ -119,6 +119,24 @@ class EngineError(RuntimeError):
         self.pending = None
 
 
+def exact_total(found: Any) -> int:
+    """Reject missing or incomplete counts before making a data or detection decision."""
+    hits = found.get("hits") if isinstance(found, dict) else None
+    total = hits.get("total") if isinstance(hits, dict) else None
+    relation = "eq"
+    if isinstance(total, dict):
+        total, relation = total.get("value"), total.get("relation", "eq")
+    if (isinstance(total, bool) or not isinstance(total, int) or total < 0
+            or relation != "eq"):
+        raise EngineError("the engine did not say exactly how many events match", status=503)
+    shards = found.get("_shards")
+    if (found.get("timed_out") or found.get("partial") or found.get("unacknowledged")
+            or found.get("approximate") or (isinstance(shards, dict) and shards.get("failed"))):
+        raise EngineError("the engine counted the matching events in a part of the index only",
+                          status=503)
+    return total
+
+
 def engine_index_id(name: str) -> str:
     """The id the index `name` has in the engine: the deployment's prefix, then the name.
     Raises EngineError for a name that is not lowercase letters, digits and hyphens."""

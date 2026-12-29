@@ -8,6 +8,8 @@ from typing import Any, Iterator, Mapping
 from .. import searchguard, searchlimits
 from ..api import ApiError
 from ..cluster import telemetry
+from ..cluster.limits import number
+from .config import SETTINGS
 
 
 def outcome(meta: Mapping[str, Any]) -> str:
@@ -20,6 +22,30 @@ def outcome(meta: Mapping[str, Any]) -> str:
     if meta.get("more") or meta.get("truncated"):
         return "limited"
     return "success"
+
+
+class SystemAdmission:
+    """A dedicated pool for scheduled searches. Busy work retries on the next tick."""
+
+    def __init__(self, config: Mapping[str, Any]) -> None:
+        limit = number("TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT", 2, 1, 256)
+        self.seconds = number("TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS", 120, 1, 3600)
+        self.permits = threading.BoundedSemaphore(limit)
+        self.max_bytes = config.get("search_max_aggregation_bytes",
+                                    SETTINGS["search_max_aggregation_bytes"][1])
+        self.max_groups = config.get("search_max_buckets", SETTINGS["search_max_buckets"][1])
+
+    @contextmanager
+    def slot(self) -> Iterator[None]:
+        if not self.permits.acquire(blocking=False):
+            raise searchguard.SearchBusy("System search capacity is busy.", status=429)
+        try:
+            with searchguard.budget(self.seconds), searchlimits.budget(self.max_bytes,
+                                                                      self.max_groups):
+                yield
+                searchguard.check()
+        finally:
+            self.permits.release()
 
 
 class Admission:
