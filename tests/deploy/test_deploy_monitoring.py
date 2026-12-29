@@ -118,6 +118,7 @@ def test_all_alerts_have_positive_signals_and_a_healthy_fleet_is_exercised():
     assert job["scheme"] == "https" and job["tls_config"]["ca_file"]
     assert job["job_name"] == "trailgrep-canary" and job["static_configs"][0]["targets"]
     workflow = (MONITORING.parents[1] / ".github" / "workflows" / "monitoring.yml").read_text()
+    assert "--read-only --tmpfs /tmp" in workflow
     assert "promtool test rules alerts.test.yml" in workflow
 
 
