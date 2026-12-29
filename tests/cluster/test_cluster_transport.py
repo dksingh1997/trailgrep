@@ -99,6 +99,32 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
         assert len(fan._idle) == 1
         fan.close()
         assert not fan._idle
+
+        # Exercise the actual wrapped socket and handler cancellation path.
+        import time
+        from trailgrep import searchguard
+        from trailgrep.cluster import signing
+        entered, stopped = threading.Event(), threading.Event()
+        def slow(*args):
+            entered.set()
+            try:
+                while True:
+                    time.sleep(0.01)
+                    searchguard.check()
+            finally:
+                stopped.set()
+        monkeypatch.setattr(node, "encoded_answer", slow)
+        client = http.client.HTTPSConnection("127.0.0.1", reader.server_port,
+                                             timeout=3, context=trust)
+        client.request("POST", "/v1/scan", body=b"{}",
+                       headers=dict(signing.sign(node.key, "POST", "/v1/scan", b"{}", budget="4000")))
+        assert entered.wait(2)
+        client.close()
+        assert stopped.wait(2)
+        until = time.monotonic() + 1
+        while not node.stats()["hung_up"] and time.monotonic() < until:
+            time.sleep(0.01)
+        assert node.stats()["hung_up"] == 1
     assert failures() >= before + 2
 
 
@@ -156,3 +182,13 @@ def test_interrupted_thread_start_returns_exactly_one_slot(monkeypatch, when):
                             lambda s, r, a: s.process_request_thread(r, a))
         server.process_request(second, ())
         assert received[-1] is second and not server._claimed
+
+
+def test_connection_cap_returns_retryable_response():
+    server = object.__new__(transport.NodeServer)
+    server._tls = None
+    a, b = socket.socketpair()
+    with a, b:
+        server.refuse(a)
+        reply = b.recv(1000)
+        assert b"503 Service Unavailable" in reply and b"Retry-After: 1" in reply

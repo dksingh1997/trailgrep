@@ -34,7 +34,6 @@ import itertools
 import json
 import os
 import re
-import select
 import socket
 import sys
 import threading
@@ -548,7 +547,9 @@ class _Handler(BaseHTTPRequestHandler):
         node: SearchNode = self.server.node     # type: ignore[attr-defined]
         signature = self.headers.get(signing.SIGNATURE_HEADER)
         if not signing.verify(node.key, method, self.path, body,
-                              self.headers.get(signing.TIME_HEADER), signature):
+                              self.headers.get(signing.TIME_HEADER), signature,
+                              budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
+                              reuse=self.headers.get(REUSE, "")):
             node._count("refused")
             self._send(401, b"not signed with the cluster key\n")
             return None
@@ -587,6 +588,14 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
+        if (self.headers.get("Transfer-Encoding") or
+                (hasattr(self.headers, "get_all") and any(
+                    len(self.headers.get_all(name, [])) > 1 for name in
+                    ("Content-Length", signing.SIGNATURE_HEADER, signing.TIME_HEADER,
+                     REUSE, "X-Trailgrep-Budget-Ms")))):
+            self.close_connection = True
+            self._send(400, b"ambiguous request headers\n")
+            return
         if length < 0 or length > MAX_REQUEST_BYTES:
             self.close_connection = True
             self._send(413, b"the request is too large\n")
@@ -595,40 +604,46 @@ class _Handler(BaseHTTPRequestHandler):
         text = self.headers.get("X-Trailgrep-Budget-Ms", "")
         if text and len(text) <= 10 and text.isascii() and text.isdigit():
             limit = min(limit, max(1, int(text)) / 1000)
-        # The body read below detects a closed connection. Polling beforehand
-        # usually just sees the incoming body of a short cached request.
-        next_poll = time.monotonic() + 0.05
-
-        def disconnected() -> bool:
-            nonlocal next_poll
-            if node.admission.closing.is_set():
-                return True
-            now = time.monotonic()
-            if now < next_poll:
-                return False
-            next_poll = now + 0.05
-            try:
-                readable = select.select([self.connection], [], [], 0)[0]
-                return bool(readable and not self.connection.recv(1, socket.MSG_PEEK))
-            except ValueError:  # descriptor above select's limit: keep the deadline
-                return False
-            except OSError:
-                return True
-
+        # read1 performs at most one underlying read. Recalculate the socket
+        # timeout after *each* read so trickling bytes cannot renew the deadline.
+        # No unauthenticated peer may occupy a search slot or its byte budget.
+        until = time.monotonic() + limit
         try:
-            with searchguard.budget(limit, cancelled=disconnected), node.admission.request(length):
-                remaining = searchguard.remaining()
-                if remaining is not None:
-                    timeout = min(10.0, max(0.001, remaining))
-                    if timeout != self.connection.gettimeout():
-                        self.connection.settimeout(timeout)
-                body = self.rfile.read(length)
-                if len(body) != length:
-                    self.close_connection = True
+            data_in = bytearray()
+            while len(data_in) < length:
+                left = until - time.monotonic()
+                if left <= 0:
+                    raise searchguard.SearchTimeout("reader body deadline", status=504)
+                timeout = min(10.0, left)
+                if timeout != self.connection.gettimeout():
+                    self.connection.settimeout(timeout)
+                block = self.rfile.read1(min(length - len(data_in), 65536))
+                if not block:
                     raise searchguard.SearchCancelled("incomplete request")
-                signature = self._signed("POST", body)
-                if signature is None:
-                    return
+                data_in.extend(block)
+            body = bytes(data_in)
+            del data_in
+            signature = self._signed("POST", body)
+            if signature is None:
+                self.close_connection = True
+                return
+            from ..server.httpd import _disconnected
+            next_poll = time.monotonic() + 0.05
+
+            def disconnected() -> bool:
+                nonlocal next_poll
+                if node.admission.closing.is_set():
+                    return True
+                now = time.monotonic()
+                if now < next_poll:
+                    return False
+                next_poll = now + 0.05
+                return _disconnected(self.connection)
+
+            left = until - time.monotonic()
+            if left <= 0:
+                raise searchguard.SearchTimeout("reader deadline", status=504)
+            with searchguard.budget(left, cancelled=disconnected), node.admission.request(length):
                 searchguard.check()
                 data = node.encoded_answer(self.path, body)
                 searchguard.check()
@@ -636,7 +651,7 @@ class _Handler(BaseHTTPRequestHandler):
         except Busy:
             self.close_connection = True
             self._send(429, b"reader busy\n")
-        except searchguard.SearchTimeout:
+        except (searchguard.SearchTimeout, socket.timeout):
             self.close_connection = True
             self._send(504, b"reader deadline exceeded\n")
         except searchguard.SearchCancelled:

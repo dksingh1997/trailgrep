@@ -6,8 +6,8 @@ and body; the answer carries one over the request's signature, its status and it
 body. So a node only does what a holder of the key asked, a request is good for
 `WINDOW_SECONDS`, and an answer is the answer to the request that was sent.
 
-What this does not do is hide anything: the traffic is not encrypted. Run the nodes
-on a network of their own, or behind something that adds TLS.
+Signatures do not encrypt traffic. Configure node TLS and require HTTPS on the planner
+when sending events or monitoring credentials across a network.
 """
 
 from __future__ import annotations
@@ -45,24 +45,39 @@ def _digest(key: bytes, *parts: str) -> str:
     return hmac.new(key, "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def _request_digest(key: bytes, method: str, path: str, stamp: str, body: bytes,
+                    budget: str, reuse: str) -> str:
+    # v1 requests have no transport hints. Adding or stripping either hint changes
+    # the signed envelope, without changing the underlying chunk cache identity.
+    fields = (method.upper(), path, stamp, hashlib.sha256(body).hexdigest())
+    if budget or reuse:
+        return _digest(key, "v2", *fields, budget, reuse)
+    return _digest(key, "v1", *fields)
+
+
 def sign(key: bytes, method: str, path: str, body: bytes,
-         moment: Optional[float] = None) -> Mapping[str, str]:
+         moment: Optional[float] = None, *, budget: str = "", reuse: str = "") -> Mapping[str, str]:
     """The two headers of a signed request."""
     stamp = str(int(time.time() if moment is None else moment))
-    return {TIME_HEADER: stamp,
-            SIGNATURE_HEADER: _digest(key, "v1", method.upper(), path, stamp,
-                                      hashlib.sha256(body).hexdigest())}
+    headers = {TIME_HEADER: stamp,
+               SIGNATURE_HEADER: _request_digest(key, method, path, stamp, body, budget, reuse)}
+    if budget:
+        headers["X-Trailgrep-Budget-Ms"] = budget
+    if reuse:
+        headers["X-Trailgrep-Reuse"] = reuse
+    return headers
 
 
 def verify(key: bytes, method: str, path: str, body: bytes, stamp: Optional[str],
-           signature: Optional[str], now: Optional[float] = None) -> bool:
+           signature: Optional[str], now: Optional[float] = None, *,
+           budget: str = "", reuse: str = "") -> bool:
     """Whether a request was signed with `key` within the window."""
-    if not stamp or not signature or not stamp.isdigit():
+    if (not stamp or not signature or not signature.isascii() or len(stamp) > 16
+            or not stamp.isascii() or not stamp.isdigit()):
         return False
     if abs((time.time() if now is None else now) - int(stamp)) > WINDOW_SECONDS:
         return False
-    expected = _digest(key, "v1", method.upper(), path, stamp,
-                       hashlib.sha256(body).hexdigest())
+    expected = _request_digest(key, method, path, stamp, body, budget, reuse)
     return hmac.compare_digest(expected, signature)
 
 
@@ -74,6 +89,6 @@ def sign_reply(key: bytes, request_signature: str, status: int, body: bytes) -> 
 
 def verify_reply(key: bytes, request_signature: str, status: int, body: bytes,
                  signature: Optional[str]) -> bool:
-    if not signature:
+    if not signature or not signature.isascii():
         return False
     return hmac.compare_digest(sign_reply(key, request_signature, status, body), signature)

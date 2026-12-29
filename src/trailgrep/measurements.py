@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Mapping, Optional
 
-BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
 _OPS = {"get", "put", "list", "head", "delete", "other"}
 _SEARCH = {"success", "partial", "limited", "approximate", "integrity", "cancelled",
            "timeout", "denied", "error", "rejected"}

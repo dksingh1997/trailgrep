@@ -539,6 +539,11 @@ class App(object):
                        {"reason": err.audit_reason, "query": text, "source": source},
                        "denied")
             raise
+        except searchguard.SearchBusy as err:
+            outcome = "rejected"
+            telemetry.inc("search_rejected_total")
+            raise ApiError(429, "search_overloaded", "Reader capacity is busy. Retry later.",
+                           retry_after=1) from err
         except searchguard.SearchTimeout as err:
             outcome = "timeout"
             raise ApiError(504, "search_timeout", "Search deadline exceeded.") from err

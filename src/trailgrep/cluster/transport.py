@@ -30,6 +30,7 @@ class NodeServer(ThreadingHTTPServer):
     def __init__(self, address: tuple, handler: type, max_connections: int = 8):
         self._max_connections = max_connections
         self._slot_lock = threading.Lock()
+        self._tls_refusals = threading.BoundedSemaphore(2)
         self._claimed: dict[int, bool] = {}
         strict = required()
         cert, key = (os.environ.get(name, "").strip() for name in (CERT, KEY))
@@ -55,7 +56,30 @@ class NodeServer(ThreadingHTTPServer):
         return connection, address
 
     def refuse(self, request: Any) -> None:
-        self.shutdown_request(request)
+        # Plain refusals fit in a single nonblocking send. A TLS refusal needs
+        # a handshake, so it has its own small bound and never blocks accept().
+        def reply() -> None:
+            try:
+                request.settimeout(0.25 if self._tls else 0.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
+                                b"Retry-After: 1\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+                if self._tls:
+                    self._tls_refusals.release()
+
+        if not self._tls:
+            reply()
+        elif self._tls_refusals.acquire(False):
+            try:
+                threading.Thread(target=reply, daemon=True).start()
+            except RuntimeError:
+                self._tls_refusals.release()
+                self.shutdown_request(request)
+        else:
+            self.shutdown_request(request)
 
     def process_request(self, request: Any, client_address: Any) -> None:
         request.settimeout(self.connection_timeout)

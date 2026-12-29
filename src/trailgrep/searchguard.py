@@ -15,6 +15,10 @@ from typing import Callable, Iterator, Optional, Tuple
 from .engine import EngineError
 
 
+class SearchBusy(EngineError):
+    """All readers refused the work. Do not retry as an unbounded serial scan."""
+
+
 class SearchTimeout(EngineError):
     """The request's execution budget was exhausted."""
 

@@ -1956,8 +1956,7 @@ def test_reader_deadline_unblocks_serialized_work(tmp_path):
     node = Running(str(tmp_path))
     try:
         payload = wire.dumps(_scan_payload(1))
-        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
-        headers["X-Trailgrep-Budget-Ms"] = "50"
+        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, payload, budget="50"))
         with searchnode._SERIAL:
             assert _request(node, "POST", SCAN_PATH, payload, headers)[0] == 504
         stats = node.node.stats()
@@ -2011,8 +2010,7 @@ def test_busy_reader_keeps_its_membership_for_the_next_query(tmp_path, monkeypat
         fleet.told.clear()
         assert fleet.scan() == [10, 11, 20, 21]
         assert fleet.of("a") == [[10, 20], [10, 20]]
-        # Exactly one of the two scans needed a second attempt.
-        assert measurements._events["search_recovery_seconds"][()][-2] == 1
+        assert "search_recovery_seconds" not in measurements._events
     finally:
         fleet.fan.close()
 
@@ -2194,4 +2192,134 @@ def test_reader_spare_sockets_are_bounded_and_closed_on_shutdown(tmp_path, monke
     finally:
         for fan in fans:
             fan.close()
+        node.stop()
+
+
+def test_unsigned_slow_body_cannot_charge_admission_or_linger(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_TASK_TIMEOUT_SECONDS", "1")
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=3) as slow:
+            slow.sendall(b"POST /v1/scan HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5000\r\n\r\nx")
+            for _ in range(4):
+                time.sleep(0.21)
+                slow.sendall(b"x")
+                pool = node.node.admission
+                assert pool.stats()["active"] == pool.stats()["inflight_bytes"] == 0
+                assert _request(node, "GET", "/readyz")[0] == 200
+            payload = wire.dumps(_scan_payload())
+            signed = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+            assert _request(node, "POST", SCAN_PATH, payload, signed)[0] == 200
+            slow.settimeout(0.7)
+            assert b"504" in slow.recv(500)
+    finally:
+        node.stop()
+
+
+def test_signed_budget_reuse_and_verified_byte_capacity(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT_BYTES", "1")
+    node = Running(str(tmp_path))
+    try:
+        body = wire.dumps(_scan_payload())
+        headers = dict(signing.sign(KEY, "POST", SCAN_PATH, body, budget="200", reuse="1"))
+        for key in ("X-Trailgrep-Budget-Ms", "X-Trailgrep-Reuse"):
+            wrong = dict(headers)
+            wrong[key] = "2"
+            assert _request(node, "POST", SCAN_PATH, body, wrong)[0] == 401
+        assert node.node.admission.stats()["rejected_total"] == 0
+        assert _request(node, "POST", SCAN_PATH, body, headers)[0] == 429
+        assert node.node.admission.stats()["rejected_total"] == 1
+    finally:
+        node.stop()
+
+
+def test_real_busy_reader_stays_live_and_does_not_force_a_serial_scan(tmp_path, monkeypatch):
+    from trailgrep import searchguard
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "0")
+    node = Running(str(tmp_path))
+    fan = remotefan.RemoteFan([node.url], KEY, root=str(tmp_path))
+    try:
+        target = fan.nodes()[0]
+        with node.node.admission.request(1):
+            assert _request(node, "GET", HEALTH_PATH)[0] == 200
+            assert _request(node, "GET", "/readyz")[0] == 503
+            with pytest.raises(remotefan._Busy):
+                fan._ask(target, "POST", SCAN_PATH, _scan_payload(), 1, remotefan._Call())
+            assert fan._alive(target)
+            with pytest.raises(searchguard.SearchBusy):
+                fan._spread(SCAN_PATH, [1], lambda _: _scan_payload(), lambda x: x,
+                            lambda *_: True, lambda _: pytest.fail("unconfigured local scan"))
+            assert fan.nodes() == [target] and fan.counts["failed"] == 0
+            assert fan.nodes(fresh=True) == []
+            with pytest.raises(searchguard.SearchBusy):
+                fan.worth(100, 100000)
+        assert fan.nodes(fresh=True)
+    finally:
+        fan.close()
+        node.stop()
+
+
+def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkeypatch):
+    from trailgrep import searchguard
+    fan = remotefan.RemoteFan(["http://reader"], KEY)
+    target = remotefan._Node("reader", "reader", 80, False, 1)
+    observed = []
+    def capture(host, port, secure, method, path, body, headers, timeout, *args, **kw):
+        observed.append((int(headers["X-Trailgrep-Budget-Ms"]), timeout))
+        return 504, None, b""
+    monkeypatch.setattr(fan, "_request", capture)
+    with searchguard.budget(0.5):
+        call = remotefan._Call()
+        assert call.deadline is not None
+        assert isinstance(fan._answer(target, SCAN_PATH, {}, lambda x: x, call), remotefan._Busy)
+    assert 0 < observed[0][0] <= 500 and 0 < observed[0][1] <= 0.5
+    fan.close()
+
+
+@pytest.mark.parametrize("ok,ready,alive", [(False, True, False), (True, False, True)])
+def test_discovery_and_liveness_differ_on_readiness(monkeypatch, ok, ready, alive):
+    fan = remotefan.RemoteFan(["http://reader"], KEY)
+    target = remotefan._Node("reader", "reader", 80, False, 1)
+    body = json.dumps(dict(role="search", ok=ok, ready=ready, workers=1)).encode()
+    monkeypatch.setattr(fan, "_request", lambda *args: (200, None, body))
+    assert fan._health(("reader", "reader", 80, False)) is None
+    assert fan._alive(target) is alive
+    fan.close()
+
+
+def test_reader_loss_starts_recovery_timing_at_failure(tmp_path, monkeypatch):
+    from trailgrep import measurements
+    monkeypatch.setattr(measurements, "_events", {})
+    fleet = Fleet(tmp_path)
+    def lost(_):
+        time.sleep(0.15)
+        raise remotefan._Down("lost")
+    fleet.told["a"] = lost
+    try:
+        assert fleet.scan() == [10, 11, 20, 21]
+        count, elapsed = measurements._events["search_recovery_seconds"][()][-2:]
+        assert count == 1 and 0 <= elapsed < 0.14
+    finally:
+        fleet.fan.close()
+
+
+def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
+    node = Running(str(tmp_path))
+    fan = remotefan.RemoteFan([node.url], KEY)
+    try:
+        target = fan.nodes()[0]
+        def invoke():
+            return fan._ask(target, "POST", SCAN_PATH, _scan_payload(), 2, remotefan._Call())
+        assert invoke() == []
+        connection = next(iter(fan._idle.values()))[2]
+        def stale(*args, **kwargs):
+            raise ConnectionResetError("stale")
+        monkeypatch.setattr(connection, "request", stale)
+        assert invoke() == []
+        assert connection.sock is None and fan.counts["failed"] == 0
+    finally:
+        fan.close()
         node.stop()

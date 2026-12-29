@@ -319,6 +319,7 @@ class RemoteFan(object):
         self._idle: Dict[Tuple[str, int, bool], Tuple[float, float, Any]] = {}
         self._closing = False
         self._nodes: List[_Node] = []
+        self._saturated: set = set()
         self._looked = 0.0
         self._first_look = threading.Lock()
         self._discovery: Optional[Future] = None
@@ -375,6 +376,13 @@ class RemoteFan(object):
             said = _said(body) if status == 200 else None
         except (OSError, http.client.HTTPException, ValueError):
             return None
+        if readiness:
+            with self._lock:
+                if (isinstance(said, dict) and said.get("role") == "search"
+                        and said.get("ok") is not False and said.get("ready") is False):
+                    self._saturated.add((host, port))
+                else:
+                    self._saturated.discard((host, port))
         if (not isinstance(said, dict) or said.get("role") != "search"
                 or said.get("ok") is False or (readiness and said.get("ready") is False)):
             return None
@@ -425,6 +433,8 @@ class RemoteFan(object):
     def _look(self) -> List[_Node]:
         try:
             places = self._places()
+            with self._lock:
+                self._saturated.intersection_update((host, port) for _, host, port, _ in places)
             found = [node for node in self._pool().map(self._health, places)
                      if node is not None]
         except RuntimeError:
@@ -460,6 +470,8 @@ class RemoteFan(object):
         total = sum(node.workers for node in self.nodes())
         if total:
             return max(2, total)
+        if self.local is None and self._saturated:
+            raise searchguard.SearchBusy("no reader has capacity")
         return self.local.workers if self.local is not None else 0
 
     def worth(self, chunks: int, rows: int) -> bool:
@@ -560,10 +572,11 @@ class RemoteFan(object):
             except (KeyError, IndexError, TypeError, ValueError, OverflowError):
                 return False
 
-        started = time.monotonic()
         results: List[Any] = [None] * len(items)
         left = list(range(len(items)))
-        failed: set = set()
+        # None denotes a live but saturated peer. Only actual node loss
+        # starts the recovery timer, even if several rounds are needed.
+        failed: Dict[Tuple[str, int], Optional[float]] = {}
         moved = False
         while left:
             searchguard.check()
@@ -600,6 +613,8 @@ class RemoteFan(object):
             left.sort()
             moved = True
         if left:
+            if self.local is None and (None in failed.values() or self._saturated):
+                raise searchguard.SearchBusy("no reader has capacity")
             # No node could: the worker processes of this machine, else the caller.
             self.counts["local_chunks"] += len(left)
             telemetry.inc("search_local_fallback_chunks_total", len(left))
@@ -608,10 +623,9 @@ class RemoteFan(object):
                 return None
             for at, result in zip(left, got):
                 results[at] = result
-        if failed:
-            # Include time spent detecting a lost or refusing reader. No sample
-            # for an incomplete answer or one the planner could not recover.
-            telemetry.observe("search_recovery_seconds", time.monotonic() - started)
+        dropped = [at for at in failed.values() if at is not None]
+        if dropped:
+            telemetry.observe("search_recovery_seconds", time.monotonic() - min(dropped))
         return results
 
     # -- one round: every share on its way, until each is answered or given up ---------------
@@ -623,7 +637,7 @@ class RemoteFan(object):
             if call.deadline is not None:
                 timeout = min(timeout, call.deadline - time.monotonic())
             if timeout <= 0:
-                raise _Down("the caller stopped waiting before dispatch")
+                raise _Busy("the caller stopped waiting before dispatch")
             return read(self._ask(node, "POST", path, payload, timeout, call))
         except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
             return err
@@ -679,7 +693,7 @@ class RemoteFan(object):
 
     def _round(self, path: str, asked: List[Tuple[_Node, List[int]]], payloads: List[Any],
                items: List[Any], payload_of: Any, read: Any, valid: Any,
-               results: List[Any], failed: set,
+               results: List[Any], failed: Dict[Tuple[str, int], Optional[float]],
                idle: Sequence[_Node] = ()) -> List[int]:
         """Send every share to its node and wait. The answers go into `results`; the
         places of the chunks nobody answered for are returned, and the nodes that
@@ -711,7 +725,7 @@ class RemoteFan(object):
         def give_up(node: _Node) -> None:
             """The node is not waited for, in this call and in those to come, until a
             look at the nodes finds it again."""
-            failed.add(node.place)
+            failed[node.place] = time.monotonic()
             self._drop(node)
             self.counts["given_up"] += 1
             for future in [future for future, sent in waiting.items()
@@ -759,8 +773,10 @@ class RemoteFan(object):
                                 and first.place not in failed):
                             give_up(first)      # not there, and another did its work
                         continue
-                    failed.add(node.place)
-                    if not isinstance(answer, _Busy):
+                    if isinstance(answer, _Busy):
+                        failed.setdefault(node.place, None)
+                    else:
+                        failed[node.place] = time.monotonic()
                         self._drop(node)
                     if not share.asked:
                         left.extend(share.places)
@@ -837,11 +853,12 @@ class RemoteFan(object):
 
     def _request(self, host: str, port: int, secure: bool, method: str, path: str,
                  body: bytes, headers: Dict[str, str], timeout: float,
-                 call: Optional[_Call] = None, *, signed: bool = False
+                 call: Optional[_Call] = None, *, signed: bool = False, fresh: bool = False
                  ) -> Tuple[int, Optional[str], bytes]:
         key = (host, port, secure)
         keep = signed and call is not None and method == "POST"
-        opened, connection = self._borrow(key) if keep else (0.0, None)
+        started = time.monotonic()
+        opened, connection = self._borrow(key) if keep and not fresh else (started, None)
         reused = connection is not None
         try:
             if connection is None:
@@ -857,7 +874,6 @@ class RemoteFan(object):
             if keep:
                 telemetry.inc("search_reader_connections_total",
                               labels={"kind": "reused" if reused else "new"})
-                headers[transport.REUSE] = "1"
             else:
                 headers["Connection"] = "close"
             connection.sock.settimeout(timeout)
@@ -879,6 +895,19 @@ class RemoteFan(object):
                         self._idle[key] = opened, time.monotonic(), connection
                         connection = None
             return status, signature, data
+        except (OSError, http.client.HTTPException):
+            # An idle keep-alive may have expired between the probe and write.
+            # Retry this read-only RPC once, on a new socket, within the same budget.
+            left = timeout - (time.monotonic() - started)
+            if not reused or not call or not call.detach() or left <= 0:
+                raise
+            connection.close()
+            connection = None
+            if call.deadline is not None:
+                headers.update(signing.sign(self.key, method, path, body,
+                                            budget=str(max(1, int(left * 1000))), reuse="1"))
+            return self._request(host, port, secure, method, path, body, headers,
+                                 left, call, signed=signed, fresh=True)
         finally:
             if connection is not None:
                 connection.close()
@@ -891,21 +920,26 @@ class RemoteFan(object):
         if call is not None and call.given_up:
             raise _Down("the caller stopped waiting before dispatch")
         body = wire.dumps(payload) if payload is not None else b""
-        headers = dict(signing.sign(self.key, method, path, body))
-        headers["Content-Type"] = "application/octet-stream"
+        budget = ""
         if call is not None and call.deadline is not None:
-            # This can only shorten the reader's local budget. Keep it out of
-            # the immutable chunk/reply cache key.
-            headers["X-Trailgrep-Budget-Ms"] = str(max(1, int(timeout * 1000)))
+            timeout = min(timeout, call.deadline - time.monotonic())
+            if timeout <= 0:
+                raise _Busy("reader deadline elapsed before dispatch")
+            budget = str(max(1, int(timeout * 1000)))
+        reuse = "1" if call is not None and method == "POST" else ""
+        headers = dict(signing.sign(self.key, method, path, body, budget=budget, reuse=reuse))
+        headers["Content-Type"] = "application/octet-stream"
         self.counts["requests"] += 1
         try:
             status, _, data = self._request(node.host, node.port, node.secure,
                                             method, path, body, headers, timeout,
                                             call, signed=True)
         except (OSError, http.client.HTTPException) as err:
+            if call and call.deadline is not None and time.monotonic() >= call.deadline:
+                raise _Busy("planner deadline elapsed") from err
             raise _Down("%s: %s: %s" % (node.name, type(err).__name__, err))
-        if status == 429:
-            raise _Busy("reader at capacity")
+        if status in (429, 503, 504):
+            raise _Busy("reader at capacity or out of time")
         if status == 401:
             raise _Down("%s refused the request: it has another cluster key, or its "
                         "clock is more than %d seconds off"
