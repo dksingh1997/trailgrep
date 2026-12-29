@@ -67,7 +67,13 @@ a process starts, by the server and by every search node, and changes no answer.
 
 ### 2.2 The interface
 
-A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
+A node listens for HTTP on `--listen` (default `127.0.0.1:8291`). Keep this port on a
+private network. Allow only planners and authorized health and monitoring probes.
+The reader caps connections waiting for TLS or their first headers per source IP
+and globally. Under pressure it closes the oldest unfinished connection to leave
+room for new work. The request line and headers share a 32 KiB limit and a deadline
+of three seconds or the reader task timeout, whichever is shorter. Reused sockets
+have one second for the next request line and headers.
 
 | Request | Signed | Answer |
 |---|---|---|

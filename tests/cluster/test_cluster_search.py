@@ -2195,6 +2195,69 @@ def test_reader_spare_sockets_are_bounded_and_closed_on_shutdown(tmp_path, monke
         node.stop()
 
 
+@pytest.mark.parametrize("prefix", [b"GET /health", b"GET /healthz HTTP/1.1\r\nX-Info: "])
+def test_reader_request_line_and_headers_cannot_extend_their_deadline(tmp_path, monkeypatch, prefix):
+    monkeypatch.setenv("TRAILGREP_READER_TASK_TIMEOUT_SECONDS", "1")
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as slow:
+            slow.sendall(prefix)
+            assert _settled(lambda: len(node.server._pending) == 1, seconds=.5)
+            for _ in range(3):
+                time.sleep(.21)
+                slow.sendall(b"x")
+            # The last byte did not buy another second.
+            assert _settled(lambda: not node.server._claimed, seconds=.8)
+            assert slow.recv(1) == b""
+            assert _request(node, "GET", HEALTH_PATH)[0] == 200
+    finally:
+        node.stop()
+
+
+def test_many_incomplete_headers_cannot_crowd_out_planner_or_probes(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "8")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "32")
+    node = Running(str(tmp_path))
+    connections = []
+    try:
+        for _ in range(56):
+            peer = socket.create_connection(("127.0.0.1", node.port), timeout=2)
+            connections.append(peer)
+            peer.sendall(b"POST /v1/scan HTTP/1.1\r\nX-Info: ")
+        assert _settled(lambda: node.node.stats()["refused"] >= 16, seconds=2)
+        assert 0 < len(node.server._pending) <= node.server._peer_limit
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+        assert _request(node, "GET", "/readyz")[0] == 200
+        payload = wire.dumps(_scan_payload())
+        signed = dict(signing.sign(KEY, "POST", SCAN_PATH, payload))
+        assert _request(node, "POST", SCAN_PATH, payload, signed)[0] == 200
+    finally:
+        for peer in connections:
+            peer.close()
+        node.stop()
+    assert not node.server._pending
+
+
+def test_reader_caps_header_bytes_and_closes_unnegotiated_connections(tmp_path):
+    node = Running(str(tmp_path))
+    try:
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            peer.sendall(b"GET /healthz HTTP/1.1\r\nX-Info: " + b"x" * (32 << 10) + b"\r\n\r\n")
+            try:
+                assert peer.recv(1) == b""
+            except ConnectionResetError:
+                pass
+        with socket.create_connection(("127.0.0.1", node.port), timeout=2) as peer:
+            peer.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.will_close
+            response.read()
+            assert peer.recv(1) == b""
+    finally:
+        node.stop()
+
+
 def _send_reader_headers(sock, headers, length, extra=""):
     text = "POST /v1/scan HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n" % length
     text += "".join("%s: %s\r\n" % item for item in headers.items())
@@ -2218,7 +2281,11 @@ def test_unsigned_body_refused_before_read_or_admission(tmp_path, monkeypatch, i
             _send_reader_headers(slow, headers, searchnode.MAX_REQUEST_BYTES)
             # Send none of the 64 MiB body. Requiring an immediate authentication
             # error also proves the reader did not first reserve capacity (429).
-            assert b"401" in slow.recv(500)
+            response = http.client.HTTPResponse(slow)
+            response.begin()
+            assert response.status == 401 and response.will_close
+            response.read()
+            assert slow.recv(1) == b""
         stats = node.node.admission.stats()
         assert stats["active"] == stats["inflight_bytes"] == stats["rejected_total"] == 0
         payload = wire.dumps(_scan_payload())
