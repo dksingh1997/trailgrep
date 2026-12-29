@@ -2334,6 +2334,32 @@ def test_signed_slow_body_is_charged_until_its_deadline_and_then_released(tmp_pa
         node.stop()
 
 
+def test_waiting_for_signed_body_consumes_the_search_deadline(tmp_path, monkeypatch):
+    from trailgrep import searchguard
+
+    node = Running(str(tmp_path))
+    observed = []
+
+    def answer(*args):
+        observed.append(searchguard.remaining())
+        return b"{}"
+
+    monkeypatch.setattr(node.node, "encoded_answer", answer)
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"{}", budget="2000")
+        with socket.create_connection(("127.0.0.1", node.port), timeout=3) as peer:
+            _send_reader_headers(peer, headers, 2)
+            assert _settled(lambda: node.node.admission.stats()["inflight_bytes"] == 2, seconds=1)
+            time.sleep(.1)
+            peer.sendall(b"{}")
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.read() == b"{}"
+        assert len(observed) == 1 and 0 < observed[0] < 1.95
+    finally:
+        node.stop()
+
+
 def test_signed_budget_reuse_and_verified_byte_capacity(tmp_path, monkeypatch):
     monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT_BYTES", "1")
     node = Running(str(tmp_path))
@@ -2380,14 +2406,15 @@ def test_real_busy_reader_stays_live_and_does_not_force_a_serial_scan(tmp_path, 
         node.stop()
 
 
-def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkeypatch):
+@pytest.mark.parametrize("status", [429, 503, 504])
+def test_planner_passes_remaining_budget_and_distinguishes_slow_from_down(monkeypatch, status):
     from trailgrep import searchguard
     fan = remotefan.RemoteFan(["http://reader"], KEY)
     target = remotefan._Node("reader", "reader", 80, False, 1)
     observed = []
     def capture(host, port, secure, method, path, body, headers, timeout, *args, **kw):
         observed.append((int(headers["X-Trailgrep-Budget-Ms"]), timeout))
-        return 504, None, b""
+        return status, None, b""
     asked = []
     ask = fan._ask
 
@@ -2437,6 +2464,41 @@ def test_reader_loss_starts_recovery_timing_at_failure(tmp_path, monkeypatch):
         fleet.fan.close()
 
 
+@pytest.mark.parametrize("phase", ["dispatch", "encode", "receive"])
+def test_planner_deadline_does_not_mark_a_reader_down(monkeypatch, phase):
+    from types import SimpleNamespace
+
+    clock = [20.]
+    monkeypatch.setattr(remotefan, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    fan = remotefan.RemoteFan(["http://reader"], KEY)
+    target = remotefan._Node("reader", "reader", 80, False, 1)
+    call = remotefan._Call()
+    call.deadline = clock[0] if phase == "dispatch" else clock[0] + .5
+    encoded = []
+    sent = []
+
+    def encode(payload):
+        encoded.append(payload)
+        if phase == "encode":
+            clock[0] += 1
+        return b"{}"
+
+    def request(*args, **kwargs):
+        sent.append(True)
+        clock[0] += 1
+        raise socket.timeout()
+
+    monkeypatch.setattr(wire, "dumps", encode)
+    monkeypatch.setattr(fan, "_request", request)
+    try:
+        answer = fan._answer(target, SCAN_PATH, {}, lambda x: x, call)
+        assert isinstance(answer, remotefan._Busy)
+        assert bool(encoded) == (phase != "dispatch")
+        assert bool(sent) == (phase == "receive")
+    finally:
+        fan.close()
+
+
 def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
     node = Running(str(tmp_path))
     fan = remotefan.RemoteFan([node.url], KEY)
@@ -2446,10 +2508,24 @@ def test_stale_reused_connection_gets_one_fresh_attempt(tmp_path, monkeypatch):
             return fan._ask(target, "POST", SCAN_PATH, _scan_payload(), 2, remotefan._Call())
         assert invoke() == []
         connection = next(iter(fan._idle.values()))[2]
+        from trailgrep import searchguard
+        original = searchnode._Handler.do_POST
+        budgets = []
+
+        def record(handler):
+            budgets.append(int(handler.headers["X-Trailgrep-Budget-Ms"]))
+            return original(handler)
+
         def stale(*args, **kwargs):
+            budgets.append(int(kwargs["headers"]["X-Trailgrep-Budget-Ms"]))
+            time.sleep(.03)
             raise ConnectionResetError("stale")
+
+        monkeypatch.setattr(searchnode._Handler, "do_POST", record)
         monkeypatch.setattr(connection, "request", stale)
-        assert invoke() == []
+        with searchguard.budget(2):
+            assert invoke() == []
+        assert len(budgets) == 2 and 0 < budgets[1] < budgets[0] <= 2000
         assert connection.sock is None and fan.counts["failed"] == 0
     finally:
         fan.close()
