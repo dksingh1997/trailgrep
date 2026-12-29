@@ -125,3 +125,40 @@ def test_disk_drill_requires_an_observed_writer_enospc(tmp_path, monkeypatch, ca
     else:
         with pytest.raises(RuntimeError, match="did not encounter ENOSPC"):
             disk_pressure.run()
+
+
+def test_timed_capture_rejects_changed_oracle_logs_or_revision(tmp_path, monkeypatch):
+    from bench.harness import evidence
+    source = {"events": 12}
+    oracle = tmp_path / "oracle"
+    oracle.write_text(json.dumps(source))
+    root = tmp_path / "recording"
+    monkeypatch.setattr(evidence, "checkout", lambda path: "d" * 40)
+
+    def controller(command, cwd, check, env):
+        assert cwd == tmp_path and check and env["TRAILGREP_CAPTURE_DIR"] == str(root)
+        (root / "logs").mkdir()
+        (root / "logs/read.out").write_text("original")
+
+    monkeypatch.setattr(timed_metrics.subprocess, "run", controller)
+    timed_metrics.record(root, oracle, tmp_path, ["record"])
+    events = timed_metrics._rows(root / "events.jsonl")
+    assert timed_metrics._capture(root, source, events)[0] == "d" * 40
+    for altered in ([], events * 2, [dict(events[0], commit="b" * 40)]):
+        with pytest.raises(ValueError):
+            timed_metrics._capture(root, source, altered)
+    with pytest.raises(ValueError):
+        timed_metrics._capture(root, dict(source, events=11), events)
+    (root / "logs/read.out").write_text("changed")
+    with pytest.raises(ValueError):
+        timed_metrics._capture(root, source, events)
+
+
+def test_git_comparison_range_uses_the_merge_base(monkeypatch):
+    from bench.harness import regression
+    def fake_git(cmd, **kwargs):
+        return {("rev-parse", "HEAD"): "b" * 40,
+                ("rev-parse", "--verify", "--end-of-options", "origin/main^{commit}"): "c" * 40,
+                ("merge-base", "b" * 40, "c" * 40): "a" * 40}[tuple(cmd[1:])]
+    monkeypatch.setattr(regression.subprocess, "check_output", fake_git)
+    assert regression._revisions("origin/main") == dict(base="a" * 40, candidate="b" * 40, drills="b" * 40)

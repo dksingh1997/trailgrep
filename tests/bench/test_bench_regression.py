@@ -7,7 +7,20 @@ import pytest
 from bench.harness import regression as gate
 
 
+@pytest.fixture(autouse=True)
+def measured_refs(monkeypatch):
+    monkeypatch.setattr(gate, "_revisions", lambda ref: {
+        "base": "a" * 40, "candidate": "c" * 40, "drills": "c" * 40})
+
+
 def save(path, obj):
+    # Exercise the validation rules independently of checksums.
+    if isinstance(obj, dict) and obj.get("commit"):
+        data = {k: v for k, v in obj.items() if k not in ("report_sha256", "capture_sha256")}
+        try:
+            obj = gate.evidence.seal(data, {"fixture": path.name})
+        except ValueError:
+            pass  # deliberately invalid floats
     path.write_text(json.dumps(obj))
     return path
 
@@ -31,7 +44,7 @@ def run(*, qps=100, warm=20, rate=40000, write=1000, size=100000, run_id=1):
                  partial=0, failed=0, held=0, left=0)
     return dict(
         commit="a" * 40, issues=[], decreases=0,
-        config=dict(rows=8000, compression="auto", workers_per_reader=[8, 8, 8], writers=2,
+        config=dict(rows=8000, compression="auto", workers_per_reader=[8, 8, 8], writers=6,
                     batch=16000, lease_seconds=30, partitions=64),
         status=state, restatus=state.copy(),
         restart=dict(events=0, objects=0, failed=0, bad_records=0, rejected=0),
@@ -45,7 +58,7 @@ def run(*, qps=100, warm=20, rate=40000, write=1000, size=100000, run_id=1):
                      partial=0, inexact=0, count_mismatches=0, shape_or_group_mismatches=0,
                      unstable_pages=0),
         write=dict(completed=True, successful_logged_events=gate.EVENTS, rejected=0, call_errors=0,
-                   writer_codes=[137, 137, 0, 0], seconds=gate.EVENTS / rate, events_s=rate,
+                   writer_codes=[137, 137, 0, 0, 0, 0, 0, 0], seconds=gate.EVENTS / rate, events_s=rate,
                    calls=dict(n=1230), full_calls=dict(n=1184, p95_ms=write)),
         storage=dict(live=dict(events=gate.EVENTS, total=60000, chunks=50000, token_index=9900,
                                footers=100),
@@ -57,20 +70,32 @@ def reports(tmp_path):
     window = dict(answers=10, ok=10, errors=0, partial=0, wrong=0, stale=0)
     audits = [dict(label=key, events=gate.EVENTS, missing=0, extra=0, changed=0, rc=0)
               for key in ("after_ingest", "after_merge", "after_sweep")]
-    base = dict(passed=True, commit="c" * 40, hard_failures=[], truth=dict(count=gate.EVENTS))
-    summary = dict(ingest_seconds=420, tracebacks_in_logs={}, drills_skipped=[], node_samples=100,
+    base = dict(passed=True, commit="c" * 40, hard_failures=[], truth=dict(count=gate.EVENTS),
+                monitor=True, only="")
+    summary = dict(ingest_seconds=420, tracebacks_in_logs={}, writer_error_reports={},
+                   drills_skipped=[], node_samples=100,
                    seconds_until_every_client_saw_every_event=6,
                    answers=window, while_ingesting=window, audits=audits)
     drills = [dict(window, kind=k, phase="ingest", target=t, options=opts, error=None)
               for _, k, t, opts in gate.fleet_drills.INGEST_PLAN]
     drills += [dict(window, kind=k, phase="search", target=t, options=opts, error=None)
                for k, t, opts in gate.fleet_drills.SEARCH_PLAN]
-    standard = dict(base, plan="standard", summary=dict(summary, search_quiet=window), drills=drills)
+    for drill in drills:
+        names = {"writers": ["writer%d" % i for i in range(1, 7)],
+                 "readers": ["reader1", "reader2", "reader3"]}.get(
+                     drill["target"], drill["target"].split(","))
+        if drill["kind"] == "replace":
+            names = ["writer7"]
+        drill["states"] = {n: dict(running=True, exit=0, restarts=0, oom_killed=False) for n in names}
+        drill["ready"] = [n for n in names if n.startswith(("reader", "writer"))]
+    standard = dict(base, plan="standard", phases=["ingest-drills", "merge", "search", "sweep"],
+                    summary=dict(summary, search_quiet=window, merge_kills=[3, 9]), drills=drills)
     targets = ["writer1,reader1", "writer2,reader2"]
     proof = [dict(target=target, seconds_to_ready=3, signal_skew_seconds=0.2,
                   restarts={node: dict(before=0, after=1) for node in target.split(",")})
              for target in targets]
-    auto = dict(base, plan="paired-auto", summary=dict(summary, search_quiet=None, paired_recovery=proof),
+    auto = dict(base, plan="paired-auto", phases=["ingest-drills", "merge", "sweep"],
+                summary=dict(summary, search_quiet=None, paired_recovery=proof, merge_kills=[]),
                 drills=[dict(window, phase="ingest", kind="auto_crash", target=t, options={}, error=None)
                         for t in targets])
     return [save(tmp_path / "standard", standard), save(tmp_path / "auto", auto)]
@@ -217,3 +242,98 @@ def test_fault_evidence_is_rechecked_even_if_harness_said_passed(tmp_path, case)
             auto["summary"]["tracebacks_in_logs"] = {"reader1.log": 1}
         with pytest.raises(gate.EvidenceError):
             gate._drills(auto)
+
+@pytest.mark.parametrize("defect", ["swapped", "zero", "relabelled", "mixed base", "fixture",
+                                     "merge kills", "no readiness", "unmonitored", "skew", "dead"])
+def test_gate_binds_reports_to_captures_and_the_git_range(tmp_path, defect):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    if defect == "swapped":
+        base, candidate = candidate, base
+    elif defect == "relabelled":
+        for original, path in zip(base, candidate):
+            copied = json.loads(original.read_text())
+            copied["commit"] = "c" * 40
+            copied["nodes"]["runendstats"]["scans"] += 100
+            path.write_text(json.dumps(copied))
+    elif defect == "fixture":
+        base[0].write_text(json.dumps(run()))
+    elif defect in ("zero", "mixed base"):
+        for path in base[:1] if defect == "mixed base" else base:
+            data = json.loads(path.read_text())
+            save(path, dict(data, commit=("0" if defect == "zero" else "b") * 40))
+    else:
+        path = drills[int(defect == "skew")]
+        report = json.loads(path.read_text())
+        if defect == "merge kills":
+            report["summary"]["merge_kills"] = []
+        elif defect == "no readiness":
+            report["drills"][0]["ready"] = []
+        elif defect == "skew":
+            report["summary"]["paired_recovery"][0]["signal_skew_seconds"] = 3
+        elif defect == "dead":
+            report["drills"][0]["states"]["writer1"]["running"] = False
+        else:
+            report["monitor"] = False
+        save(path, report)
+    outcome = gate.compare(base, candidate, drills)
+    assert not outcome["passed"] and not outcome["metrics"]
+    if defect == "mixed base":
+        assert "base includes multiple revisions" in outcome["hard_failures"]
+
+
+def test_gate_prohibits_tolerance_larger_than_the_published_budget():
+    with pytest.raises(ValueError, match="tolerance"):
+        gate.compare([], [], [], 99)
+
+
+def test_bundle_validates_private_export_and_rechecks_on_the_candidate(tmp_path, monkeypatch):
+    from bench.harness import benchmark_bundle as bundle
+
+    def docs_from(paths):
+        return [json.loads(path.read_text()) for path in paths]
+
+    docs = dict(base=docs_from(series(tmp_path)), candidate=docs_from(series(tmp_path, True)),
+                drills=docs_from(reports(tmp_path)))
+    # A fresh capture replays the original measurements. Only aggregate reports go to CI.
+    monkeypatch.setattr(bundle, "replay", lambda root: docs)
+    source = tmp_path / "private"
+    exported, result = tmp_path / "local", tmp_path / "ci"
+    assert bundle.main(["--captures", str(source), "--out", str(exported)]) == 0
+    payload = json.loads((exported / "dispatch.json").read_text())["evidence_bundle"]
+    monkeypatch.setenv("EVIDENCE_BUNDLE", payload)
+    assert bundle.main(["--out", str(result)]) == 0
+    assert not (result / "dispatch.json").exists()
+    assert (result / "comparison.json").read_text() == (exported / "comparison.json").read_text()
+    monkeypatch.setattr(gate, "_revisions", lambda ref: {"base": "a" * 40, "candidate": "e" * 40})
+    with pytest.raises(SystemExit):
+        bundle.main(["--out", str(tmp_path / "wrong-revision")])
+    assert not (tmp_path / "wrong-revision").exists()
+
+
+def test_only_original_captures_can_generate_a_bundle(tmp_path):
+    from bench.harness import benchmark_bundle as bundle
+    save(tmp_path / "manifest.json", {})
+    for folder in ("base", "candidate", "drills"):
+        run_dir = tmp_path / folder / "sample"
+        run_dir.mkdir(parents=True)
+        save(run_dir / "metrics.json", run())
+    with pytest.raises(SystemExit):
+        bundle.main(["--captures", str(tmp_path), "--out", str(tmp_path / "out")])
+    assert not (tmp_path / "out").exists()
+
+
+def test_dispatch_bound_and_integrity(tmp_path):
+    import base64
+    import zlib
+    from bench.harness import benchmark_bundle as bundle
+    for raw in [zlib.compress(b" " * (bundle.MAX_DECODED + 1)), zlib.compress(b"{}") + b"trailing",
+                zlib.compress(b"{}")[:-1]]:
+        with pytest.raises(ValueError):
+            bundle._decode(base64.b64encode(raw))
+    sample = json.loads(reports(tmp_path)[0].read_text())
+    sample.update(notes=["private"], truth={"count": gate.EVENTS, "names": {"private": 20}})
+    sample["summary"].update(most_memory_bytes={}, writers_at_the_stop={}, restarts={})
+    published = bundle._public_drill(sample)
+    assert "private" not in json.dumps(published)
+    assert gate.evidence.verified(published)
+    gate._drills(published)
