@@ -2238,6 +2238,43 @@ def test_many_incomplete_headers_cannot_crowd_out_planner_or_probes(tmp_path, mo
     assert not node.server._pending
 
 
+def test_incomplete_headers_leave_probe_capacity_with_signed_work_in_flight(tmp_path, monkeypatch):
+    # One active and eight queued requests occupy all nine slots outside
+    # this server's per-peer limit. Incomplete headers must give way first.
+    monkeypatch.setenv("TRAILGREP_READER_MAX_INFLIGHT", "1")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_SIZE", "12")
+    monkeypatch.setenv("TRAILGREP_READER_QUEUE_TIMEOUT_MS", "10000")
+    monkeypatch.setattr(searchnode.telemetry, "pressure", lambda: False)
+    node = Running(str(tmp_path))
+    monkeypatch.setattr(node.node, "encoded_answer", lambda path, body: b"complete")
+    work, slow = [], []
+    server = node.server
+    try:
+        headers = signing.sign(KEY, "POST", SCAN_PATH, b"{}")
+        for _ in range(9):
+            work.append(socket.create_connection(("127.0.0.1", node.port), timeout=3))
+            _send_reader_headers(work[-1], headers, 2)
+        assert _settled(lambda: node.node.admission.stats()["queued"] == 8, seconds=1)
+        for _ in range(server._peer_limit):
+            slow.append(socket.create_connection(("127.0.0.1", node.port), timeout=3))
+            slow[-1].sendall(b"GET /healthz HTTP/1.1\r\nX-Info: ")
+        assert _settled(lambda: len(server._pending) + node.node.stats()["refused"] >= len(slow),
+                        seconds=1)
+        assert _settled(lambda: len(server._claimed) <= server._max_connections - 4, seconds=.5)
+        assert _request(node, "GET", HEALTH_PATH)[0] == 200
+        assert _request(node, "GET", "/readyz")[0] == 200
+        for peer in work:
+            peer.sendall(b"{}")
+        for peer in work:
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            assert response.status == 200 and response.read() == b"complete"
+    finally:
+        for peer in work + slow:
+            peer.close()
+        node.stop()
+
+
 def test_reader_caps_header_bytes_and_closes_unnegotiated_connections(tmp_path):
     node = Running(str(tmp_path))
     try:

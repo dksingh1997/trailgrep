@@ -753,7 +753,10 @@ class _Server(NodeServer):
                 same = [conn for conn, ip in self._pending.items() if ip == peer]
                 if len(same) >= self._peer_limit:
                     evicted = same[0]
-            if evicted is None and len(self._pending) >= self._max_connections - 4:
+            # Signed work, keepalives and handshakes all consume the same
+            # transport slots. Leave room to accept probes while a retired
+            # handler exits, but only retire peers still waiting for headers.
+            if evicted is None and self._pending and len(self._claimed) >= self._max_connections - 4:
                 evicted = next(iter(self._pending))
             if evicted is not None:
                 del self._pending[evicted]
