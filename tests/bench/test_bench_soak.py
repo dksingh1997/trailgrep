@@ -66,3 +66,52 @@ def test_default_soak_is_eight_hours_and_can_be_overridden(tmp_path, monkeypatch
     soak.main(["--out", str(tmp_path)])
     soak.main(["--out", str(tmp_path), "--duration-seconds", "3600"])
     assert durations == [8 * 3600, 3600]
+
+
+@pytest.mark.parametrize("series", [
+    [40] * 10 + [103] * 450, [40 + 0.13 * i for i in range(480)],
+    [40] * 3 + [100] * 3 + [40] * 100 + [160] * 300, [40, 200] + [400] * 460,
+])
+def test_sustained_rss_growth_and_inflated_initial_windows(series):
+    trend = soak.Trend(3, 3, {"rss_bytes": 64 << 20})
+    for mib in series:
+        trend.observe({"rss_bytes": int(mib * (1 << 20))})
+    assert trend.violations() == ["rss_bytes"]
+
+
+def test_partial_soak_cannot_pass_by_taking_more_samples():
+    trend = soak.Trend(3, 3, {"rss_bytes": 64 << 20})
+    for _ in range(100):
+        trend.observe({"rss_bytes": 500})
+    for requested, elapsed in [(6, 6), (6, 28800), (28800, 28799), (36000, 28800)]:
+        assert soak._status(trend, elapsed, requested) == "insufficient_duration"
+    assert soak._status(trend, 28800, 28800) == "passed"
+
+
+def test_saved_soak_needs_completed_continuous_evidence(tmp_path):
+    args = dict(duration_seconds=28800, warmup_samples=3, window_samples=3, batch_events=128,
+                max_rss_growth_mib=64, max_fd_growth=4, max_thread_growth=2,
+                max_disk_growth_mib=4, max_file_growth=4)
+    limits = soak._limits(soak.argparse.Namespace(**args))
+    trend = soak.Trend(3, 3, limits)
+    rows = []
+    for i in range(1, 481):
+        idle = dict(rss_bytes=100000, fds=4, threads=5, disk_bytes=0, files=0)
+        rows.append(dict(sample=i, elapsed_seconds=i * 60, cycle_seconds=60,
+                         traffic=dict(batches=2, searches=2, events=256),
+                         idle=idle, growth=trend.observe(idle)))
+    report = dict(status="passed", limits=limits, config=args, elapsed_seconds=28801,
+                  samples=480, totals=dict(batches=960, searches=960, events=256 * 480),
+                  worst_growth=trend.worst, last_sample=rows[-1], violations=[])
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+    log = tmp_path / "samples.jsonl"
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert soak.main(["--out", str(tmp_path), "--verify"]) == 0
+    for change in [dict(status="failed", error_type="KeyboardInterrupt"), dict(samples=479),
+                   dict(elapsed_seconds=28799), dict(totals={})]:
+        path.write_text(json.dumps(dict(report, **change)))
+        assert not soak.verify(tmp_path)
+    path.write_text(json.dumps(report))
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
+    assert not soak.verify(tmp_path)

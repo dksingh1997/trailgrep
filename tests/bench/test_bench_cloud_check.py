@@ -23,6 +23,8 @@ def _query(at, query="count", client="private-client", **values):
                   rows=1, exact=True, partial=False)
     if query in ("word", "id"):
         record.update(rows=n, fingerprint="1234567890abcdef")
+        if query == "id":
+            record["id_matches"] = True
     elif query.endswith("group"):
         record.update(groups=[["Other", 6], ["CreateKeyPair", 4]], rows=2)
     else:
@@ -137,3 +139,12 @@ def test_missing_oracle_and_unverifiable_word_query_fail_closed(case):
     assert not cloud_check.check(**case)["passed"]
     manifest.unlink()
     assert not cloud_check.check(**case)["passed"]
+
+def test_two_clients_and_a_failure_window_are_mandatory(case, tmp_path):
+    result = cloud_check.check(**case)
+    assert not result["passed"] and "two independent" in str(result["hard_failures"])
+    case["logs"].append(_log(tmp_path / "second", [dict(row, client="two") for row in _rows()]))
+    assert cloud_check.check(**case)["passed"]
+    case["failures"] = []
+    result = cloud_check.check(**case)
+    assert not result["passed"] and "failure interval" in str(result["hard_failures"])

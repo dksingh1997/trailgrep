@@ -196,8 +196,10 @@ def check(oracle, logs, complete, audit, failures=()):
     if not report["audit_passed"]:
         hard.append("event audit missing, invalid or inconsistent with the oracle")
     clients, samples = set(), []
-    if not logs:
-        hard.append("missing client logs")
+    if len(logs) < 2:
+        hard.append("need at least two independent client logs")
+    if not failures:
+        hard.append("need at least one observed failure interval")
     for i, path in enumerate(logs, 1):
         try:
             own, reasons, convergence = _client(path, facts, complete, clients)

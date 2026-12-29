@@ -68,6 +68,7 @@ import collections
 import gzip
 import hashlib
 import json
+import math
 import multiprocessing
 import os
 import random
@@ -524,7 +525,9 @@ _BURN = ("import multiprocessing,sys,time\n"
          "jobs=[multiprocessing.Process(target=spin,args=(float(sys.argv[2]),))\n"
          "      for _ in range(int(sys.argv[1]))]\n"
          "[job.start() for job in jobs]\n"
-         "[job.join() for job in jobs]\n")
+         "[job.join() for job in jobs]\n"
+         "if not all(job.exitcode == 0 for job in jobs): sys.exit(2)\n"
+         "print('burn complete')\n")
 
 
 # --------------------------------------------------------------------------- the fleet
@@ -926,8 +929,9 @@ class Fleet(object):
         # are killed all the same, and every one of them is started again: a drill
         # that stopped here left the writers it had killed dead for the rest of a run.
         said = self.docker("kill", *self._names(names), check=False)
-        wrong = [line for line in said.splitlines()
-                 if "Error" in line and "is not running" not in line]
+        wrong = [line for line in said.splitlines() if "Error" in line]
+        if not set(self._names(names)).issubset(said.splitlines()):
+            wrong.append("no kill acknowledgement for every target")
         try:
             time.sleep(back_after)
         finally:
@@ -1009,18 +1013,41 @@ class Fleet(object):
                             self.prefix + name)
 
     def _oom(self, names: List[str], hold: float = 20.0) -> None:
-        for name in names:
-            self.docker("update", "--memory", SMALL_MEMORY, "--memory-swap", SMALL_MEMORY,
-                        self.prefix + name, check=False)
+        # Docker may refuse an update, or accept it without killing a
+        # process. Neither a low memory limit nor a timer proves an OOM.
+        if not all(_running(self.state(name)) for name in names):
+            raise DrillError("memory-pressure target was not running")
+        since = "%.9f" % time.time()
+        changed = []
+        observed = set()
         try:
-            time.sleep(hold)
-        finally:
             for name in names:
+                self.docker("update", "--memory", SMALL_MEMORY, "--memory-swap", SMALL_MEMORY,
+                            self.prefix + name)
+                changed.append(name)
+            until = time.monotonic() + hold
+            while time.monotonic() < until:
+                for name in names:
+                    state = self.state(name)
+                    if state.get("oom_killed") is True:
+                        observed.add(name)
+                time.sleep(0.25)
+        finally:
+            for name in changed:
                 memory = self.limits[name][1]
                 self.docker("update", "--memory-swap", memory, "--memory", memory,
-                            self.prefix + name, check=False)
+                            self.prefix + name)
                 if not self.state(name).get("running"):
-                    self.docker("start", self.prefix + name, check=False)
+                    self.docker("start", self.prefix + name)
+        # A quick restart can reset State.OOMKilled before the next poll.
+        # A generic restart is not evidence of memory pressure.
+        for name in set(names) - observed:
+            events = self.docker("events", "--since", since, "--until", "%.9f" % time.time(),
+                                 "--filter", "container=" + self.prefix + name, "--filter", "event=oom",
+                                 "--format", "{{.Action}}", timeout=10)
+            if "oom" not in events.splitlines():
+                raise DrillError("no observed memory-pressure kill")
+        self.mark("memory_pressure", targets=names)
 
     def _disconnect(self, names: List[str], hold: float = 30.0) -> None:
         for name in names:
@@ -1059,12 +1086,21 @@ class Fleet(object):
         time.sleep(SETTLE_SECONDS)
 
     def _burn(self, names: List[str], hold: float = 30.0, processes: int = 8) -> None:
-        for name in names:
-            self.docker("exec", "-d", self.prefix + name, "python", "-c", _BURN,
-                        str(processes), str(hold))
-        time.sleep(hold + 1.0)
+        def burn(name: str) -> None:
+            said = self.docker("exec", self.prefix + name, "python", "-c", _BURN,
+                               str(processes), str(hold), timeout=hold + 30)
+            if said.strip() != "burn complete":
+                raise DrillError("CPU stress did not complete")
+        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            list(pool.map(burn, names))
 
     def _stall(self, names: List[str], hold: float = 30.0) -> None:
+        if names != self.readers[-1:]:
+            raise DrillError("the requested reader has no stall hook")
+
+        def held() -> int:
+            return self.docker("logs", self.prefix + names[0]).count("drill: a scan waits")
+        before = held()
         paths = [os.path.join(self.control, "stall-" + name) for name in names]
         for path in paths:
             open(path, "w").close()
@@ -1073,10 +1109,12 @@ class Fleet(object):
         finally:
             for path in paths:
                 os.unlink(path)
+        if held() <= before:
+            raise DrillError("no reader entered the stall hook")
 
     def _replace(self, names: List[str]) -> None:
         for name in names:
-            self.docker("kill", self.prefix + name, check=False)    # it may be down
+            self.docker("kill", self.prefix + name)
             self.keep_log(name)
             self.docker("rm", "-f", "-v", self.prefix + name)
             with self._lock:
@@ -1197,8 +1235,11 @@ class Fleet(object):
             name = "merge%d" % (number,)
             self.start(name, words, cpus=4.0, memory="6g")
             time.sleep(delay)
-            self.docker("kill", self.prefix + name, check=False)
-            self.mark("merge_killed", who=name, after=delay, state=self.state(name))
+            self.docker("kill", self.prefix + name)
+            state = self.state(name)
+            if state.get("running") or state.get("exit") != 137:
+                raise DrillError("merge was not interrupted")
+            self.mark("merge_killed", who=name, after=delay, state=state)
         code, said = self.once("merge", words, cpus=4.0, memory="6g")
         self.mark("merged", rc=code, said=said[-300:])
 
@@ -1364,12 +1405,22 @@ def run(args: Any) -> int:
         args.monitor = True
         plan_name = "paired-auto" if automatic else "paired"
         ingest_plan, search_plan = _paired_plan(automatic), []
+    revision = getattr(args, "revision", None)
+    if not revision and args.code == "tree":
+        try:
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
+                text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            revision = None
+    if not revision or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise DrillError("provide a full --revision for an image or exported checkout")
     os.makedirs(args.out)
     fleet = Fleet(args)
     fleet.environment()         # refuses a setting of the harness before anything starts
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
-        json.dump({"plan": plan_name,
+        json.dump({"plan": plan_name, "commit": revision, "merge_kills": args.merge_kills,
                    "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only,
                    "set": _public_settings(given),
                    "ingest": ingest_plan,
@@ -1422,20 +1473,20 @@ def classify(record: Dict[str, Any], facts: Dict[str, Any], complete: Optional[f
         # Before the first writer has made the index there is nothing to ask.
         early = "unknown index" in record["error"] and not last_count.get(record["client"])
         return "early" if early else "error"
-    if record.get("partial") or ("exact" in record and record["exact"] is not True):
+    if record.get("partial") is not False or record.get("exact") is not True:
         return "partial"
     label, who = record["query"], record["client"]
     if label.startswith("fresh:"):
         label = label[len("fresh:"):]
     if label in ("word", "id"):
-        if "matched" not in record:  # Older unmonitored runs only saved the page length.
-            return "ok"
+        if "matched" not in record:
+            return "wrong"
         matched = record["matched"]
         if (type(matched) is not int or matched < 0 or type(record.get("rows")) is not int
                 or record["rows"] != min(100, matched)):
             return "wrong"
         if label == "id":
-            return "ok" if matched == 1 and record.get("id_matches", True) is True else "wrong"
+            return "ok" if matched == 1 and record.get("id_matches") is True else "wrong"
         expected = facts["names"].get("CreateKeyPair")
         if expected is not None:
             if matched > expected:
@@ -1446,17 +1497,27 @@ def classify(record: Dict[str, Any], facts: Dict[str, Any], complete: Optional[f
                 return "stale"
         return "ok"
     if label == "group":
-        got = record.get("groups") or []
-        want = facts["group"]
-        if complete is not None and record["at"] > complete + CONVERGE_SECONDS:
-            return "ok" if sorted(map(tuple, got)) == sorted(map(tuple, want)) else "wrong"
-        # Before that: no name may have more events than the files have of it.
-        return "wrong" if any(count > facts["names"].get(name, facts["count"])
-                              for name, count in got) else "ok"
+        got = record.get("groups")
+        # Older oracles retain only the 40 most frequent names. During
+        # ingest a lower-ranked name can temporarily enter the top ten.
+        names = facts["names"]
+        unlisted = min(names.values()) if len(names) == 40 else 0
+        if not isinstance(got, list) or len(got) > 10 or any(
+                not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str)
+                or type(row[1]) is not int or not 0 < row[1] <= names.get(row[0], unlisted)
+                for row in got) or len({name for name, _ in got}) != len(got):
+            return "wrong"
+        if complete is not None and record["at"] >= complete and sorted(got) != sorted(facts["group"]):
+            if seen_whole.get(who) or record["at"] > complete + CONVERGE_SECONDS:
+                return "wrong"
+            return "stale"
+        return "ok"
     want = facts.get(label)
     got = record.get("n")
-    if want is None:
-        return "ok"
+    if type(want) is not int or "n" not in record:
+        return "wrong"
+    if got is not None and (type(got) is not int or got < 0):
+        return "wrong"
     if got is None:
         got = 0                     # a count over no events has no row
     if got > want:
@@ -1598,8 +1659,85 @@ def _check_pairs(plan: dict, events: dict, records: list, rows: int, hard: list)
     return evidence
 
 
+def _check_plan(plan: dict, events: dict, records: list, manifest: dict, hard: list) -> None:
+    """Reconstruct the requested run independently of the recorded outcomes."""
+    if not re.fullmatch("[0-9a-f]{40}", plan["commit"]):
+        hard.append("missing tested revision")
+    phases = set(plan["phases"])
+    if not phases <= {"ingest-drills", "search", "merge", "sweep"}:
+        hard.append("unknown phase")
+    if plan["plan"] in ("paired", "paired-auto"):
+        ingest, search = _paired_plan(plan["plan"] == "paired-auto"), []
+    else:
+        ingest, search = only_kinds(*plan_of(plan["plan"], plan["seed"]), kinds=plan["only"])
+    if json.loads(json.dumps([ingest, search])) != [plan["ingest"], plan["search"]]:
+        hard.append("plan does not match its named drill schedule")
+    expected = [("ingest", *x[1:]) for x in ingest if "ingest-drills" in phases]
+    expected += [("search", *x) for x in search if "search" in phases]
+    observed = [(e["phase"], e["kind"], e["target"], e["options"]) for e in events["drill_start"]]
+
+    def schedule(rows):
+        return collections.Counter(json.dumps(row, sort_keys=True) for row in rows)
+
+    if schedule(expected) != schedule(observed):
+        hard.append("missing or unexpected planned drills")
+    labels = ["after_ingest"]
+    stages = ["ingest_start", "ingest_complete", "writers_stopped", "writers_again"]
+    if "merge" in phases:
+        stages.append("merged")
+        labels.append("after_merge")
+        if ([e["after"] for e in events["merge_killed"]] != plan["merge_kills"]
+                or any(e["state"].get("exit") != 137 for e in events["merge_killed"])):
+            hard.append("missing merge interruption evidence")
+    if "search" in phases:
+        stages.extend(["search_start", "search_quiet_end", "search_end"])
+    if "sweep" in phases:
+        stages.append("swept")
+        labels.append("after_sweep")
+    stages += ["run_end", "stopped"]
+    if any(len(events[key]) != 1 for key in stages):
+        hard.append("missing or duplicate phase evidence")
+        return
+    stamps = [events[key][0]["t"] for key in stages]
+    if stamps != sorted(stamps):
+        hard.append("out-of-order phase evidence")
+    if ([a["label"] for a in events["audit"]] != labels
+            or any(a.get("expected") != manifest["rows"]
+                   or any(type(a.get(k)) is not int or a[k] != 0
+                          for k in ("rc", "missing", "extra", "changed")) for a in events["audit"])):
+        hard.append("missing or incomplete event audit")
+    again = events["writers_again"][0]
+    if (set(again["results"]) != {"again%d" % n for n in range(1, plan["writers"] + 1)}
+            or any(item.get("objects") != 0 or item.get("ok") is not True
+                   for item in again["results"].values())):
+        hard.append("incomplete writer replay")
+    complete, end = events["ingest_complete"][0], events["run_end"][0]["t"]
+    if complete.get("skipped") != []:
+        hard.append("incomplete ingest drill schedule")
+    for who in ("client1", "client2", "client3") if "search" in phases else ("client1", "client2"):
+        own = [r for r in records if r["client"] == who and r["verdict"] == "ok" and r["at"] <= end]
+        if who != "client3" and not any(stamps[0] <= r["at"] < complete["t"] for r in own):
+            hard.append(who + " has no verified ingest coverage")
+        if not any(r["at"] >= complete["t"] and r["query"] == "count" and
+                   r.get("n") == manifest["rows"] for r in own):
+            hard.append(who + " did not verify the final count")
+        if "search" in phases and not any(events["search_start"][0]["t"] <= r["at"] <= end for r in own):
+            hard.append(who + " has no verified search coverage")
+
+
 def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """Read what a run left in `out` and say what it shows. Written to `report.json`."""
+    """Rejudge evidence, replacing a stale pass even after an interrupted run."""
+    try:
+        report = _judge(out, manifest)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, IndexError):
+        report = {"passed": False, "hard_failures": ["malformed or unreadable fleet evidence"],
+                  "summary": {}, "notes": [], "drills": []}
+    with open(os.path.join(out, "report.json"), "w") as stream:
+        json.dump(report, stream, indent=1)
+    return report
+
+
+def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     events = []
     with open(os.path.join(out, "events.jsonl")) as stream:
         for line in stream:
@@ -1614,7 +1752,14 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
                     if not line.strip():
                         continue
                     try:
-                        records.append(json.loads(line))
+                        row = json.loads(line)
+                        if (not isinstance(row, dict) or row.get("client") != name[:-6]
+                                or not isinstance(row.get("query"), str)
+                                or any(type(row.get(k)) not in (int, float) or
+                                       not math.isfinite(row[k]) or row[k] < 0 for k in ("at", "seconds"))):
+                            incomplete = True
+                            continue
+                        records.append(row)
                     except ValueError:
                         incomplete = True  # expected only when a client is deliberately stopped
     records.sort(key=lambda record: record["at"])
@@ -1637,8 +1782,15 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     if os.path.isfile(plan_path):
         with open(plan_path) as source:
             plan = json.load(source)
+    if not isinstance(plan, dict):
+        plan = {}
+    if incomplete:
+        hard.append("malformed or misattributed client evidence")
+    try:
+        _check_plan(plan, by_action, records, manifest, hard)
+    except (KeyError, TypeError, ValueError, DrillError, IndexError):
+        hard.append("missing or invalid plan or phase evidence")
     # An index lookup failure is never a startup exception after publication.
-    # Older unmonitored runs may lack exactness metadata and an index-ready event.
     if plan.get("monitor") or by_action["index_ready"]:
         for record in records:
             if record["verdict"] == "early":
@@ -1652,19 +1804,25 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     samples = by_action["node_sample"]
     if plan.get("monitor"):
         expected = {"%s%d" % (kind, i + 1) for kind, key in
-                    (("writer", "writers"), ("reader", "readers")) for i in range(plan[key])}
+                    (("writer", "writers"), ("reader", "readers")) for i in range(plan.get(key, 0))}
         observed = {name for point in samples for name, state in point["nodes"].items()
                     if state.get("up")}
+        # All nodes should be observed more than once, and at least one
+        # reader must still be serving near the end of the measured run.
+        if (not samples or any(sum(point.get("nodes", {}).get(name, {}).get("up") is True
+                                   for point in samples) < 2 for name in expected)
+                or not any(any(name.startswith("reader") and _ready(state)
+                               for name, state in point.get("nodes", {}).items())
+                           for point in samples[-3:])):
+            hard.append("node monitoring did not establish sustained coverage")
         if expected - observed:
             hard.append("missing metric endpoints " + ", ".join(sorted(expected - observed)))
     recovery = []
     if plan.get("plan") in ("paired", "paired-auto"):
-        if incomplete:
-            hard.append("malformed paired client log")
         recovery = _check_pairs(plan, by_action, records, manifest["rows"], hard)
     for event in by_action["ingest_complete"][:1]:
         for kind, target in event.get("skipped") or []:
-            notes.append("the drill %s on %s was not run: every file was in before its "
+            hard.append("the drill %s on %s was not run: every file was in before its "
                          "time" % (kind, target))
     wrong = [record for record in records if record["verdict"] == "wrong"]
     if wrong:
@@ -1741,19 +1899,27 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     starts: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for event in events:
         if event["action"] == "drill_start":
-            starts[(event["phase"], event["kind"], event["target"])] = event
+            key = (event["phase"], event["kind"], event["target"])
+            if key in starts:
+                hard.append("overlapping duplicate drill")
+            starts[key] = event
         elif event["action"] == "drill_end":
             begun = starts.pop((event["phase"], event["kind"], event["target"]), None)
-            if begun is None:
+            if begun is None or event["t"] <= begun["t"]:
+                hard.append("unmatched or invalid drill end")
                 continue
             item = {"phase": event["phase"], "kind": event["kind"], "target": event["target"],
                     "options": begun.get("options"), "error": event.get("error"),
                     "seconds": round(event["t"] - begun["t"], 1), "states": event.get("states")}
             item.update(_window(records, begun["t"], event["t"] + SETTLE_SECONDS))
-            if event.get("error"):
-                notes.append("the drill %s on %s could not be done as planned: %s"
+            if "error" not in event or event["error"] is not None or not item["ok"]:
+                hard.append("the drill %s on %s could not be done as planned: %s"
                              % (event["kind"], event["target"], event["error"]))
             drills.append(item)
+    if starts:
+        hard.append("unfinished drills")
+    if any(row["verdict"] == "stale" for row in records):
+        hard.append("stale answers after completion")
     quiet = None
     if by_action["search_start"] and by_action["search_quiet_end"]:
         quiet = _window(records, by_action["search_start"][0]["t"],
@@ -1800,9 +1966,8 @@ def judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
         "most_memory_bytes": dict(sorted(peaks.items())),
     }
     report = {"passed": not hard, "hard_failures": hard, "notes": notes, "summary": summary,
+              "commit": plan.get("commit"), "plan": plan.get("plan"),
               "truth": facts, "drills": drills}
-    with open(os.path.join(out, "report.json"), "w") as stream:
-        json.dump(report, stream, indent=1)
     return report
 
 
@@ -1831,6 +1996,7 @@ def _parser() -> argparse.ArgumentParser:
                        help="scrape every expected node on the isolated Docker network")
     fleet.add_argument("--tag", default=None, help="in the names of the containers")
     fleet.add_argument("--image", default="trailgrep:local")
+    fleet.add_argument("--revision", help="full commit of an image or exported checkout")
     fleet.add_argument("--code", choices=("tree", "image"), default="tree",
                        help="the nodes run this checkout, or what the image has")
     fleet.add_argument("--tree", default=None, help="the checkout (default: this one)")

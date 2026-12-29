@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 ROLES = ("reader", "writer1", "writer2")
@@ -22,6 +23,7 @@ targets = [int(i) for i in children
 if len(targets) != 1:
     raise SystemExit('Could not validate the application child')
 os.kill(targets[0], signal.SIGKILL)
+print(targets[0], flush=True)
 """
 
 
@@ -109,16 +111,42 @@ class Lab:
         for role in ROLES:
             self.owned(role)
 
+        def state(role):
+            fields = docker('inspect', '-f',
+                            '{{.Id}} {{.State.Running}} {{.RestartCount}} {{.State.StartedAt}}',
+                            self.name(role), capture=True).split()
+            require(len(fields) == 4 and fields[2].isdigit(), 'Invalid container state')
+            return fields[0], fields[1] == 'true', int(fields[2]), fields[3]
+
+        before = {role: state(role) for role in ROLES}
+        require(all(info[1] for info in before.values()), 'A crash target is not running')
+
         def kill(role):
             try:
-                docker('exec', self.name(role), 'python', '-c', KILL)
+                pid = docker('exec', self.name(role), 'python', '-c', KILL, capture=True)
             except subprocess.CalledProcessError as err:
-                # The daemon can tear down the exec session at the same time.
                 if err.returncode not in (137, 143):
                     raise
+                pid = (err.stdout or '').strip()
+            require(pid.isdigit() and int(pid) > 1, 'Missing signal confirmation')
+            return int(pid)
 
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            list(pool.map(kill, ROLES))
+            pids = dict(zip(ROLES, pool.map(kill, ROLES)))
+        deadline = time.monotonic() + 90
+        while True:
+            after = {role: state(role) for role in ROLES}
+            for role, (identity, _, restarts, _) in after.items():
+                require(identity == before[role][0] and restarts <= before[role][2] + 1,
+                        'Container replaced or restarted more than once')
+            if all(running and restarts == before[role][2] + 1 and stamp != before[role][3]
+                   for role, (_, running, restarts, stamp) in after.items()):
+                print(json.dumps({role: dict(pid=pids[role], before=before[role][2],
+                                             after=after[role][2], started=after[role][3])
+                                  for role in ROLES}))
+                return
+            require(time.monotonic() < deadline, 'Automatic restart was not observed')
+            time.sleep(0.5)
 
     def run(self, action):
         signing = ['--env-file', self.root / 'signing.env']

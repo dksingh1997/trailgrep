@@ -53,13 +53,43 @@ def run(*, qps=100, warm=20, rate=40000, write=1000, size=100000, run_id=1):
                      additional_pct=round(100 * size / gate.RAW_BYTES, 5)))
 
 
+def reports(tmp_path):
+    window = dict(answers=10, ok=10, errors=0, partial=0, wrong=0, stale=0)
+    audits = [dict(label=key, events=gate.EVENTS, missing=0, extra=0, changed=0, rc=0)
+              for key in ("after_ingest", "after_merge", "after_sweep")]
+    base = dict(passed=True, commit="c" * 40, hard_failures=[], truth=dict(count=gate.EVENTS))
+    summary = dict(ingest_seconds=420, tracebacks_in_logs={}, drills_skipped=[], node_samples=100,
+                   seconds_until_every_client_saw_every_event=6,
+                   answers=window, while_ingesting=window, audits=audits)
+    drills = [dict(window, kind=k, phase="ingest", target=t, options=opts, error=None)
+              for _, k, t, opts in gate.fleet_drills.INGEST_PLAN]
+    drills += [dict(window, kind=k, phase="search", target=t, options=opts, error=None)
+               for k, t, opts in gate.fleet_drills.SEARCH_PLAN]
+    standard = dict(base, plan="standard", summary=dict(summary, search_quiet=window), drills=drills)
+    targets = ["writer1,reader1", "writer2,reader2"]
+    proof = [dict(target=target, seconds_to_ready=3, signal_skew_seconds=0.2,
+                  restarts={node: dict(before=0, after=1) for node in target.split(",")})
+             for target in targets]
+    auto = dict(base, plan="paired-auto", summary=dict(summary, search_quiet=None, paired_recovery=proof),
+                drills=[dict(window, phase="ingest", kind="auto_crash", target=t, options={}, error=None)
+                        for t in targets])
+    return [save(tmp_path / "standard", standard), save(tmp_path / "auto", auto)]
+
+
+def series(tmp_path, candidate=False, qps=(100, 100, 100)):
+    return [save(tmp_path / f"{candidate}-{i}", dict(run(run_id=i + (4 if candidate else 1), qps=q),
+                                                     commit=("c" if candidate else "a") * 40))
+            for i, q in enumerate(qps)]
+
+
 def test_median_of_independent_runs_and_exact_tolerance(tmp_path):
-    base = [save(tmp_path / "base", run())]
-    paths = [save(tmp_path / str(i), run(run_id=i, qps=q, warm=21, rate=38000, write=1050,
-                                         size=105000)) for i, q in enumerate([94, 95, 99], 1)]
-    result = gate.compare(base, paths)
+    base = series(tmp_path)
+    paths = [save(tmp_path / str(i), dict(run(run_id=i, qps=q, warm=21, rate=38000,
+                                             write=1050, size=105000), commit="c" * 40))
+             for i, q in enumerate([94, 95, 99], 4)]
+    result = gate.compare(base, paths, reports(tmp_path))
     assert result["passed"] and result["metrics"]["warm_qps"]["delta_pct"] == -5
-    result = gate.compare(base, paths, tolerance=4.99)
+    result = gate.compare(base, paths, reports(tmp_path), tolerance=4.99)
     assert not result["passed"] and not result["hard_failures"]
     assert len(result["soft_failures"]) == 5
 
@@ -81,13 +111,15 @@ def test_median_of_independent_runs_and_exact_tolerance(tmp_path):
     ("storage.additional_pct", 5), ("storage.live.events", 1), ("id_audit", None),
 ])
 def test_fail_closed_before_scoring(tmp_path, path, value):
-    data = run(run_id=2)
+    data = dict(run(run_id=4), commit="c" * 40)
     cursor = data
     *keys, last = path.split(".")
     for key in keys:
         cursor = cursor[int(key) if key.isdigit() else key]
     cursor[last] = value
-    result = gate.compare([save(tmp_path / "base", run())], [save(tmp_path / "candidate", data)])
+    candidates = series(tmp_path, True)
+    save(candidates[0], data)
+    result = gate.compare(series(tmp_path), candidates, reports(tmp_path))
     assert not result["passed"] and result["hard_failures"]
     assert not result["metrics"] and not result["soft_failures"]
 
@@ -104,55 +136,84 @@ def test_cli_evidence_errors_and_output_safety(tmp_path, capsys):
         assert json.loads(capsys.readouterr().out)["hard_failures"]
     other.write_text('{"issues":[1],"issues":[]}')
     assert gate.main(args) == 2 and "duplicate JSON keys" in out.read_text()
-    save(other, run(qps=94))
-    assert gate.main(args) == 1 and "warm_qps" in out.read_text()
+    valid = ["--base", *map(str, series(tmp_path)), "--candidate",
+             *map(str, series(tmp_path, True, [94] * 3)), "--drills", *map(str, reports(tmp_path)),
+             "--out", str(out)]
+    assert gate.main(valid) == 1 and "warm_qps" in out.read_text()
     with pytest.raises(SystemExit):
         gate.main([*args[:-1], str(base)])
     with pytest.raises(SystemExit):
         gate.main([*args, "--tolerance-percent", "nan"])
 
 
-def test_optional_drill_evidence_even_when_harness_said_passed(tmp_path):
-    window = dict(answers=10, ok=10, errors=0, partial=0, wrong=0, stale=0)
-    audits = [dict(label=key, events=gate.EVENTS, missing=0, extra=0, changed=0, rc=0)
-              for key in ("after_ingest", "after_merge", "after_sweep")]
-    report = dict(passed=True, hard_failures=[], truth=dict(count=gate.EVENTS),
-                  summary=dict(ingest_seconds=420, tracebacks_in_logs={}, drills_skipped=[],
-                               answers=window, while_ingesting=window, search_quiet=window,
-                               audits=audits),
-                  drills=[dict(window, kind="pause", target="reader1", error=None)])
-    args = ["--base", str(save(tmp_path / "base", run())), "--candidate",
-            str(save(tmp_path / "candidate", run(run_id=2))), "--drills", str(tmp_path / "drill")]
-    save(tmp_path / "drill", report)
-    assert gate.main(args) == 0
-    for key, value in [("wrong", 1), ("partial", 1), ("error", "skipped"), ("ok", 0)]:
-        save(tmp_path / "drill", dict(report, drills=[dict(report["drills"][0], **{key: value})]))
-        assert gate.main(args) == 2
-    audits.pop()
-    save(tmp_path / "drill", report)
-    assert gate.main(args) == 2
+@pytest.mark.parametrize("case", ["one run", "same revision", "mixed revisions", "window",
+                                  "copy", "no drills", "wrong revision", "single drill",
+                                  "one plan", "auto with quiet", "duplicate audit", "no restart"])
+def test_gate_rejects_missing_or_incomparable_evidence(tmp_path, case):
+    base, candidate, drills = series(tmp_path), series(tmp_path, True), reports(tmp_path)
+    assert gate.compare(base, candidate, drills)["passed"]
+    first = json.loads(candidate[0].read_text())
+    std, auto = [json.loads(path.read_text()) for path in drills]
+    if case == "one run":
+        base = base[:1]
+    elif case == "same revision":
+        for path in base:
+            save(path, dict(json.loads(path.read_text()), commit="c" * 40))
+    elif case == "mixed revisions":
+        save(candidate[0], dict(first, commit="b" * 40))
+    elif case == "window":
+        first["read"]["pressure"]["seconds"] = 600
+        save(candidate[0], first)
+    elif case == "copy":
+        first["field_audit"]["seconds"] = 22
+        save(candidate[1], first)
+    elif case == "no drills":
+        drills = []
+    elif case == "wrong revision":
+        save(drills[0], dict(std, commit="a" * 40))
+    elif case == "single drill":
+        save(drills[0], dict(std, drills=std["drills"][:1]))
+    elif case == "one plan":
+        drills.pop()
+    elif case == "auto with quiet":
+        auto["summary"]["search_quiet"] = std["summary"]["search_quiet"]
+        save(drills[1], auto)
+    elif case == "duplicate audit":
+        std["summary"]["audits"].append(std["summary"]["audits"][0])
+        save(drills[0], std)
+    else:
+        auto["summary"]["paired_recovery"][0]["restarts"]["writer1"]["after"] = 0
+        save(drills[1], auto)
+    result = gate.compare(base, candidate, drills)
+    assert not result["passed"] and result["hard_failures"] and not result["metrics"]
 
 
-def test_automatic_pairs_require_two_restarts_each_in_place_of_search_only_phase():
-    window = dict(answers=10, ok=10, errors=0, partial=0, wrong=0, stale=0)
-    audits = [dict(label=key, events=gate.EVENTS, missing=0, extra=0, changed=0, rc=0)
-              for key in ("after_ingest", "after_merge", "after_sweep")]
-    targets = ["writer1,reader1", "writer2,reader2"]
-    proof = [dict(target=target, seconds_to_ready=3, signal_skew_seconds=0.2,
-                  restarts={node: dict(before=0, after=1) for node in target.split(",")})
-             for target in targets]
-    report = dict(passed=True, hard_failures=[], truth=dict(count=gate.EVENTS),
-                  summary=dict(ingest_seconds=420, tracebacks_in_logs={}, drills_skipped=[],
-                               answers=window, while_ingesting=window, search_quiet=None,
-                               node_samples=100, paired_recovery=proof, audits=audits),
-                  drills=[dict(window, kind="auto_crash", target=target, error=None)
-                          for target in targets])
-    gate._drills(report)
-    for item, key, value in [(proof[1]["restarts"]["writer2"], "after", 0),
-                             (proof[0], "target", targets[1]), (window, "ok", 9),
-                             (report["drills"][1], "kind", "kill"), (proof[0], "seconds_to_ready", 0),
-                             (report["summary"], "tracebacks_in_logs", {"reader1.log": 1})]:
-        previous, item[key] = item[key], value
+def test_severe_slow_run_cannot_hide_behind_a_faster_median(tmp_path):
+    result = gate.compare(series(tmp_path), series(tmp_path, True, [80, 110, 110]), reports(tmp_path))
+    assert not result["passed"] and result["soft_failures"] and not result["hard_failures"]
+
+
+@pytest.mark.parametrize("case", ["wrong", "partial", "error", "ok", "restart", "target",
+                                  "kind", "delay", "logged failure"])
+def test_fault_evidence_is_rechecked_even_if_harness_said_passed(tmp_path, case):
+    std, auto = [json.loads(p.read_text()) for p in reports(tmp_path)]
+    for report in (std, auto):
+        gate._drills(report)
+    if case in ("wrong", "partial", "error", "ok"):
+        std["drills"][0][case] = {"ok": 0, "error": "skipped"}.get(case, 1)
         with pytest.raises(gate.EvidenceError):
-            gate._drills(report)
-        item[key] = previous
+            gate._drills(std)
+    else:
+        proof = auto["summary"]["paired_recovery"]
+        if case == "restart":
+            proof[1]["restarts"]["writer2"]["after"] = 0
+        elif case == "target":
+            proof[0]["target"] = proof[1]["target"]
+        elif case == "kind":
+            auto["drills"][1]["kind"] = "kill"
+        elif case == "delay":
+            proof[0]["seconds_to_ready"] = 0
+        else:
+            auto["summary"]["tracebacks_in_logs"] = {"reader1.log": 1}
+        with pytest.raises(gate.EvidenceError):
+            gate._drills(auto)

@@ -1,0 +1,88 @@
+"""Exercise the actual audit and the failure paths of local probes."""
+
+import errno
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from bench.harness import disk_pressure, fleet_drills, node_probe, restore_drill, timed_metrics
+
+
+def test_audit_reads_actual_chunk_fields_and_fails_for_changed_source(tmp_path, capsys):
+    src, oracle, index = (tmp_path / name for name in ("raw", "oracle", "index"))
+    (src / "copy-00").mkdir(parents=True)
+    restore_drill.source(src / "copy-00", "a", 0, 31)
+    fleet_drills.prepare(SimpleNamespace(raw=str(src), oracle=str(oracle), jobs=1))
+    restore_drill.ingest(src, index)
+    args = SimpleNamespace(oracle=str(oracle), data=str(index), index=restore_drill.INDEX)
+    assert fleet_drills.audit(args) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["events"] == report["expected"] == 31
+    digest = next(oracle.rglob("*.sha256"))
+    digest.write_bytes(bytes(32) + digest.read_bytes()[32:])
+    assert fleet_drills.audit(args) == 1
+    assert json.loads(capsys.readouterr().out)["changed"] == 1
+
+
+def test_probe_parses_only_known_series_and_never_exposes_the_bearer(monkeypatch):
+    monkeypatch.setenv("TRAILGREP_METRICS_TOKEN", "sentinel")
+    def open_metrics(call, timeout):
+        assert call.get_header("Authorization") == "Bearer sentinel"
+        return io.BytesIO(b'trailgrep_node_ready{role="reader"} 1\n'
+                          b'trailgrep_node_open_fds 14\ntrailgrep_unknown 123\n')
+    monkeypatch.setattr(node_probe.urllib.request, "build_opener",
+                        lambda *a: SimpleNamespace(open=open_metrics))
+    assert node_probe.probe("localhost:1") == dict(ready=True, up=True, node_open_fds=14)
+    monkeypatch.delenv("TRAILGREP_METRICS_TOKEN")
+    failed = node_probe.probe("localhost:1")
+    assert not failed["ready"] and not failed["up"] and "sentinel" not in str(failed)
+
+
+def test_disk_drill_stops_before_filling_non_isolated_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(disk_pressure, "ROOT", tmp_path)
+    with pytest.raises(RuntimeError, match="dedicated"):
+        disk_pressure.run()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO])
+def test_enospc_is_measured_at_the_writer_and_recognizes_wrapped_errors(tmp_path, monkeypatch, code):
+    pad, failures = tmp_path / "pad", []
+    monkeypatch.setattr(disk_pressure, "_fill", lambda stream: None)
+
+    def ingest():
+        assert pad.exists()
+        try:
+            raise OSError(code, "I/O")
+        except OSError as exc:
+            raise RuntimeError("wrapped") from exc
+
+    with pytest.raises(RuntimeError, match="wrapped"):
+        disk_pressure._full_disk_ingest(ingest, pad, failures)()
+    assert failures == ([code] if code == errno.ENOSPC else [])
+    assert not pad.exists()
+
+
+def test_timed_log_replay_rejects_dropped_calls_and_unverified_queries(tmp_path):
+    path = tmp_path / "writer.err"
+    path.write_text('WRITE TIDY 2.2\n{"t": 1, "seconds": 2}\n')
+    assert timed_metrics._writes(path) == [dict(t=1, seconds=2)]
+    path.write_text('WRITE {"t": 1, "seconds": 2}\ntruncated WRITE')
+    with pytest.raises(ValueError):
+        timed_metrics._writes(path)
+    sample = dict(t=1, at=3, seconds=2, query="count", exact=True, partial=False)
+    assert timed_metrics._perf([sample])["p95_ms"] == 2000
+    for key in ("exact", "partial"):
+        with pytest.raises(ValueError):
+            timed_metrics._perf([dict(sample, **{key: None})])
+
+
+def test_timed_evidence_never_overwrites_existing_output(tmp_path, monkeypatch):
+    path = tmp_path / "metrics.json"
+    path.write_text("original")
+    monkeypatch.setattr(timed_metrics, "analyze", lambda *args: {})
+    with pytest.raises(SystemExit):
+        timed_metrics.main(["--run", str(tmp_path), "--oracle", str(path), "--out", str(path)])
+    assert path.read_text() == "original"

@@ -15,6 +15,10 @@ def lab(tmp_path, monkeypatch):
     def docker(*args, capture=False):
         calls.append(list(map(str, args)))
         if capture:
+            if args[0] == "exec":
+                return "23"
+            if "RestartCount" in args[-2]:
+                return "id true 1 new" if any(c[0] == "exec" for c in calls) else "id true 0 old"
             return "tg-round1234-" + conf["vm"]
 
     monkeypatch.setattr(three_vm, "docker", docker)
@@ -66,8 +70,8 @@ def test_refuses_wrong_targets_before_signalling(lab, monkeypatch):
             instance.run(step)
     assert not calls
     instance.run("crash")
-    assert [row[0] for row in calls] == ["inspect"] * 3 + ["exec"] * 3
-    assert all("SIGKILL" in row[-1] for row in calls[3:])
+    assert [row[0] for row in calls] == ["inspect"] * 6 + ["exec"] * 3 + ["inspect"] * 3
+    assert all("SIGKILL" in row[-1] for row in calls[6:9])
     compile(three_vm.KILL, "<child-check>", "exec")
     monkeypatch.setattr(three_vm, 'docker', lambda *a, **kw: 'another-run')
     for step in ('remove', 'crash', 'stop-reader'):
@@ -95,3 +99,26 @@ def test_client_logs_are_never_reused(lab):
     with pytest.raises(ValueError, match="evidence"):
         instance.run('clients')
     assert not calls
+
+@pytest.mark.parametrize("failure", ["missing signal", "no restart", "replaced", "loop"])
+def test_crash_cannot_pass_on_an_unverified_fault(lab, monkeypatch, failure):
+    make, _ = lab
+    instance = make(vm="c")
+    sent = []
+
+    def docker(*args, **kwargs):
+        if args[0] == "exec":
+            sent.append(True)
+            return "" if failure == "missing signal" else "23"
+        if "RestartCount" not in args[-2]:
+            return instance.prefix
+        if not sent:
+            return "id true 1 old"
+        return {"no restart": "id true 1 old", "replaced": "other true 2 next",
+                "loop": "id true 3 next"}[failure]
+
+    monkeypatch.setattr(three_vm, "docker", docker)
+    ticks = iter([0, 91])
+    monkeypatch.setattr(three_vm.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(ValueError):
+        instance.crash()

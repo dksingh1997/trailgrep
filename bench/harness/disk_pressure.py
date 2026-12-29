@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import threading
+from contextlib import closing
 from pathlib import Path
 
 from trailgrep.cluster.ingestnode import Claimer, NodeSettings, job_status
@@ -29,6 +30,38 @@ def isolated():
     mounted = any(line.split()[4] == str(ROOT) and " - tmpfs " in line
                   for line in Path("/proc/self/mountinfo").read_text().splitlines())
     return mounted and shutil.disk_usage(ROOT).total == 32 * MIB and not any(ROOT.iterdir())
+
+
+def _fill(stream):
+    try:
+        for _ in range(34):
+            stream.write(bytes(MIB))
+    except OSError as err:
+        if err.errno == errno.ENOSPC:
+            return
+        raise
+    raise RuntimeError("ENOSPC injection did not happen")
+
+
+def _full_disk_ingest(ingest, pad, failures):
+    """Fill the isolated disk after admission. Free it before saving error state."""
+    def attempt(*args, **kwargs):
+        try:
+            with pad.open("xb", buffering=0) as stream:
+                _fill(stream)
+                try:
+                    return ingest(*args, **kwargs)
+                except Exception as err:
+                    cause = err
+                    while cause is not None:
+                        if isinstance(cause, OSError) and cause.errno == errno.ENOSPC:
+                            failures.append(cause.errno)
+                            break
+                        cause = cause.__cause__ or cause.__context__
+                    raise
+        finally:
+            pad.unlink(missing_ok=True)
+    return attempt
 
 
 def run():
@@ -57,15 +90,14 @@ def run():
     require(first["events"] == 100, "seed failed")
     add(1)
     pad = ROOT / "pad"
+    failures = []
+    with closing(open_engine("chunk", settings.engine_url, scan_workers=0)) as local:
+        local.ingest = _full_disk_ingest(local.ingest, pad, failures)
+        failed = Claimer(settings, threading.Event(), engine=local).run()
+    require(failures and not failed["ok"] and not failed["events"],
+            "writer did not encounter ENOSPC during ingest")
     with pad.open("xb", buffering=0) as stream:
-        try:
-            for _ in range(34):
-                stream.write(bytes(MIB))
-        except OSError as err:
-            if err.errno != errno.ENOSPC:
-                raise
-        else:
-            raise RuntimeError("ENOSPC injection did not happen")
+        _fill(stream)
         # Leave room for housekeeping, still below the 4 MiB admission floor.
         stream.truncate(30 * MIB)
     try:
@@ -88,7 +120,7 @@ def run():
         engine.close()
     replay = write()
     require(replay["ok"] and not replay["events"], "unexpected replay")
-    print(json.dumps(dict(enospc=True, paused=paused["events"], resumed=resumed["events"],
+    print(json.dumps(dict(enospc=bool(failures), paused=paused["events"], resumed=resumed["events"],
                           replay=replay["events"], final=status["events"], held=status["held"])))
 
 

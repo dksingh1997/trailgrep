@@ -1,38 +1,75 @@
 # Checking full 24 GB Docker runs
 
-Run this command at the repository root with the per-run `metrics.json` files
-from the paired-failure benchmark. The paths below illustrate a directory layout.
-Each file represents a separate execution from a clean starting state. Keep the
-hardware, CPU and memory limits, input, image build flags and other load fixed.
-Alternate base and candidate runs to reduce drift. Use three or more of each
-when possible. A single run on either side is accepted with a note.
+Run from the repository root with at least three independent timed runs of
+each revision. Alternate baseline and candidate on the same idle hardware.
+Keep input, CPU and memory limits, build flags and workload fixed. Each run
+starts with an empty store and records the full Git SHA. One side must contain
+exactly one revision and the other side a different revision.
+
+## Build the timed evidence
+
+The offline producer reads an existing paired-kill timed capture. It neither
+starts Docker nor estimates throughput from the paced fleet clients. Keep
+original captures private. Use an independent source inventory containing
+`files`, `raw_bytes`, `events`, `source_sha256_matches`, `create`, `denied`
+and `groups` (the top ten event names mapped to counts). The first four values
+must be 200, 23892234520, 19392070 and 200.
+
+```sh
+export PYTHONPATH="$PWD/src:$PWD"
+python3 -m bench.harness.timed_metrics \
+  --run "$capture" --oracle "$verified_source" --out "$capture/metrics.json"
+```
+
+The capture contains a `revision` file, controller `events.jsonl` and `logs/`.
+Keep command start, exit, kill request, kill, restart, inventory and completion
+events with timestamps on one clock. Supply the original command outputs
+(`health`, `status`, `restatus`, `restart0` through `restart5`, `verify`,
+`verified_fields`, `runendstats`) as `.out` files. Include the `WRITE` records
+from each writer and replacement and `AT_SCAN` records from the killed readers
+in their `.err` files. Preserve all JSON lines from the single-client phases
+(`known`, `bench`, `cold`, `swept_check`, `size`, `runwarmer`), both `mixed` and
+`drill` streams and four streams per `pressure`, `varied`, `runfresh`, `runrepeat`
+and `runsteady` phase. Multi-client filenames have zero-based suffixes, for
+example `runsteady0.out`. The recorder layout uses six writers, batches of
+16,000, 64 partitions and 30-second leases. The producer validates outcomes,
+recomputes latencies and rates, and refuses to overwrite existing evidence.
+The capture controller for the historical runs is external to this repository.
+
+## Compare the two revisions
+
+Store the per-run summaries in the layout below. Include candidate fleet
+reports for **both** monitored plans. Repeat the Docker procedure below to
+produce them. A report whose revision differs from the timed candidate fails.
 
 ```sh
 python3 -m bench.harness.regression \
-  --base bench/out/base-1/metrics.json bench/out/base-2/metrics.json \
-  --candidate bench/out/test-1/metrics.json bench/out/test-2/metrics.json \
-  --drills bench/out/fleet-1/report.json bench/out/fleet-2/report.json \
+  --base bench/out/evidence/base/*/metrics.json \
+  --candidate bench/out/evidence/candidate/*/metrics.json \
+  --drills bench/out/evidence/drills/*/report.json \
   --out bench/out/comparison.json
 ```
 
-Omit `--drills` when the separate `bench.harness.fleet_drills` suite has not run.
-The output records this omission. Each optional file must be a raw `report.json`
-from that suite. The paired kills in every `metrics.json` remain mandatory.
-The tool reads existing evidence and writes a JSON verdict to standard output.
-The optional `--out` file receives the same JSON. It includes the revisions in
-input order and excludes local file names, exception text and log content.
+To run the same gate in CI, make the three directories under `evidence/`
+available at the root of a same-repository Actions artifact named
+`trailgrep-benchmark-evidence`. Dispatch the **Benchmark evidence** workflow
+at the candidate SHA and supply the numeric ID of the run that produced the
+artifact. It downloads only that artifact and fails on revision mismatch,
+missing evidence, correctness failures or performance regressions. This is
+a manual evidence check. Normal pull requests run the gate's regression tests
+without needing the private data. Never upload raw capture logs or source data.
 
 ## Reading the verdict
 
 | Exit | Meaning | Next action |
 | --- | --- | --- |
-| 0 | All supplied runs passed and median changes were within tolerance. | Retain the underlying logs, measurements and verdict. |
+| 0 | All evidence passed. Medians and individual runs were within tolerance. | Retain the underlying logs, measurements and verdict. |
 | 1 | A performance limit was exceeded. | Inspect `soft_failures` and the per-metric deltas, then repeat under the same conditions. |
 | 2 | Evidence was missing, inconsistent or failed a correctness check, or the invocation was invalid. | Inspect `hard_failures` or the command usage. Correct the problem and rerun before comparing. |
 
 Every run has equal weight. The gate takes the median of each per-run metric,
 including the median of the reported p95s. It reports the signed percentage
-change relative to the baseline. The default allows exactly 5% degradation.
+change relative to the baseline. The default allows up to 5% degradation in the median. An individual candidate run more than twice this threshold worse than the baseline median also fails.
 Use `--tolerance-percent` only when declaring a different threshold in advance.
 
 | Measurement | Source | Regression |
@@ -51,7 +88,7 @@ change in the additional storage percentage.
 ## What must be present
 
 - The same workload configuration and read query families across all runs.
-  Timed pressure and warm phases must each contain at least 60 seconds of work.
+  Timed pressure and warm phases must each contain at least 60 seconds of work. Each phase's duration may vary by at most two seconds across runs.
   The standard benchmark also records fixed sample counts and 13 page types.
 - The full 200 files, 23,892,234,520 input bytes and 19,392,070 events. Both job
   statuses must be complete. Restart must add nothing. The ID audit and the
@@ -61,7 +98,7 @@ change in the additional storage percentage.
   interrupted scans, exact reroutes and reader replacement. Interrupted internal
   RPCs can be retried. A partial or failed user search fails the entire gate.
 - Zero query count, shape, ordering, completeness or monotonicity failures.
-  Every run must pass before any median is reported. Supplied drill reports
+  Every run must pass before any median is reported. Mandatory drill reports
   also need successful windows, zero skipped drills, no errors or stale,
   wrong or partial results, and complete ingest, merge and sweep audits.
   The automatic paired crash plan has no quiet search phase. It must instead
@@ -139,3 +176,44 @@ paced clients' request rate as the maximum warm throughput.
 
 The [three-VM procedure](three-vm-validation.md) covers testing against
 external object storage, TLS, the eight-hour soak and provider cleanup.
+
+## Validate the soak separately
+
+```sh
+python3 -m bench.harness.soak --out bench/out/soak-8h --duration-seconds 28800
+python3 -m bench.harness.soak --out bench/out/soak-8h --verify
+```
+
+Preserve both `report.json` and `samples.jsonl`. Only a completed run of at
+least eight hours with sufficient windows qualifies. The verifier replays
+each sample, checks traffic totals and compares the growth verdict with the
+final report. Stopping a longer job after eight hours leaves failed evidence.
+The RSS check measures growth from the first idle sample and the lowest
+rolling median. It also flags growth above 75% of the allowance sustained
+for three full window lengths. This is a resource budget, not a leak proof.
+
+## Reproduce storage failures with synthetic data
+
+Run `PYTHONPATH=src python3 -m bench.harness.store_isolation` on an idle host.
+This starts an S3 stand-in on a random loopback port, disables connection
+reuse, closes the listener and verifies that a cold read and a write stay
+pending across 20 seconds offline. With eight attempts the reader must see
+one complete snapshot. A fresh reader and a deep audit must see all 100
+distinct rows. The product default of five attempts can exhaust its retry
+budget during this outage. For the full Docker variant, reuse the fleet
+command above with a fresh output path and tag and add
+`--monitor --plan store-away --set TRAILGREP_BUCKET_ATTEMPTS=8`. This is an
+additional test and cannot substitute for the two required plans.
+
+For a real disk-full test, use a local Python image, no network and a fresh
+disposable 32 MiB tmpfs. It must see ENOSPC inside a writer call, refuse to
+write below the disk floor, resume with 100 new rows, verify all 200 records
+and write zero on replay.
+
+```sh
+docker run --rm --network none --pull never --tmpfs /tg-test-disk:rw,size=32m \
+  -v "$PWD/src:/work/src:ro" -v "$PWD/bench/harness:/work/bench/harness:ro" \
+  -v "$PWD/tests/ingest:/work/tests/ingest:ro" -w /work \
+  -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/work/src:/work \
+  --entrypoint python python:3.9-slim-bookworm -m bench.harness.disk_pressure
+```

@@ -1,4 +1,4 @@
-"""Gate repeated full 24 GB Docker metrics and optional fleet drill reports."""
+"""Gate repeated full 24 GB Docker metrics and mandatory fleet drill reports."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ import json
 import math
 import re
 import statistics
+from collections import Counter
 from pathlib import Path
+
+from . import fleet_drills
 
 EVENTS = 19_392_070
 RAW_BYTES = 23_892_234_520
@@ -92,7 +95,7 @@ def _reads(run):
 
 
 def _metrics(run):
-    _require(re.fullmatch(r"[a-fA-F0-9]{7,64}", run["commit"]), "invalid revision")
+    _require(re.fullmatch(r"[a-f0-9]{40}", run["commit"]), "invalid revision")
     cfg = run["config"]
     workers = cfg["workers_per_reader"]
     _require(isinstance(workers, list) and len(workers) >= 2 and all(map(_integer, workers))
@@ -154,16 +157,33 @@ def _drills(report):
     _require(_positive(summary["ingest_seconds"]) and summary["drills_skipped"] == []
              and summary["tracebacks_in_logs"] == {}, "incomplete drills or logged tracebacks")
     audits = summary["audits"]
-    _require({a["label"] for a in audits} >= {"after_ingest", "after_merge", "after_sweep"},
-             "missing drill audits")
+    _require([a["label"] for a in audits] == ["after_ingest", "after_merge", "after_sweep"],
+             "missing, duplicate or unordered drill audits")
     for audit in audits:
         _counts(audit, "audit", ("missing", "extra", "changed", "rc"), events=EVENTS)
     _require(report["drills"] and all(d["error"] is None and d["kind"] and d["target"]
                                      for d in report["drills"]), "missing or failed drill")
     windows = [summary["answers"], summary["while_ingesting"], *report["drills"]]
-    if summary["search_quiet"] is not None:
+    _require(_integer(summary.get("node_samples")) and
+             re.fullmatch(r"[a-f0-9]{40}", str(report.get("commit", ""))),
+             "missing node monitoring or drill revision")
+    convergence = summary["seconds_until_every_client_saw_every_event"]
+    _require(type(convergence) in (float, int) and 0 <= convergence <= fleet_drills.CONVERGE_SECONDS,
+             "missing or late client convergence")
+    if report.get("plan") == "standard":
+        def key(phase, kind, target, options):
+            return phase, kind, target, json.dumps(options, sort_keys=True)
+
+        expected = [key("ingest", kind, target, opts) for _, kind, target, opts in fleet_drills.INGEST_PLAN]
+        expected += [key("search", kind, target, opts) for kind, target, opts in fleet_drills.SEARCH_PLAN]
+        got = [key(d.get("phase"), d["kind"], d["target"], d["options"]) for d in report["drills"]]
+        _require(Counter(got) == Counter(expected) and summary["search_quiet"] is not None,
+                 "incomplete standard drill matrix")
         windows.append(summary["search_quiet"])
-    elif all(d["kind"] == "auto_crash" for d in report["drills"]):
+    elif report.get("plan") == "paired-auto" and all(
+            d["kind"] == "auto_crash" and d.get("phase") == "ingest" and d["options"] == {}
+            for d in report["drills"]):
+        _require(summary["search_quiet"] is None, "unexpected automatic drill window")
         # The automatic pair plan exercises the whole ingest with two live
         # clients. It has no separate search-only phase.
         expected = {"writer1,reader1", "writer2,reader2"}
@@ -180,7 +200,7 @@ def _drills(report):
                 _require(_integer(info["before"], 0) and _integer(info["after"])
                          and info["after"] == info["before"] + 1, "missing automatic restart")
     else:
-        raise EvidenceError("missing search-only window")
+        raise EvidenceError("unknown or inconsistent drill plan")
     for window in windows:
         _require(_integer(window["answers"]) and _integer(window["ok"])
                  and window["ok"] == window["answers"], "drill window has unverified searches")
@@ -203,9 +223,12 @@ def compare(base, candidate, drills=(), tolerance=5.0):
     revisions = {"base": [], "candidate": []}
     seen = set()
     workload = None
+    durations = {"pressure": [], "runsteady": []}
+    drill_plans = set()
+    measured = set()
     for group, files in (("base", base), ("candidate", candidate), ("drills", drills)):
-        if not files and group != "drills":
-            hard.append(f"{group} requires at least one metrics file")
+        if len(files) < 3 and group != "drills":
+            hard.append(f"{group} requires at least three metrics files")
         for i, path in enumerate(files, 1):
             label = f"{group}[{i}]"
             try:
@@ -218,8 +241,19 @@ def compare(base, candidate, drills=(), tolerance=5.0):
                 seen.add(key)
                 if group == "drills":
                     _drills(run)
+                    _require(set(revisions["candidate"]) == {run["commit"]},
+                             "drill revision differs from candidate")
+                    drill_plans.add(run["plan"])
                     continue
                 metrics = _metrics(run)
+                # Do not count a repeated measurement as an independent run
+                # simply because an unused audit field or metadata was edited.
+                identity = (*metrics.values(), run["nodes"]["runendstats"]["scans"],
+                            run["read"]["runsteady"]["n"], run["queries"]["all"])
+                _require(identity not in measured, "duplicate measured run")
+                measured.add(identity)
+                for phase, seconds in durations.items():
+                    seconds.append(run["read"][phase]["seconds"])
                 config = (run["config"], {k: set(v["queries"]) for k, v in run["read"].items()})
                 if workload is None:
                     workload = config
@@ -232,15 +266,19 @@ def compare(base, candidate, drills=(), tolerance=5.0):
                 hard.append(f"{label} missing {exc.args[0]}")
             except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                 hard.append(f"{label} unreadable or invalid report")
-    if not drills:
-        notes.append("Optional fleet drill reports were not supplied")
+    if drill_plans != {"standard", "paired-auto"}:
+        hard.append("need both standard and automatic paired recovery reports")
+    for group, commits in revisions.items():
+        if len(set(commits)) > 1:
+            hard.append(f"{group} includes multiple revisions")
+    if set(revisions["base"]) & set(revisions["candidate"]):
+        hard.append("base and candidate must be distinct revisions")
+    for phase, seconds in durations.items():
+        # A fixed issue window may drain in-flight requests at the end.
+        if seconds and max(seconds) - min(seconds) > 2:
+            hard.append(f"{phase} elapsed windows differ by more than two seconds")
     comparison = {}
     if not hard:
-        for group, commits in revisions.items():
-            if len(commits) == 1:
-                notes.append(f"{group} has only one run")
-            if len(set(commits)) > 1:
-                notes.append(f"{group} includes multiple revisions")
         for name in values["base"][0]:
             a, b = (statistics.median(row[name] for row in values[g]) for g in values)
             delta = (b - a) / a * 100
@@ -252,6 +290,11 @@ def compare(base, candidate, drills=(), tolerance=5.0):
             higher = name in HIGHER_IS_BETTER
             if (-delta if higher else delta) > tolerance + 1e-10:
                 soft.append(f"{name} changed by {delta:+.3f}%")
+            else:
+                worst = (min if higher else max)(row[name] for row in values["candidate"])
+                loss = (a - worst if higher else worst - a) / a * 100
+                if loss > 2 * tolerance + 1e-10:
+                    soft.append(f"{name} regressed by {loss:.3f}% in an individual run")
             comparison[name] = {"base": round(a, 6), "candidate": round(b, 6),
                                 "delta_pct": round(delta, 5), "higher_is_better": higher}
     return {"passed": not (hard or soft), "hard_failures": hard, "soft_failures": soft,

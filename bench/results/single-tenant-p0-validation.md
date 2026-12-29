@@ -2,7 +2,14 @@
 
 Local branch `reliability/p0-production` based on `fix-ci`. The release comparison uses code from `aae775aebcc4` and baseline `1dd32782a481`. Later commits change the soak default, test coverage, documentation and evidence. See the [54-item checklist](single-tenant-p0-checklist.md), [per-run data](single-tenant-p0-validation.json), [local test instructions](../harness/regression.md) and [three-VM cloud runbook](../harness/three-vm-validation.md).
 
-**Correctness passed locally.** Four failure runs completed 11,629 successful searches and 12 clean audits of 19,392,070 events each. In four paired crashes, both the reader and the writer returned to readiness automatically in 4.18–7.11 s. A separate TLS rehearsal on a local S3-compatible server passed 1,998 queries and both audits. The native engine also passed the revised eight-hour resource window. The worst fault-window p95 reached 16.63 seconds. Real cloud and whole-VM behavior remain unverified.
+**Historical observations only.** These runs predate the stricter evidence gate.
+The historical fleet reports lack the required revision and several fault checks.
+The original soak jobs ended with failed status. These results cannot certify
+a new revision. A current release verdict requires a new run of both monitored
+plans and a completed soak. The comparison labels below describe the original
+median-only gate.
+
+Four failure runs completed 11,629 successful searches and 12 clean audits of 19,392,070 events each. In four paired crashes, both the reader and the writer returned to readiness automatically in 4.18–7.11 s from the first signal, or 4.71–7.81 s from the harness drill start. A separate TLS rehearsal on a local S3-compatible server passed 1,998 queries and both audits. Three native engine runs supplied eight-hour observation windows. The worst fault-window p95 reached 16.63 seconds. Real cloud and whole-VM behavior remain unverified.
 
 ## Performance against fix-ci
 
@@ -95,7 +102,7 @@ All 11,629 measured answers were successful, exact and complete. There were no s
 
 The automatic plan killed the application processes in one reader and one writer together, then repeated on a different pair. Across the two runs all eight container restart counts advanced exactly once. From the first signal until both roles were ready took **4.48, 4.18, 7.11 and 6.92 seconds**. The largest gap between signals in a pair was 201 ms. Both planners returned verified results before, during and after each fault. These runs used Docker restart policies with no manual restart or editing of leases, receipts or checkpoints.
 
-The standard runs exercised paused processes, disconnections, CPU starvation, memory constraints, worker death and stalls, simultaneous writer loss, reader loss including all readers together, store pauses and restarts, client interruption, rolling recovery and cleanup. Resource limits are not proof that the kernel killed a process for exceeding memory. When all readers were down, clients could use local fallback. A storage pause produced a 14.76 s search p95 in one run. Some requests outlast the pause. Deadlines longer than the tested interruptions help preserve availability. A longer outage can return an explicit error.
+The standard runs exercised paused processes, disconnections, CPU starvation, memory constraints, worker death and stalls, simultaneous writer loss, reader loss including all readers together, store pauses and restarts, client interruption, rolling recovery and cleanup. Resource limits are not proof that the kernel killed a process for exceeding memory. When all readers were down, clients could use local fallback. A storage pause produced a 14.76 s search p95 in one run. Some requests outlast the pause. Deadlines longer than the tested interruptions help preserve availability. These runs did not isolate the store for an extended outage. A longer outage can return an explicit error.
 
 The timed runs separately kill a writer before its receipt and another after publication but before progress is recorded. Each time they also kill a reader in a scan. They check exit 137, overlapping requests, interrupted work and exact reroutes. The controller launches replacement processes, with the replacement reader deliberately delayed about eight seconds. The separate automatic plan is the evidence for restart behavior.
 
@@ -103,7 +110,7 @@ The timed runs separately kill a writer before its receipt and another after pub
 
 The [three-VM runbook](../harness/three-vm-validation.md) was rehearsed using three groups of containers on one internal bridge. Private container IPs replaced host port forwarding. The rehearsal used a temporary CA, certificate validation, request signing and authenticated metrics. Metrics probes without the credential had to return 401. The local SeaweedFS endpoint used HTTP on that private bridge. It is a separate S3-compatible implementation from the Python store used for the timing and failure tables.
 
-- All three conditional-write probes passed. Exactly one of four competing writers won each race. All 200 staged objects passed independent readback. An older MinIO build from May 2022 failed the conditional-write test. Reject a store that fails this probe.
+- All three conditional-write probes passed. Exactly one of four competing writers won each race. All 200 staged objects passed independent readback. No output was retained for the earlier MinIO attempt, so its outcome is unverified. Reject a store that fails this probe.
 - While ingesting, the exercise killed one reader and two writers together on host B, then on C. All three processes on each host restarted once. Readiness checks took 4.50 s and 8.84 s including restart observation and authenticated probes.
 - Both clients passed the checks before, during and after both faults. Across 1,998 answers the measured rate was 1.27 queries/s with pacing, p50 153 ms, p95 3.66 s and p99 8.29 s. The two 35-second fault observation windows contained 72 and 54 correct responses. The import took 1,061.75 s including startup and status polling.
 - All files completed, no leases remained held, and idle replay wrote nothing. Both deep checks found 19,392,070 events and zero unresolved receipts. Compaction changed 26 live segments to 13 and 2,438 chunks to 2,436. The independent source audits both passed.
@@ -120,7 +127,7 @@ The soak target changed from 24 to eight hours while these jobs were running. Ea
 | d9196be | 2 s | 28,831 s | 464 | 3,682,304 | 28,768 | 33.17 MiB |
 | c7cec1b | 1 s | 28,835 s | 464 | 7,109,888 | 56,607 | 41.95 MiB |
 
-All three windows passed. With two writers and two readers in one persistent process, each cycle performed concurrent traffic, checked filtered and unfiltered counts before and after compaction, dropped the scratch index and measured after two idle seconds. The first three samples warm the process. Subsequent three-sample medians are compared with the first post-warmup median. Limits are 64 MiB RSS, two threads, four descriptors, four files and 4 MiB of scratch storage. All four non-RSS growth measures stayed at zero. The latest window ended at 32.14 MiB RSS with five threads and five open descriptors.
+All three selected windows met the historical thresholds. None of the three original jobs completed successfully. With two writers and two readers in one persistent process, each cycle performed concurrent traffic, checked filtered and unfiltered counts before and after compaction, dropped the scratch index and measured after two idle seconds. The first three samples warm the process. Subsequent three-sample medians are compared with the first post-warmup median. Limits are 64 MiB RSS, two threads, four descriptors, four files and 4 MiB of scratch storage. All four non-RSS growth measures stayed at zero. The latest window ended at 32.14 MiB RSS with five threads and five open descriptors.
 
 These are in-process native engine measurements on macOS. The latest window predates changes to network handling and scan-child supervision. Those paths require the process-level Docker tests above. This is limited evidence against sustained growth. It cannot establish the absence of leaks in a continuously running distributed service.
 

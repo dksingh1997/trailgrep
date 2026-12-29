@@ -12,7 +12,7 @@ container child processes, HTTP connection pools, and object storage.
 
 samples.jsonl is append-only. report.json is atomically replaced at startup
 and after each cycle. Exit 0 requires a complete run and sufficient samples,
-1 means a failed check, and 2 means there was too little idle data to compare.
+1 means a failed check, and 2 means insufficient data or less than eight hours.
 Set TRAILGREP_CHUNK_NATIVE=require when testing the Rust library.
 """
 
@@ -35,6 +35,8 @@ from typing import Any
 
 from trailgrep import searchguard
 from trailgrep.engine import open_engine
+
+MIN_SOAK_SECONDS = 8 * 3600
 
 
 def _process() -> tuple[int, int, int]:
@@ -75,9 +77,15 @@ class Trend:
         self.latest: deque = deque(maxlen=window)
         self.worst: dict = {}
         self.count = 0
+        self.low: dict = {}
+        self.sustained: dict = {}
+        self.rises: dict = {}
+        self.initial: dict = {}
 
     def observe(self, item: dict) -> dict:
         self.count += 1
+        if self.count == 1:
+            self.initial = dict(item)
         if self.count > self.warmup:
             if len(self.first) < self.window:
                 self.first.append(item)
@@ -89,12 +97,35 @@ class Trend:
         for key in self.limits:
             before = statistics.median(x[key] for x in self.first)
             now = statistics.median(x[key] for x in self.latest)
-            changes[key] = now - before
+            # A high first window must not mask subsequent growth. Keep the
+            # lowest window median, and remember even growth during warm-up
+            # if the entire allowance was already consumed at the first idle.
+            floor = min(self.low.get(key, before), before, now)
+            self.low[key] = floor
+            changes[key] = now - floor
             self.worst[key] = max(self.worst.get(key, 0), changes[key])
+            if key in ("rss_bytes", "rss"):
+                self.worst[key] = max(self.worst[key], now - self.initial[key])
+                # For RSS also catch sustained growth close to the budget.
+                # Require at least 3 full windows of consecutive observations.
+                elevated = changes[key] > 0.75 * self.limits[key]
+                self.rises[key] = self.rises.get(key, 0) + 1 if elevated else 0
+                if self.rises[key] >= 3 * self.window:
+                    self.sustained[key] = True
         return changes
 
     def violations(self) -> list[str]:
-        return [name for name, limit in self.limits.items() if self.worst.get(name, 0) > limit]
+        return [name for name, limit in self.limits.items() if self.worst.get(name, 0) > limit or self.sustained.get(name)]
+
+
+def _status(trend: Trend, elapsed: float, requested: float) -> str:
+    if trend.violations():
+        return "failed"
+    if not trend.worst:
+        return "insufficient_samples"
+    if requested < MIN_SOAK_SECONDS or elapsed < requested:
+        return "insufficient_duration"
+    return "passed"
 
 
 def _read(engine: Any, filtered: bool) -> int:
@@ -163,12 +194,53 @@ def _report(out: Path, report: dict) -> None:
     temporary.replace(out / "report.json")
 
 
+def _limits(args):
+    return {"rss_bytes": args.max_rss_growth_mib << 20, "fds": args.max_fd_growth,
+            "threads": args.max_thread_growth, "disk_bytes": args.max_disk_growth_mib << 20,
+            "files": args.max_file_growth}
+
+
+def verify(out: Path) -> bool:
+    """Replay a completed capture without changing the report or samples."""
+    try:
+        report = json.loads((out / "report.json").read_text())
+        args = argparse.Namespace(**report["config"])
+        limits = _limits(args)
+        if (report["status"] != "passed" or "error_type" in report or limits != report["limits"]
+                or args.window_samples < 3 or args.warmup_samples < 0 or args.batch_events < 1
+                or not math.isfinite(args.duration_seconds) or not math.isfinite(report["elapsed_seconds"])
+                or any(type(n) is not int or n < 0 for n in limits.values())):
+            return False
+        trend = Trend(args.warmup_samples, args.window_samples, limits)
+        totals = dict(events=0, searches=0, batches=0)
+        elapsed, row = 0, None
+        with (out / "samples.jsonl").open() as stream:
+            for line in stream:
+                row = json.loads(line)
+                traffic, idle = row["traffic"], row["idle"]
+                if (row["sample"] != trend.count + 1
+                        or not elapsed < row["elapsed_seconds"] <= report["elapsed_seconds"]
+                        or not 0 < row["cycle_seconds"] <= row["elapsed_seconds"] - elapsed + 0.01
+                        or any(type(traffic[k]) is not int or traffic[k] <= 0 for k in totals)
+                        or traffic["events"] != traffic["batches"] * args.batch_events
+                        or any(type(idle[k]) is not int or idle[k] < 0 for k in limits)
+                        or trend.observe(idle) != row["growth"]):
+                    return False
+                elapsed = row["elapsed_seconds"]
+                for key in totals:
+                    totals[key] += traffic[key]
+        return (_status(trend, elapsed, args.duration_seconds) == "passed"
+                and report["samples"] == trend.count and report["totals"] == totals
+                and report["worst_growth"] == trend.worst and report["violations"] == []
+                and report["last_sample"] == row)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError):
+        return False
+
+
 def run(args: argparse.Namespace) -> int:
     out = args.out
     out.mkdir(parents=True, exist_ok=False)
-    limits = {"rss_bytes": args.max_rss_growth_mib << 20, "fds": args.max_fd_growth,
-              "threads": args.max_thread_growth, "disk_bytes": args.max_disk_growth_mib << 20,
-              "files": args.max_file_growth}
+    limits = _limits(args)
     trend = Trend(args.warmup_samples, args.window_samples, limits)
     totals = {"events": 0, "searches": 0, "batches": 0}
     report = {"status": "running", "started_unix": time.time(), "limits": limits,
@@ -205,8 +277,7 @@ def run(args: argparse.Namespace) -> int:
                     _report(out, report)
             finally:
                 engine.close()
-        report["status"] = ("failed" if trend.violations() else
-                            "passed" if trend.worst else "insufficient_samples")
+        report["status"] = _status(trend, row["elapsed_seconds"], args.duration_seconds)
     except BaseException as exc:
         report.update(status="failed", error_type=type(exc).__name__)
         raise
@@ -214,12 +285,13 @@ def run(args: argparse.Namespace) -> int:
         report["elapsed_seconds"] = time.monotonic() - started
         _report(out, report)
     print(json.dumps(report, sort_keys=True))
-    return {"passed": 0, "failed": 1, "insufficient_samples": 2}[report["status"]]
+    return {"passed": 0, "failed": 1, "insufficient_samples": 2, "insufficient_duration": 2}[report["status"]]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--verify", action="store_true", help="verify saved evidence without starting a run")
     for name, default in [("duration", 28800), ("sample", 60), ("idle", 2), ("pause", 0.1)]:
         parser.add_argument("--%s-seconds" % name, type=float, default=default)
     for name, default in [("readers", 2), ("writers", 2), ("batch-events", 128),
@@ -229,6 +301,10 @@ def main(argv: list[str] | None = None) -> int:
                           ("max-file-growth", 4)]:
         parser.add_argument("--" + name, type=int, default=default)
     args = parser.parse_args(argv)
+    if vars(args).pop("verify"):
+        passed = verify(args.out)
+        print(json.dumps({"verified": passed}))
+        return int(not passed)
     for name, value in vars(args).items():
         if name == "out":
             continue
@@ -239,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             invalid = value < least
         if invalid:
             parser.error("invalid --%s" % name.replace("_", "-"))
+    if args.window_samples < 3:
+        parser.error("use at least three idle samples per window")
     if args.readers + args.writers > 64 or args.batch_events > 16000:
         parser.error("use at most 64 clients and at most 16000 events per batch")
     return run(args)

@@ -253,7 +253,7 @@ FACTS = {"count": 100, "denied": 7, "group": [["A", 60], ["B", 40]],
 
 def verdicts(records, complete=200.0, facts=FACTS):
     seen, last = {}, {}
-    return [drills.classify(dict({"client": "c1", "seconds": 0.1}, **record), facts, complete,
+    return [drills.classify(dict({"client": "c1", "seconds": 0.1, "partial": False, "exact": True}, **record), facts, complete,
                             seen, last) for record in records]
 
 
@@ -297,8 +297,8 @@ def test_groups_are_within_the_truth_before_and_the_truth_after():
 
 def test_what_is_not_a_number_is_judged_by_how_it_ended():
     assert verdicts([{"at": 101, "query": "count", "error": "KeyError: unknown index flaws"},
-                     {"at": 102, "query": "word", "rows": 100},
-                     {"at": 103, "query": "id", "rows": 1},
+                     {"at": 102, "query": "word", "rows": 100, "matched": 100},
+                     {"at": 103, "query": "id", "rows": 1, "matched": 1, "id_matches": True},
                      {"at": 104, "query": "count", "n": 10, "partial": True},
                      {"at": 105, "query": "count", "n": 10},
                      {"at": 106, "query": "count", "error": "KeyError: unknown index flaws"},
@@ -312,7 +312,7 @@ def test_what_is_not_a_number_is_judged_by_how_it_ended():
 
 MANIFEST = {"rows": 100, "denied": 7, "names": {"A": 60, "B": 40},
             "files": [["copy-00/a.json.gz", 100, 10, "0" * 64]]}
-GOOD_AUDIT = {"rc": 0, "events": 100, "missing": 0, "extra": 0, "changed": 0, "segments": 3,
+GOOD_AUDIT = {"expected": 100, "rc": 0, "events": 100, "missing": 0, "extra": 0, "changed": 0, "segments": 3,
               "seconds": 1.0}
 
 
@@ -331,10 +331,12 @@ def a_run():
         {"t": 250, "action": "search_start"},
         {"t": 260, "action": "search_quiet_end"},
         {"t": 270, "action": "drill_start", "phase": "search", "kind": "kill",
-         "target": "reader1", "options": {"back_after": 5}},
+         "target": "reader1", "options": {"back_after": 6}},
         {"t": 280, "action": "drill_end", "phase": "search", "kind": "kill",
          "target": "reader1", "error": None, "states": {}},
+        {"t": 299, "action": "search_end"},
         {"t": 300, "action": "swept", "rc": 0, "said": ""},
+        dict(GOOD_AUDIT, t=302, action="audit", label="after_sweep"),
         {"t": 310, "action": "run_end"},
         {"t": 320, "action": "stopped",
          "states": {"writer1": {"running": False, "exit": 0, "restarts": 2},
@@ -343,7 +345,7 @@ def a_run():
     answers = [
         {"at": 110, "query": "count", "n": 40, "seconds": 0.2},
         {"at": 150, "query": "count", "n": 80, "seconds": 0.2},
-        {"at": 205, "query": "count", "n": 90, "seconds": 0.2},
+        {"at": 205, "query": "denied", "n": 7, "seconds": 0.2},
         {"at": 215, "query": "count", "n": 100, "seconds": 0.2},
         {"at": 255, "query": "denied", "n": 7, "seconds": 0.1},
         {"at": 272, "query": "count", "n": 100, "seconds": 3.0},
@@ -352,16 +354,26 @@ def a_run():
         {"at": 290, "query": "group", "groups": [["A", 60], ["B", 40]], "seconds": 0.4},
         {"at": 305, "query": "denied", "n": 7, "seconds": 0.1},
     ]
-    return events, [dict(record, client="client1") for record in answers]
+    return events, [dict(record, client="client1", partial=False, exact=True) for record in answers]
 
 
 def judged(tmp_path, events, answers, logs=None):
     out = tmp_path / "run"
     (out / "logs").mkdir(parents=True)
     (out / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in events))
+    ingest, search = drills.only_kinds(*drills.plan_of("smoke", 1), kinds="kill")
+    plan = dict(plan="smoke", seed=1, only="kill", writers=1, readers=1, monitor=False,
+                phases=["search", "merge", "sweep"], ingest=ingest, search=search,
+                merge_kills=[], commit="a" * 40)
+    (out / "plan.json").write_text(json.dumps(plan))
     text = "".join(json.dumps(line) + "\n" for line in answers)
-    # The last line of a client that was stopped while it wrote is left out.
-    (out / "logs" / "client1.jsonl").write_text(text + '{"at": 306, "client": "cli')
+    (out / "logs" / "client1.jsonl").write_text(text)
+    if answers:
+        for who, times in (("client2", [110, 205, 254, 305]), ("client3", [254, 305])):
+            extra = [dict(at=t, client=who, query="count", n=40 if t < 200 else 100,
+                          seconds=0.1, partial=False, exact=True) for t in times]
+            (out / "logs" / (who + ".jsonl")).write_text(
+                "".join(json.dumps(line) + "\n" for line in extra))
     for name, said in (logs or {}).items():
         (out / "logs" / name).write_text(said)
     report = drills.judge(str(out), MANIFEST)
@@ -377,11 +389,11 @@ def test_a_run_in_which_nothing_was_lost_passes_and_says_what_the_drills_cost(tm
     summary = report["summary"]
     assert summary["ingest_seconds"] == 100.0
     assert summary["seconds_until_every_client_saw_every_event"] == 15.2
-    assert summary["answers"]["answers"] == 9 and summary["answers"]["errors"] == 0
-    assert summary["answers"]["stale"] == 1 and summary["answers"]["wrong"] == 0
-    assert summary["while_ingesting"]["answers"] == 2
-    assert summary["search_quiet"]["answers"] == 1 and summary["search_quiet"]["errors"] == 0
-    assert [audit["label"] for audit in summary["audits"]] == ["after_ingest", "after_merge"]
+    assert summary["answers"]["answers"] == 15 and summary["answers"]["errors"] == 0
+    assert summary["answers"]["stale"] == 0 and summary["answers"]["wrong"] == 0
+    assert summary["while_ingesting"]["answers"] == 3
+    assert summary["search_quiet"]["answers"] == 3 and summary["search_quiet"]["errors"] == 0
+    assert [audit["label"] for audit in summary["audits"]] == ["after_ingest", "after_merge", "after_sweep"]
     assert summary["restarts"] == {"writer1": 2}
     assert summary["tracebacks_in_logs"] == {"store.log": 2}
     assert summary["most_memory_bytes"] == {}
@@ -460,7 +472,7 @@ def test_what_makes_a_run_fail(tmp_path):
             [dict(line, action="ingest_incomplete") if line["action"] == "ingest_complete"
              else line for line in events], answers),
         "1 answers were wrong": (events, answers + [
-            {"at": 307, "client": "client1", "query": "count", "n": 99, "seconds": 0.1}]),
+            {"at": 307, "client": "client1", "query": "count", "n": 99, "seconds": 0.1, "partial": False, "exact": True}]),
         "the audit after_ingest found": (
             [dict(line, missing=1) if line.get("label") == "after_ingest" else line
              for line in events], answers),
@@ -486,7 +498,7 @@ def test_what_makes_a_run_fail(tmp_path):
     for number, (text, (lines, records)) in enumerate(sorted(cases.items())):
         report = judged(tmp_path / str(number), lines, records)
         assert report["passed"] is False, text
-        assert len(report["hard_failures"]) == 1 and text in report["hard_failures"][0], \
+        assert any(text in failure for failure in report["hard_failures"]), \
             (text, report["hard_failures"])
 
 
@@ -500,17 +512,17 @@ def test_a_client_that_was_killed_and_came_back_is_read_line_by_line(tmp_path):
     text = "\n".join(lines[:4]) + '\n{"at": 216, "client": "cli\n\n' + "\n".join(lines[4:])
     (out / "logs" / "client1.jsonl").write_text(text + "\n")
     report = drills.judge(str(out), MANIFEST)
-    assert report["summary"]["answers"]["answers"] == 9 and report["passed"] is True
+    assert report["summary"]["answers"]["answers"] == 9 and not report["passed"]
+    assert "malformed or misattributed client evidence" in report["hard_failures"]
     assert ("kill", "client2", {"back_after": 5}) in drills.SEARCH_PLAN
 
 
-def test_a_drill_whose_time_came_after_the_last_file_is_a_note(tmp_path):
+def test_a_drill_whose_time_came_after_the_last_file_fails_the_run(tmp_path):
     events, answers = a_run()
     events = change(events, "ingest_complete", skipped=[["kill_process", "writer6"]])
     report = judged(tmp_path, events, answers)
-    assert report["passed"] is True and report["hard_failures"] == []
-    assert report["notes"] == ["the drill kill_process on writer6 was not run: every file "
-                               "was in before its time"]
+    assert not report["passed"]
+    assert "incomplete ingest drill schedule" in report["hard_failures"]
     assert report["summary"]["drills_skipped"] == [["kill_process", "writer6"]]
 
 
@@ -547,12 +559,12 @@ def test_a_writer_that_was_told_to_stop_while_it_started_is_a_note(tmp_path):
         assert report["passed"] is False and text in report["hard_failures"][0]
 
 
-def test_a_drill_that_could_not_be_done_is_a_note_and_no_failure(tmp_path):
+def test_a_drill_that_could_not_be_done_fails_the_run(tmp_path):
     events, answers = a_run()
     events = change(events, "drill_end", error="DrillError: docker exec: no such process")
     report = judged(tmp_path, events, answers)
-    assert report["passed"] is True
-    assert report["notes"] == ["the drill kill on reader1 could not be done as planned: "
+    assert not report["passed"]
+    assert report["hard_failures"] == ["the drill kill on reader1 could not be done as planned: "
                                "DrillError: docker exec: no such process"]
     assert report["drills"][0]["error"].startswith("DrillError")
 
@@ -653,7 +665,8 @@ def test_a_kill_starts_every_node_again_also_when_one_was_down_already(tmp_path,
         return ""
 
     monkeypatch.setattr(fleet, "docker", docker)
-    fleet._kill(["writer1", "writer2"], back_after=3)
+    with pytest.raises(drills.DrillError, match="not running"):
+        fleet._kill(["writer1", "writer2"], back_after=3)
     assert calls == [(("kill", "tgd-x-writer1", "tgd-x-writer2"), False),
                      (("start", "tgd-x-writer1", "tgd-x-writer2"), True)]
     assert drills.Fleet._kill_all is drills.Fleet._kill
@@ -717,7 +730,7 @@ def test_paired_modes_are_distinct_and_always_observed(tmp_path, monkeypatch, au
     assert ("--init" in command) is automatic
     assert pairs(command, "--restart") == ["on-failure"]
     assert "--init" not in fleet.words("tools", ["-c", "pass"])
-    args = ["run", option, "--raw", fleet.raw, "--oracle", fleet.oracle, "--out", fleet.out,
+    args = ["run", option, "--revision", "f" * 40, "--raw", fleet.raw, "--oracle", fleet.oracle, "--out", fleet.out,
             "--phases", "ingest-drills,merge,sweep"]
     with pytest.raises(SystemExit):
         drills._parser().parse_args(args + ["--paired" if automatic else "--paired-auto"])
@@ -913,6 +926,7 @@ def test_monitor_waits_for_publication_but_does_not_swallow_storage_errors(tmp_p
 
 def test_full_count_before_completion_poll_cannot_prove_convergence(tmp_path):
     events, answers = a_run()
+    answers[2]["query"] = "count"
     answers[1]["n"] = answers[2]["n"] = 100
     report = judged(tmp_path, events, answers)
     assert report["summary"]["seconds_until_every_client_saw_every_event"] == 5.2
@@ -943,7 +957,7 @@ def test_published_index_requires_complete_verified_answers(tmp_path, defect):
 ])
 def test_page_counts_and_requested_id_are_checked_after_convergence(record, expect):
     facts = dict(names={"CreateKeyPair": 200})
-    assert drills.classify(dict(record, at=201, client="one"), facts, 200,
+    assert drills.classify(dict(record, at=201, client="one", exact=True, partial=False), facts, 200,
                            {"one": True}, {}) == expect
 
 
@@ -958,3 +972,67 @@ def test_report_does_not_copy_credentials_or_untrusted_values_from_settings():
     with pytest.raises(drills.DrillError) as caught:
         drills.settings_of(["invalid=private"])
     assert "private" not in str(caught.value)
+
+@pytest.mark.parametrize("defect", ["absent", "audit", "phase", "start", "end", "drill", "client",
+                                    "identity", "convergence", "stale", "metric"])
+def test_evidence_removed_from_otherwise_good_run_fails(tmp_path, defect):
+    events, answers = a_run()
+    assert judged(tmp_path, events, answers)["passed"]
+    out = tmp_path / "run"
+    if defect == "absent":
+        (out / "plan.json").unlink()
+    elif defect == "client":
+        (out / "logs/client2.jsonl").write_text("")
+    elif defect == "identity":
+        (out / "logs/client3.jsonl").write_text((out / "logs/client1.jsonl").read_text())
+    elif defect == "convergence":
+        (out / "logs/client1.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in answers if r["at"] < 200))
+    elif defect == "stale":
+        answers[2].update(query="count", n=99)
+        (out / "logs/client1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in answers))
+    elif defect == "metric":
+        plan = json.loads((out / "plan.json").read_text())
+        (out / "plan.json").write_text(json.dumps(dict(plan, monitor=True)))
+        events.append(dict(t=101, action="node_sample", rc=0, nodes={
+            name: dict(up=True, ready=True) for name in ("writer1", "reader1")}))
+        events.extend(dict(t=t, action="node_sample", rc=1, nodes={}) for t in range(102, 300, 5))
+    else:
+        drop = {"audit": ["audit"], "phase": ["merged"], "start": ["drill_start"],
+                "end": ["drill_end"], "drill": ["drill_start", "drill_end"]}[defect]
+        events = [e for e in events if e["action"] not in drop]
+    (out / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    assert not drills.judge(str(out), MANIFEST)["passed"]
+
+
+@pytest.mark.parametrize("record", [
+    dict(query="id", rows=1, matched=1), dict(query="word", rows=1),
+    dict(query="name:Unknown", n=7), dict(query="count"), dict(query="count", n=True),
+    dict(query="group", groups=[["A", 1]]), dict(query="group", groups=[["A", 1], ["A", 1]]),
+])
+def test_incomplete_or_unknown_answers_never_count_as_verified(record):
+    assert verdicts([dict(record, at=218)]) != ["ok"]
+
+
+@pytest.mark.parametrize("kind,target,options", [
+    ("oom", "writer5", {"hold": 0}), ("kill", "writer1", {"back_after": 0}),
+    ("stall", "reader9", {"hold": 0}), ("burn", "writer2", {"hold": 0.01}),
+])
+def test_fault_must_actually_have_been_applied(tmp_path, monkeypatch, kind, target, options):
+    fleet = fleet_of(tmp_path)
+    events = []
+    monkeypatch.setattr(fleet, "mark", lambda action, **details: events.append((action, details)))
+    monkeypatch.setattr(fleet, "docker", lambda *words, **kwargs:
+                        "true 0 0 false" if words[0] == "inspect" else "")
+    fleet.limits["writer5"] = (2, "4g")
+    fleet.drill("ingest", kind, target, options)
+    assert events[-1][0] == "drill_end" and events[-1][1]["error"] == "DrillError"
+
+
+def test_truncated_event_stream_replaces_old_verdict(tmp_path):
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "report.json").write_text('{"passed":true}')
+    (out / "events.jsonl").write_text('{"action":')
+    assert not drills.judge(str(out), MANIFEST)["passed"]
+    assert json.loads((out / "report.json").read_text())["passed"] is False

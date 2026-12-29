@@ -76,7 +76,7 @@ def engine(index: Path) -> Any:
                        background_maintenance=False)
 
 
-def ingest(raw: Path, index: Path, stop_after: int = 0) -> dict:
+def _ingest_report(raw: Path, index: Path, stop_after: int = 0) -> dict:
     from trailgrep.cluster.ingestnode import Claimer, NodeSettings
 
     settings = NodeSettings(
@@ -100,7 +100,11 @@ def ingest(raw: Path, index: Path, stop_after: int = 0) -> dict:
                 return answer
 
             local.ingest = pause
-        report = claimer.run()
+        return claimer.run()
+
+
+def ingest(raw: Path, index: Path, stop_after: int = 0) -> dict:
+    report = _ingest_report(raw, index, stop_after)
     require(report["ok"] and not any(report[key] for key in
             ("failed", "errors", "bad_records", "rejected", "changed")),
             "writer reported an ingestion error or a modified object")
@@ -174,6 +178,23 @@ def damaged_copies(root: Path, archive: Path, snapshot: Path, manifest: dict) ->
                 stream.write(bytes([old ^ 1]))
         else:
             path.unlink()
+        # Inventory catches damage during transfer. Independently challenge
+        # the product so a working checksum cannot hide an unsafe resume.
+        if name == "segment":
+            from trailgrep.engine import EngineError
+            with closing(engine(broken)) as local:
+                try:
+                    local.verify_index(INDEX, deep=True)
+                except EngineError:
+                    pass
+                else:
+                    raise DrillError("deep verification accepted a damaged segment")
+        else:
+            report = _ingest_report(root / "source", broken)
+            require(not report["ok"] and report["events"] == 0 and
+                    "checkpoint" in str(report["errors"]).lower(),
+                    "writer did not refuse missing checkpoint")
+            validate(broken, 96, GROUPS)
         try:
             check(broken, manifest)
         except DrillError:
