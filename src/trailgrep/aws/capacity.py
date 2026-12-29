@@ -151,6 +151,7 @@ def _take(pool: str, deadline: float) -> Callable:
     # eligible thread needs to wake on release or a head change.
     ticket = threading.Condition(queue.lock)
     backoff = 0.006
+    quick_probes = 512
     with queue.lock:
         queue.waiters.append(ticket)
         try:
@@ -168,8 +169,15 @@ def _take(pool: str, deadline: float) -> Callable:
                     # Only the head probes cross-process locks. A local release
                     # wakes it immediately, other processes cannot signal this CV.
                     if fcntl is not None and len(queue.held) < limits()[pool]:
-                        delay = min(delay, backoff)
-                        backoff = min(0.020, backoff * 2)
+                        # Without a local holder there is no local wake-up.
+                        # Give a starved process a chance to catch the next
+                        # release. Bound the extra file probes on slow stores.
+                        if not queue.held and quick_probes >= limits()[pool]:
+                            quick_probes -= limits()[pool]
+                            delay = min(delay, 0.001)
+                        else:
+                            delay = min(delay, backoff)
+                            backoff = min(0.020, backoff * 2)
                 ticket.wait(searchguard.wait_time(max(0, delay)))
         finally:
             was_head = queue.waiters[0] is ticket
