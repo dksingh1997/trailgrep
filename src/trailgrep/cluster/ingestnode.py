@@ -11,7 +11,7 @@ small objects next to the index (or in the store `--state` names):
                                                     on, and the index the job writes into
     _ingest/<job>/parts/p0007.lease.<number>        who works on part 7 (`lease.py`)
     _ingest/<job>/parts/p0007.g<number>.state.json  which objects of part 7 are done, as
-                                                    the holder of lease <number> wrote it
+                                                    the holder of generation <number> wrote it
     _ingest/<job>/parts/p0007.g<number>.checkpoint.<epoch>
                                                     independent record of that checkpoint
 
@@ -36,8 +36,8 @@ What happens when a claimer stops:
   Engines without this capability can repeat one request per interrupted worker.
 
 What the holder of a part writes down is not taken back by a holder before it.
-Each holder writes a state object of its own, named with the number of its lease,
-and no other. What the part has got to is what all of its state objects say
+Each holder writes a state object of its own, named with its lease number or,
+when a restore reset lease numbering, one above the last state generation. What the part has got to is what all of its state objects say
 together: for each file the furthest that any holder wrote down
 (`_PartState.load`). A write of a former holder that arrives late, after the next
 holder has written, therefore changes nothing a reader sees: it can add what the
@@ -405,6 +405,15 @@ class _PartState(object):
         again."""
         for _ in range(4):
             listed = self.names() if names is None else sorted(names)
+            if names is None and self.own and self._protect:
+                # An offline copy may omit the leases. Never reuse a generation
+                # whose state is still present, even if removal of its witness
+                # fails. With the lease held, only this holder can advance it.
+                prefix = self.base + ".g"
+                for name in listed:
+                    number = name[len(prefix):-len(_STATE)]
+                    if name.startswith(prefix) and number.isdigit() and name >= self.own:
+                        self.own = "%s%010d%s" % (prefix, int(number) + 1, _STATE)
             self.files, self._others, gone = {}, [], False
             loaded = set()
             for name in listed:

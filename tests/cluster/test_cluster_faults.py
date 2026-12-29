@@ -1050,3 +1050,37 @@ def test_writer_retains_latest_errors_per_worker_and_in_aggregate(tmp_path, monk
     assert report["errors"] == ["failure %d" % n for n in range(3, 23)]
     result = ingestnode._summed([report, {"errors": ["newest"]}], 10, 2)
     assert result["errors"] == report["errors"][1:] + ["newest"]
+
+
+def _ingest_batches(tmp_path, batches, settings=None):
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={batches: stop.set})
+    try:
+        report = Claimer(settings or one_part(tmp_path), stop, engine=engine).run()
+        assert report["ok"] and report["events"] == batches * BATCH, report
+    finally:
+        engine.close()
+
+
+def test_lease_missing_from_restore_keeps_checkpoint_generations_increasing(tmp_path):
+    wanted = fill(tmp_path, objects=1, per_object=4 * BATCH + 3)
+    _ingest_batches(tmp_path, 1)
+    _ingest_batches(tmp_path, 1)
+    lease, = (tmp_path / "chunks").rglob("*.lease.*")
+    lease.unlink()
+    _ingest_batches(tmp_path, 1)
+    _ingest_batches(tmp_path, 1)
+    assert run(one_part(tmp_path))["events"] == 3
+    assert run(one_part(tmp_path))["events"] == 0
+    assert sequences(tmp_path) == wanted
+    marker, = (tmp_path / "chunks").rglob("*.checkpoint.*")
+    assert ".g0000000005." in marker.name
+
+
+def test_a_newer_checkpoint_witness_cannot_be_satisfied_by_an_older_state(tmp_path):
+    fill(tmp_path, objects=1, per_object=3 * BATCH)
+    _ingest_batches(tmp_path, 1)
+    marker, = (tmp_path / "chunks").rglob("*.checkpoint.*")
+    marker.with_name(marker.name.replace(".g0000000001.", ".g0000000002.")).write_bytes(b"1")
+    refused(run(one_part(tmp_path)), "StaleJob", "missing established ingest checkpoint")
+    assert sequences(tmp_path) == list(range(BATCH))
