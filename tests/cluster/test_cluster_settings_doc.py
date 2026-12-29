@@ -621,9 +621,12 @@ def test_the_variables_it_names_are_read_by_the_code():
                     code.append(handle.read())
     code = "\n".join(code)
     import re
+    # The server derives environment names from its typed setting registry.
+    from trailgrep.server.config import SETTINGS
+    server_names = {"TRAILGREP_" + key.upper() for key in SETTINGS}
     for name in sorted(set(re.findall(r"TRAILGREP_[A-Z0-9_]+", text))):
         short = name[len("TRAILGREP_S3_"):] if name.startswith("TRAILGREP_S3_") else None
-        assert name in code or (short and '"%s"' % short in code), name
+        assert name in server_names or name in code or (short and '"%s"' % short in code), name
 
 
 
@@ -650,3 +653,72 @@ def test_reader_admission_limits_match_the_published_defaults_and_ranges(monkeyp
             with pytest.raises(ValueError, match=variable):
                 ReaderPool()
         monkeypatch.delenv(variable)
+
+
+def test_server_admission_settings_follow_real_defaults_and_acceptance_ranges():
+    from trailgrep.server.config import ConfigError, load_config
+
+    settings = DOC["server"]["settings"]
+    defaults = load_config({})
+    names = [name for name in settings if name.startswith("TRAILGREP_SEARCH_")]
+    assert len(names) >= 8
+    for name in names:
+        key = name[len("TRAILGREP_"):].lower()
+        row = settings[name]
+        assert row["default"] == defaults[key]
+        if "range" in row:
+            low, high = row["range"]
+            assert load_config({name: str(low)})[key] == low
+            with pytest.raises(ConfigError):
+                load_config({name: str(low - 1)})
+            if high is not None:
+                assert load_config({name: str(high)})[key] == high
+                with pytest.raises(ConfigError):
+                    load_config({name: str(high + 1)})
+        elif "exclusive_min" in row:
+            with pytest.raises(ConfigError):
+                load_config({name: str(row["exclusive_min"])})
+
+
+def test_pressure_storage_and_writer_controls_match_documented_limits(monkeypatch):
+    from trailgrep.aws import capacity
+    from trailgrep.cluster import telemetry, writerlimits
+
+    shared = DOC["shared_by_every_machine"]
+    writers = DOC["writers"]["worker_processes"]
+
+    def storage(key):
+        # These limits are cached per process. Do not retain overridden test settings.
+        capacity.limits.cache_clear()
+        try:
+            return capacity.limits()[key]
+        finally:
+            capacity.limits.cache_clear()
+
+    readers = {
+        "TRAILGREP_PRESSURE_MEMORY_PERCENT": lambda: round(telemetry._Pressure().memory * 100),
+        "TRAILGREP_PRESSURE_CPU_PERCENT": lambda: round(telemetry._Pressure().periods * 100),
+        "TRAILGREP_PRESSURE_CPU_LOST_MS": lambda: telemetry._Pressure().lost // 1000,
+        "TRAILGREP_PRESSURE_CPU_SECONDS": lambda: telemetry._Pressure().duration,
+        "TRAILGREP_STORAGE_MAX_READS": lambda: storage("reads"),
+        "TRAILGREP_STORAGE_MAX_WRITES": lambda: storage("writes"),
+        "TRAILGREP_STORAGE_MAX_CONTROL": lambda: storage("control"),
+        writerlimits.MAX_INPUT: lambda: writerlimits.batch_limit(1, 1 << 52),
+        writerlimits.MIN_FREE: writerlimits.reserve,
+        writerlimits.STALL: writerlimits.stall_seconds,
+        "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": writerlimits.pressure_wait,
+    }
+    for name in readers:
+        monkeypatch.delenv(name, raising=False)
+    for name, read in readers.items():
+        entry = (shared if name in shared else writers)[name]
+        assert read() == entry["default"], name
+        low, high = entry["range"]
+        for value in (low, high):
+            monkeypatch.setenv(name, str(value))
+            assert read() == value, name
+        for value in (low - 1, high + 1):
+            monkeypatch.setenv(name, str(value))
+            with pytest.raises(ValueError, match=name):
+                read()
+        monkeypatch.delenv(name)

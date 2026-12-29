@@ -5,6 +5,16 @@
   "engine_order": ["chunk", "quickwit"],
 
   "shared_by_every_machine": {
+    "TRAILGREP_CLUSTER_TLS_CERT": {"default": null, "meaning": "Certificate chain path on readers and writer monitoring listeners. Set with the matching key."},
+    "TRAILGREP_CLUSTER_TLS_KEY": {"default": null, "meaning": "Private key file for the node certificate. Keep it readable only by that service."},
+    "TRAILGREP_CLUSTER_REQUIRE_TLS": {"default": false, "meaning": "Enforce HTTPS reader addresses on planners and a complete key pair on node listeners. Use a separate TLS certificate on the public API."},
+    "TRAILGREP_STORAGE_MAX_READS": {"default": 32, "range": [1, 1024], "meaning": "Simultaneous storage reads, including open streams."},
+    "TRAILGREP_STORAGE_MAX_WRITES": {"default": 8, "range": [1, 1024], "meaning": "Simultaneous storage writes."},
+    "TRAILGREP_STORAGE_MAX_CONTROL": {"default": 2, "range": [1, 256], "meaning": "Separate storage slots reserved for lease operations."},
+    "TRAILGREP_PRESSURE_MEMORY_PERCENT": {"default": 90, "range": [10, 100], "meaning": "Working set threshold as a percentage of the cgroup limit or host memory."},
+    "TRAILGREP_PRESSURE_CPU_PERCENT": {"default": 80, "range": [1, 100], "meaning": "Threshold for the percentage of throttled CPU periods."},
+    "TRAILGREP_PRESSURE_CPU_LOST_MS": {"default": 500, "range": [1, 60000], "meaning": "Minimum milliseconds throttled per second."},
+    "TRAILGREP_PRESSURE_CPU_SECONDS": {"default": 10, "range": [1, 3600], "meaning": "Duration of CPU throttling required to signal pressure."},
     "TRAILGREP_ENGINE": {"value": "chunk", "default": "chunk", "meaning": "the built-in engine. It is the default since 26 December 2026, so the variable can be left out; the shipped node units and the cluster Compose file set it all the same"},
     "TRAILGREP_ENGINE_URL": {
       "meaning": "where the index is; the only thing writers, readers and the server have in common besides the key",
@@ -27,7 +37,17 @@
     "how_many": "1 (a second one on the same data directory is a standby)",
     "does": ["API and web app", "detections", "plans every search", "merges the answers of the search nodes"],
     "settings": {
-      "TRAILGREP_CHUNK_SEARCH_NODES": {"default": "", "meaning": "the reader fleet: http://host:port addresses separated by commas; a DNS name that resolves to several machines stands for all of them"},
+      "TRAILGREP_SEARCH_MAX_CONCURRENT": {"default": 8, "range": [1, 1024], "meaning": "Maximum simultaneous API queries per process."},
+      "TRAILGREP_SEARCH_QUEUE_SIZE": {"default": 32, "range": [0, 10000], "meaning": "Waiting API queries. Zero rejects immediately."},
+      "TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS": {"default": 1000, "range": [1, 600000], "meaning": "Maximum admission wait in milliseconds."},
+      "TRAILGREP_SEARCH_MAX_QUEUE_BYTES": {"default": 67108864, "range": [1, null], "meaning": "Total bytes of UTF-8 query text in the waiting queue."},
+      "TRAILGREP_SEARCH_TIMEOUT_SECONDS": {"default": 30, "exclusive_min": 0, "meaning": "Finite query budget including time spent waiting."},
+      "TRAILGREP_SEARCH_MAX_AGGREGATION_BYTES": {"default": 268435456, "range": [1, null], "meaning": "Estimated aggregation memory per query, in bytes."},
+      "TRAILGREP_SEARCH_MAX_BUCKETS": {"default": 50000, "range": [1, null], "meaning": "Maximum charged groups per query."},
+      "TRAILGREP_SEARCH_ALLOW_PARTIAL_RESULTS": {"default": false, "meaning": "Allow answers when a receipt is unresolved. Check the partial flag on every response."},
+      "TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT": {"default": 2, "range": [1, 256], "meaning": "Concurrent scheduled system searches per process."},
+      "TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS": {"default": 120, "range": [1, 3600], "meaning": "Deadline for a scheduled system search."},
+      "TRAILGREP_CHUNK_SEARCH_NODES": {"default": "", "meaning": "Comma-separated HTTPS endpoints, one per reader identity. Plain HTTP expands each DNS name to all addresses and is refused in strict TLS mode."},
       "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
       "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": {"default_seconds": 3, "meaning": "how long a node has to take a connection. A node whose machine is gone does not refuse, it is silent; this is how long that silence is waited for. Never longer than the timeout above"},
       "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": {"default_seconds": 2, "misses": 2, "meaning": "how often a search asks the nodes it waits for whether they still answer /healthz. One that does not, twice in a row, is given up at once and its chunks go to the others. One that missed a single look is given up too when another node has answered for it meanwhile. The nodes are asked side by side, so a look takes as long as one node may take to answer, however many are silent. 0: a node is waited for until the timeout"},
@@ -72,7 +92,7 @@
       "TRAILGREP_READER_QUEUE_TIMEOUT_MS": {"default": 1000, "range": [1, 60000], "meaning": "Maximum queue wait in milliseconds"},
       "TRAILGREP_READER_MAX_INFLIGHT_BYTES": {"default": 134217728, "range": [1, 17179869184], "meaning": "Active and queued request body bytes combined"},
       "TRAILGREP_READER_TASK_TIMEOUT_SECONDS": {"default": 120, "range": [1, 3600], "meaning": "Local cooperative limit including queue wait, shortened by the planner's remaining budget"},
-      "TRAILGREP_METRICS_TOKEN": {"default": null, "meaning": "Dedicated read-only bearer token. Missing disables metrics access. Never use the cluster key."},
+      "TRAILGREP_METRICS_TOKEN": {"default": null, "meaning": "Dedicated read-only bearer token, at least 16 printable ASCII characters on nodes. Missing disables node metrics access. Never use the cluster key."},
       "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": {"default": "8MiB", "meaning": "bytes of whole replies a node keeps in memory and gives again to an exact repeat of a scan or page request, each signed for its own request. 0 keeps none. A reply is about segments, which never change: a deletion, a merge and new events write segments under new names, and the planner asks for those"}
     },
     "fixed_in_code": {
@@ -106,6 +126,12 @@
       "--all-files": {"default": "TRAILGREP_INGEST_ALL_FILES in the environment of the node (1 or 0), else false", "meaning": "take every file under the path; without it only files whose names look like the source type are taken, and the node says on its standard error how many it leaves alone. Nodes with and without it work on the same job"}
     },
     "worker_processes": {
+      "TRAILGREP_NODE_METRICS_LISTEN": {"default": null, "port_range": [1, 65535], "meaning": "Optional writer host:port for health, readiness and metrics."},
+      "TRAILGREP_INGEST_MAX_INFLIGHT_BYTES": {"default": 536870912, "range": [1048576, 1099511627776], "meaning": "Total input allowance divided across workers."},
+      "TRAILGREP_INGEST_MIN_FREE_BYTES": {"default": 134217728, "range": [0, 1125899906842624], "meaning": "Minimum free bytes to reserve per local volume. Zero removes the fixed reserve only."},
+      "TRAILGREP_INGEST_STALL_SECONDS": {"default": 600, "range": [3, 86400], "meaning": "Maximum gap between worker progress updates in seconds."},
+      "TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS": {"default": 60, "range": [0, 3600], "meaning": "Maximum pressure wait for a one-shot writer in seconds."},
+      "TRAILGREP_MERGE_FORCE_SEGMENTS": {"default": 256, "range": [2, 1000000], "meaning": "Segment count at which pressure alone no longer defers automatic compaction."},
       "TRAILGREP_INGEST_WORKER_RESTARTS": {"default": 5, "range": [0, 1000], "meaning": "how often a node with several worker processes starts one again that ended without being told to (killed for its memory, a crash in the native library), counted over the life of the node. The node says each start on its standard error and counts them in its report (restarted). 0: a worker that ended is not started again; the node goes on with the others and ends with status 1, as every node did before 28 December 2026. Read when the node starts"},
       "fixed_in_code": {
         "seconds_between_two_starts": 5

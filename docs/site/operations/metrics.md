@@ -178,8 +178,8 @@ Prometheus the cluster signing key or an administrative API key.
 On a plain host set `TRAILGREP_NODE_METRICS_LISTEN=127.0.0.1:8292` for each
 long-running writer, choosing unique ports for multiple writers. Without this
 setting the writer opens no port. The reader shares its existing listener.
-Terminate TLS with a private proxy, allow the monitor only, and forward the
-Authorization header. Keep the original reader ports and writer listeners off
+Use [direct node TLS](tls.md) or a private TLS proxy that forwards the
+Authorization header. Admit only the monitor to metrics endpoints. Keep the original reader ports and writer listeners off
 the public network. Verify unauthenticated scrapes fail with 401 first.
 
 Use these repository files to configure an independent monitoring host.
@@ -191,10 +191,15 @@ Use these repository files to configure an independent monitoring host.
    target until it is intentionally decommissioned. A service address that
    balances across several nodes can mask a missing node.
 2. Provide the raw token in `/etc/prometheus/trailgrep.token`, readable only by
-   Prometheus. Configure its trusted CA and your Alertmanager address. Merge the
+   Prometheus. Install its CA bundle at `/etc/prometheus/trailgrep-ca.pem`
+   and replace the sample Alertmanager address. Set the expected counts in
+   `TrailgrepInventoryMissing` to match the intended inventory. Keep the
+   `integrity_survey: enabled` label only on planners running the survey job. Merge the
    jobs and rule file reference into an existing installation if appropriate.
 3. Check with `promtool check config prometheus.yml` and
-   `promtool check rules trailgrep.rules.yml`, reload, and confirm all expected
+   `promtool check rules trailgrep.rules.yml`. In the repository run
+   `promtool test rules alerts.test.yml` from `deploy/monitoring` before
+   customizing the thresholds. Reload and confirm all expected
    targets are up. Monitor Prometheus and alert delivery independently as well.
 4. Import `deploy/monitoring/trailgrep.grafana.json` in Grafana and select the
    Prometheus data source. Confirm a new query increments planner outcomes and
@@ -204,8 +209,9 @@ Use these repository files to configure an independent monitoring host.
 The fleet dashboard separates the planner's logical search outcomes from reader
 RPCs. A scan count can include cached work. Reader cache metrics distinguish
 `scan` and `reply`. The writer batch histogram includes failed batches.
-`writer_oldest_pending_seconds` is the age of the oldest active claim, not a
-full source inventory. `writer_index_bytes_total` counts publication traffic
+`writer_oldest_pending_seconds` measures time since the oldest pending object
+in actively claimed partitions was last modified. It excludes unclaimed
+partitions. Use a separate inventory for the entire source. `writer_index_bytes_total` counts publication traffic
 and does not include historical retained index space. Counters from spawned
 workers survive worker replacement while the parent lives. Worker rows are
 sampled without stopping active processes. They are operational measurements,
@@ -218,7 +224,8 @@ Other listener exceptions still produce a traceback.
 
 Linux cgroup v2 CPU and memory metrics include the node's children when the node
 has a dedicated cgroup. CPU limits account for quotas and affinity. Memory
-pressure excludes inactive file cache. Network byte counters cover the network
+pressure excludes inactive file cache. With no finite cgroup memory limit
+the fallback uses host memory. A service limit gives a better per-node signal. Network byte counters cover the network
 namespace. Summed process RSS can double count shared pages. Each FD limit
 applies per process, so the alert compares the busiest process to that limit.
 Disk space is collected for local configured index, cache, temporary and API
@@ -244,9 +251,8 @@ normal maintenance that yielded to another worker. Storage errors are tracked
 separately. None of the lock labels contains an index name or a database path.
 
 `trailgrep_search_recovery_seconds` records a successful scan or page batch
-that encountered a failed or saturated reader. It starts before dispatch,
-includes failure detection and reassignment, and ends after validating the
-complete replies. Inspect search outcome counters for failed recoveries.
+that lost a reader. It starts at the first failure and ends after validating
+the recovered answers. A refusal due to overload is counted separately. Inspect search outcome counters for failed recoveries.
 `trailgrep_writer_recovery_seconds` measures from when the supervisor detects
 an unexpected worker death to the replacement's first ready signal. This
 includes restart backoff and repeated startup failures. It ends before the
@@ -284,7 +290,7 @@ monitor and the writer must see the same files.
 
 2. Create a query API key with **only** `query:run` on `trailgrep-canary`.
    Save it in a private file owned by the monitor, mode 0600. The separate
-   storage credential only needs to create objects under the probe prefix.
+   storage credential needs create and delete access only under the probe prefix.
    The probe needs no permissions on the index store and no cluster signing
    key. Configure cloud credentials through the environment or identity of
    this process. Never embed credentials in URLs.
@@ -304,11 +310,19 @@ monitor and the writer must see the same files.
 4. Exit 0 requires one exact result. Exit 1 means the probe failed or timed
    out. Exit 2 means invalid arguments or output failure. Schedule every five
    minutes with a supervisor's hard timeout of three minutes to bound even
-   a blocked upload. Do not overlap attempts. Scrape node_exporter and add
-   `canary.rules.yml` to `rule_files` for failed, missing and slow probes.
-   The emitted gauge measures wall time from starting the upload until the
-   query first reports exactly one match, including polling at up to one
-   second intervals. It cannot rule out later redelivery.
+   a blocked upload. Do not overlap attempts. Start node_exporter with
+   `--collector.textfile.directory=/var/lib/node_exporter/textfile_collector`
+   and publish it through a private TLS proxy that checks the monitoring token.
+   Add the item in `deploy/monitoring/canary.scrape.yml` under `scrape_configs`,
+   replacing the target with that proxy. Verify the job is up and
+   `trailgrep_canary_last_attempt_timestamp_seconds` advances. Then add
+   `canary.rules.yml` to `rule_files`, check the configuration and reload.
+   The result label distinguishes configuration, upload, API, availability,
+   timeout, incomplete answers, duplicates and cleanup failures.
+   The timing gauge measures the first exact match. A second observation
+   confirms it up to one second later. Later redelivery remains possible.
+   Each attempt removes its own input object after polling. Retain a lifecycle
+   rule for abandoned uploads or interrupted probes.
 5. In a test deployment pause the dedicated writer, confirm the next probe
    reports zero success and alerts, then resume it and check that a new
    marker succeeds. Apply a short retention policy to this index and to

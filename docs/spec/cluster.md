@@ -89,18 +89,22 @@ unpickled. A request body may be at most 64 MiB.
 ### 2.3 Signing
 
 A signed request carries `X-Trailgrep-Time` (epoch seconds) and
-`X-Trailgrep-Signature`: HMAC-SHA256 with the cluster key over `v1`, the method, the
-path, the time and the SHA-256 of the body. A node refuses a request whose time is more
+`X-Trailgrep-Signature`. HMAC-SHA256 covers the version, method, path, time
+and SHA-256 of the body. Requests with `X-Trailgrep-Budget-Ms` or
+`X-Trailgrep-Reuse` use version `v2` and cover both header values. Requests
+without either header use `v1`. Upgrade the planner and readers together. A node refuses a request whose time is more
 than 300 seconds from its own clock. The answer is signed over the signature of the
 request and its own body, and the server refuses an answer whose signature is wrong, so
-a process that does not know the key can neither ask nor answer. Requests are signed,
-not encrypted: see the limits.
+a process that does not know the key can neither ask nor answer. Enable TLS for confidentiality. Set `TRAILGREP_CLUSTER_TLS_CERT` and
+`TRAILGREP_CLUSTER_TLS_KEY` on the node listeners and `TRAILGREP_CLUSTER_REQUIRE_TLS=1`
+on nodes and planners. The planner verifies the hostname against its trust roots.
+Use `SSL_CERT_FILE` for a private CA bundle including the usual public roots.
 
 ### 2.4 Which nodes
 
-`TRAILGREP_CHUNK_SEARCH_NODES` on the server is a list of `http://host:port`
-addresses, separated by commas or spaces. A host name that resolves to several
-addresses stands for all of them, which is how a headless service of a container
+`TRAILGREP_CHUNK_SEARCH_NODES` on the server is a list of `https://host:port`
+addresses, separated by commas or spaces. Use one DNS identity per reader.
+For plain HTTP only, a host name that resolves to several addresses stands for all of them, which is how a headless service of a container
 platform or a DNS name of a group of machines is used: nodes that are added to the
 name are used, without a restart.
 
@@ -153,6 +157,7 @@ names, which the planner asks for.
 | The store closed a connection that a process kept for its next request (`trailgrep.aws.pool`): it was quiet for too long, the store restarted | The connection is looked at before a request is written to it; one that is closed, or has something to read where nothing was asked, is closed and a new one is opened. A request that was written before the close was seen fails without an answer: a `GET` or `HEAD` is sent once more on a new connection, any other request fails as on a new connection and the client tries it again (it cannot be told whether the store took a write; a conditional write that it did take is refused the second time, as before). The others kept for that host are closed with it. No search and no ingest call fails |
 | The store is away for some seconds and refuses connections, or its name cannot be looked up | A client of the store (`trailgrep.aws.s3`, `trailgrep.objstore.azure`) sends a request again when its connection failed or it ran out of time, and after status 429, 500, 502, 503 or 504: `TRAILGREP_BUCKET_ATTEMPTS` times in all (5, 1 to 20), with a wait before retry `n` (from 0) of at most `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5) times 2 to the power `n`, never more than `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20), drawn between half of that and the whole (`trailgrep.aws.retries`). The waits of five attempts add up to 3.75 to 7.5 seconds, of eight to 25.75 to 51.5. A store that is back within the smaller number and stays fails no call; one that is away for longer than the larger number fails every call under way, with the error of the last attempt. One attempt waits `TRAILGREP_BUCKET_REQUEST_SECONDS` (60) for the store: a request that the store had taken and not answered when it vanished waits that long before it is sent again. Until 28 December 2026 these numbers were constants |
 | The connection to the bucket drops in the middle of a chunk: the bucket restarts, a proxy closes the connection | Whoever reads (a node, a worker process, the server) asks for the rest of that range, of the same version (`If-Match`), three times at most for one body (`TRAILGREP_BUCKET_BODY_RESUMES`), and each request is tried again as any other (`TRAILGREP_BUCKET_ATTEMPTS`, five, with pauses that double from half a second at most, `TRAILGREP_BUCKET_RETRY_SECONDS`). The search does not fail. Until 28 December 2026 only a whole object was asked for again, and the search failed with `cannot read ...: object body ended after N of M bytes` |
+| All configured readers refuse admission and local scans are disabled | The API returns 429 with a retry delay. A busy or timed-out reader stays eligible for later work |
 | Every node is gone | The worker processes of the server read the chunks (when `TRAILGREP_CHUNK_SCAN_WORKERS` is 2 or more), otherwise the search reads them itself. The search is slower and does not fail |
 | A node says a segment is gone (a merge replaced it) | An open local file can still serve the search. For a vanished bucket segment the planner refreshes the listing and retries within the same search, with a bounded retry count |
 | A reply omits a requested chunk, page row or required scan data | The planner redistributes the affected share and falls back to a local read if necessary |
@@ -380,10 +385,11 @@ smaller than half of it. `trailgrep engine compact` merges what is there at once
 
 ## 7. Limits
 
-- Requests between the server and the search nodes are signed and not encrypted. Run
-  them on a private network, or put TLS in front of the nodes.
-- A search node works on one request at a time. Requests of searches that run at the
-  same time wait their turn at each node.
+- Signing authenticates requests. Use HTTPS and strict cluster TLS for encryption.
+  Deploy planners and readers together when upgrading the signed budget and reuse headers.
+- A reader admits up to `TRAILGREP_READER_MAX_INFLIGHT` active requests and
+  `TRAILGREP_READER_QUEUE_SIZE` waiting requests. A saturated reader may reject
+  work before either count is reached if the byte allowance is exhausted.
 - The server plans every search and reads the word index itself. Nodes add reading
   capacity, not planning capacity.
 - For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,

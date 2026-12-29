@@ -102,16 +102,23 @@ is the same as without nodes.
 | `TRAILGREP_CLUSTER_KEY` | Server and every search node | none | The key requests between them are signed with. At least 16 characters, the same everywhere |
 | `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | Comma-separated reader URLs. Use a separate `https://host:port` URL for each TLS identity. Plain HTTP expands DNS to all addresses |
 | `TRAILGREP_CLUSTER_REQUIRE_TLS` | Planner and node listeners | `0` | Set to 1 to refuse plaintext reader targets and require a certificate on node listeners. See [TLS](tls.md) |
-| `TRAILGREP_SEARCH_MAX_CONCURRENT` | Server | 8 | Active API searches per process. Sustained pressure halves capacity, rounded down to at least one |
-| `TRAILGREP_SEARCH_QUEUE_SIZE` | Server | 32 | Additional waiting searches. Zero disables queueing |
-| `TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS` | Server | 1000 | Maximum time to wait for an API slot |
-| `TRAILGREP_SEARCH_MAX_QUEUE_BYTES` | Server | 67108864 | Combined UTF-8 text bytes waiting for API slots |
-| `TRAILGREP_SEARCH_TIMEOUT_SECONDS` | Server | 30 | Cooperative deadline including queueing, discovery, reads and aggregation |
-| `TRAILGREP_SEARCH_MAX_AGGREGATION_BYTES` | Server | 268435456 | Estimated retained aggregation data per query, including subqueries |
-| `TRAILGREP_SEARCH_MAX_BUCKETS` | Server | 50000 | Maximum charged groups per query |
+| `TRAILGREP_SEARCH_MAX_CONCURRENT` | Server | 8 | Active API searches per process, 1 to 1,024. Sustained pressure halves capacity, rounded down to at least one |
+| `TRAILGREP_SEARCH_QUEUE_SIZE` | Server | 32 | Additional waiting searches, 0 to 10,000. Zero disables queueing |
+| `TRAILGREP_SEARCH_QUEUE_TIMEOUT_MS` | Server | 1000 | Maximum time to wait for an API slot, 1 to 600,000 milliseconds |
+| `TRAILGREP_SEARCH_MAX_QUEUE_BYTES` | Server | 67108864 | Combined UTF-8 text bytes waiting for API slots, minimum 1 |
+| `TRAILGREP_SEARCH_TIMEOUT_SECONDS` | Server | 30 | Finite, positive deadline in seconds including queueing, discovery, reads and aggregation |
+| `TRAILGREP_SEARCH_MAX_AGGREGATION_BYTES` | Server | 268435456 | Estimated retained bytes per query including subqueries, minimum 1 |
+| `TRAILGREP_SEARCH_MAX_BUCKETS` | Server | 50000 | Maximum charged groups per query, minimum 1 |
 | `TRAILGREP_SEARCH_ALLOW_PARTIAL_RESULTS` | Server | false | Keep false to reject results with unresolved publication receipts. Check the partial flag separately for query scan limits |
-| `TRAILGREP_STORAGE_MAX_READS` | Every storage client | 32 | Concurrent HTTP reads, including streams until consumed or closed |
-| `TRAILGREP_STORAGE_MAX_WRITES` | Every storage client | 8 | Concurrent writes. Lease renewal has two reserved slots |
+| `TRAILGREP_STORAGE_MAX_READS` | Every storage client | 32 | Concurrent HTTP reads, 1 to 1,024, including streams until consumed or closed |
+| `TRAILGREP_STORAGE_MAX_WRITES` | Every storage client | 8 | Concurrent writes, 1 to 1024 |
+| `TRAILGREP_STORAGE_MAX_CONTROL` | Every storage client | 2 | Separate slots for lease operations, 1 to 256 |
+| `TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT` | System queries | 2 | Scheduled searches per process, 1 to 256 |
+| `TRAILGREP_SYSTEM_SEARCH_TIMEOUT_SECONDS` | System queries | 120 | Scheduled query deadline, 1 to 3600 seconds |
+| `TRAILGREP_PRESSURE_MEMORY_PERCENT` | All nodes | 90 | Memory threshold, 10 to 100 percent |
+| `TRAILGREP_PRESSURE_CPU_PERCENT` | All nodes | 80 | Throttled CPU periods, 1 to 100 percent |
+| `TRAILGREP_PRESSURE_CPU_LOST_MS` | All nodes | 500 | Milliseconds throttled per second, 1 to 60000 |
+| `TRAILGREP_PRESSURE_CPU_SECONDS` | All nodes | 10 | Sustained CPU pressure interval, 1 to 3600 seconds |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
 | `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
 | `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once; so is one that missed a single look, once another node has answered for it. `0`: never looked at |
@@ -124,10 +131,15 @@ is the same as without nodes.
 | `TRAILGREP_READER_MAX_INFLIGHT` | Search node | `8` | Active scan and page requests per reader, 1–256 |
 | `TRAILGREP_READER_QUEUE_SIZE` | Search node | `32` | Additional requests that may wait, 0–1,024. Zero disables waiting |
 | `TRAILGREP_READER_QUEUE_TIMEOUT_MS` | Search node | `1000` | Maximum queue wait in milliseconds, 1–60,000 |
-| `TRAILGREP_READER_MAX_INFLIGHT_BYTES` | Search node | `134217728` | Total declared bytes of all active and queued requests. Enter decimal bytes, from 1 byte to 16 GiB |
+| `TRAILGREP_READER_MAX_INFLIGHT_BYTES` | Search node | `134217728` | Total bytes of authenticated active and queued requests. Enter decimal bytes, from 1 byte to 16 GiB |
 | `TRAILGREP_READER_TASK_TIMEOUT_SECONDS` | Search node | `120` | Cooperative deadline for one request, including time in the queue, 1–3,600 seconds |
 | `TRAILGREP_METRICS_TOKEN` | Search node | unset | Separate read-only bearer credential for `GET /metrics`, at least 16 printable ASCII characters |
 | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
+
+Reader admission counts authenticated work only. If every reader refuses a
+request and the planner has no local scan pool, the API returns HTTP 429.
+Honor the retry delay. An exhausted search deadline returns HTTP 504. Neither
+response establishes that a reader has failed.
 
 Store capacity is shared on POSIX by processes with the same user, temporary
 directory and settings. Containers with separate temporary filesystems have
@@ -247,9 +259,11 @@ Set the following environment variables before starting the writer.
 
 | Variable | Default | Meaning |
 |---|---:|---|
-| `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest normal listing, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
+| `TRAILGREP_INGEST_STALL_SECONDS` | 600 | Maximum time between worker progress updates, from 3 to 86,400 seconds. Set this above the longest individual listing page, batch, publication check or cleanup. A child gets at least 30 seconds to start. Intentional idle and retry sleeps extend the deadline |
 | `TRAILGREP_INGEST_MAX_INFLIGHT_BYTES` | 536870912 | Input budget in bytes divided among the workers, from 1 MiB to 1 TiB. Each worker builds a single batch. Parsed rows, compression buffers and native allocations need extra memory |
-| `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve in bytes on each local index, state, cache and temporary volume. New claims require the reserve plus room for all workers' batch input. Zero disables the fixed reserve only |
+| `TRAILGREP_INGEST_PRESSURE_WAIT_SECONDS` | 60 | One-shot pressure wait from 0 to 3600 seconds |
+| `TRAILGREP_MERGE_FORCE_SEGMENTS` | 256 | Segment count for overriding pressure deferral from 2 to 1000000. Free space requirements still apply |
+| `TRAILGREP_INGEST_MIN_FREE_BYTES` | 134217728 | Reserve on each local index, state, cache and temporary volume, 0 bytes to 1 PiB. New claims require the reserve plus room for all workers' batch input. Zero disables the fixed reserve only |
 | `TRAILGREP_NODE_METRICS_LISTEN` | Unset | Optional writer monitoring address. The sample cluster listens privately on `0.0.0.0:8292` |
 | `TRAILGREP_METRICS_TOKEN` | Unset | A dedicated bearer token of at least 16 printable ASCII characters. When unset, the writer refuses metrics requests |
 
@@ -264,9 +278,11 @@ A process crash can interrupt metric updates. The persisted receipts and
 checkpoints are the authoritative record for recovery.
 
 Under sustained memory pressure or CPU throttling the node stops claiming more
-work. Automatic compaction checks pressure and estimated disk requirements between
+work. Two successive high memory samples trigger pressure. Memory must fall
+five percentage points below the configured threshold before the high memory
+state clears. Two clear samples allow normal admission to resume. Automatic compaction checks pressure and estimated disk requirements between
 merge groups. Explicit compaction still runs when requested. A one-shot writer
-returns an error if capacity prevents it from finishing. A watched writer polls
+waits up to its configured pressure budget before returning a capacity error. A watched writer polls
 for recovery without claiming more partitions. Volumes can still fill during an
 operation, so monitor free space separately.
 
@@ -771,11 +787,11 @@ not found. The figures are in `bench/results/chunk-engine-containers.json`.
 
 ## Limits
 
-- Requests between the server and the search nodes are signed and not encrypted. Run
-  them on a private network, or put TLS in front of the nodes and name them with
-  `https://` addresses.
-- A search node works on one request at a time. Requests of searches that run at the
-  same time wait their turn at each node.
+- Signing authenticates requests. Use HTTPS and strict cluster TLS for encryption.
+  Deploy planners and readers together when upgrading the signed budget and reuse headers.
+- A reader admits up to `TRAILGREP_READER_MAX_INFLIGHT` active requests and
+  `TRAILGREP_READER_QUEUE_SIZE` waiting requests. A saturated reader may reject
+  work before either count is reached if the byte allowance is exhausted.
 - The server plans every search and reads the word index itself. Search nodes add
   reading capacity; they do not make a search that reads few chunks faster.
 - For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,
