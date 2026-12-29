@@ -54,3 +54,27 @@ def test_unacknowledged_result_without_partial_flag_retries_the_window(monkeypat
         assert MEAN in evaluator.errors and state.last_slots()[MEAN] == END - 60
     evaluator.tick(END + 60)
     assert MEAN not in evaluator.errors and state.last_slots()[MEAN] == END + 60
+
+
+def test_detection_service_stream_comparison_uses_the_app_gate(tmp_path, monkeypatch):
+    from trailgrep.api.testing import FakeApp
+    from trailgrep.detect.service import DetectService
+
+    monkeypatch.setenv("TRAILGREP_SYSTEM_SEARCH_MAX_CONCURRENT", "1")
+    app = FakeApp(tmp_path, engine=engine_with([]), now=lambda: END - 720)
+    app.system_search_admission = gate = SystemAdmission({})
+    service = DetectService(app, state=DetectState())
+    try:
+        evaluator = service.evaluator
+        assert evaluator.system_admission is gate
+        rule = spec_rule()
+        evaluator.set_rules([rule])
+        service.matcher.set_rules([rule], since=app.now())
+        service.matcher.observe(key_event(60, _id="in-stream"), "test")
+        with gate.slot(), searchguard.budget(.025):
+            evaluator._compare_fed(END)
+        assert "_stream_check" in evaluator.errors and evaluator._fed_minute is None
+        evaluator._compare_fed(END)
+        assert "_stream_check" not in evaluator.errors and evaluator._fed_minute is not None
+    finally:
+        service.stop()

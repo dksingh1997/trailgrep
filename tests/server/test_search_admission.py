@@ -149,3 +149,28 @@ def test_disconnect_poll_is_bounded_and_a_closed_peer_stays_cancelled(monkeypatc
     assert check()
     now[0] += 1
     assert check() and len(calls) == 2
+
+
+def test_real_query_route_maps_busy_engine_to_retryable_429(tmp_path, monkeypatch):
+    from server_testlib import ROUTES, Client, error_code, header
+    from trailgrep import measurements
+
+    monkeypatch.setattr(measurements, "_events", {})
+    app = make_app(tmp_path, route_modules=ROUTES + ("query",))
+    try:
+        admin = Client(app)
+        admin.setup()
+
+        def busy(*args, **kwargs):
+            raise searchguard.SearchBusy("reader at capacity", status=429)
+
+        monkeypatch.setattr(app.engine, "search", busy)
+        result = admin.post("/v1/query", {"query": "team=a"})
+        assert result.status == 429 and error_code(result) == "search_overloaded"
+        assert header(result, "Retry-After") == "1"
+        assert result.json_body()["error"]["retry_after"] == 1
+        counts = {name: values for name, _, values in measurements.snapshot("planner")}
+        assert counts["search_rejected_total"][()] == 1
+        assert not app.search_admission.active
+    finally:
+        app.close()
