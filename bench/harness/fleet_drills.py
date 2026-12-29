@@ -1236,6 +1236,7 @@ class Fleet(object):
 
     def stop_writers(self) -> None:
         names = list(self.writers)
+        self.mark("writers_stopping")
         self.docker("stop", "--time", "90", *self._names(names), check=False, timeout=400)
         self.mark("writers_stopped", states={name: self.state(name) for name in names})
 
@@ -1835,17 +1836,30 @@ def _fleet_health(plan, events, hard):
                 hard.append("reader not running at teardown " + name)
             end = events["run_end"][0]["t"]
         else:
-            if state != shutdown["states"].get(name) or state.get("running") is not False:
+            if (state != shutdown["states"].get(name) or state.get("running") is not False
+                    or state.get("exit") not in (0, STOPPED_AT_START) or state.get("oom_killed") is not False):
                 hard.append("writer did not exit cleanly " + name)
-            end = shutdown["t"]
+            end = (events["writers_stopping"] or [shutdown])[0]["t"]
         restarts = state.get("restarts")
         if type(restarts) is not int or not 0 <= restarts <= 3:
             hard.append("unexpected restart count for " + name)
-        if not any(end - 30 <= point["t"] <= end and _ready(point["nodes"].get(name, {}))
-                   for point in samples):
+        recent = [point for point in samples if end - 30 <= point["t"] <= end]
+        if not recent or not _ready(recent[-1]["nodes"].get(name, {})):
             hard.append("no recent readiness before shutdown " + name)
     if not _running(stopped.get("store", {})):
         hard.append("store not running at teardown")
+
+
+def _client_coverage(start, end, by_client, hard):
+    """Every active planner must return a verified answer around each standard fault."""
+    clients = ("client1", "client2", "client3") if start["phase"] == "search" else ("client1", "client2")
+    for client in clients:
+        # A deliberately killed planner has no requests until it restarts.
+        targeted = client == start["target"]
+        begin = end["t"] if targeted else start["t"]
+        until = end["t"] + SETTLE_SECONDS if targeted else max(end["t"], begin + 5)
+        if not _window(by_client.get(client, []), begin, until)["ok"]:
+            hard.append(client + " silent around fault " + start["target"])
 
 
 def _check_recovered(start, end, plan, events, hard):
@@ -2071,6 +2085,8 @@ def _judge(out: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
             if plan.get("monitor"):
                 _check_recovered(begun, event, plan, by_action, hard)
                 item["ready"] = sorted(event.get("recovered", {}))
+            if plan.get("plan") == "standard":
+                _client_coverage(begun, event, by_client, hard)
             duration = event["t"] - begun["t"]
             options = begun["options"]
             minimum = options.get("hold", options.get("back_after", options.get("between", 0)))

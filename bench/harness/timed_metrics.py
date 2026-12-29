@@ -93,7 +93,8 @@ def record(root: Path, oracle: Path, tree: Path, command: list[str]) -> None:
     events = root / "events.jsonl"
     events.write_text(json.dumps(event) + "\n")
     subprocess.run(command, cwd=tree, check=True, env=dict(
-        os.environ, TRAILGREP_CAPTURE_DIR=str(root.resolve()), TRAILGREP_ORACLE_FILE=str(oracle.resolve())))
+        os.environ, PYTHONPATH=os.pathsep.join([str(tree.resolve() / "src"), str(tree.resolve())]),
+        TRAILGREP_CAPTURE_DIR=str(root.resolve()), TRAILGREP_ORACLE_FILE=str(oracle.resolve())))
     if evidence.checkout(tree) != commit or _load(oracle.read_text()) != source:
         raise gate.EvidenceError("checkout or inventory changed during recording")
     with (root / "capture.json").open("x") as stream:

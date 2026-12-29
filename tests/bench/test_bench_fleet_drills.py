@@ -1088,7 +1088,7 @@ def test_unusable_revision_is_refused_independently_of_checksums():
     assert "missing tested revision" in failures
 
 
-@pytest.mark.parametrize("defect", ["missing", "dead", "restarts", "early"])
+@pytest.mark.parametrize("defect", ["missing", "dead", "restarts", "early", "last sample"])
 def test_all_members_must_be_ready_at_shutdown(defect):
     from collections import defaultdict
     plan = dict(readers=2, writers=1)
@@ -1108,6 +1108,8 @@ def test_all_members_must_be_ready_at_shutdown(defect):
         states["reader2"]["running"] = False
     elif defect == "restarts":
         states["writer1"]["restarts"] = 40
+    elif defect == "last sample":
+        events["node_sample"].append(dict(t=200, nodes=dict(nodes, reader2=dict(up=False))))
     else:
         events["node_sample"][-1]["t"] = 146
     drills._fleet_health(plan, events, failures)
@@ -1165,3 +1167,34 @@ def test_measured_checkout_and_image_are_bound_to_runtime(tmp_path, monkeypatch)
     fleet.args.revision = "f" * 40
     with pytest.raises(drills.DrillError, match="revision does not match"):
         drills._runtime(fleet)
+
+@pytest.mark.parametrize("kind", ["pause", "starve", "disconnect", "restart", "rolling", "replace"])
+def test_unapplied_standard_fault_is_refused_even_after_a_successful_docker_command(
+        tmp_path, monkeypatch, kind):
+    fleet = fleet_of(tmp_path)
+    fleet.limits["writer1"] = (2, "4g")
+    monkeypatch.setattr(fleet, "keep_log", lambda name: None)
+    monkeypatch.setattr(fleet, "docker", lambda *args, **kwargs: {
+        "{{.State.Paused}}": "false", "{{.HostConfig.NanoCpus}}": "2000000000",
+        "{{json .NetworkSettings.Networks}}": json.dumps({fleet.network: {}}),
+        "{{.State.StartedAt}}": "unchanged", "kill": "writer1"}.get(
+            args[2] if args[0] == "inspect" else args[0], "true 0 0 false"))
+    fleet.writers.append("writer1")
+    fleet.made.append("writer1")
+    with pytest.raises(drills.DrillError):
+        getattr(fleet, "_" + kind)(["writer1"])
+
+
+@pytest.mark.parametrize("phase,missing", [("ingest", "client1"), ("search", "client3"),
+                                            ("search", "client2")])
+def test_each_planner_must_answer_around_standard_faults(phase, missing):
+    begin = dict(phase=phase, target="client2" if phase == "search" else "writer3", t=100)
+    end = dict(t=130)
+    data = {name: [dict(at=132 if name == begin["target"] else 106, seconds=.1, verdict="ok")]
+            for name in ("client1", "client2", "client3")}
+    failures = []
+    drills._client_coverage(begin, end, data, failures)
+    assert not failures
+    del data[missing]
+    drills._client_coverage(begin, end, data, failures)
+    assert failures and missing in failures[0]
