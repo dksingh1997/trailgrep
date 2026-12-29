@@ -179,6 +179,8 @@ for a scheduled search. See [How it works](docs/site/overview/how-it-works.md) a
 
 ## Tests
 
+For a distributed test, follow the [three-VM deployment and failure-testing guide](bench/harness/three-vm-validation.md) for Azure Blob, Amazon S3 or Google Cloud Storage. It covers private networking, credentials, the 24 GB dataset, simultaneous reader and writer failures, audits, metrics and cleanup.
+
 ```bash
 python3 -m pytest tests            # unit tests, no network
 TRAILGREP_ENGINE=chunk TRAILGREP_ENGINE_URL=/tmp/trailgrep-chunks \
