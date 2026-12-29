@@ -510,6 +510,10 @@ class SearchNode(object):
         self.engine.close()
 
 
+class _BodyMismatch(Exception):
+    """The signed digest did not match the bytes on the wire."""
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "trailgrep-node"
@@ -542,14 +546,14 @@ class _Handler(BaseHTTPRequestHandler):
         if reuse and not self.close_connection:
             self.connection.settimeout(1)
 
-    def _signed(self, method: str, body: bytes) -> Optional[str]:
+    def _signed(self, method: str, digest: str) -> Optional[str]:
         """The signature of the request when it is good, else None after a 401."""
         node: SearchNode = self.server.node     # type: ignore[attr-defined]
         signature = self.headers.get(signing.SIGNATURE_HEADER)
-        if not signing.verify(node.key, method, self.path, body,
-                              self.headers.get(signing.TIME_HEADER), signature,
-                              budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
-                              reuse=self.headers.get(REUSE, "")):
+        if not signing.verify_digest(node.key, method, self.path, digest,
+                                     self.headers.get(signing.TIME_HEADER), signature,
+                                     budget=self.headers.get("X-Trailgrep-Budget-Ms", ""),
+                                     reuse=self.headers.get(REUSE, "")):
             node._count("refused")
             self._send(401, b"not signed with the cluster key\n")
             return None
@@ -576,7 +580,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(status, data, kind=kind)
             return
         if self.path == STATS_PATH:
-            signature = self._signed("GET", b"")
+            signature = self._signed("GET", hashlib.sha256(b"").hexdigest())
             if signature is not None:
                 self._reply(signature, {"results": node.stats()})
             return
@@ -588,11 +592,11 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if (self.headers.get("Transfer-Encoding") or
+        if ("Transfer-Encoding" in self.headers or
                 (hasattr(self.headers, "get_all") and any(
                     len(self.headers.get_all(name, [])) > 1 for name in
                     ("Content-Length", signing.SIGNATURE_HEADER, signing.TIME_HEADER,
-                     REUSE, "X-Trailgrep-Budget-Ms")))):
+                     signing.BODY_HEADER, REUSE, "X-Trailgrep-Budget-Ms")))):
             self.close_connection = True
             self._send(400, b"ambiguous request headers\n")
             return
@@ -600,33 +604,17 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(413, b"the request is too large\n")
             return
+        digest = self.headers.get(signing.BODY_HEADER, "")
+        signature = self._signed("POST", digest)
+        if signature is None:
+            self.close_connection = True
+            return
         limit = float(node.admission.timeout)
         text = self.headers.get("X-Trailgrep-Budget-Ms", "")
         if text and len(text) <= 10 and text.isascii() and text.isdigit():
             limit = min(limit, max(1, int(text)) / 1000)
-        # read1 performs at most one underlying read. Recalculate the socket
-        # timeout after *each* read so trickling bytes cannot renew the deadline.
-        # No unauthenticated peer may occupy a search slot or its byte budget.
         until = time.monotonic() + limit
         try:
-            data_in = bytearray()
-            while len(data_in) < length:
-                left = until - time.monotonic()
-                if left <= 0:
-                    raise searchguard.SearchTimeout("reader body deadline", status=504)
-                timeout = min(10.0, left)
-                if timeout != self.connection.gettimeout():
-                    self.connection.settimeout(timeout)
-                block = self.rfile.read1(min(length - len(data_in), 65536))
-                if not block:
-                    raise searchguard.SearchCancelled("incomplete request")
-                data_in.extend(block)
-            body = bytes(data_in)
-            del data_in
-            signature = self._signed("POST", body)
-            if signature is None:
-                self.close_connection = True
-                return
             from ..server.httpd import _disconnected
             next_poll = time.monotonic() + 0.05
 
@@ -645,9 +633,19 @@ class _Handler(BaseHTTPRequestHandler):
                 raise searchguard.SearchTimeout("reader deadline", status=504)
             with searchguard.budget(left, cancelled=disconnected), node.admission.request(length):
                 searchguard.check()
+                # Charge the declared length before reading, even when the body
+                # is interrupted or turns out not to match the signed digest.
+                body = self._read_body(length, until)
+                if hashlib.sha256(body).hexdigest() != digest:
+                    raise _BodyMismatch
+                searchguard.check()
                 data = node.encoded_answer(self.path, body)
                 searchguard.check()
                 self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
+        except _BodyMismatch:
+            self.close_connection = True
+            node._count("refused")
+            self._send(401, b"body does not match the signed request\n")
         except Busy:
             self.close_connection = True
             self._send(429, b"reader busy\n")
@@ -657,6 +655,26 @@ class _Handler(BaseHTTPRequestHandler):
         except searchguard.SearchCancelled:
             self.close_connection = True
             node._count("hung_up")
+
+    def _read_body(self, length: int, until: float) -> bytes:
+        # read1 performs at most one underlying read. A trickle of data must
+        # never renew the deadline, including time spent in the reader queue.
+        data = bytearray()
+        while len(data) < length:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise searchguard.SearchTimeout("reader body deadline", status=504)
+            timeout = min(10.0, left)
+            if timeout != self.connection.gettimeout():
+                self.connection.settimeout(timeout)
+            try:
+                block = self.rfile.read1(min(length - len(data), 65536))
+            except socket.timeout as exc:
+                raise searchguard.SearchTimeout("reader body timeout", status=504) from exc
+            if not block:
+                raise searchguard.SearchCancelled("incomplete request")
+            data.extend(block)
+        return bytes(data)
 
 
 class _Server(NodeServer):

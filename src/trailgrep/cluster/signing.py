@@ -21,10 +21,11 @@ from typing import Mapping, Optional
 from . import KEY_VARIABLE
 
 __all__ = ["cluster_key", "sign", "verify", "sign_reply", "verify_reply", "TIME_HEADER",
-           "SIGNATURE_HEADER", "WINDOW_SECONDS", "MIN_KEY_LENGTH"]
+           "SIGNATURE_HEADER", "BODY_HEADER", "verify_digest", "WINDOW_SECONDS", "MIN_KEY_LENGTH"]
 
 TIME_HEADER = "X-Trailgrep-Time"
 SIGNATURE_HEADER = "X-Trailgrep-Signature"
+BODY_HEADER = "X-Trailgrep-Content-SHA256"
 #: A request is refused when its time is further than this from the node's clock.
 WINDOW_SECONDS = 300
 MIN_KEY_LENGTH = 16
@@ -45,11 +46,11 @@ def _digest(key: bytes, *parts: str) -> str:
     return hmac.new(key, "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _request_digest(key: bytes, method: str, path: str, stamp: str, body: bytes,
+def _request_digest(key: bytes, method: str, path: str, stamp: str, digest: str,
                     budget: str, reuse: str) -> str:
     # v1 requests have no transport hints. Adding or stripping either hint changes
     # the signed envelope, without changing the underlying chunk cache identity.
-    fields = (method.upper(), path, stamp, hashlib.sha256(body).hexdigest())
+    fields = (method.upper(), path, stamp, digest)
     if budget or reuse:
         return _digest(key, "v2", *fields, budget, reuse)
     return _digest(key, "v1", *fields)
@@ -57,10 +58,13 @@ def _request_digest(key: bytes, method: str, path: str, stamp: str, body: bytes,
 
 def sign(key: bytes, method: str, path: str, body: bytes,
          moment: Optional[float] = None, *, budget: str = "", reuse: str = "") -> Mapping[str, str]:
-    """The two headers of a signed request."""
+    """Expose the already signed body digest on POST so readers can verify it early."""
+    digest = hashlib.sha256(body).hexdigest()
     stamp = str(int(time.time() if moment is None else moment))
     headers = {TIME_HEADER: stamp,
-               SIGNATURE_HEADER: _request_digest(key, method, path, stamp, body, budget, reuse)}
+               SIGNATURE_HEADER: _request_digest(key, method, path, stamp, digest, budget, reuse)}
+    if method.upper() == "POST":
+        headers[BODY_HEADER] = digest
     if budget:
         headers["X-Trailgrep-Budget-Ms"] = budget
     if reuse:
@@ -72,12 +76,22 @@ def verify(key: bytes, method: str, path: str, body: bytes, stamp: Optional[str]
            signature: Optional[str], now: Optional[float] = None, *,
            budget: str = "", reuse: str = "") -> bool:
     """Whether a request was signed with `key` within the window."""
+    return verify_digest(key, method, path, hashlib.sha256(body).hexdigest(), stamp,
+                         signature, now, budget=budget, reuse=reuse)
+
+
+def verify_digest(key: bytes, method: str, path: str, digest: str, stamp: Optional[str],
+                  signature: Optional[str], now: Optional[float] = None, *,
+                  budget: str = "", reuse: str = "") -> bool:
+    """Authenticate the claimed digest. Check the actual body against it before use."""
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        return False
     if (not stamp or not signature or not signature.isascii() or len(stamp) > 16
             or not stamp.isascii() or not stamp.isdigit()):
         return False
     if abs((time.time() if now is None else now) - int(stamp)) > WINDOW_SECONDS:
         return False
-    expected = _request_digest(key, method, path, stamp, body, budget, reuse)
+    expected = _request_digest(key, method, path, stamp, digest, budget, reuse)
     return hmac.compare_digest(expected, signature)
 
 

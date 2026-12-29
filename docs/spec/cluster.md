@@ -90,7 +90,11 @@ unpickled. A request body may be at most 64 MiB.
 
 A signed request carries `X-Trailgrep-Time` (epoch seconds) and
 `X-Trailgrep-Signature`. HMAC-SHA256 covers the version, method, path, time
-and SHA-256 of the body. Requests with `X-Trailgrep-Budget-Ms` or
+and SHA-256 of the body. On POST the planner also sends this digest as
+`X-Trailgrep-Content-SHA256`. The reader first authenticates the digest and headers,
+then reserves capacity for the declared number of bytes before reading the body.
+It compares the received body to that digest before decoding it or accessing the
+reply cache. Readers reject a POST without this header. Requests with `X-Trailgrep-Budget-Ms` or
 `X-Trailgrep-Reuse` use version `v2` and cover both header values. Requests
 without either header use `v1`. Upgrade the planner and readers together. A node refuses a request whose time is more
 than 300 seconds from its own clock. The answer is signed over the signature of the
