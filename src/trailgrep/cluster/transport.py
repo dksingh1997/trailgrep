@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from http.server import ThreadingHTTPServer
 from typing import Any
 
@@ -21,7 +22,12 @@ def required() -> bool:
 class NodeServer(ThreadingHTTPServer):
     """Load the chain before binding. The bounded handler performs the handshake."""
 
-    def __init__(self, address: tuple, handler: type):
+    connection_timeout = 3
+
+    def __init__(self, address: tuple, handler: type, max_connections: int = 8):
+        self._max_connections = max_connections
+        self._slot_lock = threading.Lock()
+        self._claimed: dict[int, bool] = {}
         strict = required()
         cert, key = (os.environ.get(name, "").strip() for name in (CERT, KEY))
         self._tls = None
@@ -44,3 +50,40 @@ class NodeServer(ThreadingHTTPServer):
                 connection.close()
                 raise
         return connection, address
+
+    def refuse(self, request: Any) -> None:
+        self.shutdown_request(request)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        request.settimeout(self.connection_timeout)
+        key = id(request)
+        with self._slot_lock:
+            full = len(self._claimed) >= self._max_connections
+            if not full:
+                self._claimed[key] = False
+        if full:
+            self.refuse(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            # SIGTERM can interrupt Thread.start() *after* the handler began.
+            # Only roll back a reservation the handler has not taken over.
+            with self._slot_lock:
+                if self._claimed.get(key) is False:
+                    del self._claimed[key]
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        key = id(request)
+        with self._slot_lock:
+            if key not in self._claimed:
+                # The interrupted accept loop has already withdrawn the slot
+                # and socketserver closes the request on that path.
+                return
+            self._claimed[key] = True
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._slot_lock:
+                del self._claimed[key]

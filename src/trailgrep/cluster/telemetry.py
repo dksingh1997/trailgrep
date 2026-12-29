@@ -202,10 +202,6 @@ class NodeMetrics:
 class _Listener(NodeServer):
     """A slow scraper must not consume arbitrary writer threads."""
 
-    def __init__(self, address: tuple, handler: type):
-        self.slots = threading.BoundedSemaphore(8)
-        super().__init__(address, handler)
-
     def handle_error(self, request: Any, client_address: Any) -> None:
         # A probe can time out while this node is suspended. Keep the signal
         # without printing a stack for each disconnected scraper on resume.
@@ -213,20 +209,3 @@ class _Listener(NodeServer):
             inc("node_scrape_disconnects_total")
             return
         super().handle_error(request, client_address)
-
-    def process_request(self, request: Any, address: Any) -> None:
-        request.settimeout(3)
-        if not self.slots.acquire(False):
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, address)
-        except BaseException:
-            self.slots.release()
-            raise
-
-    def process_request_thread(self, request: Any, address: Any) -> None:
-        try:
-            super().process_request_thread(request, address)
-        finally:
-            self.slots.release()

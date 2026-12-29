@@ -636,31 +636,17 @@ class _Server(NodeServer):
     allow_reuse_address = True
     request_queue_size = 128
 
+    connection_timeout = 10
+
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
-        super().__init__(address, _Handler)
         self.node = node
-        # Bound threads before parsing headers. Keep slots for probes and
-        # authenticated stats when the entire search queue is occupied.
+        # Leave room for probes and signed stats when the search queue is full.
         limit = node.admission.capacity + node.admission.queue_capacity
-        self._connections = threading.BoundedSemaphore(limit + 8)
+        super().__init__(address, _Handler, max_connections=limit + 8)
 
-    def process_request(self, request: Any, client_address: Any) -> None:
-        request.settimeout(10)
-        if not self._connections.acquire(False):
-            self.node._count("refused")
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except BaseException:
-            self._connections.release()
-            raise
-
-    def process_request_thread(self, request: Any, client_address: Any) -> None:
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._connections.release()
+    def refuse(self, request: Any) -> None:
+        self.node._count("refused")
+        super().refuse(request)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # A planner that waits no longer for this node hangs up, and the answer then
@@ -682,14 +668,15 @@ def serve(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
     """Answer requests until Ctrl-C or SIGTERM, then stop the worker processes."""
     from ..server.httpd import stop_on_terminate
 
-    try:
-        with make_server(node, host, port) as server, stop_on_terminate():
-            try:
+    with stop_on_terminate():
+        try:
+            with make_server(node, host, port) as server:
                 if ready is not None:
                     ready(server)
                 server.serve_forever(poll_interval=0.5)
-            except KeyboardInterrupt:
-                pass
-    finally:
-        # TLS validation and bind failures also own a live engine.
-        node.close()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            # Keep repeated SIGTERM from interrupting engine cleanup, including
+            # cleanup after a failed TLS setup or bind.
+            node.close()

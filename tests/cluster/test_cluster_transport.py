@@ -81,3 +81,59 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
             with contextlib.closing(http.client.HTTPSConnection(host, port, timeout=2)) as conn:
                 with pytest.raises(ssl.SSLCertVerificationError):
                     conn.request("GET", "/healthz")
+
+
+@pytest.mark.parametrize("when", ["before", "during", "after"])
+def test_interrupted_thread_start_returns_exactly_one_slot(monkeypatch, when):
+    """Model SIGTERM on either side of a handler taking ownership of the slot."""
+    from http.server import ThreadingHTTPServer
+
+    entered, finish = threading.Event(), threading.Event()
+    received, refused, errors, workers = [], [], [], []
+
+    def handle(server, request, address):
+        received.append(request)
+        entered.set()
+        assert finish.wait(5)
+
+    def launch(server, request, address):
+        def run():
+            try:
+                server.process_request_thread(request, address)
+            except BaseException as exc:
+                errors.append(exc)
+
+        if when != "before":
+            workers.append(threading.Thread(target=run))
+            workers[-1].start()
+            assert entered.wait(5)
+            if when == "after":
+                workers[-1].join(5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ThreadingHTTPServer, "__init__", lambda *args: None)
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request", launch)
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request_thread", handle)
+    server = transport.NodeServer(("127.0.0.1", 0), object, max_connections=1)
+    monkeypatch.setattr(server, "shutdown_request", refused.append)
+    if when == "after":
+        finish.set()
+    with socket.socket() as first, socket.socket() as second:
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                server.process_request(first, ())
+            if when == "during":
+                server.process_request(second, ())
+                assert refused == [second]
+            if when == "before":
+                server.process_request_thread(first, ())
+                assert not received
+        finally:
+            finish.set()
+            for worker in workers:
+                worker.join(5)
+        assert not errors and not server._claimed
+        monkeypatch.setattr(ThreadingHTTPServer, "process_request",
+                            lambda s, r, a: s.process_request_thread(r, a))
+        server.process_request(second, ())
+        assert received[-1] is second and not server._claimed
