@@ -1,4 +1,4 @@
-# Connecting a CyberArk approval to a privileged action
+# How to trace a privileged action back to its approval
 
 An administrator had permission to use a privileged account from 10:00 until 10:30. A production setting changed at 10:17. The overlap is worth investigating. It still leaves a critical question open. Which session made the change?
 

@@ -1,4 +1,4 @@
-# Checking Google SecOps coverage with one service-account key event
+# How to audit service-account key creation in cloud logs
 
 An analyst asks who created a service-account key. The first search returns a service-account name. That name might be the identity that received the key, the actor that created it or a value the parser attached to the wrong field. Those possibilities demand different responses.
 

@@ -1,4 +1,4 @@
-# After an INKY warning, did anyone use the account?
+# Did anyone use the account after the suspicious email?
 
 A suspicious email reached ten people. The mail team removed the messages an hour later. The security team needs to know what happened during that hour.
 

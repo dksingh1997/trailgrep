@@ -335,9 +335,9 @@ in the header and no query suggestions. Desktop navigation can collapse to icons
 preference lives in `trailgrep.rail` in the browser and works for the current session
 when storage is unavailable.
 
-Home uses a chart, warning and clock icon for its query suggestions. The only photo
+Home uses a chart, warning and clock icon for its query suggestions. The only generated image
 in the app bundle is the local sign-in landscape in `styles/art/`. The public website
-uses that landscape and two additional images from its own assets folder. No
+uses that landscape and two additional generated illustrations from its own assets folder. No
 third-party fonts, image hosts or analytics are needed.
 
 To preview the public landing page and a real sign-in together, start the seeded
