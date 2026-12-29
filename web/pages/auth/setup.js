@@ -288,7 +288,7 @@ export function render(ctx) {
         else showData(demo.error);
       },
     });
-    slot.replaceChildren(h("p", { class: "muted small" }, "This first account is the administrator: it can invite people, connect sources and change every setting."), body);
+    slot.replaceChildren(h("p", { class: "auth-setup-intro muted small" }, "This first account is the administrator: it can invite people, connect sources and change every setting."), body);
     fields[0].control.focus();
   }
 

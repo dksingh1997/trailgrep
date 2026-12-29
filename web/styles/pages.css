@@ -493,6 +493,10 @@ a.home-step-label {
   font-size: var(--fs-sm);
 }
 
+.auth-setup-intro {
+  margin: 0 0 var(--s-4);
+}
+
 .auth-steps {
   margin-bottom: var(--s-5);
 }
