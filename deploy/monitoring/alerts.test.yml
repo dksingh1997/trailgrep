@@ -266,3 +266,137 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
         eval_time: 30s
         exp_samples: []
+  - name: TrailgrepCanaryCleanup fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="cleanup"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryCleanup",severity="warning"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryFailed"}) > bool 0'
+        eval_time: 2m
+        exp_samples: []
+  - name: Queue delay below one second
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_pool_oldest_queued_seconds', values: '0.7+0x32'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Reader execution stuck
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_pool_oldest_active_seconds', values: '121+0x32'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: One worker stall already cleared
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_worker_stalls_total', values: '0 1+0x32'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepWorkerStalled"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Planner uptime resets twice
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_uptime_seconds', values: '5 1 5 1+0x32'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Repeated worker restarts page promptly
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_worker_restarts_total', values: '0 2+0x32'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Scrape flaps without a worker counter
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-writer"}', values: '1 0 1 0 1+0x36'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Low disk percentage
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_disk_available_bytes', values: '200000000+0x40'}
+      - {series: 'trailgrep_node_disk_total_bytes', values: '3000000000+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepDiskSpace"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Low absolute free bytes
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_disk_available_bytes', values: '100000000+0x40'}
+      - {series: 'trailgrep_node_disk_total_bytes', values: '300000000+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepDiskSpace"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: A zero limit cannot trigger memory pressure
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_memory_limit_bytes', values: '0+0x40'}
+      - {series: 'trailgrep_node_memory_working_set_bytes', values: '99+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMemoryPressure"}) > bool 0'
+        eval_time: 2m
+        exp_samples: []
+  - name: Short CPU burst is tolerated
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_cpu_usage_seconds_total', values: '0+15x40'}
+      - {series: 'trailgrep_node_cpu_limit_cores', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepHighCPU"}) > bool 0'
+        eval_time: 4m
+        exp_samples: []
+  - name: Only the reader inventory is short
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="2"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Only the planner inventory is short
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="2"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="2"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Only the writer inventory is short
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="2"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="1"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]

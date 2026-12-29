@@ -3,10 +3,15 @@ groups:
   - name: trailgrep-canary
     rules:
       - alert: TrailgrepCanaryFailed
-        expr: trailgrep_canary_result{reason!="ok"} == 1
+        expr: trailgrep_canary_result{reason!~"ok|cleanup"} == 1
         labels: {severity: critical}
         annotations:
           summary: "Synthetic check failed during {{ $labels.reason }}. Inspect the independent monitor."
+      - alert: TrailgrepCanaryCleanup
+        expr: trailgrep_canary_result{reason="cleanup"} == 1
+        labels: {severity: warning}
+        annotations:
+          summary: "The synthetic event was searchable but the monitor could not remove its source object."
       - alert: TrailgrepCanaryMissing
         expr: time() - trailgrep_canary_last_attempt_timestamp_seconds > 900 or absent(trailgrep_canary_last_attempt_timestamp_seconds)
         for: 1m

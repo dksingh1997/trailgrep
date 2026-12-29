@@ -123,7 +123,7 @@ def test_canary_rules_have_scrapable_source_metrics(tmp_path):
     canary.write_metrics(page, 1.1)
     metrics = set(re.findall(r"(?m)^(trailgrep_[a-z0-9_]+)(?:\{| )", page.read_text()))
     rules = yaml.safe_load((PATH.parent / "canary.rules.yml").read_text())["groups"][0]["rules"]
-    assert len(rules) == 3
+    assert len(rules) == 4
     for rule in rules:
         assert set(re.findall(r"\btrailgrep_[a-z0-9_]+", rule["expr"])) <= metrics
 
@@ -153,6 +153,8 @@ def test_canary_reports_bounded_failure_categories_and_never_leaks_details(tmp_p
                 raise PermissionError("sensitive-auth-string")
 
     def query(*_args):
+        if cause == "cleanup":
+            return {"meta": {"exact": True}, "columns": ["n"], "rows": [[1]]}
         if cause == "query":
             raise ValueError("sensitive-auth-string")
         return {"meta": {"exact": cause != "incomplete"}, "columns": ["n"], "rows": [[2]]}
@@ -174,3 +176,30 @@ def test_unavailable_endpoint_has_a_separate_timeout_category(tmp_path):
         canary.measure(open_store(tmp_path.as_uri()), lambda *_: None, 2, clock=lambda: now[0],
                        sleep=lambda dt: now.__setitem__(0, now[0] + dt))
     assert not list(tmp_path.glob("probe-*.json"))
+
+
+def test_transport_errors_are_retried_until_the_canary_deadline(tmp_path):
+    import socket
+    import ssl
+
+    for error in (socket.timeout(), socket.gaierror(), ssl.SSLCertVerificationError()):
+        now, attempts = [0], []
+        def unavailable(_, remaining):
+            attempts.append(remaining)
+            raise error
+        with pytest.raises(canary.ProbeTimeout, match="unavailable"):
+            canary.measure(open_store(tmp_path.as_uri()), unavailable, 3, clock=lambda: now[0],
+                           sleep=lambda dt: now.__setitem__(0, now[0] + dt))
+        assert attempts == [3, 2, 1]
+
+
+def test_cleanup_never_masks_a_critical_canary_failure():
+    class Store:
+        def put(self, key, data):
+            pass
+
+        def delete(self, key):
+            raise OSError("cleanup")
+
+    with pytest.raises(canary.ProbeFailure, match="incomplete"):
+        canary.measure(Store(), lambda *_: {}, 2)
