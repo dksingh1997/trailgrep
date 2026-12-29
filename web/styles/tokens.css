@@ -1,10 +1,7 @@
 /*
  * Design tokens. This is the only file that names raw colours.
  *
- * Brand: the mark's dark tile (#17252d), its blue "hit" (#83defa) and its muted line
- * (#8499a5) come from site/sitegen/brand.py, and the accent, its hover, its soft tint
- * and the focus colour are the values of site/assets/css/10-tokens.css in each theme, so
- * the site and the app are one brand.
+ * Keep brand and accent colours in sync with site/assets/css/10-tokens.css.
  * To re-skin, change values here and nothing else.
  *
  * Themes: light is the default. Dark applies when the system asks for it and the user
@@ -38,10 +35,10 @@
   --text-on-accent: #ffffff;
   --text-on-danger: #ffffff;
 
-  /* The mark (site/sitegen/brand.py); the same in both themes */
-  --logo-tile: #17252d;
-  --logo-line: #8499a5;
-  --logo-hit: #83defa;
+  /* Trailgrep mark */
+  --logo-ridge: #142f43;
+  --logo-slope: #007da3;
+  --logo-sun: #20a8d6;
 
   /* Accent (interactive) */
   --accent: #006983;
@@ -169,6 +166,9 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --logo-ridge: #e0eef7;
+    --logo-slope: #53c3e9;
+    --logo-sun: #98e2ff;
     --bg: #191a1b;
     --surface: #222426;
     --surface-2: #2b2d30;
@@ -256,6 +256,9 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --logo-ridge: #e0eef7;
+  --logo-slope: #53c3e9;
+  --logo-sun: #98e2ff;
   --bg: #191a1b;
   --surface: #222426;
   --surface-2: #2b2d30;

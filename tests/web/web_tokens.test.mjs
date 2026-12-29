@@ -55,9 +55,9 @@ test("the dark theme is written twice (system and chosen) and the copies are ide
   assert.deepEqual(darkBySystem, darkByChoice);
   assert.ok(Object.keys(darkByChoice).length >= 60, "the dark theme overrides the colour tokens");
   const colourTokens = Object.keys(light).filter((name) => /^#|^rgba?\(/.test(light[name]));
-  const same = ["--text-on-danger", "--logo-tile", "--logo-line", "--logo-hit", "--nav-bg", "--nav-text", "--nav-text-dim", "--nav-hover", "--nav-active", "--nav-active-text", "--nav-mark", "--nav-border"];
+  const same = ["--text-on-danger", "--nav-bg", "--nav-text", "--nav-text-dim", "--nav-hover", "--nav-active", "--nav-active-text", "--nav-mark", "--nav-border"];
   const missing = colourTokens.filter((name) => !(name in darkByChoice) && !same.includes(name));
-  assert.deepEqual(missing, [], "every colour has a dark value (the mark, the navigation rail and white-on-danger keep theirs)");
+  assert.deepEqual(missing, [], "every colour has a dark value (except the explicitly shared colours)");
 });
 
 // [foreground, background, minimum ratio]

@@ -67,7 +67,7 @@ export function createShell(opts) {
   const nav = h(
     "nav",
     { class: "nav", "aria-label": "Main" },
-    h("a", { class: "nav-brand", href: router.href("/"), "aria-label": "Trailgrep home" }, logoMark(26), h("span", { class: "nav-label" }, "Trailgrep")),
+    h("a", { class: "nav-brand", href: router.href("/"), "aria-label": "Trailgrep home" }, logoMark(32), h("span", { class: "nav-label" }, "Trailgrep")),
     navList,
     railButton,
     h("div", { class: "nav-foot" }, h("span", null, "Press "), h("kbd", null, "/"), h("span", null, " to search")),

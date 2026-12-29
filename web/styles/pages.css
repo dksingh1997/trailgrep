@@ -433,12 +433,12 @@ a.home-step-label {
 }
 
 .auth-brand {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.045em;
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  font-weight: 700;
-  font-size: var(--fs-lg);
+  font-weight: 650;
+  font-size: 1.1875rem;
   margin-bottom: var(--s-5);
 }
 

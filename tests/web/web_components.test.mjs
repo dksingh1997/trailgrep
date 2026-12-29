@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { installDom, textOf, tick, fire, key, type, findByText, same } from "./fakedom.mjs";
 import { WEB } from "./helpers.mjs";
@@ -11,6 +12,16 @@ const { document, clipboard } = installDom();
 const C = await import(join(WEB, "components", "index.js"));
 const { h, focusable } = await import(join(WEB, "lib", "dom.js"));
 const { placePopover } = await import(join(WEB, "components", "popover.js"));
+
+test("the app mark matches the site and favicon geometry", async () => {
+  const { logoMark } = await import(join(WEB, "components", "icons.js"));
+  const mark = logoMark(32);
+  const favicon = readFileSync(join(WEB, "favicon.svg"), "utf8");
+  for (const [selector, keys] of [[".logo-ridge", ["d"]], [".logo-slope", ["d"]], [".logo-sun", ["cx", "cy", "r"]]]) {
+    const shape = mark.querySelector(selector);
+    for (const key of keys) assert.ok(favicon.includes(key + '="' + shape.getAttribute(key) + '"'));
+  }
+});
 
 const overlays = () => document.getElementById("overlays");
 const toasts = () => document.getElementById("toasts");
