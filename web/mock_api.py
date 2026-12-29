@@ -296,7 +296,12 @@ class MockApi(object):
         entry = self._find(parent, key)
         if entry is None:
             return None
-        out = copy.deepcopy(self.details.get(template, {}).get(key) or self.fixtures.get(("GET", template)) or {})
+        detail = self.details.get(template, {}).get(key)
+        if template == "/v1/compliance/packs/{id}":
+            # A summary contains a control count, while the detail contains
+            # the control list. Never substitute a different framework's example.
+            return copy.deepcopy(detail)
+        out = copy.deepcopy(detail or self.fixtures.get(("GET", template)) or {})
         out.update(copy.deepcopy(entry))
         return out
 

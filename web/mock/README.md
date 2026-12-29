@@ -42,7 +42,7 @@ is a write with no capture recipe; treat those as a sketch, not as the contract.
 | File | Purpose |
 |---|---|
 | `_events.json` | 435 events (CloudTrail, Okta, GitHub) from the generator in `web/mockgen/events.py`, newest first. The mock's query endpoints search these. They are not the demo data the captured fixtures describe: the mock is a sketch, the demo server is the real thing |
-| `_details.json` | Path template -> id -> object, so each row of a written list opens to its own detail in the mock |
+| `_details.json` | Details by route and ID for mock list entries and captured compliance packs |
 | `_first_run.json` | A server with no administrator yet, in its three states (`local`, `key`, `remote`): `GET /v1/auth/status` and the refusals of `POST /v1/auth/setup` by error code, as the server answers them |
 | `_second_step.json` | What the server answers when signing in takes a second step: the 403 of `POST /v1/auth/login` that asks for a code (`verify`) or for the set-up (`enroll`), and the 401 of `POST /v1/auth/mfa/verify` for a wrong code and for a step that is over |
 | `_entity_risk.json` | Entities by risk, from the server: `list` (`GET /v1/entities?sort=risk`), `at_least` (the same with `min_risk`), `page` (the page of the first of them, with the reasons of its score), `watched_page` and `watchlist` (after it was put on the watchlist, which adds a line to the score) |

@@ -33,6 +33,7 @@ import re
 import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple  # noqa: F401 (used in type comments)
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.dirname(HERE)
@@ -140,7 +141,6 @@ def _entity_risk(session):
     """The entities with the highest risk, the page of the first of them, and the same
     entity once it is on the watchlist (which adds a line to its score). The entity is
     taken off the watchlist again, so what is captured after this is as it was."""
-    from urllib.parse import quote
     admin = session.admin
     listed = admin.must("GET", "/v1/entities?sort=risk&limit=10")
     out = {"list": listed}  # type: Dict[str, Any]
@@ -168,6 +168,7 @@ class Found(object):
         self.second_step = {}  # type: Dict[str, Any]
         #: Entities by risk: {"list", "page", "watched_page", "watchlist"} (`_entity_risk`).
         self.entity_risk = {}  # type: Dict[str, Any]
+        self.pack_details = {}  # type: Dict[str, Any]
 
 
 class Session(object):
@@ -607,6 +608,16 @@ def capture(endpoints=None):
             if key in wanted:
                 keep(key, *recipe(session))
         account = session.keep.get("account") or {}
+        # Each request advances the demo clock by one second. Collect the
+        # read-only pack details after the timed examples, in a new session
+        # because the last recipes signed the original administrator out.
+        packs = raw.get(("GET", "/v1/compliance/packs"), {}).get("items", [])
+        if packs:
+            admin = demo.client("admin")
+            for pack in packs:
+                pack_id = pack["id"]
+                found.pack_details[pack_id] = admin.must(
+                    "GET", "/v1/compliance/packs/" + quote(pack_id, safe=""))
     finally:
         demo.close()
     # One pass, in a fixed order, so that the stand-ins are numbered the same every run.

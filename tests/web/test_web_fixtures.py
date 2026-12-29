@@ -286,7 +286,18 @@ def test_fixtures_use_only_reserved_fake_identifiers():
         with open(os.path.join(MOCK, name), "r", encoding="utf-8") as handle:
             text = handle.read()
         from_server = name in captured
-        for a, b, c, _d in ip.findall(text):
+        ip_text = text
+        if name == "_details.json":
+            # PCI DSS requirements 10.2.1.1 through 10.2.1.7 resemble private
+            # addresses. Exclude only those exact control IDs, never their prose,
+            # examples, queries or any other part of the captured fixtures.
+            details = json.loads(text)
+            controls = details["/v1/compliance/packs/{id}"]["pci-dss"]["controls"]
+            for control in controls:
+                if re.fullmatch(r"10\.2\.1\.[1-7]", control["id"]):
+                    del control["id"]
+            ip_text = json.dumps(details)
+        for a, b, c, _d in ip.findall(ip_text):
             # 0.0.0.0/0 appears in a rule that looks for security groups open to everyone.
             assert (a, b, c) in documentation or (from_server and private(a, b)), (name, a, b, c)
         for host in domain.findall(text):
