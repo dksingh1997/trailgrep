@@ -130,11 +130,21 @@ def _attach(slots: Any, tickets: Any) -> None:
     _TICKETS = tickets
 
 
+def _worker_time() -> float:
+    # Before Python 3.10 on macOS, time.monotonic() starts near zero in
+    # each spawned interpreter. A deadline needs a shared clock origin.
+    if hasattr(time, "CLOCK_MONOTONIC"):
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
 def _guarded(args: Tuple[Any, ...]) -> Any:
     index, generation, deadline, function, task = args
-    left = deadline - time.monotonic()
-    if left <= 0 or _TICKETS[index] != generation:
-        return []
+    if _TICKETS[index] != generation:
+        return []  # the parent has already abandoned this generation
+    left = deadline - _worker_time()
+    if left <= 0:
+        raise searchguard.SearchTimeout("scan worker deadline exceeded", status=504)
     with searchguard.budget(left, lambda: _TICKETS[index] != generation):
         return function(task)
 
@@ -244,7 +254,7 @@ class Fan(object):
             self._running[pool] = self._running.get(pool, 0) + 1
         try:
             if ticket is not None:
-                deadline = time.monotonic() + remaining
+                deadline = _worker_time() + remaining
                 tasks = [(ticket, generation, deadline, function, task) for task in tasks]
                 function = _guarded
             with self._lock:
@@ -326,15 +336,20 @@ class Fan(object):
                 if self._pool is not pool or not jobs:
                     del self._draining[pool]
                     return
-                cutoff = time.monotonic() - 1.0
-                if pool in self._running or sum(n for _, n, t in jobs if t <= cutoff) < self.workers:
+                if pool in self._running:
+                    continue
+                now = time.monotonic()
+                # Even one uninterruptible native call can hold a worker and
+                # its outstanding result forever. Give a partly usable pool
+                # longer to drain, then recover it when no peer is using it.
+                if (sum(n for _, n, t in jobs if now - t >= 1.0) < self.workers
+                        and all(now - t < 30.0 for _, _, t in jobs)):
                     continue
                 del self._draining[pool]
                 self._pool = None
                 self.replaced += 1
                 break
         _end(pool)
-
 
     def _replace(self, pool: Any) -> None:
         """Leave `pool`, unless another call already did: the next call starts a new

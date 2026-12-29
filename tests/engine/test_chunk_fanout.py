@@ -803,3 +803,30 @@ def test_abandoned_batches_do_not_retire_healthy_concurrent_search(disconnect):
             assert fan._pool is pool and fan.replaced == 0
     finally:
         fan.close()
+
+
+def test_live_worker_deadline_cannot_turn_a_chunk_into_an_empty_result(monkeypatch):
+    from trailgrep import searchguard
+
+    monkeypatch.setattr(fanout, "_TICKETS", [4])
+    monkeypatch.setattr(fanout, "_worker_time", lambda: 12.0)
+    with pytest.raises(searchguard.SearchTimeout) as fault:
+        fanout._guarded((0, 4, 11.0, _part, 42))
+    assert fault.value.status == 504
+    # A late batch from an already abandoned generation does no work.
+    assert fanout._guarded((0, 3, 20.0, _part, 42)) == []
+
+
+def test_one_permanently_stuck_worker_is_recovered_when_the_pool_is_idle(monkeypatch):
+    from types import SimpleNamespace
+
+    fan = fanout.Fan(4)
+    pool = fan._pool = object()
+    ended = []
+    monkeypatch.setattr(fanout, "_end", ended.append)
+    monkeypatch.setattr(fanout, "time", SimpleNamespace(
+        monotonic=lambda: 42.0, sleep=lambda _: None))
+    fan._draining[pool] = [(SimpleNamespace(ready=lambda: False), 1, 5.0)]
+    fan._drain(pool)
+    assert fan.replaced == 1 and fan._pool is None and ended == [pool]
+    assert pool not in fan._draining
