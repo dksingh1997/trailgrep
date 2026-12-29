@@ -659,6 +659,10 @@ def test_deadline_retires_a_frozen_pool_and_new_work_can_run():
         with searchguard.budget(0.1):
             with pytest.raises(searchguard.SearchTimeout):
                 fan._map(pool, _sleeps, [30.0, 30.0])
+        import time
+        until = time.monotonic() + 5
+        while fan._pool is pool and time.monotonic() < until:
+            time.sleep(0.05)
         assert fan.replaced == 1 and fan._pool is None
         again, _ = fan._begin()
         assert fan._map(again, _part, [43]) == [43]
@@ -702,6 +706,10 @@ def test_client_disconnect_during_worker_processing_retires_abandoned_work():
             timer.start()
             with pytest.raises(searchguard.SearchCancelled):
                 fan._map(pool, _sleeps, [30.0, 30.0])
+        import time
+        until = time.monotonic() + 5
+        while fan._pool is pool and time.monotonic() < until:
+            time.sleep(0.05)
         assert fan.replaced == 1 and fan._pool is None
         again, _ = fan._begin()
         assert fan._map(again, _part, [13]) == [13]
@@ -764,3 +772,34 @@ def test_live_reader_still_receives_broken_pipe_errors(monkeypatch):
 
     with pytest.raises(BrokenPipeError, match="still attached"):
         fanout._while_reader_lives(broken)
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_abandoned_batches_do_not_retire_healthy_concurrent_search(disconnect):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(4)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [3]) == [3]
+        with ThreadPoolExecutor(1) as runner:
+            healthy = runner.submit(fan._map, pool, _sleeps, [0.6, 0.6])
+            until = time.monotonic() + 2
+            while not fan._running and time.monotonic() < until:
+                time.sleep(0.005)
+            cancel = threading.Event()
+            timer = threading.Timer(0.12, cancel.set)
+            if disconnect:
+                timer.start()
+            error = searchguard.SearchCancelled if disconnect else searchguard.SearchTimeout
+            with pytest.raises(error), searchguard.budget(4 if disconnect else 0.12, cancel.is_set):
+                fan._map(pool, _sleeps, [0.4] * 100)
+            assert healthy.result(timeout=3) == [0.6, 0.6]
+            # Abandoned batches would keep four workers busy for ten seconds.
+            assert runner.submit(fan._map, pool, _part, [7]).result(timeout=3) == [7]
+            assert fan._pool is pool and fan.replaced == 0
+    finally:
+        fan.close()

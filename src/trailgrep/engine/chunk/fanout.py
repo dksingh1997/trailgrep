@@ -119,6 +119,26 @@ class _ScanPool(Pool):
         return ctx.Process(*args, **kwargs)
 
 
+# The parent is the only writer. A new generation can reuse a slot immediately:
+# queued work from the old generation will see a mismatch and skip its batch.
+_TICKETS = None
+
+
+def _attach(slots: Any, tickets: Any) -> None:
+    global _TICKETS
+    measurements.attach_worker(slots)
+    _TICKETS = tickets
+
+
+def _guarded(args: Tuple[Any, ...]) -> Any:
+    index, generation, deadline, function, task = args
+    left = deadline - time.monotonic()
+    if left <= 0 or _TICKETS[index] != generation:
+        return []
+    with searchguard.budget(left, lambda: _TICKETS[index] != generation):
+        return function(task)
+
+
 class Fan(object):
     """A pool of worker processes for the searches of one engine object."""
 
@@ -136,6 +156,9 @@ class Fan(object):
         self._members: Any = None
         self._lock = threading.Lock()
         self._jobs = 0
+        self._generation = 0
+        self._running: Dict[Any, int] = {}
+        self._draining: Dict[Any, list] = {}
         #: How often the pool was replaced because a worker process ended: under a
         #: search, or between two.
         self.replaced = 0
@@ -188,10 +211,12 @@ class Fan(object):
                 self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
+                    ctx = multiprocessing.get_context("spawn")
+                    tickets = ctx.RawArray("Q", 1024)
                     self._pool = _ScanPool(
-                        self.workers, context=multiprocessing.get_context("spawn"),
-                        initializer=measurements.attach_worker,
-                        initargs=(measurements.worker_slots(self.workers),))
+                        self.workers, context=ctx, initializer=_attach,
+                        initargs=(measurements.worker_slots(self.workers), tickets))
+                    self._pool.tickets = tickets
                     self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
@@ -204,7 +229,24 @@ class Fan(object):
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
         searchguard.check()
+        remaining = searchguard.remaining()
+        ticket = None
+        waited = None
+        with self._lock:
+            if self._pool is not pool:
+                return None
+            if remaining is not None and hasattr(pool, "tickets"):
+                ticket = next((i for i, value in enumerate(pool.tickets) if not value), None)
+                if ticket is None:
+                    raise EngineError("too many concurrent worker jobs", status=429)
+                self._generation += 1
+                pool.tickets[ticket] = generation = self._generation
+            self._running[pool] = self._running.get(pool, 0) + 1
         try:
+            if ticket is not None:
+                deadline = time.monotonic() + remaining
+                tasks = [(ticket, generation, deadline, function, task) for task in tasks]
+                function = _guarded
             with self._lock:
                 # What the pool was started with, not what it has now: one whose
                 # worker ended after `_begin` looked is then seen at the first look.
@@ -236,11 +278,10 @@ class Fan(object):
                     if time.monotonic() >= until:
                         raise
         except (searchguard.SearchTimeout, searchguard.SearchCancelled):
-            # multiprocessing.Pool cannot cancel a submitted map. Retire it only
-            # while it still owns abandoned work. Other callers observe the pool
-            # change and use their normal complete fallback.
-            if not waited.ready():
-                self._replace(pool)
+            # Invalidate just this job. If all workers stay blocked in abandoned
+            # native calls past a grace period, retire only an otherwise idle pool.
+            if waited is not None and not waited.ready():
+                self._abandon(pool, waited, len(tasks))
             raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
@@ -254,7 +295,46 @@ class Fan(object):
                 self.workers = 0
             _end(pool)
             return None
+        finally:
+            with self._lock:
+                if ticket is not None:
+                    pool.tickets[ticket] = 0
+                self._running[pool] -= 1
+                if not self._running[pool]:
+                    del self._running[pool]
         return [result for part in parts for result in part]
+
+    def _abandon(self, pool: Any, result: Any, count: int) -> None:
+        with self._lock:
+            if pool is not self._pool:
+                return
+            jobs = self._draining.setdefault(pool, [])
+            jobs.append((result, count, time.monotonic()))
+            if len(jobs) > 1:
+                return
+        threading.Thread(target=self._drain, args=(pool,), daemon=True,
+                         name="trailgrep-scan-drain").start()
+
+    def _drain(self, pool: Any) -> None:
+        # At most one monitor per pool. A healthy peer must never be forced
+        # onto serial fallback by a different request's deadline or hang-up.
+        while True:
+            time.sleep(0.1)
+            with self._lock:
+                jobs = self._draining[pool]
+                jobs[:] = [j for j in jobs if not j[0].ready()]
+                if self._pool is not pool or not jobs:
+                    del self._draining[pool]
+                    return
+                cutoff = time.monotonic() - 1.0
+                if pool in self._running or sum(n for _, n, t in jobs if t <= cutoff) < self.workers:
+                    continue
+                del self._draining[pool]
+                self._pool = None
+                self.replaced += 1
+                break
+        _end(pool)
+
 
     def _replace(self, pool: Any) -> None:
         """Leave `pool`, unless another call already did: the next call starts a new
