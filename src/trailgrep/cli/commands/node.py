@@ -42,8 +42,8 @@ def register(commands: Any, common: Any) -> None:
                   epilog="The node reads the place --engine-url (TRAILGREP_ENGINE_URL) "
                          "names: the bucket or the folder the server has. Requests have "
                          "to be signed with TRAILGREP_CLUSTER_KEY, the same value on the "
-                         "server and on every node; they are not encrypted, so keep the "
-                         "nodes on a network of their own. Name the nodes to the server "
+                         "server and on every node. Enable node TLS for encryption and "
+                         "restrict access to planners. Name the nodes to the server "
                          "in TRAILGREP_CHUNK_SEARCH_NODES. Ctrl-C or SIGTERM stops it.")
     search.add_argument("--listen", default=DEFAULT_LISTEN, metavar="HOST:PORT",
                         help="where to listen (default %s; 0.0.0.0:8291 to be reached "

@@ -1398,7 +1398,7 @@ trailgrep node search [--listen HOST:PORT] [--workers N]
 | `--listen HOST:PORT` | Where to listen (default 127.0.0.1:8291; 0.0.0.0:8291 to be reached from other machines) |
 | `--workers N` | Worker processes that read chunks (default: TRAILGREP_CHUNK_SCAN_WORKERS, else one for each processor of the machine) |
 
-The node reads the place --engine-url (TRAILGREP_ENGINE_URL) names: the bucket or the folder the server has. Requests have to be signed with TRAILGREP_CLUSTER_KEY, the same value on the server and on every node; they are not encrypted, so keep the nodes on a network of their own. Name the nodes to the server in TRAILGREP_CHUNK_SEARCH_NODES. Ctrl-C or SIGTERM stops it.
+The node reads the place --engine-url (TRAILGREP_ENGINE_URL) names: the bucket or the folder the server has. Requests have to be signed with TRAILGREP_CLUSTER_KEY, the same value on the server and on every node. Enable node TLS for encryption and restrict access to planners. Name the nodes to the server in TRAILGREP_CHUNK_SEARCH_NODES. Ctrl-C or SIGTERM stops it.
 
 ### trailgrep node ingest
 
