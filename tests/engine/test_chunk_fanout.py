@@ -864,3 +864,38 @@ def test_one_healthy_worker_prevents_retirement_even_if_many_batches_expire():
     with pytest.raises(fanout.EngineError) as error, searchguard.budget(5):
         fan._map(pool, _part, [7])
     assert error.value.status == 429
+
+
+def _scan_budget(_):
+    from trailgrep import searchguard
+    return [searchguard.remaining()]
+
+
+def test_spawned_scan_worker_sees_the_remaining_budget():
+    from trailgrep import searchguard
+
+    fan = fanout.Fan(2)
+    try:
+        pool, _ = fan._begin()
+        assert fan._map(pool, _part, [3]) == [3]
+        with searchguard.budget(10):
+            before = searchguard.remaining()
+            left, = fan._map(pool, _scan_budget, [None])
+            assert 0 < left <= before + .01
+    finally:
+        fan.close()
+
+
+def test_reused_ticket_cancels_a_batch_already_in_progress(monkeypatch):
+    from trailgrep import searchguard
+
+    tickets = [11]
+    monkeypatch.setattr(fanout, "_TICKETS", tickets)
+
+    def work(_):
+        searchguard.check()
+        tickets[0] = 12
+        searchguard.check()
+
+    with pytest.raises(searchguard.SearchCancelled):
+        fanout._guarded((0, 11, fanout._worker_time() + 10, work, None))

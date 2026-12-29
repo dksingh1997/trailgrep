@@ -51,8 +51,9 @@ def fail():
     raise RuntimeError("failed transport")
 
 
-def test_invalid_limits(bound, monkeypatch):
-    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_READS", "0")
+@pytest.mark.parametrize("invalid", ["0", "٠١", "0000000000001", "1025", "+1"])
+def test_invalid_limits(bound, monkeypatch, invalid):
+    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_READS", invalid)
     with pytest.raises(ValueError, match="MAX_READS"):
         capacity.limits()
 
@@ -265,3 +266,42 @@ def test_cross_process_contention_and_handoff(bound, tmp_path, monkeypatch):
             proc.terminate()
         proc.join(5)
         proc.close()
+
+
+def test_cancelling_the_head_wakes_its_successor_without_a_local_release(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time
+    from trailgrep import searchguard
+
+    queue = capacity._Queue()
+    monkeypatch.setitem(capacity._queues, "reads", queue)
+    monkeypatch.setattr(capacity, "fcntl", None)
+    cancelled = threading.Event()
+    attempted = threading.Event()
+
+    def attempt(pool):
+        if not cancelled.is_set():
+            attempted.set()
+            return None
+        return lambda: None
+
+    monkeypatch.setattr(queue, "attempt", attempt)
+
+    def wait_first():
+        with searchguard.budget(5, cancelled.is_set), pytest.raises(searchguard.SearchCancelled):
+            capacity._take("reads", time.monotonic() + 5)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(wait_first)
+        assert attempted.wait(2)
+        second = workers.submit(capacity._take, "reads", time.monotonic() + 4)
+        until = time.monotonic() + 2
+        while len(queue.waiters) != 2 and time.monotonic() < until:
+            time.sleep(.005)
+        assert len(queue.waiters) == 2
+        cancelled.set()
+        first.result(timeout=2)
+        release = second.result(timeout=2)
+        release()
+    assert not queue.waiters
