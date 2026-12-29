@@ -1,6 +1,8 @@
 """The `trailgrep` command line. See docs/spec/cli.md.
 
-    trailgrep.cli.main:main      the entry point (`trailgrep ...`, `python3 -m trailgrep ...`)
+    trailgrep.cli.entry:program  what the system starts (`trailgrep ...`, `python3 -m
+                                 trailgrep ...`): SIGTERM is Ctrl-C from the first moment
+    trailgrep.cli.main:main      one command: arguments in, exit status out
     trailgrep.cli.parser         the argparse tree
     trailgrep.cli.context        what a command gets: options, streams, the client, the app
     trailgrep.cli.output         tables, JSON and CSV

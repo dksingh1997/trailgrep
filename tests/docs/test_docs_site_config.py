@@ -31,6 +31,13 @@ READ_ELSEWHERE = {
     # Whether chunks are read by the library written in Rust, and where that library is.
     "TRAILGREP_CHUNK_NATIVE": "trailgrep/engine/chunk/native.py",
     "TRAILGREP_NATIVE_LIB": "trailgrep/engine/chunk/native.py",
+    # Whether that library writes chunks as well, and on how many threads.
+    "TRAILGREP_CHUNK_NATIVE_WRITE": "trailgrep/engine/chunk/native.py",
+    "TRAILGREP_CHUNK_WRITE_THREADS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": "trailgrep/engine/chunk/store.py",
+    # Whether a worker of an ingest node tidies an index after its request answered.
+    "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE": "trailgrep/engine/chunk/engine.py",
     # The two sizes of the chunk engine: events in a chunk, chunks in a merged segment.
     "TRAILGREP_CHUNK_ROWS": "trailgrep/engine/chunk/maintain.py",
     "TRAILGREP_CHUNK_COMPRESSION": "trailgrep/engine/chunk/store.py",
@@ -43,6 +50,8 @@ READ_ELSEWHERE = {
     # how much of it, and how long replaced files and listings are kept.
     "TRAILGREP_CHUNK_CACHE_DIR": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_CACHE_BYTES": "trailgrep/engine/chunk/remote.py",
+    # What a search node keeps in memory of the replies it gave.
+    "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": "trailgrep/cluster/searchnode.py",
     "TRAILGREP_CHUNK_GRACE_SECONDS": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_LIST_SECONDS": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_AS_BUCKET": "trailgrep/engine/chunk/remote.py",
@@ -63,6 +72,16 @@ READ_ELSEWHERE = {
     "TRAILGREP_CHUNK_RUN_GAP_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_RUN_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FETCH_THREADS": "trailgrep/engine/chunk/remote.py",
+    # Connections to the store that are kept for the next request, and for how long.
+    "TRAILGREP_BUCKET_IDLE_CONNECTIONS": "trailgrep/aws/pool.py",
+    "TRAILGREP_BUCKET_IDLE_SECONDS": "trailgrep/aws/pool.py",
+    "TRAILGREP_BUCKET_CONNECTION_SECONDS": "trailgrep/aws/pool.py",
+    # How often a request to a bucket is sent, and how long a client waits in between.
+    "TRAILGREP_BUCKET_ATTEMPTS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_RETRY_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_RETRY_MAX_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_REQUEST_SECONDS": "trailgrep/aws/retries.py",
+    "TRAILGREP_BUCKET_BODY_RESUMES": "trailgrep/aws/retries.py",
     "TRAILGREP_CHUNK_REQUEST_BYTES": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SECONDS": "trailgrep/engine/chunk/remote.py",
     "TRAILGREP_CHUNK_FOOTERS_SEGMENTS": "trailgrep/engine/chunk/remote.py",
@@ -70,9 +89,14 @@ READ_ELSEWHERE = {
     # it waits for one, and the key every node of a deployment signs with.
     "TRAILGREP_CHUNK_SEARCH_NODES": "trailgrep/cluster/__init__.py",
     "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": "trailgrep/cluster/remotefan.py",
+    "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": "trailgrep/cluster/remotefan.py",
     "TRAILGREP_CLUSTER_KEY": "trailgrep/cluster/__init__.py",
     # The worker processes of an ingest node, when `--workers` is not given.
     "TRAILGREP_INGEST_WORKERS": "trailgrep/cli/commands/node.py",
+    # How often an ingest node starts a worker process again that was killed.
+    "TRAILGREP_INGEST_WORKER_RESTARTS": "trailgrep/cluster/ingestnode.py",
     # Whether an ingest node takes files whatever their names, when `--all-files` is
     # not given.
     "TRAILGREP_INGEST_ALL_FILES": "trailgrep/cli/commands/node.py",

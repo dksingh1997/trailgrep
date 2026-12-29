@@ -23,8 +23,10 @@ from email.utils import formatdate, parsedate_to_datetime
 from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from trailgrep.aws.http import Request, TransportError, urllib_transport
-from trailgrep.aws.s3 import StreamingBody, _prepare_body
+from trailgrep.aws.http import Request, TransportError
+from trailgrep.aws.pool import pooled_transport
+from trailgrep.aws.retries import DEFAULT_ATTEMPTS, Retries, settings as retry_settings
+from trailgrep.aws.s3 import IncompleteBody, StreamingBody, _prepare_body, body_span, rest_of
 from trailgrep.aws.xmlutil import XmlError, parse_xml, text
 
 from . import Data, InvalidKey, ObjectChanged, ObjectInfo, ObjectStoreError, _plain_etag
@@ -37,7 +39,8 @@ ENV_KEY = "TRAILGREP_AZURE_STORAGE_KEY"
 ENV_SAS = "TRAILGREP_AZURE_SAS_TOKEN"
 ENV_ENDPOINT = "TRAILGREP_AZURE_ENDPOINT"
 RETRY_STATUSES = frozenset([408, 429, 500, 502, 503, 504])
-MAX_ATTEMPTS = 5
+#: The attempts of a client when nothing is set (`trailgrep.aws.retries`).
+MAX_ATTEMPTS = DEFAULT_ATTEMPTS
 _SIGNED_HEADERS = ("content-encoding", "content-language", "content-length", "content-md5",
                    "content-type", "date", "if-modified-since", "if-match", "if-none-match",
                    "if-unmodified-since", "range")
@@ -103,14 +106,23 @@ class AzureBlobClient(object):
     key: the storage account key (base64), for Shared Key. sas_token: a SAS token, with
         or without the leading `?`. Give one of the two.
     endpoint: defaults to `https://<account>.blob.core.windows.net`.
+    retries: how often a request is sent and how long the client waits in between
+        (`trailgrep.aws.retries`). When omitted the numbers are read from `environ`, the
+        environment of the process when that is omitted too: the `TRAILGREP_BUCKET_*`
+        settings the S3 client reads.
+    max_attempts, timeout: the number of attempts and the seconds one attempt may wait
+        for the service. Given here, they come before `retries` and the environment.
     """
 
     def __init__(self, account: str, key: Optional[str] = None,
                  sas_token: Optional[str] = None, endpoint: Optional[str] = None,
-                 transport: Any = None, max_attempts: int = MAX_ATTEMPTS,
-                 timeout: float = 60.0, sleep: Callable[[float], None] = time.sleep,
+                 transport: Any = None, max_attempts: Optional[int] = None,
+                 timeout: Optional[float] = None,
+                 sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.time,
-                 rand: Callable[[], float] = random.random):
+                 rand: Callable[[], float] = random.random,
+                 environ: Optional[Mapping[str, str]] = None,
+                 retries: Optional[Retries] = None):
         if not account:
             raise ObjectStoreError("Azure Blob Storage needs a storage account name: set %s"
                                    % (ENV_ACCOUNT,))
@@ -126,9 +138,12 @@ class AzureBlobClient(object):
         self.endpoint = (endpoint or "https://%s.blob.core.windows.net" % account).rstrip("/")
         if urlsplit(self.endpoint).scheme not in ("http", "https"):
             raise ObjectStoreError("an Azure endpoint must be an http or https URL")
-        self.max_attempts = max(1, max_attempts)
-        self.timeout = timeout
-        self._transport = transport or urllib_transport
+        self.retries = retry_settings(environ) if retries is None else retries
+        self.max_attempts = max(1, self.retries.attempts if max_attempts is None
+                                else max_attempts)
+        self.timeout = self.retries.request_seconds if timeout is None else timeout
+        # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
         self._rand = rand
@@ -199,7 +214,7 @@ class AzureBlobClient(object):
             attempt += 1
             if attempt >= self.max_attempts:
                 raise failure
-            delay = min(20.0, 0.5 * (2 ** (attempt - 1))) * (0.5 + self._rand() / 2)
+            delay = self.retries.delay(attempt - 1, self._rand())
             log.info("Azure %s failed (%s), retry %d in %.1fs", method,
                      getattr(failure, "code", type(failure).__name__), attempt, delay)
             self._sleep(delay)
@@ -276,14 +291,24 @@ class AzureBlobClient(object):
         reply = self._metadata(response)
         etag = response.header("etag")
 
+        # A whole blob, or the range the service says it sent (see `S3Client.get_object`).
+        span = body_span(response.status, reply["ContentLength"], reply["ContentRange"])
+
         def reopen(offset: int) -> BinaryIO:
+            wanted, expected = rest_of(span, offset, response.status != 206)
             again = self._call("GET", container, blob, ok=(206,), headers={
-                "x-ms-range": "bytes=%d-" % (offset,), "If-Match": etag})
+                "x-ms-range": wanted, "If-Match": etag})
+            meta = self._metadata(again)
+            if ((meta["ContentRange"] and meta["ContentRange"] != expected)
+                    or meta["ContentLength"] not in (None, reply["ContentLength"] - offset)):
+                again.close()
+                raise IncompleteBody("resumed blob range changed")
             return again.stream
 
-        resumable = range is None and bool(etag) and reply["ContentLength"] is not None
+        resumable = bool(etag) and span is not None
         reply["Body"] = StreamingBody(response.stream, reply["ContentLength"],
-                                      reopen if resumable else None)
+                                      reopen if resumable else None,
+                                      self.retries.body_resumes)
         return reply
 
     def get_blob_properties(self, container: str, blob: str) -> Dict[str, Any]:

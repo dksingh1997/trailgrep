@@ -29,6 +29,9 @@
     "settings": {
       "TRAILGREP_CHUNK_SEARCH_NODES": {"default": "", "meaning": "the reader fleet: http://host:port addresses separated by commas; a DNS name that resolves to several machines stands for all of them"},
       "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT": {"default_seconds": 120, "meaning": "how long the server waits for one node before it gives its chunks to the others"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT": {"default_seconds": 3, "meaning": "how long a node has to take a connection. A node whose machine is gone does not refuse, it is silent; this is how long that silence is waited for. Never longer than the timeout above"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS": {"default_seconds": 2, "misses": 2, "meaning": "how often a search asks the nodes it waits for whether they still answer /healthz. One that does not, twice in a row, is given up at once and its chunks go to the others. One that missed a single look is given up too when another node has answered for it meanwhile. The nodes are asked side by side, so a look takes as long as one node may take to answer, however many are silent. 0: a node is waited for until the timeout"},
+      "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS": {"default_seconds": 5, "meaning": "once a node has answered, or one was asked nothing in the round: after this long without another answer, what the slower nodes still owe is also asked of such a node, and of a further one when that one is silent as long. A node that was waited for is asked last. The first answer is used. What a node owes that missed a look is asked of one at once. 0: never"},
       "TRAILGREP_CHUNK_SCAN_WORKERS": {"default": "processors - 1, at most 8", "meaning": "worker processes of the server itself; they read when no search node answers. 0: none"},
       "TRAILGREP_CHUNK_SCAN_MIN_ROWS": {"default": 40000, "meaning": "a search that reads fewer events is not spread at all"},
       "TRAILGREP_CHUNK_GROUP_VALUES": {"default": 2048, "range": [0, 1000000], "meaning": "a filter is checked once for every different value a chunk holds in the fields it reads; a chunk with more different values than this is answered through the words of the filter, row by row. Set on every process that searches (the server and the search nodes). It changes no answer"},
@@ -37,11 +40,16 @@
       "TRAILGREP_CHUNK_LIST_SECONDS": {"default_seconds": 0, "meaning": "how long a listing of the index is used again. Each search then asks, with two small requests, whether the commit record of that listing is still the newest: a deletion or a merge on another machine, and an index that was deleted and created again, are seen at once, and only new events are seen later"},
       "TRAILGREP_CHUNK_GRACE_SECONDS": {"default_seconds": 300, "meaning": "how long a segment that a merge replaced stays readable"}
     },
+    "process": {
+      "MALLOC_ARENA_MAX": {"set_by": "the image (deploy/docker/Dockerfile) and the unit files (deploy/systemd), for every role", "value": 4, "meaning": "how many heaps the C library keeps for the threads of a process. By itself it makes up to eight for each processor and keeps with each what its thread freed; a server that reads the answers of search nodes on many threads then held about twice the memory under eight searches at once. Not read by Trailgrep: it is a setting of the C library (glibc), set in the environment. 0: the C library's own choice"}
+    },
     "fixed_in_code": {
       "node_health_check_every_seconds": 10,
       "node_health_timeout_seconds": 2,
       "fewest_chunks_before_a_search_is_spread": 4,
-      "threads_that_talk_to_nodes": 64
+      "threads_that_talk_to_nodes": 64,
+      "threads_that_ask_nodes_whether_they_are_there": 8,
+      "aggregations_remembered_as_not_answered_by_counts": 256
     }
   },
 
@@ -58,12 +66,18 @@
       "--listen": {"default": "127.0.0.1:8291"},
       "--workers": {"default": "TRAILGREP_CHUNK_SCAN_WORKERS in the environment of the node, else one for each processor of its machine, at most 64", "range": [0, 64], "meaning": "processes of this node that read chunks; the server gives a node work in proportion to this number"},
       "TRAILGREP_CHUNK_CACHE_DIR": {"default": "a folder under the system's temporary files"},
-      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"}
+      "TRAILGREP_CHUNK_CACHE_BYTES": {"default": "8GiB"},
+      "TRAILGREP_CHUNK_REPLY_CACHE_BYTES": {"default": "8MiB", "meaning": "bytes of whole replies a node keeps in memory and gives again to an exact repeat of a scan or page request, each signed for its own request. 0 keeps none. A reply is about segments, which never change: a deletion, a merge and new events write segments under new names, and the planner asks for those"}
     },
     "fixed_in_code": {
       "requests_served_at_once": 1,
       "largest_request_bytes": 67108864,
-      "signature_valid_for_seconds": 300
+      "signature_valid_for_seconds": 300,
+      "replies_kept_at_most": 512,
+      "largest_reply_kept_bytes": 524288,
+      "scan_answers_kept_bytes": 67108864,
+      "scan_answers_kept_at_most": 65536,
+      "largest_scan_answer_kept_bytes": 262144
     }
   },
 
@@ -85,6 +99,12 @@
       "--profile": {"default": "lean"},
       "--all-files": {"default": "TRAILGREP_INGEST_ALL_FILES in the environment of the node (1 or 0), else false", "meaning": "take every file under the path; without it only files whose names look like the source type are taken, and the node says on its standard error how many it leaves alone. Nodes with and without it work on the same job"}
     },
+    "worker_processes": {
+      "TRAILGREP_INGEST_WORKER_RESTARTS": {"default": 5, "range": [0, 1000], "meaning": "how often a node with several worker processes starts one again that ended without being told to (killed for its memory, a crash in the native library), counted over the life of the node. The node says each start on its standard error and counts them in its report (restarted). 0: a worker that ended is not started again; the node goes on with the others and ends with status 1, as every node did before 28 December 2026. Read when the node starts"},
+      "fixed_in_code": {
+        "seconds_between_two_starts": 5
+      }
+    },
     "sizes_of_what_is_written": {
       "TRAILGREP_CHUNK_ROWS": {"default": 8000, "range": [100, 1000000], "meaning": "events in a chunk; set the same on every writer. A chunk is what a search fetches and decodes whole"},
       "TRAILGREP_CHUNK_SEGMENT_CHUNKS": {"default": 256, "range": [2, 4096], "meaning": "the most chunks in a merged segment (one object in the bucket); 2 means never merge. The default was 64 until 26 December 2026: segments written with it count as small and are merged as events come in, or at once by `trailgrep engine compact`"},
@@ -94,6 +114,26 @@
       "TRAILGREP_CHUNK_DEFLATE_WITHIN": {"default": 30, "range": [0, 1000], "meaning": "with auto compression, a stream is written with DEFLATE when that is at most this many percent larger than LZMA2; DEFLATE is read several times faster, so a larger number gives a larger index that is searched faster, and 0 always takes the smaller of the two. The default was 5 until 27 December 2026. Measured against 5 on four sets of events (a 250 MB generated set and samples of CloudTrail, Kubernetes audit and Zeek DNS logs): 30 stored 0.7% to 3.9% more and searches took 11% to 42% less time; deflate stored 0.7% to 14.9% more"},
       "fixed_in_code": {
         "largest_chunk_text_bytes": "12 MiB, or 1536 bytes for each event of TRAILGREP_CHUNK_ROWS when that is more"
+      }
+    },
+    "what_writes_a_chunk": {
+      "TRAILGREP_CHUNK_NATIVE_WRITE": {"default": "auto", "choices": ["auto", "off"], "meaning": "which code writes chunks. auto: the library written in Rust, wherever that library reads chunks (TRAILGREP_CHUNK_NATIVE); off: the Python writer. Both write the same chunk, and where both are built with the same zlib the same bytes, so writers with either setting can write to one index. A row that holds a value JSON does not have is always written by the Python writer. The library writes an event as it was when the engine took it; the Python writer reads the lists and dicts inside an event when it writes the chunk, so it stores, or refuses, what a caller made of them in between"},
+      "TRAILGREP_CHUNK_WRITE_THREADS": {"default": "auto", "range": [1, 64], "meaning": "threads of the library that write one chunk. auto: as many as the process may use (the processors it is bound to, and no more than the CPU quota of its container), at most TRAILGREP_CHUNK_WRITE_THREADS_AUTO. A node with several worker processes that finds this unset gives each worker the processors the node may use divided by its workers, with the same most. A node on which it is set gives no shares, and that holds for the word auto as well: every worker then takes what a process on its own takes, which together is more threads than processors. The bytes of a chunk do not depend on the number"},
+      "TRAILGREP_CHUNK_WRITE_THREADS_AUTO": {"default": 4, "range": [1, 64], "meaning": "the most threads that auto takes for one chunk, and the most a worker process of a node is given as its share"},
+      "TRAILGREP_CHUNK_WRITE_THREAD_BYTES": {"default": 262144, "range": [0, 2147483648], "meaning": "a chunk with fewer bytes than this of text to pack, or of streams to compress, is written on one thread whatever the two settings above say: starting threads would cost more than they save. 0 takes the threads for every chunk"},
+      "index_keys": "where the library writes chunks it also makes the index keys of the values that are all ASCII, in one call for each chunk. Values with other characters or a NUL, and every value where TRAILGREP_CHUNK_NATIVE_WRITE is off, go through the Python tokenizer, which gives the same keys. When the library cannot be asked any more, the Python tokenizer makes the keys of that chunk",
+      "fixed_in_code": {
+        "threads_at_most": 64,
+        "longest_token_indexed": 254,
+        "most_digits_of_a_number_in_a_pair_key": 3
+      }
+    },
+    "tidying_an_index": {
+      "is": "merging small segments, removing the segments a merge replaced, naming new segments in the commit record and writing the footers object. A writer does it for an index after it stored events there, when something is due and no other machine is at it",
+      "TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE": {"default": 1, "values": [1, 0], "meaning": "1: a worker process of an ingest node tidies an index (merges small segments, removes replaced ones, names new segments in the commit record, writes the footers object) on one thread of its own, after the request that stored the events has answered. It keeps at most one more round waiting for each index and finishes what waits before the worker ends. 0: the worker tidies before the request answers, as the server and every other writer do. Any other value stops the node when it starts"},
+      "fixed_in_code": {
+        "threads_of_a_worker_process": 1,
+        "rounds_that_wait_for_an_index_at_most": 1
       }
     },
     "rewrite_what_is_there": {
@@ -124,6 +164,46 @@
       "TRAILGREP_CHUNK_RUN_BYTES": {"default": "16MiB", "default_bytes": 16777216, "range": [65536, 1073741824], "meaning": "the most one request fetches"},
       "TRAILGREP_CHUNK_FETCH_THREADS": {"default": 16, "range": [1, 256], "meaning": "requests to the bucket that one process sends at a time"},
       "TRAILGREP_CHUNK_REQUEST_BYTES": {"default": "1MiB", "default_bytes": 1048576, "range": [0, 1073741824], "meaning": "what one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. Raise it where a request is slow and bytes are cheap"}
+    },
+    "connections_to_the_store": {
+      "settings": {
+        "TRAILGREP_BUCKET_IDLE_CONNECTIONS": {"default": 16, "range": [0, 256], "meaning": "connections to one host of the store (Amazon S3, Google Cloud Storage, Azure Blob Storage) that a process keeps open without a request, to use for the next one. 0 keeps none: every request then opens a connection and closes it, as every request did until 28 December 2026. Read at each request. Requests that go through a proxy from the environment keep none"},
+        "TRAILGREP_BUCKET_IDLE_SECONDS": {"default_seconds": 4, "range": [0.1, 300], "meaning": "how long a connection is kept without a request. Keep it below the time after which the store closes a quiet connection: Amazon S3 had closed one after 6 seconds and not after 4 (28 December 2026). Read at each request"},
+        "TRAILGREP_BUCKET_CONNECTION_SECONDS": {"default_seconds": 300, "range": [1, 86400], "meaning": "how old a connection may get. One that is older when its answer has been read is closed and not kept, so a process that is never quiet still asks for the address of the store again. Read at each request"}
+      },
+      "kept": "after an answer whose body was read to its end; a connection whose answer was closed before that, or broke, is closed. One request uses a connection at a time, and there is no bound on the connections in use",
+      "looked_at_before_it_is_used_again": "a kept connection that the store has closed, or that has something to read where nothing was asked, is closed and a new one is opened",
+      "a_request_that_fails_on_a_kept_connection_before_an_answer": {
+        "GET_and_HEAD": "sent once more by the connection layer, on a new connection",
+        "PUT_POST_and_DELETE": "not sent again by the connection layer, which cannot tell whether the store took it; it fails as on a new connection and the client tries again as after any failure (signed anew, with its pauses). A write with a condition (If-None-Match, If-Match) that the store did take is then refused the second time, and the caller reads what is there, as before",
+        "one_that_ran_out_of_time": "not sent again by the connection layer",
+        "the_others_kept_for_that_host": "closed with it, so the next attempt does not meet another of them"
+      },
+      "acknowledgements": "on Linux, after a request is written to a kept connection the system is asked to acknowledge what arrives next at once (TCP_QUICKACK), as it does on a new connection. Without it a store that writes the head of an answer and a short body apart answered an object of 200 bytes in 45 ms and not in 0.3 ms (bench/results/bucket-connections.md). It is asked once more when the head of an answer has arrived, on a new connection too: one Linux (a runner of GitHub Actions with Ubuntu 24.04) held the acknowledgement back all the same, on a new connection as well, and each such answer took 36 ms",
+      "a_forked_process": "starts without the connections of its parent",
+      "code": "src/trailgrep/aws/pool.py"
+    },
+    "retries_of_a_request_to_the_store": {
+      "settings": {
+        "TRAILGREP_BUCKET_ATTEMPTS": {"default": 5, "range": [1, 20], "meaning": "how often a client of the store (Amazon S3, Google Cloud Storage, Azure Blob Storage) sends one request before the call fails. 1 sends it once and never again"},
+        "TRAILGREP_BUCKET_RETRY_SECONDS": {"default_seconds": 0.5, "range": [0.01, 60], "meaning": "the longest wait before the second attempt. It doubles with each attempt after that"},
+        "TRAILGREP_BUCKET_RETRY_MAX_SECONDS": {"default_seconds": 20, "range": [0.01, 600], "meaning": "the longest single wait, however many attempts came before, and the most that is taken from a Retry-After of the store"},
+        "TRAILGREP_BUCKET_REQUEST_SECONDS": {"default_seconds": 60, "range": [1, 3600], "meaning": "how long one attempt may wait for the store: to connect, to take the request, and for each piece of the answer. An answer may take longer than this as long as pieces of it keep coming. A body that is written from memory has to leave within it as a whole: with 5 seconds an object of 64 MiB needs a link that takes 12.8 MiB a second. A request that was under way when the store vanished without a word waits this long before it is sent again"},
+        "TRAILGREP_BUCKET_BODY_RESUMES": {"default": 3, "range": [0, 20], "meaning": "how often the rest of an object is asked for when its body broke off while it was read. Each of these requests is sent as often as any other. 0 never asks"}
+      },
+      "read": "when a process makes its client of the store: when it starts, and in each of its worker processes. A value that is not a number counts as the default, one outside its range as the nearest end",
+      "sent_again": "a request whose connection failed or that ran out of time, and one the store answered with 429, 500, 502, 503 or 504 (Azure Blob Storage: 408 as well) or with an error code that says it is busy or broken. A write is sent whole again, signed anew. Any other answer fails the call at once",
+      "each_wait": "drawn between half of its longest and the whole of it, so that clients that failed together do not come back together",
+      "waits_of_one_call_add_up_to_seconds": {"5_attempts": [3.75, 7.5], "6_attempts": [7.75, 15.5], "7_attempts": [15.75, 31.5], "8_attempts": [25.75, 51.5], "9_attempts": [35.75, 71.5], "10_attempts": [45.75, 91.5]},
+      "a_store_that_is_away": "a call cannot fail because the store was away when the store refuses connections, is away for less than the smaller of the two numbers above and then stays. One that is away for longer than the larger number fails every call that was under way; in between it is chance, and so it is when the store goes away again before the last attempt of a call. A store that is silent and refuses nothing takes up to TRAILGREP_BUCKET_REQUEST_SECONDS of each attempt on top",
+      "the_price_of_more_attempts": "a call says later that the store is away: with 8 attempts after 25.75 to 51.5 seconds of waits and not after 3.75 to 7.5. Keep what the waits add up to, with the time of one attempt on top, below TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (120 seconds), after which a server gives the chunks of a search node to the others",
+      "not_covered": ["requests to other services (STS, SQS, Kinesis)", "the one repeat of a read on a kept connection that turned out to be closed", "the repeats above the clients: a control object that is read again from its start, an ingest node that tries a request again every 5 seconds"],
+      "until_28_December_2026": "the numbers were fixed in the code, with the values that are the defaults now",
+      "code": "src/trailgrep/aws/retries.py"
+    },
+    "fixed_in_code": {
+      "pauses_before_a_small_object_is_read_again_from_its_start_seconds": [0.02, 0.08],
+      "is": "a lease, the state of a job, a receipt or a commit record whose read broke and could not be resumed with a range request for the same version is read again from its first byte, with its tag, two more times at most. A file of events is never read this way"
     }
   },
 
@@ -186,7 +266,8 @@
       "a_void_receipt_is_removed_after_seconds": 3600,
       "a_segment_without_a_receipt_is_counted_by_repair_after_seconds": 120,
       "pauses_between_two_looks_at_the_index_seconds": [0.05, 1.0],
-      "pauses_between_two_questions_of_the_ingest_runner_seconds": [0.2, 5.0]
+      "pauses_between_two_questions_of_the_ingest_runner_seconds": [0.2, 5.0],
+      "pauses_before_a_reservation_is_looked_for_again_seconds": [0.02, 0.08]
     },
     "an_index_without_receipts": "one created before receipts or with TRAILGREP_CHUNK_RECEIPTS=0 (its settings say \"commits\": 1 or nothing; with receipts, 2). It gets none, and nothing switches it"
   },
@@ -204,11 +285,18 @@
   "failures": {
     "reader_does_not_answer_health": "gets no work until it answers again (looked at every 10 s)",
     "reader_dies_or_times_out_in_a_search": "its chunks go to the other readers in the same search; the search does not fail",
+    "reader_frozen_under_a_search": "the search asks it every TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS whether it is there; its chunks are asked of another reader after the first look it misses, and it is given up when that one answers or it misses a second look",
+    "reader_there_and_slow": "after TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS its chunks are also asked of another reader, and of a third when the second is as slow; the first answer is used and the reader stays in the list",
+    "worker_process_of_a_reader_killed": "under a search the reader reads the chunks of that request itself; the next search gets a new set of worker processes, also when the worker was killed between two searches",
+    "store_closed_a_connection_that_was_kept": "seen before the next request is written (the connection is looked at first): a new connection is opened and no request is lost. A request that was written at the same moment fails without an answer: a read is sent once more on a new connection, a write is tried again by the client. A store that restarts takes every kept connection with it; the first request after it opens a new one (TRAILGREP_BUCKET_IDLE_CONNECTIONS, TRAILGREP_BUCKET_IDLE_SECONDS)",
+    "store_away_for_some_seconds": "every request to it is sent again, 5 times in all (TRAILGREP_BUCKET_ATTEMPTS), with waits that add up to 3.75 to 7.5 seconds. A store that is back within 3.75 seconds fails no call. One that is away for longer fails the searches and the ingest calls that were under way: a search answers with an error, a batch of an ingest call is sent again by whoever sent it. With 8 attempts the waits add up to 25.75 to 51.5 seconds. A request that the store had taken and not answered when it vanished waits TRAILGREP_BUCKET_REQUEST_SECONDS (60) before it is sent again. Played against the stand-in: a store that was away for 20 seconds failed 57 reads and 36 writes of a client with 5 attempts, and none of 56,384 reads and 28,095 writes of one with 8; no read was wrong and no acknowledged write was lost either way. A fleet on 24 GB with 8 attempts, its store killed for 20 seconds four times, had no error in 2,386 answers and no event missing or doubled; one search took 71 seconds (bench/results/bucket-retries.md)",
+    "connection_to_the_bucket_drops_in_the_middle_of_a_chunk": "the rest of that range is asked for again, of the same version (If-Match), three times at most for one body (TRAILGREP_BUCKET_BODY_RESUMES), and each request is tried again as any other; the search does not fail. An answer for another version or another range is refused and never joined to what came before (until 28 December 2026 only a whole object was asked for again, and the search failed)",
     "every_reader_gone": "the server's own worker processes read (TRAILGREP_CHUNK_SCAN_WORKERS >= 2), else the search reads the chunks itself; slower, does not fail",
     "writer_stopped": "writes progress, releases its parts; another writer goes on at once, in the middle of the file",
     "writer_killed_or_vm_lost": "its parts are free after --lease-seconds; another writer goes on after the last request written down; at most --batch-events events per worker process of the lost node are ingested twice (same _id)",
+    "worker_process_of_a_writer_killed": "the node starts another in its place, TRAILGREP_INGEST_WORKER_RESTARTS times at most and 5 s apart; the part it held is free after --lease-seconds, as for a lost node. After the last allowed start the node goes on with the workers it has and ends with status 1",
     "writer_killed_while_it_merged": "the other writers go on writing and do not merge until its merge lease ends, 95 s after its last renewal; then one of them merges what gathered. Searches are slower in between (more small segments), nothing is lost",
-    "writer_paused_longer_than_its_lease": "it notices before its next request, sends none and gives the part up",
+    "writer_paused_longer_than_its_lease": "it notices before its next request, sends none and gives the part up; it says that the lease was lost, takes another part, and leaves with status 0 when it is told to stop (until 28 December 2026 with status 1, when no pass had gone through since)",
     "writer_paused_while_it_merged_or_deleted": "another writer takes the lease and rewrites the index; the first one's commit record is refused (status 409), what it wrote is removed, and it runs again from the index as it is now",
     "upload_of_a_merged_segment_arrives_late": "no commit record names it: it is not read, and it is removed an hour later",
     "upload_of_new_events_arrives_late": "its ingest call failed and wrote a void receipt for it: the segment is not read, and it is removed an hour later. The events that were sent again are in the index once",
@@ -230,7 +318,11 @@
   "failure_handling_you_can_set": {
     "--lease-seconds (writers, 60)": "how soon the work of a lost writer is taken over",
     "--batch-events (writers, 16000)": "the most events a lost worker process causes to be ingested twice",
+    "TRAILGREP_INGEST_WORKER_RESTARTS (writers, 5)": "how often a node starts a worker process again that was killed or crashed",
     "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, 120 s)": "how long a silent reader is waited for before its chunks go to the others",
+    "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT (server, 3 s)": "how long a reader that is gone without a word is waited for when a search connects to it",
+    "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS (server, 2 s)": "how soon a reader that froze under a search is given up: after two looks it did not answer, or after one when another reader has answered for it",
+    "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS (server, 5 s)": "how soon the chunks of a reader that is there and slow, or has one request stuck, are also asked of another, and of a third when the second is as slow",
     "TRAILGREP_CHUNK_SCAN_WORKERS (server)": "the server's own processes, which read when every reader is gone",
     "not_settable": ["retry every 5 s and give up after 5 failures", "3 attempts on a damaged file", "reader health check every 10 s", "merge lease 90 s", "clocks within 5 s"]
   },

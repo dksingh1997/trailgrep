@@ -194,6 +194,41 @@ def put_if_match(store: Any, key: str, data: bytes, etag: str) -> Optional[bool]
     return conditional(key, data, etag)
 
 
+#: The pauses, in seconds, before a small object that changes (a lease, the state of
+#: a job, a receipt, a commit record) is read again from its first byte, after a read
+#: that broke and could not be resumed: two more reads at most.
+CONTROL_READ_PAUSES = (0.02, 0.08)
+
+
+def read_current(store: Any, key: str) -> bytes:
+    """Read one small mutable control object in full.
+
+    A concurrent checkpoint may replace a broken GET before its range retry.
+    Discard the prefix and reopen from byte zero. A caller that has consumed
+    bytes, or needs a particular version of a source object, must not use this.
+    """
+    def read() -> bytes:
+        with contextlib.closing(store.open(key)) as stream:
+            return stream.read()
+
+    return _read_control(read)
+
+
+def _read_control(read: Callable[[], Any]) -> Any:
+    """Retry a complete control read, never a write or a partly consumed stream."""
+    from ..aws.s3 import IncompleteBody
+
+    delays = iter(CONTROL_READ_PAUSES)
+    while True:
+        try:
+            return read()
+        except IncompleteBody:
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def read_tagged(store: Any, key: str) -> Tuple[bytes, str]:
     """A whole object, and the etag of exactly the object that was read; "" when the
     store does not say (a store of a plugin without the method). It is the etag a
@@ -201,9 +236,9 @@ def read_tagged(store: Any, key: str) -> Tuple[bytes, str]:
     FileNotFoundError when the object is absent."""
     tagged = getattr(store, "read_tagged", None)
     if tagged is not None:
-        return tagged(key)
-    with store.open(key) as stream:
-        return stream.read(), ""
+        # Discard the partial response's etag along with its bytes.
+        return _read_control(lambda: tagged(key))
+    return read_current(store, key), ""
 
 
 def open_listed(store: Any, info: ObjectInfo
@@ -1033,6 +1068,6 @@ from .gcs import GcsStore  # noqa: E402
 __all__ = [
     "AzureBlobStore", "GcsStore", "InvalidKey", "LocalStore", "ObjectChanged", "ObjectInfo",
     "ObjectStore", "ObjectStoreError", "S3Store", "list_folded", "open_listed", "open_store",
-    "put_if_absent", "put_if_match", "read_range", "read_tagged",
+    "put_if_absent", "put_if_match", "read_current", "read_range", "read_tagged",
     "register_scheme", "store_schemes",
 ]

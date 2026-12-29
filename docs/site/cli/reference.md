@@ -38,12 +38,13 @@ Trailgrep: a data lake for security events, with search and detection on logs in
 Run the API, the web app, the ingest workers and the detection scheduler in one process.
 
 ```text
-trailgrep serve [--listen HOST:PORT] [--no-workers]
+trailgrep serve [--listen HOST:PORT] [--failover] [--no-workers]
 ```
 
 | Argument or option | Meaning |
 |---|---|
 | `--listen HOST:PORT` | The address to bind (default 127.0.0.1:8280) |
+| `--failover` | Wait for exclusive ownership of the local data directory before opening the server (use on both peers) |
 | `--no-workers` | Serve the API and the web app only: no ingest workers, no detection scheduler, no housekeeping |
 
 The server reads the same TRAILGREP_* settings as `trailgrep config show` prints. Stop it with Ctrl-C.
@@ -1278,13 +1279,14 @@ trailgrep usage budget clear
 Write a backup of the data directory to a file.
 
 ```text
-trailgrep backup <file> [--force]
+trailgrep backup <file> [--force] [--every SECONDS]
 ```
 
 | Argument or option | Meaning |
 |---|---|
 | `<file>` | The backup file to write, for example trailgrep-backup.tar.gz (a name ending in .tar is not compressed) |
 | `--force` | Replace the file when it exists |
+| `--every SECONDS` | Refresh a verified snapshot on a separate path every N seconds after completion, until stopped (requires --force) |
 
 The backup holds every SQLite database of the data directory, copied with SQLite's online backup, so the server may keep running. It does not hold the secret key, the lookup table files or the logs in the engine: back those up separately.
 

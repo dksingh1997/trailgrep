@@ -37,6 +37,7 @@ every field.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -128,7 +129,8 @@ _SEEN_LENGTH = 200
 
 
 def _add_all_tokens(texts: List[str], into: Set[str],
-                    seen: Optional[Set[str]] = None) -> List[str]:
+                    seen: Optional[Set[str]] = None,
+                    ascii_batch: Optional[List[str]] = None) -> List[str]:
     """Index each value independently. A pair must never straddle two leaves.
     Folded Unicode copies belong to each row, even when the value repeats."""
     copies = []
@@ -144,6 +146,10 @@ def _add_all_tokens(texts: List[str], into: Set[str],
                 continue
             if len(seen) < _SEEN_LIMIT:
                 seen.add(text)
+        if ascii_batch is not None and "\x00" not in text:
+            if text:
+                ascii_batch.append(text)
+            continue
         found = _ASCII_TOKEN.findall(text.lower())
         if len(text) > _MAX_TOKEN:
             # An over-long token is not indexed but still separates numbers.
@@ -162,15 +168,40 @@ def _add_all_tokens(texts: List[str], into: Set[str],
 
 
 class Prepared(object):
-    """One event, ready for a chunk."""
+    """One event, ready for a chunk. `plain` says that the row holds nothing but what
+    JSON has: dicts with `str` keys, lists, `str`, `int`, `float`, `bool` and None,
+    each of exactly that type. Only such rows may be given to the native writer; of
+    the others the Python writer says what is wrong with them.
 
-    __slots__ = ("row", "time_ns", "types", "size")
+    `text` is the JSON text of a plain row, taken while the event was read
+    (`prepare(..., snapshot=True)`), or None. The row itself still holds the lists
+    and dicts of the event, which belong to whoever handed the event over and may be
+    changed before the chunk is written: an event that a generator gives and then
+    goes on filling, say. The text is what the row was when it was found to be plain,
+    so it is the text, not the row, that the native writer is given."""
 
-    def __init__(self, row: Dict[str, Any], time_ns: int, types: List[str], size: int) -> None:
+    __slots__ = ("row", "time_ns", "types", "size", "plain", "text")
+
+    def __init__(self, row: Dict[str, Any], time_ns: int, types: List[str], size: int,
+                 plain: bool = False, text: Optional[bytes] = None) -> None:
         self.row = row
         self.time_ns = time_ns
         self.types = types
         self.size = size
+        self.plain = plain
+        self.text = text
+
+
+#: A row as the native writer reads it: what `json.dumps` writes with these settings.
+_AS_JSON = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
+
+
+def _only_str(entries: List[Any]) -> bool:
+    """Is every entry a `str` and of no class of its own?"""
+    for entry in entries:
+        if type(entry) is not str:
+            return False
+    return True
 
 
 def _entries(given: Any) -> List[str]:
@@ -224,9 +255,13 @@ def _moment(text: Any) -> Tuple[Optional[int], Optional[str]]:
 class _Notes(object):
     """What the walk over one event collects besides the kinds."""
 
-    __slots__ = ("types", "folded", "keys", "long_date", "long")
+    __slots__ = ("types", "folded", "keys", "long_date", "long", "odd")
 
     def __init__(self) -> None:
+        #: The event holds something JSON does not have (a tuple, a key that is no
+        #: `str`, a subclass of a JSON type, any other object). Set where the walk
+        #: leaves its fast paths, so an event without one pays nothing for it.
+        self.odd = False
         self.types: List[str] = []
         self.folded: List[str] = []
         self.keys: List[str] = []
@@ -315,6 +350,8 @@ def _walk(value: Any, path: str, convert: bool, kinds: Optional[Dict[str, int]],
             if not had & bit:
                 kinds[path] = had | bit
             return value
+        if kind is not int and kind is not bool and kind is not float:
+            notes.odd = True
         if isinstance(value, dict):
             new = _walk(dict(value), path, convert, kinds, notes)
             return new if convert else value
@@ -325,7 +362,10 @@ def _walk(value: Any, path: str, convert: bool, kinds: Optional[Dict[str, int]],
     if kind is dict:
         out = None
         for key, child in value.items():
-            name = key if type(key) is str else str(key)
+            name = key
+            if type(key) is not str:
+                name = str(key)
+                notes.odd = True
             if path:
                 new = _walk(child, path + "." + name, convert, kinds, notes)
             elif name == "_all":
@@ -355,7 +395,10 @@ def _stored(event: Dict[str, Any], kinds: Dict[str, int], notes: _Notes) -> Dict
     for key, value in event.items():
         if key == "_all":
             continue
-        name = key if type(key) is str else str(key)
+        name = key
+        if type(key) is not str:
+            name = str(key)
+            notes.odd = True
         if name == "_time" or name == "_ingest_time":
             spelled = _moment(value)[1]
             new: Any = value if spelled is None else spelled
@@ -401,12 +444,14 @@ def _place_of(given: str, key: str, places: Dict[str, List[int]]) -> Optional[in
 
 def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
             places: Optional[Dict[str, List[int]]] = None,
-            seen: Optional[Set[str]] = None) -> Optional[Prepared]:
+            seen: Optional[Set[str]] = None, snapshot: bool = False,
+            ascii_batch: Optional[List[str]] = None) -> Optional[Prepared]:
     """The row of an event, or None for an event the engine cannot store (no valid
     `_time`). The event's tokens are added to `tokens`, the kinds of its fields to
     `kinds` (`{path: bits of KIND_BITS}`). With `places` (kept by the caller from one
     event to the next) an `_id` that follows from the event's object and its place in
-    it is not stored (`ID_PLACE`)."""
+    it is not stored (`ID_PLACE`). With `snapshot`, a plain row comes with its JSON
+    text (`Prepared.text`)."""
     if not isinstance(event, dict):
         return None
     time_ns = _moment(event.get("_time"))[0]
@@ -433,11 +478,17 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
                 row = dict(row) if row is stored else row
                 row[EXTRA_ALL] = extra
                 texts = derived + extra
+                # An `_all` that came with the event goes into the row as it came: a
+                # string of a class of its own is no plain value there either.
+                if given is not None and not _only_str(extra):
+                    notes.odd = True
         else:
             row = dict(row) if row is stored else row
             row[FULL_ALL] = entries
             texts = derived + [entry for entry in wanted if entry not in have]
-    copies = _add_all_tokens(texts, tokens, seen) + notes.folded
+            if given is not None and not _only_str(entries):
+                notes.odd = True
+    copies = _add_all_tokens(texts, tokens, seen, ascii_batch) + notes.folded
     tokens.update(notes.keys)
     # `_long`: what the search engine of the tests reads from the event as it came.
     if notes.long_date and not isinstance(event.get(LONG_FIELD), list):
@@ -464,7 +515,16 @@ def prepare(event: Any, tokens: Set[str], kinds: Dict[str, int],
     size = 0
     for text in texts:
         size += len(text)
-    return Prepared(row, time_ns, notes.types, size)
+    plain = not notes.odd
+    taken = None
+    if plain and snapshot:
+        # Now, and not when the chunk is written: nothing but the engine's own code
+        # ran on this row since it was walked, and it holds only what JSON has.
+        try:
+            taken = _AS_JSON(row).encode("utf-8", "surrogatepass")
+        except (TypeError, ValueError, OverflowError, RecursionError, RuntimeError):
+            taken = None        # nested too deep, or changing under this very call
+    return Prepared(row, time_ns, notes.types, size, plain, taken)
 
 
 # --------------------------------------------------------------------------- reading

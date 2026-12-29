@@ -1,6 +1,6 @@
 //! The C ABI that `trailgrep/engine/chunk/native.py` calls through `ctypes`. Apart
-//! from the calls into liblzma, this is the only module with `unsafe` in it: it turns
-//! pointers into slices and back, and nothing else.
+//! from the calls into liblzma and zlib, this is the only module with `unsafe` in
+//! it: it turns pointers into slices and back, and nothing else.
 //!
 //! Every call that can fail returns a status and fills a `TgBuf`:
 //!
@@ -20,10 +20,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::chunk::Chunk;
-use crate::error::{corrupt, Fail, Out, Result};
+use crate::error::{corrupt, declined, Fail, Out, Result};
 use crate::json::{parse, Value};
 use crate::spell::{spell, Form};
 use crate::streams::unpack;
+use crate::deflate::zlib_version;
+use crate::write::{encode, Options, OPTIONS};
 
 /// What `native.py` must expect; it treats a library with another number as absent.
 pub const ABI_VERSION: u32 = 1;
@@ -460,6 +462,61 @@ pub unsafe extern "C" fn tg_unpack(method: u32, parameter: u32, data: *const u8,
     })
 }
 
+/// The bytes of one chunk for the rows at `rows`: the text of one JSON list of
+/// objects, as `json.dumps` writes it without spaces and with every character
+/// outside ASCII as it is. `options` points to the `count` numbers that
+/// `write::Options::read` takes. On `2` or `3` the caller encodes the rows itself.
+///
+/// # Safety
+/// `rows` points to `len` bytes, `options` to `count` doubles, `out` to a `TgBuf`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_encode(rows: *const u8, len: usize, options: *const f64,
+                                   count: usize, out: *mut TgBuf) -> i32 {
+    answer(out, || {
+        // Before anything is read: a count that is not the one this build takes, or
+        // a length no slice can have, is a caller that was built for another library.
+        if count != OPTIONS || options.is_null() {
+            return Err(declined("the writer was given another number of options"));
+        }
+        if len > isize::MAX as usize || (rows.is_null() && len != 0) {
+            return Err(declined("rows of a length that cannot be read"));
+        }
+        // SAFETY: see above.
+        let (rows, options) = unsafe {
+            (bytes_at(rows, len), std::slice::from_raw_parts(options, count))
+        };
+        encode(rows, &Options::read(options)?)
+    })
+}
+
+/// The version of the zlib this library compresses with, as text. The writer
+/// chooses between forms by what zlib makes of them, so two writers give the same
+/// chunk when their zlib gives the same sizes.
+///
+/// # Safety
+/// `out` points to a `TgBuf`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_zlib_version(out: *mut TgBuf) -> i32 {
+    answer(out, || Ok(zlib_version().into_bytes()))
+}
+
+/// Unique CRC-32 token keys as little-endian u32s for NUL-separated ASCII leaves.
+///
+/// # Safety
+/// The caller owns a readable input of `len` bytes and a writable output buffer,
+/// released with `tg_buf_free`.
+#[no_mangle]
+pub unsafe extern "C" fn tg_ascii_hashes(data: *const u8, len: usize, out: *mut TgBuf) -> i32 {
+    answer(out, || {
+        // SAFETY: the Python caller holds the immutable bytes for the whole call.
+        let values = unsafe { bytes_at(data, len) };
+        if !values.is_ascii() {
+            return Err(corrupt("non-ASCII input to token hashing"));
+        }
+        Ok(crate::tokens::hashes(values))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +527,40 @@ mod tests {
     fn a_chunk_can_go_to_another_thread() {
         is_send::<Chunk<'static>>();
         is_send::<Handle>();
+    }
+
+    #[test]
+    fn rows_are_encoded_only_with_the_options_this_build_takes() {
+        let rows = br#"[{"a":1},{"a":2}]"#;
+        let options = [1.0, 0.0, 0.30, 6.0, 64.0, 65536.0, 0.5, 512.0, 256.0, 2.0, 64.0, 32.0, 32.0,
+                       16.0, 0.75, 256.0, 512.0, 1.0, 4.0, 262144.0];
+        let call = |rows: *const u8, len: usize, given: *const f64, count: usize| {
+            let mut out = TgBuf { ptr: std::ptr::null_mut(), len: 0, cap: 0 };
+            // SAFETY: the pointers are null or to locals that outlive the call, and
+            // the lengths are theirs or are refused before anything is read.
+            let status = unsafe { tg_encode(rows, len, given, count, &mut out) };
+            // SAFETY: `out` was filled by `tg_encode`.
+            let bytes = unsafe { bytes_at(out.ptr, out.len) }.to_vec();
+            // SAFETY: as above.
+            unsafe { tg_buf_free(&mut out) };
+            (status, bytes)
+        };
+        let (status, chunk) = call(rows.as_ptr(), rows.len(), options.as_ptr(), options.len());
+        assert_eq!(status, OK);
+        assert!(chunk.starts_with(b"TGCK"));
+        // The eighteen numbers of a caller built for an older library, none at all,
+        // and a length that no slice has: declined before a byte is read.
+        for (rows, len, given, count) in [
+            (rows.as_ptr(), rows.len(), options.as_ptr(), 18),
+            (rows.as_ptr(), rows.len(), options.as_ptr(), 21),
+            (rows.as_ptr(), rows.len(), std::ptr::null(), options.len()),
+            (rows.as_ptr(), rows.len(), std::ptr::null(), 0),
+            (rows.as_ptr(), usize::MAX, options.as_ptr(), options.len()),
+            (std::ptr::null(), 5, options.as_ptr(), options.len()),
+        ] {
+            let (status, said) = call(rows, len, given, count);
+            assert_eq!(status, DECLINED, "{}", String::from_utf8_lossy(&said));
+        }
     }
 
     #[test]

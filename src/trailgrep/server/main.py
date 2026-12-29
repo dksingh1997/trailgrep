@@ -47,6 +47,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--tls-cert", metavar="FILE",
                         help="PEM certificate chain; with --tls-key the server speaks HTTPS")
     parser.add_argument("--tls-key", metavar="FILE", help="PEM private key of --tls-cert")
+    parser.add_argument("--failover", action="store_true",
+                        help="wait for the local active server to exit before starting")
     parser.add_argument("--no-scheduler", action="store_true",
                         help="do not run service ticks and housekeeping in this process")
     return parser
@@ -219,6 +221,47 @@ def main(argv: Optional[List[str]] = None, env: Optional[Mapping[str, str]] = No
             out.write("Notice: %s\n" % notice)
         return 0
 
+    if args.failover:
+        try:
+            ownership = _active_server(config["data_dir"], out)
+        except (ImportError, OSError) as err:
+            out.write("Trailgrep cannot acquire the local failover lock: %s. "
+                      "Use a local POSIX file system.\n" % err)
+            return 1
+        except KeyboardInterrupt:
+            return 0
+        with ownership:
+            return _run(config, env, out, serve, app_factory)
+    return _run(config, env, out, serve, app_factory)
+
+
+def _active_server(directory: str, out: TextIO) -> Any:
+    """Keep one shared endpoint across process crashes, before opening SQLite.
+
+    POSIX record locks belong to the process. A forked scan worker cannot keep
+    the parent active after a crash. Never unlink or replace the lock file.
+    """
+    import fcntl
+
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, ".trailgrep-active.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    handle = os.fdopen(os.open(path, flags, 0o600), "r+b")
+    try:
+        try:
+            fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            out.write("Waiting for the active Trailgrep server to exit.\n")
+            out.flush()
+            fcntl.lockf(handle, fcntl.LOCK_EX)
+        return handle
+    except BaseException:
+        handle.close()
+        raise
+
+
+def _run(config: Any, env: Mapping[str, str], out: TextIO,
+         serve: Optional[Callable[..., None]], app_factory: Optional[Callable[..., Any]]) -> int:
     if app_factory is None:
         from .app import App
         app_factory = App

@@ -63,8 +63,10 @@ Decisions that follow from the research:
    queries. Scanner has no Sigma runtime.
 6. **Python for the control and ingest path, plain JavaScript modules for the web app,
    Rust for the core of the built-in engine.** Since 26 December 2026 the chunk reader
-   is a Rust library (`native/`) that Python loads; the product still runs without it,
-   on the Python reader. The writer of a chunk and the check of a match are Python.
+   is a Rust library (`native/`) that Python loads, and since 27 December 2026 the
+   chunk writer is too, with the keys of the word index for ASCII values; the product
+   still runs without it, on the Python reader and writer. The preparation of an event
+   and the check of a match are Python.
 
 ## 3. Parity map
 
@@ -654,3 +656,89 @@ first design-partner conversations.
   does not notice a segment whose receipt was lost, and nothing but `engine repair`
   reports one; what was not known is not written down, so a process that stops
   before it has its answer sends the batch again; a real bucket.
+- 27 Dec: the chunk writer in Rust, asked for by the owner if it paid. It did: the
+  writer was 46% to 59% of an ingest in a profile. The library (`write.rs`, `pack.rs`,
+  `deflate.rs` in `native/trailgrep-core`) is handed the rows of a chunk as JSON text
+  and writes the chunk the Python writer writes, on up to four threads;
+  `store.Formats.encode` chooses between the two (`TRAILGREP_CHUNK_NATIVE_WRITE`,
+  `TRAILGREP_CHUNK_WRITE_THREADS`). Both gave the same bytes for 28 chunks of six sets
+  and 786 encodings of the test events, on macOS and in a Linux container. One process
+  ingests 1.2 to 1.5 times faster with the library on one thread and 1.3 to 1.7 times
+  faster on up to four (1.3 to 1.6 and 1.5 to 2.0 in the container), on 21% to 38% less
+  CPU time (`bench/results/chunk-writer-native.md`). Not done: the whole CloudTrail set
+  and a node with several workers were not ingested again, so the cost model still
+  has the CPU of the Python writer; the preparation of an event is Python and is now
+  the larger part of an ingest; the rows cross as JSON text.
+- 28 Dec: the review of the writer in Rust is closed (eleven findings) and its figures
+  were taken again, with the harness that is checked in: an ingest is 1.3 to 1.6 times
+  faster with the library on one thread and 1.3 to 1.8 times on up to four (1.3 to 1.6
+  and 1.5 to 2.0 in the container), on 23% to 36% less CPU time. The figures of 27 Dec
+  above were not taken with that harness. The reply cache of the search nodes and the
+  14 reliability changes of the other branch were reviewed and taken in. A harness that
+  plays failures against a fleet in containers (`bench/harness/fleet_drills.py`) ran
+  ten plays on 24 GB: 325 failures, 30 audits of every event, 34,828 answers. No event
+  was lost, doubled or changed and no answer was wrong, partial or stale. Thirteen
+  things were found and fixed: a search waited up to 53 s for a node that was gone
+  (now 4 to 9), the process that plans searches grew to 3 GB, writers left with an
+  error when told to stop, a worker process that ended was not started again, a node
+  told to stop while it started did not stop, a lost lease was called a failure, and a
+  ranged read that broke failed two searches. The ninth round has no failure
+  (`bench/results/failure-drills-24gb.md`). The 24 GB fleet run was made for six
+  builds, nine runs (`bench/results/chunk-engine-24gb-branches.md`): the files go in in
+  437 to 506 s with the writer in Rust against 569 to 574 with the Python writer,
+  questions asked before are answered 232 to 247 times a second against 63 to 78, and a
+  count by group takes 593 to 715 ms against 1,712 to 1,851. Not done: all of it is one
+  laptop, arm64, with a stand-in for the bucket; a store that answers with errors or
+  slowly, a full disk, a moved clock and a lossy network were not played; the seconds
+  of the three new search-node settings were chosen, not swept; every request to the
+  bucket opened a connection of its own (changed in the next entry); runs of one build
+  differ by up to 16% in their ingest time on that laptop, and for all but one of the
+  slow runs the cause was not found; the cost model still has the CPU of the Python
+  writer.
+- 28 Dec: a connection to the bucket is kept after an answer and used for the next
+  request to that host (`trailgrep.aws.pool`, for the S3 client and the Azure client):
+  up to 16 for a host in a process, each for 4 seconds without a request and 300
+  seconds in all, each number a setting, and 0 sends every request as before. From a
+  laptop far from its bucket a read of 64 KiB from Amazon S3 took 1.2 to 1.7 seconds
+  and takes 0.33; against the stand-in a client with 32 threads lost 217 and 224 reads
+  in a minute for want of local ports and loses none. Measuring found that an answer of
+  200 bytes took 45 ms over a kept connection on Linux and that the ingest of 24 GB
+  was 2 to 6% slower: a request on a kept connection now asks for acknowledgements at
+  once (`TCP_QUICKACK`), and a search on empty caches and the ingest of 24 GB take what
+  they took. Nineteen replays of a store that is killed, away, frozen, cut off, quick
+  to close a quiet connection, answering `503`, cutting answers short or dropping
+  requests made 190,701 reads and 74,531 writes over kept connections: no read was
+  wrong and no write that was acknowledged was lost. An eleventh play of the drills on
+  24 GB, on this code, has no failure: 33 failures, 3,681 answers, three audits
+  (`bench/results/bucket-connections.md`, `bench/results/failure-drills-24gb.md`). Not
+  done: no signed request and no write went to a cloud store over a kept connection,
+  and Google Cloud Storage and Azure were not contacted; nothing was run through a
+  proxy, where no connection is kept; the connections in use are not bounded; a store
+  that is away for longer than the five attempts of the S3 client last (3.75 to 7.5
+  seconds) still fails the calls under way, as before (the attempts are a setting
+  since the next entry).
+- 28 Dec: how often a request to the bucket is sent again, and how long a process
+  waits between, are settings (`trailgrep.aws.retries`, for the S3 client and the Azure
+  client): `TRAILGREP_BUCKET_ATTEMPTS` (5), `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5),
+  `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20), `TRAILGREP_BUCKET_REQUEST_SECONDS` (60)
+  and `TRAILGREP_BUCKET_BODY_RESUMES` (3). The defaults are the numbers that were
+  fixed. 36 replays of a store that is killed and stays away, goes without a word or
+  is frozen made 579,550 reads and 268,344 writes: no read was wrong and no write that
+  was acknowledged was lost. Away for 20 seconds, 57 reads and 36 writes gave up with
+  five attempts and none with eight. Two things the replays found: the last attempt of
+  a call can fall into the next absence of a store that came back for some seconds
+  only (2 of 13,013 reads with eight attempts), and a request that the store had taken
+  and not answered when it vanished waits the 60 seconds of one attempt before it is
+  sent again. The drill harness has a plan `store-away` and takes `--set NAME=VALUE`.
+  A round on 24 GB with eight attempts has no failure: the store killed for 20 seconds
+  four times, 2,386 answers, three audits, one search of 71 seconds. The same round
+  with five attempts: 29 of 2,384 answers were errors, all while the store was killed,
+  and the three audits found every event once (`bench/results/bucket-retries.md`). The
+  Python 3.9 job of the pull request failed on the test of the acknowledgements at
+  once: on its runner (Ubuntu 24.04) every short answer whose head and body come apart
+  took 36 ms, on a new connection too. The pool asks once more when the head of an
+  answer has arrived, and the test compares a kept connection with new ones on the
+  machine it runs on. Not done: no cloud store was away; against Azure Blob Storage
+  and Google Cloud Storage the settings are covered by unit tests only; whether the
+  second question removes the wait on that runner was not measured there; nothing
+  notices a store that vanished sooner than the time of one attempt.

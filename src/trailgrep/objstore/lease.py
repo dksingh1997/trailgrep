@@ -42,7 +42,7 @@ import time
 import weakref
 from typing import Any, Callable, Dict, List, Optional
 
-from . import put_if_absent
+from . import put_if_absent, read_current
 
 __all__ = ["Lease", "Renewer", "atomic_create", "new_owner", "LEASE_SECONDS",
            "SETTLE_SECONDS", "MARGIN_SECONDS"]
@@ -144,8 +144,7 @@ class Lease(object):
         """What a generation says. None: it is not there. An object that cannot be read
         as a lease holds nothing: it counts as one that has run out."""
         try:
-            with self.store.open(self._name(generation)) as stream:
-                data = stream.read()
+            data = read_current(self.store, self._name(generation))
         except FileNotFoundError:
             return None
         try:

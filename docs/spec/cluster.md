@@ -38,6 +38,23 @@ the server puts the answers together exactly as it does for its own workers. A s
 gives the same answer however it was spread; the tests compare the two for every kind
 of search.
 
+What a node sends back for an aggregation is small. The events of a chunk that agree
+in every field the aggregations read are one document, and the node answers with the
+distinct documents of the chunk and the number of events each stands for: counting
+19 million events by a field of a few hundred values sends a few numbers for each
+chunk, not one for each event. The server asks for that (`"weigh": true` in the
+request) when the aggregations are ones the counts answer exactly (`terms`,
+`date_histogram`, `cardinality`, `min`, `max`, and `sum`, `avg` and `stats` of whole
+numbers). A `percentiles`, and a sum or an average in which a fraction turns up, need
+the events one by one in the order they came in: the node then sends one number for
+each matching event, as it did for every aggregation before, and the server holds as
+many. When a fraction turns up in a search that was weighed, the server runs the
+search once more event by event, and remembers the aggregation (the last 256 of
+them, by the indexes they were asked of) so that the next search like it is not run
+twice. A node that runs older code ignores the request and answers event by event;
+the server takes that as well and weighs it itself, so the nodes and the server can be
+updated in any order.
+
 A search that reads fewer than four chunks or fewer than
 `TRAILGREP_CHUNK_SCAN_MIN_ROWS` events is read by the server itself, with or without
 nodes.
@@ -55,7 +72,7 @@ A node listens for HTTP on `--listen` (default `127.0.0.1:8291`).
 | Request | Signed | Answer |
 |---|---|---|
 | `GET /healthz` | no | `{"ok": true, "role": "search", "workers": N}` |
-| `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns |
+| `POST /v1/scan` | yes | For each chunk named in the request, what `search.scan_chunk` returns. With `"weigh": true` the aggregation documents of a chunk come with the number of events of each |
 | `POST /v1/page` | yes | For each chunk named in the request, the rows asked for |
 | `GET /v1/stats` | yes | Counters of the node, and of its bucket when it reads one |
 
@@ -106,16 +123,37 @@ search, including after deletion, compaction and retention. The cache holds up
 to 65,536 entries or 64 MiB of encoded answers, with a 256 KiB limit per entry.
 It excludes failures. A restart discards it.
 
+Above it a node keeps whole replies. The key is the path of the request and the
+SHA-256 of its bytes, so a hit is an exact repeat of a scan or page request: the same
+items in the same order, the same rows, flags, search body and footers object. Only
+the body of a complete answer is kept: no error, no page with fewer rows than were
+asked for, no signature. The request is authenticated before the cache is read, and
+the reply is signed for that request. The cache holds up to 512 replies in
+`TRAILGREP_CHUNK_REPLY_CACHE_BYTES` (8 MiB; `0` keeps none), none of them larger
+than 512 KiB. A reply stays true for as long as it can be asked for: a segment has a
+name of its own (the time and 48 random bits) and never changes, and a deletion, a
+merge, new events and an index that is created again all write segments under new
+names, which the planner asks for.
+
 ### 2.5 When a node fails
 
 | What happens | What the server does |
 |---|---|
 | A node does not answer `/healthz` | It gets no chunks until it answers again (looked at every 10 seconds) |
 | A node fails, or does not answer within `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 s), in the middle of a search | It is dropped from the list, and its share is sent to the nodes that are left, in the same search. The search does not fail |
+| A node is gone without a word: its machine stopped, or the network between dropped | A connection that is not taken within `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` (3 s) is a failure like a refused one: the node is dropped and its share goes to the others |
+| A node took a request and then stops answering: the process is frozen, the machine hangs | Every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2 s) the search asks the nodes it still waits for whether they answer `/healthz`. A node that does not, twice in a row, is given up at once: it is dropped, its request is abandoned and its share goes to the others. With the defaults that is 6 to 8 seconds after it stopped, not 120. The nodes are asked side by side, so that is as long when several of them stop at once. With second requests on (the next row), the chunks of a node that missed one look are asked of a node that answered at once, 2 to 4 seconds after it stopped, and when that node answers the silent one is given up without a second look. A search of several rounds then waits for it in one round and not in each. A node that is given up is asked again once the look at the nodes every 10 seconds finds it |
+| A node is there and one request of it hangs or is slow: a worker process that is stuck, a slow disk, a processor that is taken | Once another node has answered, or one was asked nothing in that round, and `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5 s) pass without a further answer, the chunks still owed are also asked of such a node. When that node is silent for as long as well, they are asked of a further one, as long as there is one that was not asked for them: two nodes that hang at once cost 10 seconds and not the timeout. A node that was waited for that long is the last to be asked for the chunks of another, so a node that hangs is not the one that is asked for what a second one owes. The first answer is used and the other requests are abandoned. The slow node stays in the list, because it answers `/healthz`. A chunk is only read, so asking twice is safe; it costs the work of the slower request. With one node there is nobody to ask, and the timeout applies |
+| A worker process of a node ends under a search: it was killed, or the machine ran out of memory | The node notices within half a second that its worker processes are no longer the ones the search started with. It reads the chunks of that request in its own process and starts a new set of worker processes for the next one. A pool of processes never hands out again what was with a worker that ended, so before this the request waited until the planner's timeout |
+| A worker process of a node ends between two searches | The next search finds that the worker processes are no longer the ones the pool was started with, and starts a new set before it hands out a chunk. A worker that waits for a task holds the lock the others take a task under; one that is killed then never gives it back, the pool starts a process in its place, and no chunk is read by that pool again. Before this the node said it was there and every search that needed its workers waited for it, for as long as it ran |
+| The store closed a connection that a process kept for its next request (`trailgrep.aws.pool`): it was quiet for too long, the store restarted | The connection is looked at before a request is written to it; one that is closed, or has something to read where nothing was asked, is closed and a new one is opened. A request that was written before the close was seen fails without an answer: a `GET` or `HEAD` is sent once more on a new connection, any other request fails as on a new connection and the client tries it again (it cannot be told whether the store took a write; a conditional write that it did take is refused the second time, as before). The others kept for that host are closed with it. No search and no ingest call fails |
+| The store is away for some seconds and refuses connections, or its name cannot be looked up | A client of the store (`trailgrep.aws.s3`, `trailgrep.objstore.azure`) sends a request again when its connection failed or it ran out of time, and after status 429, 500, 502, 503 or 504: `TRAILGREP_BUCKET_ATTEMPTS` times in all (5, 1 to 20), with a wait before retry `n` (from 0) of at most `TRAILGREP_BUCKET_RETRY_SECONDS` (0.5) times 2 to the power `n`, never more than `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` (20), drawn between half of that and the whole (`trailgrep.aws.retries`). The waits of five attempts add up to 3.75 to 7.5 seconds, of eight to 25.75 to 51.5. A store that is back within the smaller number and stays fails no call; one that is away for longer than the larger number fails every call under way, with the error of the last attempt. One attempt waits `TRAILGREP_BUCKET_REQUEST_SECONDS` (60) for the store: a request that the store had taken and not answered when it vanished waits that long before it is sent again. Until 28 December 2026 these numbers were constants |
+| The connection to the bucket drops in the middle of a chunk: the bucket restarts, a proxy closes the connection | Whoever reads (a node, a worker process, the server) asks for the rest of that range, of the same version (`If-Match`), three times at most for one body (`TRAILGREP_BUCKET_BODY_RESUMES`), and each request is tried again as any other (`TRAILGREP_BUCKET_ATTEMPTS`, five, with pauses that double from half a second at most, `TRAILGREP_BUCKET_RETRY_SECONDS`). The search does not fail. Until 28 December 2026 only a whole object was asked for again, and the search failed with `cannot read ...: object body ended after N of M bytes` |
 | Every node is gone | The worker processes of the server read the chunks (when `TRAILGREP_CHUNK_SCAN_WORKERS` is 2 or more), otherwise the search reads them itself. The search is slower and does not fail |
 | A node says a segment is gone (a merge replaced it) | An open local file can still serve the search. For a vanished bucket segment the planner refreshes the listing and retries within the same search, with a bounded retry count |
 | A reply omits a requested chunk, page row or required scan data | The planner redistributes the affected share and falls back to a local read if necessary |
 | A node answers with a wrong signature | It counts as failed |
+| The server no longer waits for a node (it gave it up, or the answer of another node came first) and closes the connection | The node finishes what it was reading and has nowhere to send it. It counts that as `hung_up` in `GET /v1/stats` and prints nothing: it is not a fault of the node |
 | Nodes are named and the cluster key is missing or shorter than 16 characters | Searches that would use the nodes fail with a message that names both variables |
 
 A node keeps nothing that has to survive it. A node that is started again is used
@@ -215,7 +253,7 @@ advancing or retrying. It stops if the outcome is still unknown.
 |---|---|
 | A node is stopped (Ctrl-C, `SIGTERM`) | It sends no further request, writes its progress, releases its parts and ends. Another node goes on at once, in the middle of the file |
 | A node is killed, or its machine goes away | Its leases run out after `--lease-seconds`. Another node takes the parts and goes on after the last request that was written down. Without receipt checkpoints up to one request per worker can repeat |
-| A node is held up for longer than its lease (a long pause, a network that was down) | It notices before the next request, sends none, writes no progress and gives the part up. The other holder goes on from what is written down. A holder that loses its lease before completing its publication checkpoint cannot publish. Without receipt checkpoints, an in-flight request can repeat |
+| A node is held up for longer than its lease (a long pause, a network that was down) | It notices before the next request, sends none, writes no progress and gives the part up. The other holder goes on from what is written down. A holder that loses its lease before completing its publication checkpoint cannot publish. Without receipt checkpoints, an in-flight request can repeat. The node says in `errors` that the lease was lost and looks for another part. That is no failure of the node: one that is told to stop after it leaves with status 0. Five passes in a row that lost their lease or failed, with none between them that went through, end the worker process |
 | The engine refuses a request (the bucket cannot be reached) | The request is tried again after 5 seconds. After five failures in a row the worker ends with an error, and the part is released |
 | The engine fails after it stored a part of a request | Its error says how many events, from the first, are settled (`accepted` and `rejected` on `EngineError`). Those are written down, each on the file it came from, and the next request goes on after them |
 | The engine fails and cannot tell whether the events of a request are stored (`unknown` on `EngineError`) | The runner asks the engine what became of them (`resolve`, with what the error carries in `pending`) for `TRAILGREP_INGEST_RESOLVE_SECONDS`, 300 when not set, with pauses that double from 0.2 to 5 seconds, and sends nothing meanwhile. Before asking, the runner checkpoints the request token and the accepted prefix for each affected file together in the part's state. After a stop or timeout, the next holder asks again. A confirmed write advances each file by its own share of the accepted prefix. A confirmed failure allows a retry. Files without a verdict remain pending |
@@ -223,7 +261,7 @@ advancing or retrying. It stops if the outcome is still unknown.
 | A file is replaced or written to after it was listed | The read is held to the listing: an object by its ETag, a local file by its size and modification time (`objstore.open_listed`). The file is left out, nothing is written down for it, the report counts it as `changed`, and the next listing shows it as what it is then. A node that does not watch ends without it and says to start it again |
 | The index is deleted, or deleted and created again, while files are written down as done | The node ingests nothing and says so (`StaleJob`, section 3.1) |
 | A file cannot be read (damaged, wrong format) | It is tried three times, then marked failed in the state and left; the node ends with status 1. `trailgrep node status` counts it |
-| A worker process dies | The node ends with status 1 when the others are done. Its part is taken over as for a killed node |
+| A worker process of a node with several dies: the system killed it for its memory, the native library crashed | The node starts another in its place within a second and says so on its standard error, `TRAILGREP_INGEST_WORKER_RESTARTS` times at most in its life (5) and 5 seconds apart. The part the worker held is taken over when its lease runs out, as for a killed node. The report of the node counts the starts (`restarted`). After the last allowed start, or with the setting at 0, the node goes on with the workers it has and ends with status 1 |
 | The node process dies | Its worker processes notice that their parent is gone and stop |
 
 Delivery is **at least once**. An event keeps the same `_id` when it is ingested a
@@ -301,6 +339,11 @@ A node is told to stop with Ctrl-C or `SIGTERM`. Two things send that signal to 
 process of the node at once and not to the main one alone: a terminal, and
 `systemctl stop` unless the unit says `KillMode=mixed` (the shipped units do).
 
+A node that is told to stop while it still starts, before it has taken a request or a
+part, leaves at once with status 143 (`trailgrep.cli.entry`). In a container it used to
+miss that signal, because the first process of a container gets none it has not asked
+for: it ran on and was killed when its time to stop was over.
+
 - **Ingest node.** Its worker processes ignore both signals. The main process tells
   them to stop; each sends no further request, writes its progress, releases its parts
   and ends. A worker that has not ended after 120 seconds is killed, and what it held
@@ -339,6 +382,14 @@ smaller than half of it. `trailgrep engine compact` merges what is there at once
   same time wait their turn at each node.
 - The server plans every search and reads the word index itself. Nodes add reading
   capacity, not planning capacity.
+- For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,
+  a node sends one number for each matching event and the server holds them until the
+  search ends: four bytes an event. The other aggregations are answered from counts
+  (section 2.1).
+- A search lists the index in the bucket before it asks a node. While the bucket does
+  not answer, searches wait for it and no node can stand in. In the failure drills
+  (`bench/results/failure-drills-24gb.md`) the bucket was frozen for 12 and 15
+  seconds: the searches of that time took that long, and none failed or was wrong.
 - Stream detections (rules that look at each event as it arrives) are fed the events
   the server ingests, not the events ingest nodes write. Once a minute the evaluator
   compares, per index and minute, what the stream matcher was fed with what the

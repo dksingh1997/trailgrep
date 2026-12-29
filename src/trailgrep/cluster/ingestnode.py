@@ -82,13 +82,14 @@ from urllib.parse import urlsplit
 
 from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner, RunAborted,
                       compile_rule)
-from ..objstore import ObjectInfo, open_listed, put_if_absent
+from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
 __all__ = ["NodeSettings", "Claimer", "StaleJob", "run_node", "job_status", "forget_job",
-           "partition_of", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
-           "DEFAULT_BATCH_BYTES", "JOB_NAME"]
+           "partition_of", "writer_threads", "DEFAULT_PARTITIONS", "DEFAULT_BATCH_EVENTS",
+           "DEFAULT_BATCH_BYTES", "JOB_NAME", "WRITER_THREADS_VARIABLE", "WRITER_THREADS_MOST",
+           "WRITER_THREADS_AUTO_VARIABLE", "usable_processors"]
 
 #: Parts the objects of a source are spread over. More parts than claimers, so that
 #: the last ones are not left to a few; few enough that looking at all of them is cheap.
@@ -99,17 +100,39 @@ DEFAULT_BATCH_EVENTS = 16000
 DEFAULT_BATCH_BYTES = 64 * 1024 * 1024
 #: How old the listing of the source may be before it is made again.
 DEFAULT_LIST_SECONDS = 30.0
+#: What the chunk engine reads for the threads its native writer writes one chunk on
+#: (`engine.chunk.store.WRITE_THREADS_VARIABLE`). Named here and not read from the
+#: engine package: a node works with any engine.
+WRITER_THREADS_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS"
+#: The most of those threads a claimer of a node with several is given when the
+#: variable is not set: what a process on its own takes. The engine reads another
+#: number for it from the second variable
+#: (`engine.chunk.store.WRITE_AUTO_THREADS_VARIABLE`), and so does the node.
+WRITER_THREADS_MOST = 4
+WRITER_THREADS_AUTO_VARIABLE = "TRAILGREP_CHUNK_WRITE_THREADS_AUTO"
+#: Where Linux says what a process may use of the machine's processors.
+CGROUP_FOLDER = "/sys/fs/cgroup"
+OWN_CGROUP = "/proc/self/cgroup"
 MAX_ATTEMPTS = 3
 #: Seconds a part that someone else holds is left alone before it is looked at again.
 #: It is looked at sooner when its lease changes: the holder let go of it, or wrote it again.
 BUSY_SECONDS = 5.0
 #: Seconds between two looks when every part that is left is someone else's.
 WAIT_SECONDS = 1.0
-#: After this many failed passes in a row a claimer gives up.
+#: After this many passes in a row that failed or lost their lease a claimer gives up.
 MAX_FAILURES = 5
 RETRY_SECONDS = 5.0
 #: Seconds the claimers of a node get to finish their object when the node stops.
 STOP_SECONDS = 120.0
+#: How often a node with several worker processes starts one again that ended without
+#: being told to: the system killed it for its memory, the native library crashed. A
+#: node counts them over its whole life, so a worker that cannot stay up is not started
+#: in a circle. 0: a worker that ended is not started again, as before 28 December 2026.
+RESTARTS_VARIABLE = "TRAILGREP_INGEST_WORKER_RESTARTS"
+DEFAULT_RESTARTS = 5
+MOST_RESTARTS = 1000
+#: Seconds between two such starts.
+RESTART_SECONDS = 5.0
 #: 2: a job knows the index it writes into, and every holder of a part writes a state
 #: object of its own. A release that wrote 1 does not read those, and refuses a job
 #: of 2; this release goes on with a job of 1 and makes it one of 2.
@@ -119,7 +142,11 @@ _KNOWN_VERSIONS = (1, 2)
 _STATE = ".state.json"
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
 
-_WORKED, _BUSY, _IDLE, _FAILED = "worked", "busy", "idle", "failed"
+#: What a pass came to. `_LOST`: the lease of the part ended while the claimer worked on
+#: it, because the process was held up for longer than the lease lasts or could not write
+#: it again. Another node has the part or takes it: nothing is left to be put right
+#: here, so a claimer that is told to stop after it leaves as one that worked.
+_WORKED, _BUSY, _IDLE, _FAILED, _LOST = "worked", "busy", "idle", "failed", "lost"
 
 
 @dataclass
@@ -198,7 +225,12 @@ def _open_engine(settings: NodeSettings) -> Any:
 
     options = dict(settings.options or {})
     if resolve_provider(settings.engine) == "chunk":
+        from ..engine.chunk.engine import background_maintenance
+
         options.setdefault("search_nodes", ())      # a writer asks no reader
+        # A worker tidies the index after its call has answered, unless the node is
+        # told otherwise (`TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`).
+        options.setdefault("background_maintenance", background_maintenance())
     return open_engine(settings.engine, settings.engine_url, **options)
 
 
@@ -343,8 +375,7 @@ class _PartState(object):
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
         try:
-            with self.store.open(name) as stream:
-                found = json.loads(stream.read().decode("utf-8"))
+            found = json.loads(read_current(self.store, name).decode("utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:
@@ -637,8 +668,8 @@ class Claimer(object):
     def _read_job(self) -> Optional[Dict[str, Any]]:
         """What `job.json` says; None when the job is new."""
         try:
-            with self.state_store.open(self.prefix + "job.json") as stream:
-                found = json.loads(stream.read().decode("utf-8"))
+            found = json.loads(read_current(self.state_store,
+                                            self.prefix + "job.json").decode("utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:
@@ -889,11 +920,22 @@ class Claimer(object):
             if not todo:
                 return _WORKED
             self._check_job()
-            state.writable = lambda: kept.held
+            ended: List[bool] = []
+
+            def held() -> bool:
+                """Whether the lease is ours. A pass that saw it ended once has lost
+                its lease, also when the thread that writes the lease again finds
+                it free a moment later and takes it once more."""
+                if kept.held:
+                    return True
+                ended.append(True)
+                return False
+
+            state.writable = held
             subset = _Subset(self.source, todo,
-                             lambda: bool(not kept.held or self.stop.is_set()))
+                             lambda: bool(not held() or self.stop.is_set()))
             guarded = _Guarded(self.engine,
-                               lambda: bool(kept.held and not self.stop.is_set()))
+                               lambda: bool(held() and not self.stop.is_set()))
             runner = IngestRunner(subset, guarded, [self.rule], state,
                                   batch_events=int(settings.batch_events),
                                   batch_bytes=int(settings.batch_bytes),
@@ -910,7 +952,8 @@ class Claimer(object):
                     failure = str(err)
             finally:
                 state.flush()
-            if not kept.held:
+            lost = bool(ended) or not kept.held
+            if lost:
                 failure = failure or "the lease of part %d was lost" % (number,)
         if totals is not None:
             for name in ("objects", "events", "raw_bytes", "failed", "bad_records",
@@ -922,7 +965,7 @@ class Claimer(object):
         report["busy_seconds"] += self.clock() - started
         if failure is not None:
             report["errors"].append(failure)
-            return _FAILED
+            return _LOST if lost else _FAILED
         return _WORKED
 
     def _leave_out(self, infos: List[ObjectInfo], changed: List[Tuple[str, str]]) -> None:
@@ -950,9 +993,20 @@ class Claimer(object):
         """Work until nothing is left (`once`) or `stop` is set. Returns what was done:
         objects, events, raw_bytes, failed, bad_records, rejected, changed, parts,
         busy_seconds, errors, and `ok`."""
+        owned = self.engine is None
+        try:
+            return self._run()
+        finally:
+            if owned and self.engine is not None:
+                close = getattr(self.engine, "close", None)
+                if close is not None:
+                    close()
+
+    def _run(self) -> Dict[str, Any]:
         report = _new_report()
         report["owner"] = self.owner
-        failures = 0
+        failures = 0        # passes in a row that did not go through
+        unsettled = 0       # those of them that failed with the lease held
         gave_up = False
         try:
             self.open()
@@ -972,9 +1026,11 @@ class Claimer(object):
                 report["errors"].append("%s: %s" % (type(err).__name__, err))
                 outcome = _FAILED
             if outcome == _WORKED:
-                failures = 0
-            elif outcome == _FAILED:
+                failures = unsettled = 0
+            elif outcome in (_FAILED, _LOST):
                 failures += 1
+                if outcome == _FAILED:
+                    unsettled += 1
                 if failures >= MAX_FAILURES:
                     gave_up = True
                     break
@@ -984,20 +1040,112 @@ class Claimer(object):
             elif self.settings.once:
                 break
             else:
-                failures = 0
+                failures = unsettled = 0
                 self.stop.wait(self.settings.interval)
         del report["errors"][20:]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
         # Not ok: it gave up, or it was sent away with a failure it had not got past.
-        report["ok"] = not gave_up and failures == 0
+        # A lease that was lost is said in `errors` and is no such failure: the part is
+        # another node's, and that node goes on from what is written down.
+        report["ok"] = not gave_up and unsettled == 0
         report["busy_seconds"] = round(report["busy_seconds"], 3)
         return report
 
 
+def _first_line(path: str) -> str:
+    try:
+        with open(path, encoding="ascii", errors="replace") as lines:
+            return lines.readline().strip()
+    except OSError:
+        return ""
+
+
+def _cpu_quota(folder: str = CGROUP_FOLDER, own: str = OWN_CGROUP) -> Optional[int]:
+    """The CPU quota of this process's control group in whole processors, rounded
+    down and one at least; None where there is none (not Linux, or no limit).
+
+    `own` names the group. Control groups version 2 keep `<quota> <period>` in the
+    file `cpu.max` of the group and of every group above it, with `max` for no
+    quota; version 1 keeps the two numbers in `cpu.cfs_quota_us` (-1 for none) and
+    `cpu.cfs_period_us`. The smallest quota on the way counts, as it does for the
+    kernel."""
+    try:
+        with open(own, encoding="ascii", errors="replace") as lines:
+            groups = [line.rstrip("\n").split(":", 2) for line in lines]
+    except OSError:
+        return None
+    shares: List[float] = []
+
+    def take(quota: str, period: str) -> None:
+        if quota.isdigit() and period.isdigit() and int(quota) > 0 and int(period) > 0:
+            shares.append(int(quota) / int(period))
+
+    for group in groups:
+        if len(group) != 3:
+            continue
+        names = [name for name in group[2].split("/") if name]
+        if ".." in names:
+            names = []              # a group outside what this process can see
+        if group[1] == "":
+            for depth in range(len(names), -1, -1):
+                parts = _first_line(os.path.join(folder, *(names[:depth] + ["cpu.max"]))).split()
+                if len(parts) == 2:
+                    take(parts[0], parts[1])
+        elif "cpu" in group[1].split(","):
+            for mount in ("cpu", "cpu,cpuacct"):
+                for depth in range(len(names), -1, -1):
+                    where = os.path.join(folder, mount, *names[:depth])
+                    take(_first_line(os.path.join(where, "cpu.cfs_quota_us")),
+                         _first_line(os.path.join(where, "cpu.cfs_period_us")))
+    return max(1, int(min(shares))) if shares else None
+
+
+def usable_processors(folder: str = CGROUP_FOLDER, own: str = OWN_CGROUP) -> int:
+    """The processors this process may use: those it is bound to, and no more than
+    the CPU quota of its container. `os.cpu_count()` gives those of the machine: ten
+    in a container that may use four of ten."""
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    quota = _cpu_quota(folder, own)
+    return max(1, count if quota is None else min(count, quota))
+
+
+def _auto_threads() -> int:
+    """`WRITER_THREADS_MOST`, or the number `WRITER_THREADS_AUTO_VARIABLE` holds. A
+    value the engine does not take is left to the engine to refuse."""
+    text = os.environ.get(WRITER_THREADS_AUTO_VARIABLE, "").strip()
+    if text.isascii() and text.isdigit() and len(text) <= 3 and int(text) >= 1:
+        return int(text)
+    return WRITER_THREADS_MOST
+
+
+def writer_threads(workers: int, processors: Optional[int] = None,
+                   most: Optional[int] = None) -> int:
+    """The threads each of `workers` claimers of a node writes a chunk on when nothing
+    sets it: the processors the node may use (`usable_processors`) shared between
+    them, `most` at most (`WRITER_THREADS_MOST`, or what
+    `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` says) and one at least. A node with as many
+    claimers as processors then writes each chunk on one thread.
+
+    A node whose operator sets `TRAILGREP_CHUNK_WRITE_THREADS` is given no share,
+    and that holds for the word `auto` too: every claimer then takes by itself what
+    a process on its own takes, which on a node with several claimers is more
+    threads than processors."""
+    processors = processors or usable_processors()
+    most = most or _auto_threads()
+    return max(1, min(most, processors // max(1, int(workers))))
+
+
 def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
-                  speaks: bool = False) -> None:
+                  speaks: bool = False, threads: int = 0) -> None:
     """Runs in a process of its own: one claimer. One claimer of a node `speaks`: it
-    says on the standard error which files are left alone because of their names."""
+    says on the standard error which files are left alone because of their names.
+    `threads` is its share of the processors for writing a chunk (`writer_threads`),
+    taken where the operator set none; 0 leaves it to the engine."""
+    if threads and not os.environ.get(WRITER_THREADS_VARIABLE, "").strip():
+        os.environ[WRITER_THREADS_VARIABLE] = str(int(threads))
     # The node tells it to stop. A signal that went to the whole process group (Ctrl-C
     # in a terminal, `systemctl stop`) must not end it in the middle of a request.
     for name in ("SIGINT", "SIGTERM"):
@@ -1017,7 +1165,29 @@ def _claimer_main(settings: NodeSettings, stop: Any, results: Any,
     results.put(report)
 
 
-def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int) -> Dict[str, Any]:
+def worker_restarts() -> int:
+    """`TRAILGREP_INGEST_WORKER_RESTARTS`: how often a node starts a worker process
+    again that ended on its own. Not a number: the default; outside 0 to 1000: the
+    nearest end."""
+    text = os.environ.get(RESTARTS_VARIABLE, "").strip()
+    try:
+        number = int(text) if text else DEFAULT_RESTARTS
+    except ValueError:
+        number = DEFAULT_RESTARTS
+    return max(0, min(MOST_RESTARTS, number))
+
+
+def _how_ended(code: Optional[int]) -> str:
+    if code is not None and code < 0:
+        try:
+            return "signal %s" % (signal.Signals(-code).name,)
+        except ValueError:
+            return "signal %d" % (-code,)
+    return "status %s" % (code,)
+
+
+def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int,
+            restarted: int = 0) -> Dict[str, Any]:
     out = _new_report()
     out["cpu_seconds"] = 0.0
     for report in reports:
@@ -1034,6 +1204,10 @@ def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int) -> Dict
     out["cpu_seconds"] = round(out["cpu_seconds"], 3)
     out["seconds"] = round(seconds, 3)
     out["workers"] = workers
+    # How often a worker process ended on its own and was started again. Such a worker
+    # sends no report, the one in its place does: a node whose workers were all there
+    # at the end is ok, and says here that it was not so all the time.
+    out["restarted"] = restarted
     out["ok"] = len(reports) == workers and all(report.get("ok") for report in reports)
     return out
 
@@ -1044,23 +1218,31 @@ def _run_here(settings: NodeSettings, stop: Any, engine: Any,
     waited for: it sends no further request and writes down how far it got."""
     started = time.monotonic()
     halt = threading.Event()
+    ended = threading.Event()
     reports: List[Dict[str, Any]] = []
 
     def work() -> None:
-        reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
-                               notice=notice).run())
+        try:
+            reports.append(Claimer(settings, _Halt(halt, other=stop), engine=engine,
+                                   notice=notice).run())
+        finally:
+            ended.set()
 
     thread = threading.Thread(target=work, name="trailgrep-ingest", daemon=True)
     thread.start()
+    # Waited for with an event of its own and not with `Thread.join`. An interrupt that
+    # arrives inside `join` makes some releases of Python (3.12 is one) take the thread
+    # for ended while it still runs: the node then left at once, in the middle of a
+    # request of its claimer, with a failure and without giving its lease back.
     try:
-        while thread.is_alive():
-            thread.join(0.5)
+        while not ended.wait(0.5):
+            pass
     except KeyboardInterrupt:
         halt.set()
         deadline = time.monotonic() + STOP_SECONDS
-        while thread.is_alive() and time.monotonic() < deadline:
+        while not ended.is_set() and time.monotonic() < deadline:
             try:
-                thread.join(0.5)
+                ended.wait(0.5)
             except KeyboardInterrupt:
                 break               # asked twice: do not wait
     usage = resource.getrusage(resource.RUSAGE_SELF)
@@ -1074,8 +1256,13 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     """Run a node: `settings.workers` claimers, each a process (one claimer runs in
     this process). `stop` (anything with `is_set`) ends it early; so does Ctrl-C.
     Returns the sum of what the claimers did, with `seconds`, `cpu_seconds`,
-    `workers`, `ok`, and `files_seen` and `files_matching`: the files of the source
-    and those of them whose names the source type takes.
+    `workers`, `restarted`, `ok`, and `files_seen` and `files_matching`: the files of
+    the source and those of them whose names the source type takes.
+
+    A worker process that ends without being told to (killed, crashed) is started
+    again, `worker_restarts()` times at most and `RESTART_SECONDS` apart; the part it
+    held is free when its lease runs out, as when a whole node is lost. After that the
+    node goes on with the workers it has and is not `ok` at its end.
 
     engine: a stand-in for tests; the node then has one claimer, in this process.
     notice: told once which files are left alone because of their names. A node with
@@ -1087,14 +1274,21 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
     context = multiprocessing.get_context("spawn")
     halt = context.Event()
     results = context.Queue()
-    crew = [context.Process(target=_claimer_main,
-                            args=(settings, halt, results, number == 0),
-                            name="trailgrep-ingest-%d" % (number,))
-            for number in range(settings.workers)]
-    for process in crew:
+
+    def member(number: int) -> Any:
+        process = context.Process(target=_claimer_main,
+                                  args=(settings, halt, results, number == 0,
+                                        writer_threads(settings.workers)),
+                                  name="trailgrep-ingest-%d" % (number,))
         process.start()
+        return process
+
+    crew = [member(number) for number in range(settings.workers)]
     reports: List[Dict[str, Any]] = []
     deadline: Optional[float] = None
+    allowed = worker_restarts()
+    restarted = 0
+    again_at = 0.0
 
     def drain() -> None:
         while True:
@@ -1104,7 +1298,24 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
                 return
 
     try:
-        while any(process.is_alive() for process in crew):
+        while True:
+            # A claimer that ends as it should leaves with status 0, whatever it has
+            # to report (`_claimer_main`): any other status is a process that was
+            # killed or crashed. None is started again once the node is stopping.
+            owed = [place for place, process in enumerate(crew)
+                    if process.exitcode not in (None, 0)] \
+                if deadline is None and restarted < allowed else []
+            if owed and time.monotonic() >= again_at:
+                place = owed.pop(0)
+                restarted += 1
+                again_at = time.monotonic() + RESTART_SECONDS
+                _to_stderr("worker process %d of this node ended on its own (%s); "
+                           "another was started in its place (%d of at most %d times)"
+                           % (place + 1, _how_ended(crew[place].exitcode), restarted,
+                              allowed))
+                crew[place] = member(place)
+            if not owed and not any(process.is_alive() for process in crew):
+                break
             try:
                 reports.append(results.get(timeout=0.5))
             except Exception:  # noqa: BLE001 - nothing yet
@@ -1132,7 +1343,7 @@ def run_node(settings: NodeSettings, stop: Any = None, engine: Any = None,
         for process in crew:
             process.join(5.0)
         drain()
-    return _summed(reports, time.monotonic() - started, settings.workers)
+    return _summed(reports, time.monotonic() - started, settings.workers, restarted)
 
 
 def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
@@ -1154,8 +1365,8 @@ def job_status(settings: NodeSettings, engine: Any = None, source: Any = None,
         claimer.state_store, claimer.prefix = _state_store(settings, claimer.engine)
     try:
         # The parts are those the job was started with, whatever was asked for here.
-        with claimer.state_store.open(claimer.prefix + "job.json") as stream:
-            started = json.loads(stream.read().decode("utf-8"))
+        started = json.loads(read_current(claimer.state_store,
+                                          claimer.prefix + "job.json").decode("utf-8"))
         claimer.epoch = str(started.get("epoch") or "")
         if 1 <= int(started.get("partitions") or 0) <= 4096:
             settings = replace(settings, partitions=int(started["partitions"]))

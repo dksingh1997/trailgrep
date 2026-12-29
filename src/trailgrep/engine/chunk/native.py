@@ -1,7 +1,9 @@
-"""The chunk reader in native code, behind the interface of `codec.Chunk`.
+"""The chunk reader and the chunk writer in native code.
 
     available() -> bool
     decode_chunk(data) -> NativeChunk    # .count .row(i) .rows(ordinals) .find(needle) ...
+    writes() -> bool
+    encode_chunk(rows, effort) -> bytes or None
 
 `decode_chunk` here reads the bytes `codec.encode_chunk` wrote, in either format
 version, and gives the answers `codec.decode_chunk` gives: the same values of the same
@@ -26,7 +28,46 @@ The library is looked for in this order, under the names `libtrailgrep_core.dyli
 
 A library whose `tg_abi_version()` is not the number this module expects is taken for
 absent. A library that was built before `keys` and `times` were added is used without
-them: both then answer None, as they do for a chunk the Python reader has.
+them: both then answer None, as they do for a chunk the Python reader has. One that
+was built before the writer was added writes nothing: `writes()` is False.
+
+The writer
+----------
+`encode_chunk` here gives the bytes of a chunk for rows that hold nothing but what
+JSON has (dicts with `str` keys, lists, `str`, `int`, `float`, `bool` and None, each
+of exactly that type). It makes what `codec.encode_chunk` makes: the same tables, the
+same groups, the same form for every group and the same streams, so either reader
+reads it. The rows cross as one JSON text (`json.dumps`), the constants of `codec`
+with them, and the library does the rest without holding the interpreter lock. A
+large chunk is written on several threads (choosing the form of every group, and
+compressing the streams); the bytes are the same on any number of them.
+
+`TRAILGREP_CHUNK_NATIVE_WRITE` says whether it is used: `auto` (the default) writes
+with the library when `TRAILGREP_CHUNK_NATIVE` lets it be loaded, `off` writes with
+`codec.encode_chunk`. `encode_chunk` answers None for rows it leaves to the Python
+writer: rows that `json.dumps` does not take, an event nested deeper than the
+interpreter's stack, a row with a key twice, timestamps followed by more than
+letters outside ASCII, a chunk of more than `MAX_OUTPUT` bytes, a library that is
+gone or fails. The caller then encodes them with `codec`; nothing is lost and
+nothing is written twice. Rows with values that JSON does not have must not be given
+to it: `json.dumps` would write a tuple as a list and a key that is a number as
+text, where `codec.encode_chunk` raises `TypeError`.
+
+Rows that are not the caller's alone are given as `texts`: the JSON text of each
+row, taken when the row was found to hold nothing but what JSON has
+(`rows.prepare(..., snapshot=True)`). Ingest does that. The lists and dicts inside an
+event still belong to whoever handed it over, and one that is changed between then
+and the writing of the chunk would be written as it is by then, by `json.dumps` that
+asks no questions: a key `1` added next to a key `"1"` would become one key, and one
+of the two values would be gone. With `texts` the chunk holds every event as it was
+when the engine took it.
+
+Which bytes: the writer chooses between the forms of a group by what zlib makes of
+them, as the Python writer does. With the same zlib the two give the same form for
+every group and the same streams (`zlib_version()` names the library's); with another
+one, a group may get another form of the same values. Deflate and LZMA2 are those of
+the libraries each side is built with, so the compressed bytes of a stream can
+differ between the two while what they decompress to does not.
 
 How answers cross
 -----------------
@@ -86,14 +127,27 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from . import codec
 
-__all__ = ["NativeChunk", "NativeError", "available", "decode_chunk", "library_path", "mode",
-           "MODE_VARIABLE", "LIBRARY_VARIABLE"]
+__all__ = ["NativeChunk", "NativeError", "available", "can_write", "decode_chunk",
+           "encode_chunk", "library_path", "mode", "write_mode", "writes", "written",
+           "zlib_version",
+           "MODE_VARIABLE", "LIBRARY_VARIABLE", "WRITE_VARIABLE"]
 
 MODE_VARIABLE = "TRAILGREP_CHUNK_NATIVE"
 LIBRARY_VARIABLE = "TRAILGREP_NATIVE_LIB"
+WRITE_VARIABLE = "TRAILGREP_CHUNK_NATIVE_WRITE"
 _MODES = ("auto", "off", "require")
+_WRITE_MODES = ("auto", "off")
 #: What `tg_abi_version()` of a library this module can use returns.
 _ABI = 1
+#: The most bytes one answer of the library has (`MAX_OUTPUT` in its `error.rs`), and
+#: the most that are copied out of one: `ctypes.string_at` takes a C `int`.
+MAX_OUTPUT = (1 << 31) - 1
+#: The most threads the writer takes when the number is left to it, and the bytes of
+#: text in the groups of a chunk from which it is written on more than one: what
+#: `encode_chunk` passes when its caller names none (`store.Formats` passes those of
+#: `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` and `TRAILGREP_CHUNK_WRITE_THREAD_BYTES`).
+AUTO_THREADS = 4
+THREAD_BYTES = 1 << 18
 _NAMES = ("libtrailgrep_core.dylib", "libtrailgrep_core.so")
 #: What a call into the library returns: an answer, a message about a damaged chunk,
 #: a chunk it leaves to the Python reader, a failure of the library itself.
@@ -156,6 +210,7 @@ class _Library(object):
         self.holders = function("tg_holders", handle, data, size, out)
         self.leaves = function("tg_leaves", handle, data, size, out)
         self.stamps = function("tg_stamps", handle, data, size, out)
+        self.ascii_hashes = later("tg_ascii_hashes", data, size, out)
         self.keys = later("tg_keys", handle, data, size, out)
         self.times = later("tg_times", handle, data, size, out)
         self.top_values = function("tg_top_values", handle, data, size, ctypes.c_int32, out)
@@ -165,6 +220,8 @@ class _Library(object):
         self.spell = function("tg_spell", data, size, data, size, out)
         self.unpack = function("tg_unpack", ctypes.c_uint32, ctypes.c_uint32, data, size,
                                ctypes.c_uint64, out)
+        self.encode = later("tg_encode", data, size, ctypes.POINTER(ctypes.c_double), size, out)
+        self.zlib_version = later("tg_zlib_version", out)
         self.close = library.tg_close
         self.close.restype = None
         self.close.argtypes = [handle]
@@ -180,7 +237,11 @@ class _Library(object):
         buffer = _Buffer()
         status = function(*(arguments + (ctypes.byref(buffer),)))
         try:
-            data = ctypes.string_at(buffer.ptr, buffer.len) if buffer.ptr and buffer.len else b""
+            size = buffer.len
+            if size > MAX_OUTPUT:
+                raise NativeError("the library handed back %d bytes; %d is the most that "
+                                  "are taken from it" % (size, MAX_OUTPUT))
+            data = ctypes.string_at(buffer.ptr, size) if buffer.ptr and size else b""
         finally:
             self.free(ctypes.byref(buffer))
         return status, data
@@ -260,6 +321,115 @@ def library_path() -> str:
     return _library().path
 
 
+# --------------------------------------------------------------------------- writing
+
+
+def write_mode() -> str:
+    """What `TRAILGREP_CHUNK_NATIVE_WRITE` asks for: "auto" (write chunks with the
+    library when it is used at all; the default) or "off"."""
+    value = os.environ.get(WRITE_VARIABLE, "").strip().lower() or "auto"
+    if value not in _WRITE_MODES:
+        raise ValueError("%s must be one of %s, got %r"
+                         % (WRITE_VARIABLE, ", ".join(_WRITE_MODES), value))
+    return value
+
+
+def can_write() -> bool:
+    """Does the library have a writer? `NativeError` when it cannot be loaded."""
+    return _library().encode is not None
+
+
+def writes() -> bool:
+    """Should chunks be written with the library? False when it is turned off
+    (`TRAILGREP_CHUNK_NATIVE_WRITE`, or `TRAILGREP_CHUNK_NATIVE` for all of it), cannot
+    be loaded, or was built before it had a writer."""
+    if write_mode() == "off" or not available():
+        return False
+    return can_write()
+
+
+def zlib_version() -> Optional[str]:
+    """The version of the zlib the library's writer compresses with, or None for a
+    library without a writer."""
+    library = _library()
+    if library.zlib_version is None:
+        return None
+    status, data = library.call(library.zlib_version)
+    return str(data, "ascii", "replace") if status == _OK else None
+
+
+#: How many chunks the library wrote, and how many it left to the Python writer.
+_WRITTEN = [0, 0]
+
+
+def written() -> Tuple[int, int]:
+    """(chunks the library wrote, chunks `encode_chunk` left to the Python writer)
+    since this module was loaded."""
+    return _WRITTEN[0], _WRITTEN[1]
+
+
+def _left() -> None:
+    with _LOCK:
+        _WRITTEN[1] += 1
+
+
+def encode_chunk(rows: Sequence[Dict[str, Any]], effort: str = "dense", *,
+                 deflate_only: bool = False, deflate_within: Optional[float] = None,
+                 threads: int = 0, texts: Optional[Sequence[bytes]] = None,
+                 auto_threads: Optional[int] = None,
+                 thread_bytes: Optional[int] = None) -> Optional[bytes]:
+    """The bytes `codec.encode_chunk` gives for these rows and arguments, written by
+    the library; None when the rows are left to the Python writer (see the module's
+    text). The rows must hold nothing but what JSON has, and must be the caller's
+    alone; of rows that are not, `texts` is the JSON text of each as it was when it
+    was found to be so, and the chunk is written from that text.
+
+    `threads` is on how many threads a large chunk is written (0: as many as the
+    process may use, `auto_threads` at most), and `thread_bytes` how much text its
+    groups have before it is written on more than one. The bytes do not depend on
+    any of the three."""
+    try:
+        library = _library()
+    except NativeError:
+        # The library was there when the caller chose this writer and is gone now.
+        return _left()
+    if library.encode is None or effort not in codec._EFFORTS:
+        return None
+    given = (effort == "dense", bool(deflate_only),
+             codec._DEFLATE_WITHIN if deflate_within is None else deflate_within,
+             codec._DEFLATE_LEVEL, codec._INLINE, codec._BUNDLE, codec._KIN, codec._KIN_BYTES,
+             codec._KIN_LINES, codec._TABLE_ROWS, codec._LOOSE_DEPTH, codec._FIXED_ROWS,
+             codec._FIXED_BITS, codec._FIXED_SHAPES, codec._RANDOM_SHARE, codec._SMALL_DICT,
+             codec._PROBE, threads,
+             AUTO_THREADS if auto_threads is None else auto_threads,
+             THREAD_BYTES if thread_bytes is None else thread_bytes)
+    # Numbers only: `float` would also take the text of one, which the Python writer
+    # does not.
+    if not all(isinstance(value, (int, float)) for value in given):
+        return _left()
+    try:
+        values = [float(value) for value in given]
+        if texts is None:
+            text = json.dumps(rows, ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8", "surrogatepass")
+        elif len(texts) != len(rows):
+            return _left()
+        else:
+            text = b"[" + b",".join(texts) + b"]"
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return _left()
+    options = (ctypes.c_double * len(values))(*values)
+    try:
+        status, data = library.call(library.encode, text, len(text), options, len(values))
+    except NativeError:
+        return _left()
+    if status != _OK:
+        return _left()
+    with _LOCK:
+        _WRITTEN[0] += 1
+    return data
+
+
 def _damaged(error: BaseException) -> ValueError:
     """What `codec` says for something a damaged chunk raised."""
     return ValueError("corrupt chunk: %s: %s" % (type(error).__name__, error))
@@ -287,6 +457,21 @@ def _numbers(data: Any, code: str = _U32) -> List[int]:
     if _BIG_ENDIAN:
         numbers.byteswap()
     return numbers.tolist()
+
+
+def can_hash_ascii() -> bool:
+    """Older reader libraries have no writer entry point."""
+    return _library().ascii_hashes is not None
+
+
+def ascii_hashes(leaves: List[str]) -> List[int]:
+    """One call per chunk. Embedded NULs and Unicode stay on the Python path."""
+    library = _library()
+    packed = "\x00".join(leaves).encode("ascii")
+    status, data = library.call(library.ascii_hashes, packed, len(packed))
+    if status != _OK or len(data) % 4:
+        raise NativeError("native token hashing failed")
+    return _numbers(data)
 
 
 def _loads(data: Any) -> Any:

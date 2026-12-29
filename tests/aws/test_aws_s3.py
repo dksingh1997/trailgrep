@@ -345,6 +345,71 @@ def test_a_dropped_connection_is_resumed_with_a_range_request(explode):
     assert resume.headers["Range"] == "bytes=1000-" and resume.headers["If-Match"] == etag
 
 
+@pytest.mark.parametrize("explode", [False, True])
+def test_a_dropped_connection_in_a_ranged_read_is_resumed_with_the_rest_of_the_range(explode):
+    """A search reads its chunks with ranged requests. Until 28 December 2026 only a
+    whole object was asked for again: a round of the failure drills restarted the
+    bucket in the middle of such a read, and two searches failed with "object body
+    ended after 147696 of 262144 bytes"."""
+    client, server, _ = make()
+    data = bytes(range(256)) * 40
+    server.objects[("my-bucket", "k")] = data
+    etag = client.head_object(Bucket="my-bucket", Key="k")["ETag"]
+    server.failures.append(Response(
+        206, {"content-length": "3000", "etag": etag,
+              "content-range": "bytes 2000-4999/%d" % (len(data),)},
+        stream=Dropping(data[2000:5000], 1000, explode)))
+    body = client.get_object(Bucket="my-bucket", Key="k", Range="bytes=2000-4999")["Body"]
+    assert body.read() == data[2000:5000]
+    resume = server.requests[-1]
+    assert resume.headers["Range"] == "bytes=3000-4999" and resume.headers["If-Match"] == etag
+
+
+def test_a_range_past_the_end_is_resumed_up_to_where_the_object_ends():
+    """What is asked for again is the rest of what the store sent, not of what was
+    asked for: the object can be shorter than the range."""
+    client, server, _ = make()
+    data = bytes(range(256)) * 40
+    server.objects[("my-bucket", "k")] = data
+    etag = client.head_object(Bucket="my-bucket", Key="k")["ETag"]
+    server.failures.append(Response(
+        206, {"content-length": "1240", "etag": etag, "content-range": "bytes 9000-10239/10240"},
+        stream=Dropping(data[9000:], 200)))
+    body = client.get_object(Bucket="my-bucket", Key="k", Range="bytes=9000-99999")["Body"]
+    assert body.read() == data[9000:]
+    assert server.requests[-1].headers["Range"] == "bytes=9200-10239"
+
+
+@pytest.mark.parametrize("said", [{}, {"content-range": "bytes 2000-4998/10240"},
+                                   {"content-range": "bytes */10240"}])
+def test_a_ranged_body_that_does_not_say_where_it_lies_is_not_asked_for_again(said):
+    """Never: bytes of another place of the object joined to a body. A range whose
+    answer has no `Content-Range`, or one that does not fit its length, fails as before."""
+    client, server, _ = make()
+    data = b"x" * 10240
+    server.objects[("my-bucket", "k")] = data
+    etag = client.head_object(Bucket="my-bucket", Key="k")["ETag"]
+    server.failures.append(Response(206, dict({"content-length": "3000", "etag": etag}, **said),
+                                    stream=Dropping(data[2000:5000], 1000)))
+    body = client.get_object(Bucket="my-bucket", Key="k", Range="bytes=2000-4999")["Body"]
+    asked = len(server.requests)
+    with pytest.raises(IncompleteBody, match="ended after 1000 of 3000 bytes"):
+        body.read()
+    assert len(server.requests) == asked
+
+
+def test_the_rest_of_a_range_is_not_joined_to_an_answer_for_another_range():
+    client, server, _ = make()
+    first = {"content-length": "3", "content-range": "bytes 5-7/10", "etag": '"one"'}
+    rest = {"content-length": "2", "content-range": "bytes 0-1/10", "etag": '"one"'}
+    server.failures += [Response(206, first, stream=Dropping(b"abc", 1)),
+                        Response(206, rest, stream=io.BytesIO(b"xy"))]
+    with client.get_object(Bucket="my-bucket", Key="k", Range="bytes=5-7")["Body"] as body:
+        with pytest.raises(IncompleteBody, match="version or range"):
+            body.read()
+    assert server.requests[-1].headers["Range"] == "bytes=6-7"
+
+
 def test_a_body_that_keeps_dropping_raises_instead_of_ending_short():
     client, server, _ = make()
     data = b"x" * 5000
@@ -382,3 +447,16 @@ def test_presigned_url_and_repr_hold_no_secret():
     assert url.startswith("https://my-bucket.s3.us-east-1.amazonaws.com/logs/a%20b.json?")
     assert "X-Amz-Expires=600" in url and "X-Amz-Date=20261224T120000Z" in url
     assert KEYS.secret_key not in url and KEYS.secret_key not in repr(client)
+
+
+@pytest.mark.parametrize("changed", [{"etag": '"new"'}, {"content-range": "bytes 0-1/3"},
+                                      {"content-length": "1"}])
+def test_broken_resume_cannot_splice_versions_or_ranges(changed):
+    client, server, _ = make()
+    first = {"content-length": "3", "etag": '"one"'}
+    rest = {"content-length": "2", "content-range": "bytes 1-2/3", "etag": '"one"'}
+    server.failures += [Response(200, first, stream=Dropping(b"abc", 1)),
+                        Response(206, dict(rest, **changed), stream=io.BytesIO(b"xy"))]
+    with client.get_object(Bucket="my-bucket", Key="k")["Body"] as body:
+        with pytest.raises(IncompleteBody, match="version or range"):
+            body.read()

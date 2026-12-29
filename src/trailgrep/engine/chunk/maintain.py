@@ -11,9 +11,10 @@ the token index small: a token that is in many chunks of one segment is stored o
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from .rows import ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, visible
+from .rows import (ROW_NUMBER, ROW_ORIGIN, index_keys, prepare, row_time, row_types, tokens_of,
+                   visible)
 from .segment import ChunkInfo, Segment, identify_chunks, new_chunk_uid, new_segment_id
 from .store import CURRENT, Formats, IndexFolder
 
@@ -65,6 +66,18 @@ def _types_of(counts: Dict[str, int], rows: int) -> Dict[str, int]:
     return {"*": rows} if len(counts) > MAX_TYPES or "*" in counts else counts
 
 
+def _makes_keys(writer: Any) -> bool:
+    """Whether the native writer makes index keys (`native.can_hash_ascii`). A
+    library that cannot be asked makes none."""
+    asks = getattr(writer, "can_hash_ascii", None)
+    if asks is None:
+        return False
+    try:
+        return bool(asks())
+    except writer.NativeError:
+        return False
+
+
 class SegmentWriter(object):
     """Events in, segments out. `add` buffers; `close` writes what is left, and `abort`
     drops it. `index_uid` is the identity of the index the events are for
@@ -108,13 +121,31 @@ class SegmentWriter(object):
         self._low: Optional[int] = None
         self._high: Optional[int] = None
         self._size = 0
+        #: The JSON text of every row so far, as it was when its event was taken
+        #: (`rows.Prepared.text`): what the native writer writes the chunk from. None
+        #: once a row has no such text, and where chunks are not written natively:
+        #: the Python writer then writes the chunk from the rows.
+        writer = getattr(self.formats, "writer", None)
+        self._texts: Optional[List[bytes]] = [] if writer is not None else None
+        #: The ASCII values of the rows so far, where the native writer makes their
+        #: index keys in one call when the chunk is cut (`native.ascii_hashes`); the
+        #: tokens of every other value are in `_tokens`. None where chunks are not
+        #: written natively (`TRAILGREP_CHUNK_NATIVE_WRITE=off`, no library, a library
+        #: from before it made keys): every token is then in `_tokens`.
+        self._ascii: Optional[List[str]] = [] if _makes_keys(writer) else None
 
     def add(self, event: Any) -> bool:
         """Take one event. False for one the engine cannot store."""
-        prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen)
+        prepared = prepare(event, self._tokens, self._kinds, self.places, self._seen,
+                           self._texts is not None, self._ascii)
         if prepared is None:
             return False
         self._rows.append(prepared.row)
+        if self._texts is not None:
+            if prepared.text is None:
+                self._texts = None
+            else:
+                self._texts.append(prepared.text)
         moment = prepared.time_ns
         if self._low is None or moment < self._low:
             self._low = moment
@@ -131,15 +162,30 @@ class SegmentWriter(object):
         rows = self._rows
         if not rows:
             return
-        blob = self.formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast")
+        blob = self.formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast",
+                                   texts=self._texts)
         info = ChunkInfo(new_chunk_uid(), 0, 0, len(rows), self._low or 0, self._high or 0,
                          _types_of(self._types, len(rows)))
         token_hash = self.formats.token_hash
         self._chunks.append((info, blob))
-        self._hashes.append(set(token_hash(token) for token in self._tokens))
+        hashes = {token_hash(token) for token in self._tokens}
+        if self._ascii:
+            hashes.update(self._keys_of(self._ascii))
+        self._hashes.append(hashes)
         self._start()
         if len(self._chunks) >= self.segment_chunks:
             self._flush()
+
+    def _keys_of(self, values: List[str]) -> Iterable[int]:
+        """The index keys of the ASCII values that were set aside for the library.
+        When the library cannot be asked any more, the Python tokenizer makes the
+        same keys from the same values: the events are stored either way."""
+        writer = self.formats.writer
+        try:
+            return writer.ascii_hashes(values)
+        except writer.NativeError:
+            token_hash = self.formats.token_hash
+            return [token_hash(token) for token in tokens_of(values)]
 
     def _flush(self) -> None:
         if not self._chunks:
@@ -290,9 +336,10 @@ def stage_removals(folder: IndexFolder, segments: Sequence[Segment],
             origins: List[int] = []
             rows = _numbered(info, chunk.rows(keep), keep, origins)
             origins = _settled(rows, origins)
+            # Rows that were read from a chunk hold what JSON has and nothing else.
             changes[ordinal] = (_info_of(info.uid, rows, origins),
                                 formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK
-                                               else "fast"))
+                                               else "fast", plain=True))
         if not changes:
             continue
         chunks: List[Tuple[ChunkInfo, bytes]] = []
@@ -358,7 +405,8 @@ def _merge(folder: IndexFolder, group: Sequence[Segment]) -> None:
             origins = _settled(rows, origins)
             chunks.append((ChunkInfo(new_chunk_uid(), 0, 0, len(rows), low or 0, high or 0,
                                      _types_of(types, len(rows)), origins),
-                           formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast")))
+                           formats.encode(rows, "dense" if len(rows) >= SMALL_CHUNK else "fast",
+                                          plain=True)))
         for position, _, _ in pending:
             mapping[position] = target
         del pending[:]

@@ -70,6 +70,31 @@ the status are left out. It was produced in a test by two server objects on one
 directory with a clock the test controls. The host names and process ids were set by
 hand, because both objects ran in one test process.
 
+## Fail over on the same local address
+
+To keep a single URL when a **process** dies, run this command under two
+separate supervisors on the same POSIX host. Give both the same data directory,
+engine address, credentials and listening address.
+
+```bash
+trailgrep serve --data-dir /srv/trailgrep --listen 127.0.0.1:8280 --failover
+```
+
+The first process to acquire the local file lock opens SQLite and serves requests.
+The other waits before it opens the database or the socket. When the active process
+exits, the kernel releases the lock and the waiting peer starts. A supervisor can
+restart the failed process as the next waiting peer. Use the flag on both processes
+and leave `.trailgrep-active.lock` in place. Do not mix this mode with an independently
+started server on that address.
+
+Allow for startup time and retry interrupted requests according to their idempotency.
+A hung process retains its lock until it exits, so the waiting peer cannot tell a
+process that hangs from one that works. Have the supervisor look at `GET /healthz` and
+kill a process that no longer answers (the health check of the image, a liveness
+probe): the kernel then releases the lock and the peer starts. Both processes depend
+on one host and one disk. Keep [verified recovery copies](backup-and-restore.md) on another disk.
+Never put an active SQLite WAL directory on a network file system.
+
 ## What the lease is
 
 The lease is one row in `trailgrep.db`. It names the process that does the background

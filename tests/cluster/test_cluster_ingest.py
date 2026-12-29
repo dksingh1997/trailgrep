@@ -3,6 +3,7 @@ one source, each object once, and go on where one of them stopped or died."""
 
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -262,6 +263,106 @@ def test_a_node_with_worker_processes(tmp_path):
     assert sequences(tmp_path) == wanted
 
 
+def _workers():
+    import multiprocessing
+    return [process for process in multiprocessing.active_children()
+            if process.name.startswith("trailgrep-ingest-")]
+
+
+def _kill_one_then_stop(stop, seen, settings, wait_for_another=True):
+    """Kills a worker process of the node that runs in this process, waits until the
+    node has as many workers again (or for a moment) and nothing is left to ingest,
+    and stops it."""
+    deadline = time.monotonic() + 60
+    while len(_workers()) < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    before = sorted(process.pid for process in _workers())
+    seen["before"] = before
+    os.kill(before[0], signal.SIGKILL)
+    while time.monotonic() < deadline:
+        now = sorted(process.pid for process in _workers())
+        if before[0] not in now and (len(now) == 2 or not wait_for_another):
+            break
+        time.sleep(0.05)
+    while time.monotonic() < deadline:
+        try:
+            if job_status(settings)["left"] == 0:
+                break
+        except Exception:  # noqa: BLE001 - the job is not written down yet
+            pass
+        time.sleep(0.2)
+    seen["after"] = sorted(process.pid for process in _workers())
+    stop.set()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a process to kill")
+def test_a_worker_process_that_is_killed_is_started_again(tmp_path, monkeypatch, capfd):
+    """What the system does to a process that takes too much memory. The node used to go
+    on with one worker fewer for as long as it ran, and said so only when it ended."""
+    monkeypatch.delenv(ingestnode.RESTARTS_VARIABLE, raising=False)
+    wanted = fill(tmp_path, objects=12)
+    stop, seen = threading.Event(), {}
+    # It watches its source, as a node of a fleet does: it runs until it is stopped.
+    settings = settings_of(tmp_path, workers=2, once=False, interval=0.2, lease_seconds=3.0)
+    killer = threading.Thread(target=_kill_one_then_stop, args=(stop, seen, settings),
+                              daemon=True)
+    killer.start()
+    report = run_node(settings, stop=stop)
+    killer.join(90)
+    assert len(seen["before"]) == 2 and len(seen["after"]) == 2, seen
+    assert seen["before"][0] not in seen["after"], "the killed one is gone"
+    assert report["restarted"] == 1 and report["workers"] == 2
+    assert report["ok"] is True and report["errors"] == [], report
+    assert sequences(tmp_path) == wanted, "every event once, whoever held it"
+    assert job_status(settings_of(tmp_path))["left"] == 0
+    said = capfd.readouterr().err
+    assert "worker process" in said and "ended on its own (signal SIGKILL)" in said
+    assert "(1 of at most 5 times)" in said
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a process to kill")
+def test_a_node_can_be_told_not_to_start_a_worker_again(tmp_path, monkeypatch):
+    monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, "0")
+    wanted = fill(tmp_path, objects=12)
+    stop, seen = threading.Event(), {}
+    settings = settings_of(tmp_path, workers=2, once=False, interval=0.2, lease_seconds=3.0)
+    killer = threading.Thread(target=_kill_one_then_stop,
+                              args=(stop, seen, settings, False), daemon=True)
+    killer.start()
+    report = run_node(settings, stop=stop)
+    killer.join(90)
+    assert len(seen["after"]) == 1, "it went on with the worker it had"
+    assert report["restarted"] == 0 and report["ok"] is False
+    assert sequences(tmp_path) == wanted, "the other worker ingested what was left"
+
+
+@pytest.mark.parametrize("text, number", [
+    (None, 5), ("", 5), ("0", 0), ("3", 3), (" 7 ", 7), ("-2", 0), ("5000", 1000),
+    ("many", 5), ("2.5", 5)])
+def test_how_often_a_worker_is_started_again_is_a_setting(monkeypatch, text, number):
+    if text is None:
+        monkeypatch.delenv(ingestnode.RESTARTS_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(ingestnode.RESTARTS_VARIABLE, text)
+    assert ingestnode.worker_restarts() == number
+    assert (ingestnode.DEFAULT_RESTARTS, ingestnode.MOST_RESTARTS) == (5, 1000)
+
+
+def test_how_a_worker_ended_is_said_in_words():
+    assert ingestnode._how_ended(-9) == "signal SIGKILL"
+    assert ingestnode._how_ended(-250) == "signal 250"
+    assert ingestnode._how_ended(1) == "status 1"
+
+
+def test_a_node_says_how_often_it_started_a_worker_again():
+    one = dict(ingestnode._new_report(), ok=True)
+    assert ingestnode._summed([one, dict(one)], 1.0, 2)["restarted"] == 0
+    summed = ingestnode._summed([one, dict(one)], 1.0, 2, restarted=2)
+    assert summed["restarted"] == 2 and summed["ok"] is True
+    # A worker that was not started again sent no report: the node is not ok.
+    assert ingestnode._summed([one], 1.0, 2, restarted=5)["ok"] is False
+
+
 def test_a_node_of_one_claimer_runs_in_its_own_process(tmp_path):
     wanted = fill(tmp_path, objects=4)
     report = run_node(settings_of(tmp_path))
@@ -289,6 +390,49 @@ def test_a_claimer_told_to_stop_sends_no_further_request(tmp_path):
     report = Claimer(one_part(tmp_path), threading.Event()).run()
     assert report["ok"] and report["events"] == len(wanted) - 2 * BATCH
     assert sequences(tmp_path) == wanted
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="needs a signal of its own")
+def test_a_node_that_is_interrupted_waits_for_its_claimer(tmp_path):
+    """Ctrl-C, and SIGTERM as the command line raises it, arrive while the node waits
+    for its one claimer. The claimer finishes the request it is in, writes down how far
+    it got and gives its lease back, and the node says what was done. With
+    `Thread.join` for the wait, Python 3.12 took the claimer for ended at the
+    interrupt: the node left with no report while a request was on its way."""
+    fill(tmp_path)
+    in_a_request = threading.Event()
+    asked = []
+
+    def interrupt(signum, frame):
+        if not asked:
+            asked.append(signum)
+            raise KeyboardInterrupt()
+
+    def slow():
+        in_a_request.set()
+        time.sleep(0.6)             # the interrupt arrives while this request runs
+
+    def send():
+        assert in_a_request.wait(30)
+        time.sleep(0.1)
+        os.kill(os.getpid(), signal.SIGUSR1)
+
+    engine = Counting(engine_of(tmp_path), before={2: slow})
+    previous = signal.signal(signal.SIGUSR1, interrupt)
+    sender = threading.Thread(target=send, daemon=True)
+    try:
+        sender.start()
+        report = run_node(one_part(tmp_path), engine=engine)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+        sender.join(30)
+    assert asked == [signal.SIGUSR1], "the node was interrupted while it waited"
+    assert report["ok"] is True and report["errors"] == [], report
+    assert report["workers"] == 1 and report["events"] == 2 * BATCH
+    assert engine.requests == 2, "the request on its way was finished, no other was sent"
+    recorded = state_of(tmp_path)
+    assert sum(item[1] for item in recorded.values()) == 2 * BATCH
+    assert job_status(one_part(tmp_path))["held"] == 0, "the lease was given back"
 
 
 def test_a_claimer_that_is_stopped_before_it_starts_does_nothing(tmp_path):
@@ -441,7 +585,7 @@ def test_a_holder_whose_lease_ran_out_sends_and_writes_nothing_more(tmp_path):
     claimer = Claimer(settings, threading.Event(), engine=engine, clock=clock)
     claimer.open()
     report = ingestnode._new_report()
-    assert claimer._pass(report) == "failed"
+    assert claimer._pass(report) == "lost"
     assert "lease" in report["errors"][0]
     # The second request was in flight. The expired worker cannot publish it.
     assert engine.requests == 1
@@ -450,6 +594,107 @@ def test_a_holder_whose_lease_ran_out_sends_and_writes_nothing_more(tmp_path):
     assert other["ok"] is True
     found = sequences(tmp_path)
     assert found == wanted
+
+
+class StopsWhenWaitedOn(threading.Event):
+    """A node that is told to stop while it waits to try again: after a pass that did
+    not go through, and before the next one."""
+
+    def wait(self, timeout=None):
+        self.set()
+        return True
+
+
+def test_a_node_that_lost_a_lease_and_is_then_told_to_stop_did_not_fail(tmp_path):
+    """Never: a node that leaves with a failure, and its command with status 1, because
+    it was held up for longer than its lease shortly before it was told to stop. The
+    part is another node's and nothing is left to put right. A round of the failure
+    drills froze a writer for 55 seconds half a minute before the end; every event was
+    in the index once, and that writer said it had failed."""
+    wanted = fill(tmp_path)
+    clock = Clock()
+
+    def held_up():
+        clock.now += 100        # longer than the lease, as a container that was frozen
+
+    engine = Counting(engine_of(tmp_path), before={2: held_up})
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(), engine=engine, clock=clock).run()
+    assert report["ok"] is True, report["errors"]
+    assert len(report["errors"]) == 1 and "lease" in report["errors"][0], "it is still said"
+    assert engine.requests == 1
+    # Another node goes on from what is written down: every event is there once.
+    other = Claimer(one_part(tmp_path), threading.Event(), clock=clock).run()
+    assert other["ok"] is True and sequences(tmp_path) == wanted
+
+
+def test_a_lease_that_was_seen_ended_is_lost_also_when_it_is_written_again(tmp_path,
+                                                                            monkeypatch):
+    """A node that was held up sees its lease ended and sends nothing more. When no
+    other node took the part meanwhile, the thread that writes the lease again takes
+    it once more a moment later. The pass has lost its lease all the same: that it
+    holds one at the end does not make what stopped it a failure of the engine."""
+    fill(tmp_path)
+    clock = Clock()
+    seen = []
+
+    class TakenAgain(ingestnode.Renewer):
+        @property
+        def held(self):
+            held = not self.lost and self.lease.clock() < self._good_until
+            seen.append(held)
+            if not held and not self.lost:
+                # What `Renewer._run` does when its next look finds the lease free.
+                self._good_until = self.lease.clock() + self.lease.seconds
+            return held
+
+    monkeypatch.setattr(ingestnode, "Renewer", TakenAgain)
+
+    def held_up():
+        clock.now += 100
+
+    engine = Counting(engine_of(tmp_path), before={2: held_up})
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(), engine=engine, clock=clock).run()
+    assert False in seen and seen[-1] is True, "ended once, and held again at the end"
+    assert report["ok"] is True, report["errors"]
+    assert len(report["errors"]) == 1 and "lease" in report["errors"][0]
+    assert engine.requests == 1
+
+
+def test_a_node_that_is_told_to_stop_after_its_engine_failed_says_that_it_failed(tmp_path):
+    """The other side: a failure with the lease held is one the node has not got past
+    when it is sent away before a pass went through."""
+    fill(tmp_path)
+
+    class Away(Counting):
+        def ingest(self, index, events):
+            self.requests += 1
+            if self.requests == 2:
+                raise EngineError("the engine is away", status=503)
+            return self.engine.ingest(index, events)
+
+    report = Claimer(one_part(tmp_path), StopsWhenWaitedOn(),
+                     engine=Away(engine_of(tmp_path))).run()
+    assert report["ok"] is False
+    assert len(report["errors"]) == 1 and "the engine is away" in report["errors"][0]
+
+
+def test_a_node_that_loses_its_lease_again_and_again_gives_up(tmp_path, monkeypatch):
+    """A lost lease is not a failure of the node, and five in a row with no pass that
+    went through in between still end it: a process that is held up that often is
+    better started again."""
+    fill(tmp_path)
+    monkeypatch.setattr(ingestnode, "RETRY_SECONDS", 0.0)
+    passes = []
+
+    def lost(self, report):
+        passes.append(1)
+        report["errors"].append("the lease of part 0 was lost")
+        return "lost"
+
+    monkeypatch.setattr(Claimer, "_pass", lost)
+    report = Claimer(one_part(tmp_path), threading.Event()).run()
+    assert report["ok"] is False and len(passes) == ingestnode.MAX_FAILURES
+    assert len(report["errors"]) == ingestnode.MAX_FAILURES
 
 
 def test_an_engine_that_fails_is_tried_again_and_then_given_up(tmp_path, monkeypatch):
@@ -739,6 +984,126 @@ def test_the_worker_processes_of_a_node_do_not_end_on_a_signal_to_the_group(monk
     assert results.items and results.items[0]["ok"] is False, "it still reports"
 
 
+def test_the_claimers_of_a_node_share_its_processors_for_writing_chunks(monkeypatch):
+    """Each claimer is a process, and the native writer of the chunk engine writes a
+    large chunk on several threads: a node gives each claimer its share, so that all
+    of them together take no more than the machine has."""
+    import signal
+
+    from trailgrep.engine.chunk import store
+    assert ingestnode.WRITER_THREADS_VARIABLE == store.WRITE_THREADS_VARIABLE
+    assert 1 <= ingestnode.WRITER_THREADS_MOST <= store.WRITE_THREADS_MOST
+    monkeypatch.delenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, raising=False)
+    shares = [ingestnode.writer_threads(workers, 8) for workers in (1, 2, 3, 4, 5, 8, 9, 64)]
+    assert shares == [4, 4, 2, 2, 1, 1, 1, 1]
+    assert ingestnode.writer_threads(1, 2) == 2 and ingestnode.writer_threads(1, 1) == 1
+    assert ingestnode.writer_threads(0, 16) == 4 and ingestnode.writer_threads(3) >= 1
+    # The most a claimer is given is the most a process on its own takes, which is a
+    # setting of the engine: the node reads the same one.
+    assert ingestnode.WRITER_THREADS_AUTO_VARIABLE == store.WRITE_AUTO_THREADS_VARIABLE
+    assert ingestnode.WRITER_THREADS_MOST == store.WRITE_AUTO_THREADS
+    assert ingestnode.writer_threads(2, 64, most=9) == 9
+    monkeypatch.setenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, "16")
+    assert [ingestnode.writer_threads(workers, 64) for workers in (1, 4, 8, 64)] == [16, 16, 8, 1]
+    for unread in ("0", "many", "\u00b2", "-3", "9999"):
+        monkeypatch.setenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE, unread)
+        assert ingestnode.writer_threads(1, 64) == ingestnode.WRITER_THREADS_MOST
+    monkeypatch.delenv(ingestnode.WRITER_THREADS_AUTO_VARIABLE)
+    # Without a number of processors, the node counts those it may use.
+    monkeypatch.setattr(ingestnode, "usable_processors", lambda: 6)
+    assert [ingestnode.writer_threads(workers) for workers in (1, 2, 3, 4, 6, 7)] \
+        == [4, 3, 2, 1, 1, 1]
+
+    monkeypatch.setattr(signal, "signal", lambda number, handler: None)
+    seen = []
+
+    class Told(object):
+        def __init__(self, settings, halt, **options):
+            pass
+
+        def run(self):
+            seen.append(os.environ.get(ingestnode.WRITER_THREADS_VARIABLE))
+            return ingestnode._new_report()
+
+    class Results(object):
+        def put(self, item):
+            pass
+
+    monkeypatch.setattr(ingestnode, "Claimer", Told)
+    # What the operator set is kept; a claimer that is given no share sets nothing.
+    for before, share, after in (("", 2, "2"), ("  ", 1, "1"), ("auto", 2, "auto"),
+                                 ("6", 2, "6"), ("", 0, "")):
+        monkeypatch.setenv(ingestnode.WRITER_THREADS_VARIABLE, before)
+        ingestnode._claimer_main(None, None, Results(), False, share)
+        assert seen.pop() == after, (before, share)
+
+
+def control_groups(folder, own, files):
+    """A stand-in for `/sys/fs/cgroup` and `/proc/self/cgroup`."""
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="ascii")
+    where = folder / "own-cgroup"
+    where.write_text(own, encoding="ascii")
+    return str(folder), str(where)
+
+
+@pytest.mark.parametrize("own, files, quota", [
+    # Version 2, as a container sees it: `docker run --cpus 4`.
+    ("0::/\n", {"cpu.max": "400000 100000\n"}, 4),
+    ("0::/\n", {"cpu.max": "max 100000\n"}, None),
+    ("0::/\n", {"cpu.max": "250000 100000\n"}, 2),
+    ("0::/\n", {"cpu.max": "50000 100000\n"}, 1),
+    # A group inside others: the smallest quota on the way up counts.
+    ("0::/a/b\n", {"a/b/cpu.max": "max 100000\n", "a/cpu.max": "200000 100000\n",
+                   "cpu.max": "max 100000\n"}, 2),
+    ("0::/a/b\n", {"a/b/cpu.max": "800000 100000\n", "a/cpu.max": "300000 100000\n"}, 3),
+    ("0::/a/b\n", {"a/b/cpu.max": "100000 100000\n", "a/cpu.max": "300000 100000\n"}, 1),
+    ("0::/../outside\n", {"cpu.max": "600000 100000\n"}, 6),
+    # Version 1.
+    ("12:cpu,cpuacct:/docker/abc\n3:memory:/docker/abc\n",
+     {"cpu,cpuacct/docker/abc/cpu.cfs_quota_us": "350000\n",
+      "cpu,cpuacct/docker/abc/cpu.cfs_period_us": "100000\n"}, 3),
+    ("4:cpu:/\n", {"cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n"}, None),
+    ("4:cpu:/x\n", {"cpu/cpu.cfs_quota_us": "200000\n", "cpu/cpu.cfs_period_us": "100000\n",
+                    "cpu/x/cpu.cfs_quota_us": "-1\n", "cpu/x/cpu.cfs_period_us": "100000\n"}, 2),
+    # Nothing that can be read is no quota.
+    ("", {}, None), ("0::/\n", {}, None), ("0::/\n", {"cpu.max": "four\n"}, None),
+    ("0::/\n", {"cpu.max": "400000 0\n"}, None),
+    ("garbage\n", {"cpu.max": "400000 100000\n"}, None),
+])
+def test_a_node_counts_the_processors_its_container_may_use(tmp_path, monkeypatch, own, files,
+                                                           quota):
+    """From the review: in a container that may use four of the machine's ten
+    processors, `os.cpu_count()` is ten, and four claimers were given two threads
+    each. The node now reads the quota of its control group, as the library does
+    when the number of threads is left to it."""
+    folder, where = control_groups(tmp_path, own, files)
+    assert ingestnode._cpu_quota(folder, where) == quota
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(10)), raising=False)
+    usable = ingestnode.usable_processors(folder, where)
+    assert usable == (10 if quota is None else quota)
+    shares = [ingestnode.writer_threads(workers, usable, most=4) for workers in (1, 2, 4, 10)]
+    if quota == 4:
+        assert shares == [4, 2, 1, 1]
+        assert 4 * shares[2] <= usable
+    # Bound to fewer processors than the quota: those count.
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    assert ingestnode.usable_processors(folder, where) == (2 if quota is None else min(2, quota))
+
+
+def test_a_node_without_control_groups_counts_the_machine(tmp_path, monkeypatch):
+    missing = str(tmp_path / "nothing-here")
+    assert ingestnode._cpu_quota(missing, missing) is None
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+    assert ingestnode.usable_processors(missing, missing) == 12
+    monkeypatch.setattr(os, "cpu_count", lambda: None)
+    assert ingestnode.usable_processors(missing, missing) == 1
+    assert ingestnode.usable_processors() >= 1
+
+
 def test_unknown_request_survives_lease_handover_and_runner_timeout(tmp_path, monkeypatch):
     from trailgrep.ingest import runner
     monkeypatch.setattr(runner, "RESOLVE_SECONDS", 0.0)
@@ -845,3 +1210,34 @@ def test_recover_checkpointed_part_before_fresh_work(tmp_path, monkeypatch):
     monkeypatch.setattr(claimer, "_work", work)
     assert claimer._pass(ingestnode._new_report()) == ingestnode._WORKED
     assert taken == [number]
+
+
+def test_a_node_tidies_on_a_thread_of_its_own_unless_it_is_told_not_to(tmp_path, monkeypatch):
+    from trailgrep.engine.chunk.engine import MAINTENANCE_VARIABLE
+
+    def opened(**changes):
+        engine = ingestnode._open_engine(settings_of(tmp_path, **changes))
+        try:
+            return engine._maintenance is not None
+        finally:
+            engine.close()
+
+    monkeypatch.delenv(MAINTENANCE_VARIABLE, raising=False)
+    assert opened() is True
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "1")
+    assert opened() is True
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "0")
+    assert opened() is False
+    # What the node is given as an option goes before what its environment says.
+    assert opened(options={"scan_workers": 0, "background_maintenance": True}) is True
+    assert opened(options={"scan_workers": 0, "background_maintenance": False}) is False
+    # A value that is none is refused, whatever else the node was given.
+    monkeypatch.setenv(MAINTENANCE_VARIABLE, "sometimes")
+    for changes in ({}, {"options": {"scan_workers": 0, "background_maintenance": False}}):
+        with pytest.raises(EngineError, match=MAINTENANCE_VARIABLE):
+            opened(**changes)
+    # The server and the tools open the engine without the option, and tidy in the call.
+    monkeypatch.delenv(MAINTENANCE_VARIABLE)
+    engine = engine_of(tmp_path)
+    assert engine._maintenance is None
+    engine.close()

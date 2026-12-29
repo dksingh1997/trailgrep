@@ -177,6 +177,10 @@ def is_gone(data: Any) -> bool:
     """Whether what was read under the name of the settings is the mark of a deleted
     index and not settings."""
     return bytes(data[:len(GONE)]) == GONE
+#: The pauses, in seconds, before the reservation of a receipt that this process has
+#: just written is looked for again, when the store does not show it yet: two more
+#: reads at most, and never a second write.
+RESERVATION_READ_PAUSES = (0.02, 0.08)
 #: How a reader asks the bucket, as settings of the machine that reads. Each is read
 #: once, when the program starts; a value that is no number, or no size such as
 #: `256KiB`, leaves the default, and one outside its range is brought to the nearest
@@ -661,6 +665,8 @@ class Bucket(object):
         self._counts = {"gets": 0, "lists": 0, "puts": 0, "deletes": 0, "bytes_read": 0,
                         "bytes_written": 0, "cache_hits": 0}
         self._count_lock = threading.Lock()
+        self._fill_lock = threading.Lock()
+        self._fills: Dict[Tuple[str, str], threading.Event] = {}
         #: The footers object of each index as it was last listed here: `{index: (name,
         #: size)}`. A search node is told it with the chunks it is sent.
         self.footers: Dict[str, Tuple[str, int]] = {}
@@ -768,13 +774,11 @@ class Bucket(object):
 
     def get(self, key: str) -> bytes:
         """A whole object. FileNotFoundError when it is not there."""
+        from ...objstore import read_current
+
         self._count("gets")
         try:
-            stream = self.store.open(key)
-            try:
-                data = stream.read()
-            finally:
-                stream.close()
+            data = read_current(self.store, key)
         except (FileNotFoundError, EngineError):
             raise
         except Exception as err:  # noqa: BLE001
@@ -1401,10 +1405,46 @@ class RemoteSource(object):
         cache = self.bucket.cache
 
         def fetch() -> None:
-            data = self._read(start, length)
-            for offset, size, number in run:
-                cache.write(self.group, self.name, "%s%d" % (kind, number),
-                            data[offset - start:offset - start + size])
+            # Different predicates can warm overlapping parts of one immutable
+            # segment. Claim the misses together, never holding the lock over I/O.
+            bucket = self.bucket
+            pending = set()
+            done = threading.Event()
+            claimed = []
+            try:
+                with bucket._fill_lock:
+                    for offset, size, number in run:
+                        part = "%s%d" % (kind, number)
+                        key = (self.key, part)
+                        other = bucket._fills.get(key)
+                        if other is not None:
+                            pending.add(other)
+                        elif not cache.has(self.group, self.name, part):
+                            bucket._fills[key] = done
+                            claimed.append((offset, size, part))
+                # Keep the range coalescing policy even when another job took
+                # the middle of this run. A failed warm is retried on demand.
+                i = 0
+                while i < len(claimed):
+                    first = i
+                    base, size, _ = claimed[i]
+                    end = base + size
+                    i += 1
+                    while i < len(claimed) and claimed[i][0] - end <= RUN_GAP:
+                        end = claimed[i][0] + claimed[i][1]
+                        i += 1
+                    data = self._read(base, end - base)
+                    for offset, size, part in claimed[first:i]:
+                        cache.write(self.group, self.name, part,
+                                    data[offset - base:offset - base + size])
+            finally:
+                with bucket._fill_lock:
+                    for _, _, part in claimed:
+                        del bucket._fills[self.key, part]
+                    done.set()
+            # Publish our parts first so two overlapping jobs cannot deadlock.
+            for other in pending:
+                other.wait()
 
         return length, fetch
 
@@ -2303,9 +2343,18 @@ class IndexBucket(IndexFolder):
         if not created:
             raise EngineError("chunk engine: receipt already exists for %s" % segment_id,
                               status=409)
-        try:
-            data, tag = self.bucket.get_tagged(key)
-        except FileNotFoundError:
+        # The exclusive PUT succeeded. Re-read only: re-creating a missing
+        # marker could undo a concurrent cancellation. A changed marker must
+        # still fail immediately, and publication still requires its exact tag.
+        for delay in (0.0,) + RESERVATION_READ_PAUSES:
+            if delay:
+                time.sleep(delay)
+            try:
+                data, tag = self.bucket.get_tagged(key)
+                break
+            except FileNotFoundError:
+                continue
+        else:
             raise EngineError("chunk engine: reservation vanished for %s" % segment_id)
         if data != PENDING or not tag:
             raise EngineError("chunk engine: cannot verify reservation for %s" % segment_id)

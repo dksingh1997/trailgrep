@@ -22,6 +22,7 @@ import multiprocessing
 import os
 import sys
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,6 +44,9 @@ MIN_ROWS = 40000
 BATCH = 2
 #: Seconds a search waits for its workers before it reads the chunks itself.
 PATIENCE_SECONDS = 600.0
+#: Seconds between two looks, while a search waits, at whether the worker processes
+#: are still the ones it started with.
+WATCH_SECONDS = 0.5
 #: Segment files a worker keeps open.
 _OPEN_SEGMENTS = 64
 #: Seconds the workers of a pool get to end before they are killed.
@@ -90,21 +94,28 @@ class Fan(object):
         self.min_chunks = MIN_CHUNKS if min_rows is None else 1
         self.min_rows = MIN_ROWS if min_rows is None else min_rows
         self._pool: Any = None
+        #: The worker processes the pool was started with (`_workers_of`).
+        self._members: Any = None
         self._lock = threading.Lock()
         self._jobs = 0
+        #: How often the pool was replaced because a worker process ended: under a
+        #: search, or between two.
+        self.replaced = 0
 
     def worth(self, chunks: int, rows: int) -> bool:
         """Whether a search that reads this much is handed to the workers."""
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
 
-    def scan(self, body: Dict[str, Any], items: List[Item]) -> Optional[List[Any]]:
+    def scan(self, body: Dict[str, Any], items: List[Item],
+             weigh: bool = False) -> Optional[List[Any]]:
         """`search.scan_chunk` for every item, in order; None when the workers cannot
-        be used (they are then not tried again)."""
+        be used (they are then not tried again). With `weigh` the aggregation
+        documents of a chunk come with the number of events each stands for."""
         pool, job = self._begin()
         if pool is None:
             return None
         batches = [items[at:at + BATCH] for at in range(0, len(items), BATCH)]
-        return self._map(pool, scan, [(job, body, self.reference, batch)
+        return self._map(pool, scan, [(job, body, self.reference, batch, weigh)
                                       for batch in batches])
 
     def page(self, items: List[PageItem]) -> Optional[List[Any]]:
@@ -117,19 +128,61 @@ class Fan(object):
         return self._map(pool, page, [(self.reference, [item]) for item in items])
 
     def _begin(self) -> Tuple[Any, str]:
-        """The pool, started when this is its first use, and a name for the job."""
+        """The pool, started when this is its first use, and a name for the job.
+
+        A pool whose worker processes are no longer the ones it was started with is
+        left for a new one. A worker that ended while no search waited (it was
+        killed, or the machine was out of memory) is not seen by `_map`, which looks
+        only while it waits. The pool starts another process in its place; and when
+        the one that ended was waiting for a task, it died holding the lock the
+        others take a task under, so no task of that pool is taken again. Every
+        search then waited `PATIENCE_SECONDS`."""
+        left = None
         with self._lock:
+            if (self._pool is not None and self._members is not None
+                    and _workers_of(self._pool) != self._members):
+                left, self._pool = self._pool, None
+                self.replaced += 1
             if self._pool is None and self.workers > 1:
                 try:
                     self._pool = multiprocessing.get_context("spawn").Pool(self.workers)
+                    self._members = _workers_of(self._pool)
                 except (OSError, ValueError, RuntimeError):
                     self.workers = 0
             self._jobs += 1
-            return self._pool, "%d-%d" % (os.getpid(), self._jobs)
+            pool, job = self._pool, "%d-%d" % (os.getpid(), self._jobs)
+        if left is not None:
+            threading.Thread(target=_end, args=(left,), name="trailgrep-pool-replace",
+                             daemon=True).start()
+        return pool, job
 
     def _map(self, pool: Any, function: Any, tasks: List[Any]) -> Optional[List[Any]]:
         try:
-            parts = pool.map_async(function, tasks, 1).get(PATIENCE_SECONDS)
+            with self._lock:
+                # What the pool was started with, not what it has now: one whose
+                # worker ended after `_begin` looked is then seen at the first look.
+                started_with = self._members if self._pool is pool else None
+            if started_with is None:
+                started_with = _workers_of(pool)
+            waited = pool.map_async(function, tasks, 1)
+            until = time.monotonic() + PATIENCE_SECONDS
+            while True:
+                try:
+                    parts = waited.get(max(0.0, min(WATCH_SECONDS, until - time.monotonic())))
+                    break
+                except multiprocessing.TimeoutError:
+                    if self._pool is not pool or _workers_of(pool) != started_with:
+                        # A worker process ended while this call waited: it was killed,
+                        # or the machine was out of memory. A pool starts another in
+                        # its place, but it does not say which chunks went with the one
+                        # that ended and never hands them out again; and a worker that
+                        # ended while it waited for a task still holds the lock the
+                        # others take a task under. So this call reads its chunks
+                        # itself, at once, and the next one gets a new pool.
+                        self._replace(pool)
+                        return None
+                    if time.monotonic() >= until:
+                        raise
         except EngineError:
             raise    # a worker said what is wrong with the index: the pool is fine
         except Exception:  # noqa: BLE001 - a pool that broke: read the chunks here instead
@@ -138,11 +191,31 @@ class Fan(object):
             return None
         return [result for part in parts for result in part]
 
+    def _replace(self, pool: Any) -> None:
+        """Leave `pool`, unless another call already did: the next call starts a new
+        one. The old one is ended beside the searches, which do not wait for it."""
+        with self._lock:
+            if self._pool is not pool:
+                return
+            self._pool = None
+            self.replaced += 1
+        threading.Thread(target=_end, args=(pool,), name="trailgrep-pool-replace",
+                         daemon=True).start()
+
     def close(self) -> None:
         with self._lock:
             pool, self._pool = self._pool, None
         if pool is not None:
             _end(pool)
+
+
+def _workers_of(pool: Any) -> Any:
+    """The process ids of the workers a pool has now, or None where a pool does not
+    show them (then nothing is concluded from them)."""
+    try:
+        return frozenset(process.pid for process in list(pool._pool))
+    except (AttributeError, TypeError):
+        return None
 
 
 def _end(pool: Any) -> None:
@@ -191,13 +264,16 @@ def _segment(locator: Any, formats: Any) -> Any:
     return segment
 
 
-def scan(task: Tuple[str, Dict[str, Any], bool, List[Item]]) -> List[Any]:
-    """Runs in a worker: the chunks of one batch of one search."""
+def scan(task: Tuple[Any, ...]) -> List[Any]:
+    """Runs in a worker: the chunks of one batch of one search, as `(name of the job,
+    body, reference, items)` and, when the aggregation documents are to be weighed
+    (`search.scan_chunk`), True after them."""
     from ..fake import plan_search
     from . import search
     from .store import Formats
 
-    job_id, body, reference, items = task
+    job_id, body, reference, items = task[:4]
+    weigh = len(task) > 4 and bool(task[4])
     if _JOB[0] != job_id:
         formats = Formats(True if reference else None)
         _JOB[0], _JOB[1] = job_id, (search.Job(plan_search(body), body, formats.decode,
@@ -206,7 +282,8 @@ def scan(task: Tuple[str, Dict[str, Any], bool, List[Item]]) -> List[Any]:
     out = []
     for path, ordinal, index, inside, within, paged in items:
         segment = _segment(path, formats)
-        out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged))
+        out.append(search.scan_chunk(job, segment, ordinal, index, inside, within, paged,
+                                     weigh))
     return out
 
 

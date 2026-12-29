@@ -351,3 +351,19 @@ def test_a_process_that_has_exited_is_gone():
     child.wait(30)
     assert pid_gone(child.pid) is True
     assert pid_gone("not a number") is False and pid_gone(-5) is False
+
+
+def test_linux_place_without_a_network_interface(monkeypatch):
+    from trailgrep.store import lease
+
+    addresses = iter([1, 2, 3])
+    monkeypatch.setattr(lease.uuid, "getnode", lambda: next(addresses))
+    monkeypatch.setattr(lease, "_first_line", lambda path: "boot-a")
+    monkeypatch.setattr(lease.os, "readlink", lambda path: "pid:[41]")
+    here = lease.place_of("server")
+    assert here and here == lease.place_of("server")
+    monkeypatch.setattr(lease.os, "readlink", lambda path: "pid:[42]")
+    assert here != lease.place_of("server")
+    monkeypatch.setattr(lease.os, "readlink", lambda path: "pid:[41]")
+    monkeypatch.setattr(lease, "_first_line", lambda path: "boot-b")
+    assert here != lease.place_of("server")

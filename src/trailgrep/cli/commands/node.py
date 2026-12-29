@@ -387,6 +387,11 @@ def _ingest_text(summary: Dict[str, Any]) -> str:
                         ("rejected", "events were refused by the search engine")):
         if summary.get(name):
             lines.append("%d %s." % (summary[name], label))
+    again = summary.get("restarted", 0)
+    if again:
+        lines.append("A worker process of this node ended on its own %s and was started "
+                     "again; what it held was ingested by another."
+                     % ("once" if again == 1 else "%d times" % (again,),))
     lines.append("Job %s. `trailgrep node status` shows where it stands." % summary["job"])
     return "\n".join(lines)
 

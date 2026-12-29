@@ -31,6 +31,9 @@ def register_first(commands: Any, common: Any) -> None:
                         "`trailgrep config show` prints. Stop it with Ctrl-C.")
     serve.add_argument("--listen", metavar="HOST:PORT",
                        help="the address to bind (default 127.0.0.1:8280)")
+    serve.add_argument("--failover", action="store_true",
+                       help="wait for exclusive ownership of the local data directory "
+                            "before opening the server (use on both peers)")
     serve.add_argument("--no-workers", action="store_true",
                        help="serve the API and the web app only: no ingest workers, no "
                             "detection scheduler, no housekeeping")
@@ -144,6 +147,8 @@ def run_serve(ctx: Context) -> None:
         command += ["--engine", ctx.engine]
     if args.listen:
         command += ["--listen", args.listen]
+    if args.failover:
+        command.append("--failover")
     if args.no_workers:
         command.append("--no-scheduler")
     serve_main = ctx.deps.serve_main

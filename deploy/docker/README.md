@@ -272,6 +272,51 @@ docker compose -f docker-compose.cluster.yml --profile ingest up -d --scale inge
 > a bucket as `CHUNK_INDEX_URL`, more than one machine, and `--scale` while it was
 > running. `tests/deploy/test_deploy_cluster.py` checks the files structurally.
 
+### Automatic reader and writer scaling
+
+Run a controller on the Docker host from this directory after starting the
+cluster with the intended project name, environment and image. Start the ingest
+profile first if you want the controller to manage writers. Use one controller per
+service. No Docker socket is mounted in the application.
+
+```bash
+python3 autoscale.py search --min 2 --max 4 --cpus-per-node 4 --once
+python3 autoscale.py search --min 2 --max 4 --cpus-per-node 4 --apply
+python3 autoscale.py ingest --min 2 --max 3 --cpus-per-node 2 --apply
+```
+
+Without `--apply` the controller reports proposed changes only. Set `--project` if
+you chose a name other than `trailgrep-cluster`. Choose a maximum the host can
+support alongside the API, all other workers and caches. The CPU setting normalizes
+Docker's CPU percentage by the expected cores per node. It does not enforce a quota.
+
+By default the controller samples every 15 seconds. Three samples averaging at least
+75% add one replica. Six consecutive samples with every node at or below 20% remove
+one. After any change the controller waits 120 seconds. Change these times with
+`--interval` and `--cooldown`. At 85% reported memory use on any node, during
+restarts or with incomplete samples, it pauses. Every one of these numbers is an
+option:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--interval` | `15` | Seconds between two samples |
+| `--cooldown` | `120` | Seconds without a decision after a change |
+| `--up-cpu` | `75` | A sample is hot when the fleet's average CPU is at least this many percent of `--cpus-per-node` |
+| `--up-samples` | `3` | Hot samples in a row that add one replica |
+| `--down-cpu` | `20` | A sample is quiet when the busiest node is at or below this many percent |
+| `--down-samples` | `6` | Quiet samples in a row that remove one replica |
+| `--memory-pause` | `85` | Nothing is decided while any node reports at least this many percent of its memory |
+
+The defaults were not tuned on a workload. A running fleet below its minimum
+can gain one replica on the next valid sample. It leaves an absent fleet alone.
+Only the selected service is scaled, without rebuilding, pulling or recreating
+existing replicas. Check the project and local Docker context before enabling changes.
+
+The local Docker test on 27 December 2026 exercised both directions of reader
+scaling and the minimum writer count on a private network. Removing a writer can
+delay unfinished partitions until their leases expire. Adding readers takes effect
+on the next service discovery refresh. Scaling uses a fixed host capacity.
+
 ## Known limits
 
 - One Quickwit node and one Trailgrep process. The file-backed metastore and the SQLite

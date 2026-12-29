@@ -152,6 +152,34 @@ def test_open_store_reads_s3_options_from_the_environment(monkeypatch):
     assert store.client.url("my-bucket", "k") == "https://my-bucket.s3.wasabi.example.com/k"
 
 
+def test_a_store_that_makes_its_client_gives_it_the_retry_settings(monkeypatch):
+    """`TRAILGREP_BUCKET_ATTEMPTS` and the settings beside it are read from the
+    environment when a store makes its client. A worker process makes its own."""
+    from trailgrep.aws import retries
+
+    names = (retries.ATTEMPTS_VARIABLE, retries.RETRY_SECONDS_VARIABLE,
+             retries.RETRY_MAX_SECONDS_VARIABLE, retries.REQUEST_SECONDS_VARIABLE,
+             retries.BODY_RESUMES_VARIABLE)
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    plain = open_store("s3://my-bucket/p").client
+    assert plain.retries == retries.Retries() == (5, 0.5, 20.0, 60.0, 3)
+    assert (plain.max_attempts, plain.timeout) == (5, 60.0)
+    for name, value in zip(names, ("8", "1", "30", "15", "1")):
+        monkeypatch.setenv(name, value)
+    store = open_store("s3://my-bucket/p")
+    client = store.client
+    assert client.retries == (8, 1.0, 30.0, 15.0, 1)
+    assert (client.max_attempts, client.timeout) == (8, 15.0)
+    again = pickle.loads(pickle.dumps(store)).client
+    assert again is not client and again.retries == client.retries
+    monkeypatch.setenv("TRAILGREP_GCS_HMAC_ACCESS_ID", "GOOG1EXAMPLEACCESSID")
+    monkeypatch.setenv("TRAILGREP_GCS_HMAC_SECRET", "gcs-hmac-secret")
+    cloud = open_store("gs://my-bucket/logs").client
+    assert cloud.retries == (8, 1.0, 30.0, 15.0, 1)
+    assert (cloud.max_attempts, cloud.timeout) == (8, 15.0)
+
+
 @pytest.mark.parametrize("url, message", [
     ("s3://b/p?addressing_style=sideways", "addressing style"),
     ("s3://b/p?regoin=us-east-1", "unknown option 'regoin'"),
@@ -311,6 +339,23 @@ def test_the_rest_of_a_body_that_broke_off_is_asked_for_of_the_listed_object():
     assert caught.value.__context__.status == 412
 
 
+def test_a_ranged_read_that_broke_off_is_finished_with_the_rest_of_the_range():
+    """What the chunk engine asks of a store is a part of an object. A connection that
+    drops in the middle of it costs one more request, and not the search."""
+    from trailgrep.objstore import read_range
+
+    store, server = s3_store()
+    data = bytes(range(256)) * 40
+    store.put("k", data)
+    quoted = '"%s"' % next(store.list("k")).etag
+    server.failures.append(Response(
+        206, {"content-length": "3000", "etag": quoted, "content-range": "bytes 2000-4999/10240"},
+        stream=Dropping(data[2000:5000], 1000)))
+    assert read_range(store, "k", 2000, 3000) == data[2000:5000]
+    resume = server.requests[-1]
+    assert (resume.headers["Range"], resume.headers["If-Match"]) == ("bytes=3000-4999", quoted)
+
+
 def test_an_answer_with_a_weak_or_quoted_etag_is_the_listed_object():
     store, server = s3_store()
     store.put("k", b"data")
@@ -320,3 +365,37 @@ def test_an_answer_with_a_weak_or_quoted_etag_is_the_listed_object():
                                         stream=io.BytesIO(b"data")))
         assert read(store.open("k", etag='"%s"' % info.etag)) == b"data"
 
+
+
+def test_mutable_control_read_restarts_after_failed_resume():
+    from trailgrep.objstore import read_current
+
+    store, server = s3_store()
+    store.put("state", b"new")
+    server.failures.append(Response(200, {"content-length": "20", "etag": '"old"'},
+                                    stream=Dropping(b"old-prefix", 5)))
+    assert read_current(store, "state") == b"new"
+    assert [r.headers.get("Range") for r in gets(server)] == [None, "bytes=5-", None]
+
+
+def test_control_read_is_bounded_on_permanent_short_body(monkeypatch):
+    from trailgrep.objstore import read_current
+
+    store, server = s3_store()
+    server.failures.extend(Response(200, {"content-length": "20"},
+                                    stream=Dropping(b"short", 4)) for i in range(5))
+    with pytest.raises(IncompleteBody):
+        read_current(store, "state")
+    assert len(gets(server)) == 3
+
+
+def test_tagged_control_read_discards_torn_body_and_its_etag_together():
+    from trailgrep.objstore import read_tagged
+
+    store, server = s3_store()
+    store.put("receipt", b"VOID")
+    current = next(store.list("receipt"))
+    server.failures.append(Response(200, {"content-length": "7", "etag": '"earlier"'},
+                                    stream=Dropping(b"PENDING", 5)))
+    assert read_tagged(store, "receipt") == (b"VOID", current.etag)
+    assert [r.headers.get("Range") for r in gets(server)] == [None, "bytes=5-", None]

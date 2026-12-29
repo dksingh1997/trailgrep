@@ -125,6 +125,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "liblzma-sys",
+ "libz-sys",
  "memchr",
 ]
 

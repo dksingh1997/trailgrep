@@ -352,6 +352,19 @@ impl<'a> Chunk<'a> {
         }
     }
 
+    /// A chunk that is nothing but the three areas of one stream (`main` is the aux
+    /// area, then the text): what the writer reads a node back from before it keeps
+    /// it. It has no groups, so a node that names another group is not read from it.
+    pub fn of_areas(main: Vec<u8>, aux: usize, side: &'a [u8]) -> Chunk<'a> {
+        let store = Store::new(vec![Stream::filled(main, aux)], Cow::Borrowed(side));
+        let mut chunk = Chunk::new(0, 0, store, Paths::new(), Vec::new(), Vec::new(), None, None,
+                                   None);
+        // What is read back was just written from as many values.
+        chunk.value_budget = VALUE_BUDGET;
+        chunk.text_budget = TEXT_BUDGET;
+        chunk
+    }
+
     /// A version 1 chunk: both streams are decompressed and the whole layout is read.
     fn open_one(data: &'a [u8]) -> Result<Chunk<'a>> {
         let head = HEAD + 2 * STREAM;

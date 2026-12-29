@@ -186,6 +186,7 @@ address       s3://logs-lake/trailgrep
 answers       yes
 index prefix  trailgrep-
 chunk reader  native (the library written in Rust)
+chunk writer  native (the library written in Rust)
 indexes       1
 events        39207
 
@@ -305,6 +306,66 @@ that was deleted and created again: the name of a record carries the identity of
 index, and the records of the new index have other names. Only new events
 that another process ingested are found up to that many seconds later; events this
 process ingested itself are found at once.
+
+### When the store does not answer
+
+A request to the bucket is sent again when its connection failed or it ran out of
+time, and when the store answered that it is busy or broken (status 429, 500, 502, 503
+or 504). Any other answer fails the call at once. A request is sent 5 times in all.
+Before each new attempt the process waits: at most half a second before the second
+one and twice as long each time after that, never more than 20 seconds, and each wait
+is drawn between half of that and the whole of it. A write is sent whole again.
+
+Five settings hold these numbers: `TRAILGREP_BUCKET_ATTEMPTS`,
+`TRAILGREP_BUCKET_RETRY_SECONDS`, `TRAILGREP_BUCKET_RETRY_MAX_SECONDS`,
+`TRAILGREP_BUCKET_REQUEST_SECONDS` and `TRAILGREP_BUCKET_BODY_RESUMES`. The table
+under "Settings" says what each one is. They are the same for Amazon S3, Google Cloud
+Storage and Azure Blob Storage, and for the buckets a connection reads. Until
+28 December 2026 they were fixed.
+
+What the waits of one call add up to says how long the store may be away:
+
+| `TRAILGREP_BUCKET_ATTEMPTS` | The waits add up to at least | And at most |
+|---|---|---|
+| `5` | 3.75 seconds | 7.5 seconds |
+| `6` | 7.75 seconds | 15.5 seconds |
+| `7` | 15.75 seconds | 31.5 seconds |
+| `8` | 25.75 seconds | 51.5 seconds |
+| `9` | 35.75 seconds | 71.5 seconds |
+| `10` | 45.75 seconds | 91.5 seconds |
+
+A store that refuses connections, as one does that restarts, fails no call when it is
+back within the first number and then stays. One that is away for longer than the
+second number fails every search and every ingest call that was under way. In between
+it is chance, and so it is when the store goes away a second time before the last
+attempt of a call.
+
+This was played against the stand-in for S3, with a store that is killed and started
+again later (`bench/results/bucket-retries.md`). Away for 5 seconds, the client as it
+comes gave up 11 of 18,116 reads and 9 of 8,635 writes, and none with six attempts.
+Away for 20 seconds, it gave up 57 reads and 36 writes as it comes, and none of 56,384
+reads and 28,095 writes with eight attempts. When the store came back for 10 seconds
+only and went away again, 2 of 13,013 reads gave up with eight attempts. With any of
+the settings, no read returned other bytes than its object holds and no write that was
+acknowledged was lost. Six ingest nodes and three search nodes on 24 GB, each with
+`TRAILGREP_BUCKET_ATTEMPTS=8`, had their store killed for 20 seconds four times while
+they ingested and were searched: none of 2,386 answers was an error, and every event
+was in the index once. A search that met the store away took 21 to 26 seconds.
+
+More attempts have a price. A call that cannot succeed says so later: after 25.75 to
+51.5 seconds of waits with 8 attempts, where it said so after 3.75 to 7.5. Keep what
+the waits add up to, with the time of one attempt on top, below
+`TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` (120 seconds), after which a server gives the
+chunks of a search node to the others.
+
+`TRAILGREP_BUCKET_REQUEST_SECONDS` is how long one attempt waits for the store, 60
+seconds. A store that is frozen answers nothing and refuses nothing: every request
+waits for it, and none fails while the store is back within that time. A request that
+the store had taken and not answered when it vanished waits that long before it is
+sent again: in a replay the slowest read of such a store took 60 seconds, and 33 with
+`TRAILGREP_BUCKET_REQUEST_SECONDS=10`, and one search of the fleet above took 71
+seconds. Do not make the number smaller than the largest object takes to upload: an
+object that is written from memory has to leave within it as a whole.
 
 ### More than one machine
 
@@ -599,7 +660,12 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_SEGMENT_CHUNKS` | `256` | The most chunks in a segment that a merge writes, from 2 to 4096. With `2`, segments are never merged. It was `64` until 26 December 2026: segments written with it are merged into larger ones as events come in, or at once by `trailgrep engine compact` |
 | none | `TRAILGREP_CHUNK_MERGE_AT` | `8` | How many small segments of about one size gather before they are merged into one, from 2 to 64. Fewer means fewer segments to read and more bytes written again |
 | none | `TRAILGREP_CHUNK_SLICE_KEYS` | `32768` | The most entries in a slice of the word index, from 64 to 4,194,304; an entry is a word in a chunk. `0` cuts no word index into slices. Read when a process starts, by every process that ingests or merges. A search reads either kind |
-| none | `TRAILGREP_CHUNK_NATIVE` | `auto` | Which code reads chunks. `auto` uses the library written in Rust when it can be loaded and the Python reader when it cannot, `off` always uses the Python reader, and `require` refuses to start without the library. Both give the same answers; the section "The native reader" below has what each costs |
+| none | `TRAILGREP_CHUNK_NATIVE` | `auto` | Which code reads chunks. `auto` uses the library written in Rust when it can be loaded and the Python reader when it cannot, `off` always uses the Python reader, and `require` refuses to start without the library. Both give the same answers; the section "The native reader and writer" below has what each costs |
+| none | `TRAILGREP_CHUNK_NATIVE_WRITE` | `auto` | Which code writes chunks. `auto` writes them with the library wherever the library reads them, and `off` always writes them with the Python writer. A chunk of either is read by both readers as the events that went in, so machines with either setting can write to one index. Any other value is an error when the engine opens. Read when a process starts, by every process that ingests or merges |
+| none | `TRAILGREP_CHUNK_WRITE_THREADS` | `auto` | The threads the library writes one chunk on: `auto`, or a number from 1 to 64. `auto` takes as many as the process may use, at most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO`. Leave it unset on an ingest node with several worker processes: each worker then takes the processors the node may use, within the CPU limit of its container, divided by the workers. Set to a number or to `auto`, it is what every worker takes, which together can be more threads than processors. The bytes of a chunk do not depend on it |
+| none | `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` | `4` | The most threads that `auto` takes for one chunk, and the most a worker process of an ingest node is given, from 1 to 64 |
+| none | `TRAILGREP_CHUNK_WRITE_THREAD_BYTES` | `262144` | A chunk with fewer bytes than this to pack or to compress is written on one thread, because starting threads costs more than they save on a small chunk; from 0 to 2,147,483,648, and `0` takes the threads for every chunk. The default, 256 KiB, was set by judgment: other values were not measured |
+| none | `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE` | `1` | Read by the worker processes of an ingest node only. `1` tidies an index (merges, the removal of replaced segments, the commit record, the footers object) on a thread of the worker, after the request that stored the events has answered. `0` tidies before the request answers. Any other value stops the node when it starts. The server and the command-line tools always tidy before they answer |
 | none | `TRAILGREP_NATIVE_LIB` | not set | The path of the library (`libtrailgrep_core.so`, or `.dylib` on macOS). When it is not set, the library is looked for in the `_native` folder of the installed package, then in `native/target/release` of a source checkout |
 | none | `TRAILGREP_CHUNK_REFERENCE` | not set | `1` writes new chunks in a simple format (JSON lines and zlib) that is larger and slower to search. For checking a doubt about the compact format; both are always readable |
 | none | `TRAILGREP_CHUNK_CACHE_DIR` | A folder of this user under the system's temporary files | Bucket only. Where the engine keeps what it has read from the bucket. Each bucket address gets a folder of its own inside it |
@@ -615,11 +681,23 @@ main: removed 1 segment of new events (6 events) that had no receipt
 | none | `TRAILGREP_CHUNK_FOOTERS_SECONDS` | `60` | Bucket only. The least time between two footers objects of an index while events come in, from 0 to 86,400 seconds |
 | none | `TRAILGREP_CHUNK_TAIL_BYTES` | `256KiB` | Bucket only. How much of the end of a segment a reader asks for when it has no footer of it, from 64 bytes to 64 MiB. A segment up to this size comes whole |
 | none | `TRAILGREP_CHUNK_FETCH_THREADS` | `16` | Bucket only. Requests to the bucket that one process sends at a time, from 1 to 256 |
+| none | `TRAILGREP_BUCKET_IDLE_CONNECTIONS` | `16` | Bucket only. Connections to one host of the store that a process keeps open without a request, to use for the next one, from 0 to 256. `0` keeps none: every request then opens a connection and closes it, as every request did before. Requests that go through a proxy keep none. Read at each request |
+| none | `TRAILGREP_BUCKET_IDLE_SECONDS` | `4` | Bucket only. How long a connection is kept without a request, from 0.1 to 300 seconds. Keep it below the time after which the store closes a quiet connection: Amazon S3 had closed one after 6 seconds and not after 4. Read at each request |
+| none | `TRAILGREP_BUCKET_CONNECTION_SECONDS` | `300` | Bucket only. How old a connection may get, from 1 to 86,400 seconds. One that is older when its answer has been read is closed, so a process that is never quiet still asks for the address of the store again. Read at each request |
+| none | `TRAILGREP_BUCKET_ATTEMPTS` | `5` | Bucket only. How often a request to the store is sent before the call fails, from 1 to 20. `1` sends it once and never again. A request is sent again when its connection failed or it ran out of time, and when the store answered that it is busy or broken. "When the store does not answer" on this page says what the number covers. Read when a process starts |
+| none | `TRAILGREP_BUCKET_RETRY_SECONDS` | `0.5` | Bucket only. The longest wait before the second attempt, from 0.01 to 60 seconds. It doubles with each attempt after that, and each wait is drawn between half of its longest and the whole of it. Read when a process starts |
+| none | `TRAILGREP_BUCKET_RETRY_MAX_SECONDS` | `20` | Bucket only. The longest single wait, from 0.01 to 600 seconds, and the most that is taken from a `Retry-After` of the store. Read when a process starts |
+| none | `TRAILGREP_BUCKET_REQUEST_SECONDS` | `60` | Bucket only. How long one attempt may wait for the store, from 1 to 3,600 seconds: to connect, to take the request, and for each piece of the answer. An object that is written from memory has to leave within it as a whole. Read when a process starts |
+| none | `TRAILGREP_BUCKET_BODY_RESUMES` | `3` | Bucket only. How often the rest of an object is asked for when its body broke off while it was read, from 0 to 20. `0` never asks. Read when a process starts |
 | none | `TRAILGREP_CHUNK_RUN_GAP_BYTES` | `64KiB` | Bucket only. Two parts of a segment this close to each other are fetched with one request, and what lies between is read over. From 0 to 64 MiB |
 | none | `TRAILGREP_CHUNK_RUN_BYTES` | `16MiB` | Bucket only. The most one request fetches, from 64 KiB to 1 GiB |
 | none | `TRAILGREP_CHUNK_REQUEST_BYTES` | `1MiB` | Bucket only. What one request counts as, in bytes, when the engine chooses between one large read and several small ones: the whole word index or its slices, the footers object or the ends of the segments. From 0 to 1 GiB. Raise it where a request is slow and bytes are cheap |
 | none | `TRAILGREP_CHUNK_SEARCH_NODES` | not set | The search nodes that read chunks for this server, as `http://host:port` addresses separated by commas. See [Run on several machines](several-machines.md) |
 | none | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | `120` | Seconds the server waits for one search node before it gives its chunks to the others |
+| none | `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | `3` | Seconds a search node has to take a connection, never more than the timeout above. A node whose machine is gone does not refuse a connection, it is silent |
+| none | `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once and its chunks go to the others; so is one that missed a single look, once another node has answered for it. `0`: a node is waited for until the timeout |
+| none | `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | `5` | Once a node has answered, or one was asked nothing: seconds without another answer before what the slower nodes still owe is also asked of such a node, and of a further one when that one is silent as long. The first answer is used. What a node owes that missed a look is asked of one at once. `0`: never |
+| none | `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | `8MiB` | Search nodes only. How many bytes of whole replies a node keeps in memory and gives again to an exact repeat of a request, as bytes or with a unit (`512KiB`, `64MiB`). `0` keeps none. A node keeps at most 512 replies of at most 512 KiB each. It changes no answer |
 | none | `TRAILGREP_CLUSTER_KEY` | not set | The key the server and the search nodes sign their requests with. At least 16 characters. Needed when search nodes are named |
 
 An address that is neither a folder nor a bucket stops the start with one line:
@@ -636,12 +714,13 @@ outside the range is moved to its nearest end. The worker processes start with t
 chunks and 40,000 events to read) and stay. A search that reads few chunks never uses
 them.
 
-## The native reader
+## The native reader and writer
 
-The code that reads a chunk exists twice: in Python, and as a library written in Rust
-that Python loads (`native/` in the repository). Both read the same bytes and give the
-same answers. Only reading is native: events are prepared, chunks are written, the
-word index is built and matches are checked by the same Python code with either.
+The code that reads a chunk and the code that writes one exist twice: in Python, and
+as a library written in Rust that Python loads (`native/` in the repository). Both
+read the same bytes and give the same answers, and each reads the chunks the other
+writes. Everything else is the same Python code with either: events are prepared, the word
+index is built and matches are checked by it.
 
 ```bash
 trailgrep engine show
@@ -653,18 +732,30 @@ address       /var/lib/trailgrep/chunks
 answers       yes
 index prefix  trailgrep-
 chunk reader  native (the library written in Rust)
+chunk writer  native (the library written in Rust)
 indexes       0
 events        0
 ```
 
-The row `chunk reader` says which reader this installation uses. The Docker image
-builds the library and uses it. A source checkout reads with Python until the library
-is built, which needs a Rust toolchain (`cargo`) and a C compiler; `native/README.md`
-has the command. Without the library nothing else changes.
+The rows `chunk reader` and `chunk writer` say which code this installation uses. The
+Docker image builds the library and uses it. A source checkout reads and writes with
+Python until the library is built, which needs a Rust toolchain (`cargo`) and a C
+compiler; `native/README.md` has the command. Without the library nothing else
+changes.
 
-`TRAILGREP_CHUNK_NATIVE=off` reads with Python although the library is there.
-`TRAILGREP_CHUNK_NATIVE=require` makes a process that cannot load the library stop
-when it starts, where `auto` would let it run slower.
+`TRAILGREP_CHUNK_NATIVE=off` reads and writes with Python although the library is
+there. `TRAILGREP_CHUNK_NATIVE=require` makes a process that cannot load the library
+stop when it starts, where `auto` would let it run slower.
+`TRAILGREP_CHUNK_NATIVE_WRITE=off` keeps the library for reading and writes chunks
+with Python.
+
+Where the library writes chunks it also makes the keys of the word index for the
+values that are all ASCII, in one call for each chunk. The Python tokenizer makes the
+keys of every other value, and of all values where the library does not write chunks.
+Both make the same keys, and a library that stops answering leaves the keys of that
+chunk to Python.
+
+### Reading
 
 Measured on 26 December 2026 on one laptop with nothing else running, on the
 CloudTrail set (1,939,207 events, 221 chunks, the index in a local folder). Each
@@ -704,6 +795,82 @@ with both readers.
 The figures are in `bench/results/chunk-engine-native.json`, with three more data
 sets for the single chunk.
 
+### Writing
+
+Python hands the rows of a chunk to the library as JSON text and the library writes
+the chunk the Python writer would have written: it makes the same choices in the same
+order. A chunk of either writer is read by both readers as the events that went in,
+so an index can be written by machines with the library and machines without.
+
+How alike the chunks of the two are was compared, not proven. Where both compress
+with the same zlib, every chunk that was compared had the same bytes from both: the
+chunks of the tests, and each chunk of the ingests measured below, by its SHA-256.
+The library of the Docker image brings a zlib of its own. There the bytes were the
+same on the same events as well, and nothing promises that they always are.
+
+The library does not write every chunk. The Python writer writes these, and stores
+or refuses them as it did before:
+
+- a chunk with a row that holds something JSON does not have: a tuple, a key that is
+  no text, a subclass of `str`;
+- a chunk in which timestamps are followed by text with a character outside ASCII
+  that is no letter, such as a numeral of another script;
+- a chunk of 2 GiB or more.
+
+One thing differs on purpose. The library writes an event as it was when the engine
+took it. The Python writer reads the lists and objects inside an event when the chunk
+is cut, which can be thousands of events later. This matters only to a program that
+hands events to the engine itself (`engine.ingest`) and goes on changing one it has
+handed over: the Python writer stores the changed event, or refuses it when the
+change is no JSON, and the library stores the event as it was handed over.
+
+A chunk with enough to compress is written on several threads:
+`TRAILGREP_CHUNK_WRITE_THREADS` is `auto` or a number from 1 to 64, `auto` takes at
+most `TRAILGREP_CHUNK_WRITE_THREADS_AUTO` (4), and a chunk with less than
+`TRAILGREP_CHUNK_WRITE_THREAD_BYTES` (256 KiB) to pack or to compress is written on
+one. The bytes of a chunk do not depend on any of the three.
+
+A worker process of an ingest node takes the processors the node may use divided by
+the workers of the node, so a node with one worker for each processor writes each
+chunk on one thread. The node counts the processors it is bound to and the CPU limit
+of its container, not those of the machine. It shares them out only while
+`TRAILGREP_CHUNK_WRITE_THREADS` is not set: set to a number or to `auto`, that is what
+every worker takes.
+
+Measured on 28 December 2026 on one laptop with `bench/harness/chunk_writer.py`. One
+process ingested the events of a set into a new index in a local folder, in batches of
+8,000;
+each writer ran three times and the fastest ingest is shown. The three indexes of a
+set gave the same answers and held the same chunk bytes. The events are those the
+pipeline hands to the engine, parsed and normalized, so their size is not the size
+of the raw log.
+
+| Set | Events | Python writer | Library, one thread | Library, up to four threads |
+|---|---|---|---|---|
+| CloudTrail (flaws.cloud) | 40,000 | 4.05 s | 3.12 s | 3.01 s |
+| Kubernetes audit | 40,000 | 5.19 s | 3.83 s | 3.13 s |
+| Zeek DNS (MACCDC 2012) | 40,000 | 3.79 s | 2.50 s | 2.30 s |
+| CloudTrail, generated | 40,000 | 6.83 s | 4.41 s | 3.82 s |
+| Okta system log, generated | 23,478 | 4.67 s | 3.40 s | 2.96 s |
+| GitHub audit log, generated | 33,994 | 3.35 s | 2.67 s | 2.17 s |
+
+- **Time.** An ingest took 1.3 to 1.6 times less time with the library on one thread
+  and 1.3 to 1.8 times less with up to four. In a container of the Docker image with
+  four CPUs it was 1.3 to 1.6 and 1.5 to 2.0 times.
+- **CPU.** The process used 23% to 36% less CPU time with the library on one thread,
+  and 24% to 36% less in the container. More threads shorten an ingest and do not
+  save CPU.
+- **The writer alone** took 1.6 to 2.2 times less time on one thread and 2.1 to 2.9
+  times less on up to four. It was about half of an ingest and is about a third;
+  most of the rest is the preparation of the events, which is Python.
+
+The figures are in `bench/results/chunk-writer-native.json` and
+`bench/results/chunk-writer-native.md`. The whole CloudTrail set under "Measured"
+below was ingested by one process with the Python writer. With the library, six
+ingest nodes took in ten copies of that set 1.1 to 1.3 times as fast as with the
+Python writer (`bench/results/chunk-engine-24gb-branches.md`); the CPU time of that
+was not measured.
+
 ## Measured
 
 One laptop with 14 cores and a local SSD, 8 ingest worker processes, public data sets,
@@ -726,8 +893,8 @@ set. The gzip files the CloudTrail set is delivered in are 10.5% of raw.
 The CloudTrail index, 221 chunks in 5 segments. Each search covers the whole time
 range of the set and asks for an exact total. Quickwit holds the same events with the
 `lean` profile, on the same laptop. The chunk engine read with its Python reader in
-this table; the section "The native reader" above has the same searches with the
-library:
+this table; the section "The native reader and writer" above has the same searches
+with the library:
 
 | Search | Events matched | Chunk engine, one process | Chunk engine, 8 workers | Quickwit, `lean` |
 |---|---|---|---|---|
@@ -1001,12 +1168,14 @@ one. The cache is not part of a backup.
 - **Every `ingest` call writes at least one object**, and merges send events again:
   2.5 times the size of the index in the measured ingest. Batch events before
   they reach the engine.
-- **Ingest takes more CPU than Quickwit**, 1.6 times on the CloudTrail set, and ran
-  at a third of the speed, because the code that writes a chunk is Python.
-- **Only reading is native.** Writing a chunk, the word index and the check of each
-  match are Python with either reader, so ingest is as fast as before and a search
-  got 1.2 to 3.8 times faster, not more. Threads of one process still do not add
-  searches a second; worker processes and search nodes do.
+- **Ingest takes more CPU than Quickwit**: 1.6 times on the CloudTrail set, at a
+  third of the speed, measured when the code that writes a chunk was Python. With
+  the library an ingest of a sample of that set used 23% less CPU time (33% in a
+  Linux container); the CPU time of the whole set was not measured again.
+- **Reading and writing a chunk are native, the rest is not.** Preparing an event,
+  the word index and the check of each match are Python, so an ingest got 1.3 to 1.8
+  times faster and a search 1.2 to 3.8 times, not more. Threads of one process still
+  do not add searches a second; worker processes and search nodes do.
 - **The library was built and tested on one laptop** (macOS, arm64) and in the
   Docker image for linux/arm64, where only a few commands were run with it. The
   library and the Python code that loads it have to come from the same build.

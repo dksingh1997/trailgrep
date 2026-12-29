@@ -23,7 +23,10 @@ from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optio
 from urllib.parse import unquote_plus, urlsplit
 
 from .credentials import as_source, aws_host, default_credentials, parse_time, resolve_region
-from .http import Request, Response, Transport, TransportError, urllib_transport
+from .http import Request, Response, Transport, TransportError
+from .pool import pooled_transport
+from .retries import (DEFAULT_ATTEMPTS, DEFAULT_BODY_RESUMES, DEFAULT_RETRY_MAX_SECONDS,
+                      DEFAULT_RETRY_SECONDS, Retries, settings as retry_settings)
 from .sigv4 import presign_url, sha256_hex, sign_headers, uri_encode
 from .xmlutil import XmlError, children, parse_xml, text
 
@@ -35,12 +38,16 @@ RETRY_CODES = frozenset(["SlowDown", "InternalError", "ServiceUnavailable", "Req
 EXPIRED_CODES = frozenset(["ExpiredToken", "ExpiredTokenException", "RequestExpired"])
 REDIRECT_CODES = frozenset(["PermanentRedirect", "AuthorizationHeaderMalformed",
                             "IllegalLocationConstraintException", "TemporaryRedirect"])
-MAX_ATTEMPTS = 5
-BACKOFF_BASE = 0.5
-BACKOFF_CAP = 20.0
+#: What a client retries with when nothing is set. The numbers themselves are settings
+#: of the environment (`trailgrep.aws.retries`); these names are kept for code that reads
+#: them.
+MAX_ATTEMPTS = DEFAULT_ATTEMPTS
+BACKOFF_BASE = DEFAULT_RETRY_SECONDS
+BACKOFF_CAP = DEFAULT_RETRY_MAX_SECONDS
 SPOOL_BYTES = 8 * 1024 * 1024
-BODY_RESUMES = 3
+BODY_RESUMES = DEFAULT_BODY_RESUMES
 _DNS_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 _REGION = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -69,28 +76,62 @@ class IncompleteBody(OSError):
     """The connection ended before the whole object arrived, and resuming did not help."""
 
 
+def body_span(status: int, length: Optional[int],
+              content_range: Optional[str]) -> Optional[Tuple[int, int, str]]:
+    """Where the body of a GET lies in its object: the first byte, the last byte, and the
+    size of the object as the store wrote it (`*` when it did not say). None when that
+    cannot be told, and a body that breaks cannot be asked for again.
+
+    A whole object (status 200) starts at byte 0. A range (status 206) lies where
+    `Content-Range` says, when that agrees with the length of the body: what was asked
+    for is not what was sent when the object is shorter, or the range counted from its
+    end."""
+    if length is None:
+        return None
+    if status != 206:
+        return 0, length - 1, str(length)
+    said = _CONTENT_RANGE.match((content_range or "").strip())
+    if said is None:
+        return None
+    first, last = int(said.group(1)), int(said.group(2))
+    if last - first + 1 != length:
+        return None
+    return first, last, said.group(3)
+
+
+def rest_of(span: Tuple[int, int, str], offset: int, whole: bool) -> Tuple[str, str]:
+    """For a body that broke after `offset` bytes: the `Range` to ask for the rest with,
+    and the `Content-Range` the answer has to carry."""
+    first, last, size = span
+    return ("bytes=%d-%s" % (first + offset, "" if whole else last),
+            "bytes %d-%d/%s" % (first + offset, last, size))
+
+
 class StreamingBody(io.RawIOBase):
     """The body of an object, read piece by piece.
 
     The number of bytes delivered is checked against the length the store announced, so a
     connection that drops is never mistaken for the end of the object. When that happens
     the body asks for the rest with a range request, a few times, before giving up.
+    resumes: how many times (`TRAILGREP_BUCKET_BODY_RESUMES` for the clients of a bucket).
     """
 
     def __init__(self, stream: BinaryIO, length: Optional[int],
-                 reopen: Optional[Callable[[int], BinaryIO]] = None):
+                 reopen: Optional[Callable[[int], BinaryIO]] = None,
+                 resumes: int = BODY_RESUMES):
         io.RawIOBase.__init__(self)
         self._stream = stream
         self._length = length
         self._reopen = reopen
         self._position = 0
         self._resumes = 0
+        self._most_resumes = max(0, resumes)
 
     def readable(self) -> bool:
         return True
 
     def _resume(self, cause: str) -> None:
-        if self._reopen is None or self._resumes >= BODY_RESUMES:
+        if self._reopen is None or self._resumes >= self._most_resumes:
             raise IncompleteBody("object body ended after %d of %s bytes: %s"
                                  % (self._position, self._length, cause))
         self._resumes += 1
@@ -208,16 +249,25 @@ class S3Client(object):
     endpoint: base URL of an S3-compatible store, for example `https://minio.example.com:9000`.
     addressing_style: `virtual` (`bucket.host/key`), `path` (`host/bucket/key`) or `auto`:
         virtual for AWS when the bucket name allows it, path for a custom endpoint.
+    retries: how often a request is sent and how long the client waits in between
+        (`trailgrep.aws.retries`). When omitted the numbers are read from the environment:
+        `TRAILGREP_BUCKET_ATTEMPTS`, `TRAILGREP_BUCKET_RETRY_SECONDS`,
+        `TRAILGREP_BUCKET_RETRY_MAX_SECONDS`, `TRAILGREP_BUCKET_REQUEST_SECONDS` and
+        `TRAILGREP_BUCKET_BODY_RESUMES`.
+    max_attempts, timeout: the number of attempts and the seconds one attempt may wait
+        for the store. Given here, they come before `retries` and the environment.
     transport, sleep, clock, rand: replaceable in tests.
     """
 
     def __init__(self, region: Optional[str] = None, credentials: Any = None,
                  endpoint: Optional[str] = None, addressing_style: str = "auto",
-                 transport: Optional[Transport] = None, max_attempts: int = MAX_ATTEMPTS,
-                 timeout: float = 60.0, environ: Optional[Mapping[str, str]] = None,
+                 transport: Optional[Transport] = None, max_attempts: Optional[int] = None,
+                 timeout: Optional[float] = None,
+                 environ: Optional[Mapping[str, str]] = None,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.time,
-                 rand: Callable[[], float] = random.random):
+                 rand: Callable[[], float] = random.random,
+                 retries: Optional[Retries] = None):
         if addressing_style not in ("auto", "virtual", "path"):
             raise ValueError("addressing_style must be auto, virtual or path: %r"
                              % (addressing_style,))
@@ -230,11 +280,14 @@ class S3Client(object):
         self.region = region or resolve_region(None, environ) or "us-east-1"
         self.endpoint = endpoint
         self.addressing_style = addressing_style
-        self.max_attempts = max(1, max_attempts)
-        self.timeout = timeout
+        self.retries = retry_settings(environ) if retries is None else retries
+        self.max_attempts = max(1, self.retries.attempts if max_attempts is None
+                                else max_attempts)
+        self.timeout = self.retries.request_seconds if timeout is None else timeout
         self._credentials = (as_source(credentials) if credentials is not None
                              else default_credentials(region=self.region, environ=environ))
-        self._transport = transport or urllib_transport
+        # Connections to the store are kept and used again (`trailgrep.aws.pool`).
+        self._transport = transport or pooled_transport
         self._sleep = sleep
         self._clock = clock
         self._rand = rand
@@ -300,12 +353,9 @@ class S3Client(object):
                        request_id or response.header("x-amz-request-id"), region)
 
     def _backoff(self, attempt: int, response: Optional[Response]) -> float:
-        delay = min(BACKOFF_CAP, BACKOFF_BASE * (2 ** attempt)) * (0.5 + self._rand() / 2)
+        delay = self.retries.delay(attempt, self._rand())
         if response is not None:
-            try:
-                delay = max(delay, min(BACKOFF_CAP, float(response.header("retry-after", ""))))
-            except ValueError:
-                pass
+            delay = self.retries.asked(delay, response.header("retry-after", ""))
         return delay
 
     def _call(self, method: str, bucket: str, key: str = "", query: str = "",
@@ -457,15 +507,31 @@ class S3Client(object):
         reply = self._metadata(response)
         etag = reply["ETag"]
 
+        # A whole object, or the range the store says it sent: a ranged read that
+        # breaks is asked for again as well. Until 28 December 2026 only a whole
+        # object was, and a search failed when the connection to the bucket dropped
+        # in the middle of a chunk.
+        span = body_span(response.status, reply["ContentLength"], reply["ContentRange"])
+
         def reopen(offset: int) -> BinaryIO:
-            # Only for a whole-object read: ask for the rest of the same version.
+            # Ask for the rest of what was sent, of the same version.
+            wanted, expected = rest_of(span, offset, response.status != 206)
             again = self._call("GET", Bucket, Key, ok=(206,), headers={
-                "Range": "bytes=%d-" % (offset,), "If-Match": etag})
+                "Range": wanted, "If-Match": etag})
+            # Some compatible services ignore If-Match or serve the wrong
+            # range. Never join that response to the previously delivered bytes.
+            meta = self._metadata(again)
+            if ((meta["ETag"] and meta["ETag"] != etag)
+                    or (meta["ContentRange"] and meta["ContentRange"] != expected)
+                    or meta["ContentLength"] not in (None, reply["ContentLength"] - offset)):
+                again.close()
+                raise IncompleteBody("resumed object version or range changed")
             return again.stream
 
-        resumable = Range is None and bool(etag) and reply["ContentLength"] is not None
+        resumable = bool(etag) and span is not None
         reply["Body"] = StreamingBody(response.stream, reply["ContentLength"],
-                                      reopen if resumable else None)
+                                      reopen if resumable else None,
+                                      self.retries.body_resumes)
         return reply
 
     def head_object(self, Bucket: str, Key: str) -> Dict[str, Any]:

@@ -13,9 +13,11 @@ import pytest
 from trailgrep.cli import parser as cli_parser
 from trailgrep.cli.commands import node
 from trailgrep.cluster import ingestnode, remotefan, searchnode, signing
-from trailgrep.engine import registry
-from trailgrep.engine.chunk import (codec, commit, fanout, maintain, remote, search, store,
-                                    tokenindex)
+from trailgrep import objstore
+from trailgrep.engine import EngineError, registry
+from trailgrep.engine.chunk import (codec, commit, fanout, maintain, native, remote, rows, search,
+                                    store, tokenindex)
+from trailgrep.engine.chunk import engine as chunk_engine
 from trailgrep.objstore import lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,6 +81,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert settings["TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"]["default_seconds"] == \
         remotefan.DEFAULT_TIMEOUT
     assert remotefan.TIMEOUT_VARIABLE == "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"
+    assert settings[remotefan.CONNECT_VARIABLE]["default_seconds"] == remotefan.DEFAULT_CONNECT
+    assert settings[remotefan.PROBE_VARIABLE]["default_seconds"] == remotefan.DEFAULT_PROBE
+    assert settings[remotefan.PROBE_VARIABLE]["misses"] == remotefan.PROBE_MISSES
+    assert settings[remotefan.HEDGE_VARIABLE]["default_seconds"] == remotefan.DEFAULT_HEDGE
     assert settings["TRAILGREP_CHUNK_SCAN_MIN_ROWS"]["default"] == fanout.MIN_ROWS
     values = settings[search.GROUP_VALUES_VARIABLE]
     assert values["default"] == search.DEFAULT_GROUP_VALUES
@@ -93,6 +99,10 @@ def test_the_server_settings_have_the_defaults_of_the_code():
     assert fixed["node_health_timeout_seconds"] == remotefan._HEALTH_TIMEOUT
     assert fixed["fewest_chunks_before_a_search_is_spread"] == fanout.MIN_CHUNKS
     assert fixed["threads_that_talk_to_nodes"] == remotefan._MAX_THREADS
+    assert fixed["threads_that_ask_nodes_whether_they_are_there"] == remotefan._LOOKERS
+    assert fixed["aggregations_remembered_as_not_answered_by_counts"] == \
+        search._ONE_BY_ONE_KEPT
+    assert "side by side" in server["settings"][remotefan.PROBE_VARIABLE]["meaning"]
 
 
 def test_the_reader_settings_are_those_of_the_command():
@@ -107,6 +117,16 @@ def test_the_reader_settings_are_those_of_the_command():
     assert fixed["largest_request_bytes"] == searchnode.MAX_REQUEST_BYTES
     assert fixed["signature_valid_for_seconds"] == signing.WINDOW_SECONDS
     assert fixed["requests_served_at_once"] == 1
+    # What a node keeps in memory of its answers: the size of the replies is a setting,
+    # the other numbers are in the code.
+    kept = readers["settings"][searchnode.REPLY_CACHE_VARIABLE]
+    assert kept["default"] == "%dMiB" % (searchnode._REPLY_BYTES >> 20)
+    assert searchnode.REPLY_CACHE_VARIABLE == "TRAILGREP_CHUNK_REPLY_CACHE_BYTES"
+    assert fixed["replies_kept_at_most"] == searchnode._REPLY_ENTRIES
+    assert fixed["largest_reply_kept_bytes"] == searchnode._REPLY_ITEM_BYTES
+    assert fixed["scan_answers_kept_bytes"] == searchnode._SCAN_BYTES
+    assert fixed["scan_answers_kept_at_most"] == searchnode._SCAN_ENTRIES
+    assert fixed["largest_scan_answer_kept_bytes"] == searchnode._SCAN_ITEM_BYTES
     node_workers(readers["settings"]["--workers"], options["--workers"],
                  node.SEARCH_WORKERS_VARIABLE, 0)
     assert node.SEARCH_WORKERS_VARIABLE == fanout.WORKERS_VARIABLE
@@ -142,6 +162,13 @@ def test_the_writer_settings_are_those_of_the_command():
     assert fixed["engine_request_retried_after_seconds"] == ingestnode.RETRY_SECONDS
     assert fixed["engine_failures_in_a_row_before_a_worker_gives_up"] == ingestnode.MAX_FAILURES
     assert fixed["attempts_to_read_a_damaged_file"] == ingestnode.MAX_ATTEMPTS
+    again = writers["worker_processes"]
+    assert again[ingestnode.RESTARTS_VARIABLE]["default"] == ingestnode.DEFAULT_RESTARTS
+    assert again[ingestnode.RESTARTS_VARIABLE]["range"] == [0, ingestnode.MOST_RESTARTS]
+    assert again["fixed_in_code"]["seconds_between_two_starts"] == ingestnode.RESTART_SECONDS
+    assert ingestnode.RESTARTS_VARIABLE in DOC["failures"]["worker_process_of_a_writer_killed"]
+    assert "%s (writers, %d)" % (ingestnode.RESTARTS_VARIABLE, ingestnode.DEFAULT_RESTARTS) \
+        in DOC["failure_handling_you_can_set"]
     assert fixed["largest_request_bytes"] == ingestnode.DEFAULT_BATCH_BYTES
     assert fixed["source_listed_again_every_seconds"] == ingestnode.DEFAULT_LIST_SECONDS
     assert fixed["index_merge_lease_seconds"] == remote.LEASE_SECONDS
@@ -181,6 +208,68 @@ def test_the_sizes_of_what_is_written_have_the_ranges_of_the_code():
         sizes[name]["range"][1] for name in names]
 
 
+def test_what_writes_a_chunk_is_what_the_code_reads():
+    chosen = DOC["writers"]["what_writes_a_chunk"]
+    assert list(chosen) == [native.WRITE_VARIABLE, store.WRITE_THREADS_VARIABLE,
+                            store.WRITE_AUTO_THREADS_VARIABLE, store.WRITE_THREAD_BYTES_VARIABLE,
+                            "index_keys", "fixed_in_code"]
+    writer = chosen[native.WRITE_VARIABLE]
+    assert store.NATIVE_WRITE_VARIABLE == native.WRITE_VARIABLE
+    assert writer["choices"] == list(native._WRITE_MODES) == list(store.NATIVE_WRITE_MODES)
+    assert writer["default"] == native._WRITE_MODES[0] == "auto"
+    assert native.MODE_VARIABLE in writer["meaning"]
+    threads = chosen[store.WRITE_THREADS_VARIABLE]
+    assert threads["default"] == "auto"
+    assert threads["range"] == [1, store.WRITE_THREADS_MOST]
+    assert store.WRITE_AUTO_THREADS_VARIABLE in threads["meaning"]
+    # What the library takes by itself, what a claimer of an ingest node is given, and
+    # from how much text on: settings, with the numbers the code has when they are unset.
+    most = chosen[store.WRITE_AUTO_THREADS_VARIABLE]
+    assert most["default"] == store.WRITE_AUTO_THREADS == native.AUTO_THREADS \
+        == ingestnode.WRITER_THREADS_MOST
+    assert most["range"] == [1, store.WRITE_THREADS_MOST]
+    assert ingestnode.WRITER_THREADS_AUTO_VARIABLE == store.WRITE_AUTO_THREADS_VARIABLE
+    size = chosen[store.WRITE_THREAD_BYTES_VARIABLE]
+    assert size["default"] == store.WRITE_THREAD_BYTES == native.THREAD_BYTES == 1 << 18
+    assert size["range"] == [0, store.WRITE_THREAD_BYTES_MOST]
+    # The numbers that are no settings: the most threads the library ever takes, and
+    # what a token is, which the library and the Python tokenizer must agree on.
+    assert chosen["fixed_in_code"] == {
+        "threads_at_most": store.WRITE_THREADS_MOST,
+        "longest_token_indexed": rows._MAX_TOKEN,
+        "most_digits_of_a_number_in_a_pair_key": 3}
+    assert rows.pair_keys(["999", "999"]) == ["999.999"] and not rows.pair_keys(["1000", "1"])
+    with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "tokens.rs"),
+              encoding="utf-8") as handle:
+        tokens = handle.read()
+    assert "const MAX_TOKEN: usize = %d;" % rows._MAX_TOKEN in tokens
+    assert "const SHORT_NUMBER: usize = 3;" in tokens
+    assert native.WRITE_VARIABLE in chosen["index_keys"]
+    with open(os.path.join(ROOT, "native", "trailgrep-core", "src", "write.rs"),
+              encoding="utf-8") as handle:
+        library = handle.read()
+    assert "const MOST_THREADS: usize = %d;" % store.WRITE_THREADS_MOST in library
+    # What the library has for the two when it is called with none (its own tests).
+    assert "const OWN_THREADS: usize = %d;" % most["default"] in library
+    assert "const THREAD_BYTES: usize = 1 << 18;" in library
+    # The settings are read when the engine opens, and a value out of range is refused.
+    code = ("from trailgrep.engine.chunk.store import Formats; made = Formats(use_native=False); "
+            "print(made.write_threads, made.write_auto_threads, made.write_thread_bytes)")
+    usual = [0, most["default"], size["default"]]
+    assert started(code, {}) == usual
+    assert started(code, {store.WRITE_THREADS_VARIABLE: "auto"}) == usual
+    for at, name, entry in ((0, store.WRITE_THREADS_VARIABLE, threads),
+                            (1, store.WRITE_AUTO_THREADS_VARIABLE, most),
+                            (2, store.WRITE_THREAD_BYTES_VARIABLE, size)):
+        for value in entry["range"]:
+            wanted = list(usual)
+            wanted[at] = value
+            assert started(code, {name: str(value)}) == wanted
+        for value in (entry["range"][0] - 1, entry["range"][1] + 1):
+            with pytest.raises(subprocess.CalledProcessError):
+                started(code, {name: str(value)})
+
+
 def test_the_command_that_writes_segments_again_is_a_command():
     rewrite = DOC["writers"]["rewrite_what_is_there"]
     words = rewrite["command"].split()
@@ -192,7 +281,34 @@ def test_the_command_that_writes_segments_again_is_a_command():
         assert name in rewrite["does"], name
 
 
+def test_tidying_an_index_is_what_the_code_does(monkeypatch):
+    tidying = DOC["writers"]["tidying_an_index"]
+    assert list(tidying) == ["is", chunk_engine.MAINTENANCE_VARIABLE, "fixed_in_code"]
+    entry = tidying[chunk_engine.MAINTENANCE_VARIABLE]
+    assert entry["default"] == 1 and entry["values"] == [1, 0]
+    monkeypatch.delenv(chunk_engine.MAINTENANCE_VARIABLE, raising=False)
+    assert chunk_engine.background_maintenance() is True
+    for value, wanted in (("1", True), ("0", False), (" 0 ", False), ("", True)):
+        monkeypatch.setenv(chunk_engine.MAINTENANCE_VARIABLE, value)
+        assert chunk_engine.background_maintenance() is wanted
+    for value in ("yes", "off", "2", "-1"):
+        monkeypatch.setenv(chunk_engine.MAINTENANCE_VARIABLE, value)
+        with pytest.raises(EngineError, match=chunk_engine.MAINTENANCE_VARIABLE):
+            chunk_engine.background_maintenance()
+    fixed = tidying["fixed_in_code"]
+    queue = chunk_engine._Maintenance()
+    try:
+        assert fixed["threads_of_a_worker_process"] == queue._pool._max_workers == 1
+        # One round for an index waits; a second offer for it is the same round.
+        assert fixed["rounds_that_wait_for_an_index_at_most"] == 1
+    finally:
+        queue.close()
+
+
 def test_how_a_bucket_is_read_has_the_defaults_and_ranges_of_the_code():
+    again = DOC["how_a_bucket_is_read"]["fixed_in_code"]
+    assert again["pauses_before_a_small_object_is_read_again_from_its_start_seconds"] == \
+        list(objstore.CONTROL_READ_PAUSES)
     reading = DOC["how_a_bucket_is_read"]["settings"]
     footers = DOC["footers_object"]["settings"]
     assert sorted(footers) == sorted([remote.FOOTERS_SEGMENTS_VARIABLE,
@@ -208,6 +324,89 @@ def test_how_a_bucket_is_read_has_the_defaults_and_ranges_of_the_code():
             assert entry["default_seconds"] == default, name
         else:
             assert entry["default"] == default, name
+
+
+def test_connections_to_the_store_have_the_defaults_and_ranges_of_the_code():
+    from trailgrep.aws import pool
+
+    kept = DOC["how_a_bucket_is_read"]["connections_to_the_store"]
+    assert kept["code"] == "src/trailgrep/aws/pool.py"
+    settings = kept["settings"]
+    assert sorted(settings) == sorted([pool.IDLE_CONNECTIONS_VARIABLE,
+                                       pool.IDLE_SECONDS_VARIABLE, pool.AGE_SECONDS_VARIABLE])
+    entry = settings[pool.IDLE_CONNECTIONS_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        pool.DEFAULT_IDLE_CONNECTIONS, [0, pool.MOST_IDLE_CONNECTIONS])
+    entry = settings[pool.IDLE_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        pool.DEFAULT_IDLE_SECONDS, [pool.LEAST_IDLE_SECONDS, pool.MOST_IDLE_SECONDS])
+    entry = settings[pool.AGE_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        pool.DEFAULT_AGE_SECONDS, [pool.LEAST_AGE_SECONDS, pool.MOST_AGE_SECONDS])
+    # What is written there is what an empty environment gives, and the ends hold.
+    assert pool.limits({}) == (16, 4.0, 300.0)
+    assert pool.limits({pool.IDLE_CONNECTIONS_VARIABLE: "999", pool.IDLE_SECONDS_VARIABLE:
+                        "0", pool.AGE_SECONDS_VARIABLE: "0"}) == (256, 0.1, 1.0)
+
+
+def test_retries_of_a_request_to_the_store_have_the_defaults_and_ranges_of_the_code():
+    from trailgrep.aws import retries
+    from trailgrep.aws.retries import Retries
+
+    told = DOC["how_a_bucket_is_read"]["retries_of_a_request_to_the_store"]
+    assert told["code"] == "src/trailgrep/aws/retries.py"
+    settings = told["settings"]
+    assert sorted(settings) == sorted([
+        retries.ATTEMPTS_VARIABLE, retries.RETRY_SECONDS_VARIABLE,
+        retries.RETRY_MAX_SECONDS_VARIABLE, retries.REQUEST_SECONDS_VARIABLE,
+        retries.BODY_RESUMES_VARIABLE])
+    entry = settings[retries.ATTEMPTS_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        retries.DEFAULT_ATTEMPTS, [retries.LEAST_ATTEMPTS, retries.MOST_ATTEMPTS])
+    entry = settings[retries.RETRY_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_RETRY_SECONDS,
+        [retries.LEAST_RETRY_SECONDS, retries.MOST_RETRY_SECONDS])
+    entry = settings[retries.RETRY_MAX_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_RETRY_MAX_SECONDS,
+        [retries.LEAST_RETRY_MAX_SECONDS, retries.MOST_RETRY_MAX_SECONDS])
+    entry = settings[retries.REQUEST_SECONDS_VARIABLE]
+    assert (entry["default_seconds"], entry["range"]) == (
+        retries.DEFAULT_REQUEST_SECONDS,
+        [retries.LEAST_REQUEST_SECONDS, retries.MOST_REQUEST_SECONDS])
+    entry = settings[retries.BODY_RESUMES_VARIABLE]
+    assert (entry["default"], entry["range"]) == (
+        retries.DEFAULT_BODY_RESUMES, [0, retries.MOST_BODY_RESUMES])
+    # What is written there is what an empty environment gives, and the ends hold.
+    assert retries.settings({}) == (5, 0.5, 20.0, 60.0, 3)
+    assert retries.settings({
+        retries.ATTEMPTS_VARIABLE: "0", retries.RETRY_SECONDS_VARIABLE: "0",
+        retries.RETRY_MAX_SECONDS_VARIABLE: "0", retries.REQUEST_SECONDS_VARIABLE: "0",
+        retries.BODY_RESUMES_VARIABLE: "-1"}) == (1, 0.01, 0.01, 1.0, 0)
+    assert retries.settings({
+        retries.ATTEMPTS_VARIABLE: "999", retries.RETRY_SECONDS_VARIABLE: "999",
+        retries.RETRY_MAX_SECONDS_VARIABLE: "9999", retries.REQUEST_SECONDS_VARIABLE: "99999",
+        retries.BODY_RESUMES_VARIABLE: "999"}) == (20, 60.0, 600.0, 3600.0, 20)
+    # The table of what the waits add up to is what the code waits.
+    table = told["waits_of_one_call_add_up_to_seconds"]
+    assert sorted(table, key=lambda name: int(name.split("_")[0])) == [
+        "%d_attempts" % (attempts,) for attempts in range(5, 11)]
+    for attempts in range(5, 11):
+        assert tuple(table["%d_attempts" % (attempts,)]) == Retries(attempts=attempts).span()
+    # The statuses that are sent again are those of the two clients.
+    from trailgrep.aws import s3
+    from trailgrep.objstore import azure
+    assert sorted(s3.RETRY_STATUSES) == [429, 500, 502, 503, 504]
+    assert sorted(azure.RETRY_STATUSES) == [408, 429, 500, 502, 503, 504]
+    assert "429, 500, 502, 503 or 504" in told["sent_again"] and "408" in told["sent_again"]
+    # The row of the failure table names the setting and the numbers of five attempts.
+    away = DOC["failures"]["store_away_for_some_seconds"]
+    assert retries.ATTEMPTS_VARIABLE in away
+    assert "5 times" in away and "3.75 to 7.5 seconds" in away
+    assert "25.75 to 51.5 seconds" in away
+    assert retries.BODY_RESUMES_VARIABLE in DOC["failures"][
+        "connection_to_the_bucket_drops_in_the_middle_of_a_chunk"]
 
 
 def test_the_commit_record_is_the_one_the_code_writes():
@@ -276,6 +475,8 @@ def test_the_receipts_are_the_ones_the_code_writes(monkeypatch):
         chunk_engine._CHECK_PAUSE, chunk_engine._CHECK_LONGEST]
     assert fixed["pauses_between_two_questions_of_the_ingest_runner_seconds"] == [
         runner._RESOLVE_PAUSE, runner._RESOLVE_LONGEST]
+    assert fixed["pauses_before_a_reservation_is_looked_for_again_seconds"] == \
+        list(remote.RESERVATION_READ_PAUSES)
     silent = DOC["failures"]["store_silent_when_ingest_checks_its_index_or_writes_a_receipt"]
     assert "unknown" in silent and runner.RESOLVE_VARIABLE in silent
     for name in ("upload_of_new_events_arrives_late", "settings_request_arrives_late",
@@ -355,6 +556,10 @@ def test_the_summaries_say_what_the_code_does():
     assert "--batch-events (writers, %d)" % writers["--batch-events"].default in can_set
     assert "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT (server, %d s)" % remotefan.DEFAULT_TIMEOUT \
         in can_set
+    for variable, seconds in ((remotefan.CONNECT_VARIABLE, remotefan.DEFAULT_CONNECT),
+                              (remotefan.PROBE_VARIABLE, remotefan.DEFAULT_PROBE),
+                              (remotefan.HEDGE_VARIABLE, remotefan.DEFAULT_HEDGE)):
+        assert "%s (server, %d s)" % (variable, seconds) in can_set
     fixed = " ".join(can_set["not_settable"])
     assert "every %d s" % ingestnode.RETRY_SECONDS in fixed
     assert "after %d failures" % ingestnode.MAX_FAILURES in fixed

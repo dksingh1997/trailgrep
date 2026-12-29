@@ -92,6 +92,27 @@ What the file never holds:
 To run a backup every night on a Linux host, the repository has a systemd timer in
 `deploy/systemd`. It was checked by tests and never run under systemd.
 
+### Refresh a recovery copy
+
+Run one supervised command for each recovery file. Choose an existing destination
+directory on a separate disk, outside the live data directory. The following command
+replaces the named archive, so reserve that path for this server.
+
+```bash
+trailgrep backup --data-dir /srv/trailgrep --every 300 --force /recovery/latest.tar.gz
+```
+
+The command takes the first snapshot immediately, reopens the archive, checks the
+database checksums and SQLite integrity, and syncs the file before publishing it by
+rename. If verification fails, the last good file stays in place. Failures go to
+standard error. Each attempt is followed by the requested delay. Monitor the age of
+the last successful snapshot and keep historical copies as well.
+
+Recovery is manual. Stop both server processes, check the archive with
+`trailgrep restore /recovery/latest.tar.gz --check` and follow the restore procedure
+below. Changes since the snapshot can be lost. Keep the secret key, lookup files and
+engine data separately. Each SQLite file has its own snapshot time.
+
 ### Without the command
 
 The command does what these lines do by hand, for one database:

@@ -20,6 +20,25 @@ What happens when a node fails:
   an answer that is not signed): its share is sent to the other nodes; when none is
   left, the worker processes of this machine read it, and without those the search
   reads the chunks itself. The answer is the same in every case.
+- It is gone without a word (its machine stopped, the network between dropped): a
+  connection that is not taken within `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT`
+  counts as a failure, and not only one that is refused.
+- It stops answering while a search waits for it (the process is frozen, the machine
+  hangs): every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` the search asks the nodes
+  it waits for whether they are there. One that does not say so `PROBE_MISSES` times
+  in a row is given up at once, not when the timeout is over. The nodes are asked
+  side by side: a look takes as long as one node may take to say so, however many of
+  them are silent. After the first look a node misses, what it owes is also asked of
+  a node that answered, and when that one answers the silent node is given up as
+  well: a search of several rounds does not wait for it in each.
+- It is there and one request of it is stuck or slow (a worker process that hangs, a
+  disk that does): when a node has answered, or one was asked nothing, and
+  `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` pass without another answer, what is
+  still owed is also asked of such a node. When that one is silent for as long, it
+  is asked of a further one, as long as there is one. A node that was waited for
+  that long is asked last the next time. The first answer is used and the other
+  requests are dropped. Reading a chunk changes nothing, so asking twice is safe; it
+  costs the work of the slower one.
 - It says the index is damaged or a segment is gone: that is true for everyone, and
   the search does what it does when a worker process says so.
 """
@@ -33,8 +52,9 @@ import socket
 import threading
 import time
 from array import array
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_for
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 from ..engine import EngineError
@@ -45,27 +65,61 @@ from . import NODES_VARIABLE, signing, wire
 from .searchnode import DEFAULT_PORT, HEALTH_PATH, PAGE_PATH, SCAN_PATH, STATS_PATH
 
 __all__ = ["RemoteFan", "parse_nodes", "TIMEOUT_VARIABLE", "DEFAULT_TIMEOUT",
-           "REFRESH_SECONDS"]
+           "CONNECT_VARIABLE", "DEFAULT_CONNECT", "PROBE_VARIABLE", "DEFAULT_PROBE",
+           "PROBE_MISSES", "HEDGE_VARIABLE", "DEFAULT_HEDGE", "REFRESH_SECONDS"]
 
 #: Seconds a node has to answer a request before its chunks are read elsewhere.
 TIMEOUT_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT"
 DEFAULT_TIMEOUT = 120.0
+#: Seconds a node has to take a connection. A node that is gone without a word does
+#: not refuse a connection, it is silent: this is how long that silence is waited for.
+CONNECT_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT"
+DEFAULT_CONNECT = 3.0
+#: Seconds between two looks at the nodes a search waits for: does each still answer
+#: `/healthz`? One that does not, `PROBE_MISSES` times in a row, is given up; so is one
+#: that did not once, when another node has answered for it meanwhile. 0: a node is
+#: waited for until the timeout, whatever becomes of it.
+PROBE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS"
+DEFAULT_PROBE = 2.0
+PROBE_MISSES = 2
+#: Seconds without an answer before what a node still owes is also asked of another:
+#: one that has answered in this round, or one that was asked nothing in it. A node
+#: that is asked second and is silent for as long is followed by a third. What a node
+#: owes that did not say it is there is asked of another at once. 0: never.
+HEDGE_VARIABLE = "TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS"
+DEFAULT_HEDGE = 5.0
+#: The longest a search sleeps between two looks at its requests, when it has to look.
+_TICK = 0.5
 #: Seconds between two looks at which nodes there are and which of them answer.
 REFRESH_SECONDS = 10.0
 _HEALTH_TIMEOUT = 2.0
+#: The threads that ask the nodes a search waits for whether they are there.
+_LOOKERS = 8
 _MAX_THREADS = 64
 _CODE_BYTES = array("I").itemsize   # search._Thin.export
 
 
-def _complete_scan(body: Dict[str, Any], item: Any, result: Any) -> bool:
-    """Reject a chunk whose total arrived without the promised keys or aggregation."""
+def _complete_scan(body: Dict[str, Any], item: Any, result: Any, weigh: bool = False) -> bool:
+    """Reject a chunk whose total arrived without the promised keys or aggregation.
+    `weigh`: weighed aggregation documents were asked for; a node that runs older
+    code still answers with one per event, which is taken as well."""
     count, collected, keys = result
     if count < 0:
         return False
     aggregated = bool(body.get("aggs") or body.get("aggregations"))
     if (collected is not None) != (aggregated and count > 0):
         return False
-    if collected is not None and (not collected[0] or len(collected[1]) != count * _CODE_BYTES):
+    if collected is not None and len(collected) > 3:
+        # Every document once for a stretch of events, and the events it stands for.
+        if not weigh or not collected[0] or len(collected[3]) != len(collected[1]) \
+                or len(collected[3]) % _CODE_BYTES:
+            return False
+        weights = array("I")
+        weights.frombytes(collected[3])
+        if sum(weights) != count or 0 in weights:
+            return False
+    elif collected is not None and (not collected[0]
+                                    or len(collected[1]) != count * _CODE_BYTES):
         return False
     if (keys is not None) != (item[5] and count > 0):
         return False
@@ -112,6 +166,64 @@ class _Down(Exception):
     """A node did not give an answer that can be used: its chunks go elsewhere."""
 
 
+def _seconds(value: Optional[float], variable: str, default: float, least: float) -> float:
+    """A number of seconds: `value`, else what the variable says, else the default;
+    never less than `least`. A variable that is no number counts as not set."""
+    if value is None:
+        text = (os.environ.get(variable) or "").strip()
+        try:
+            value = float(text) if text else default
+        except ValueError:
+            value = default
+    value = float(value)
+    if value != value:              # not a number
+        value = default
+    return max(least, value)
+
+
+class _Call(object):
+    """One request on its way, which the search that waits for it can give up."""
+
+    def __init__(self) -> None:
+        self.given_up = False
+        self._connection: Any = None
+        self._lock = threading.Lock()
+
+    def attach(self, connection: Any) -> None:
+        """Said by the thread of the request once it is connected."""
+        with self._lock:
+            if self.given_up:
+                raise _Down("the request was given up before it was sent")
+            self._connection = connection
+
+    def give_up(self) -> None:
+        """Wake the thread that waits for the answer: it then sees a connection that
+        ended. The socket is shut and not closed here; the thread of the request closes
+        it, so that its number cannot have become another socket's meanwhile."""
+        with self._lock:
+            self.given_up = True
+            connection = self._connection
+        sock = getattr(connection, "sock", None)
+        if sock is not None:
+            try:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except (OSError, ValueError):
+                pass                # it ended by itself
+
+
+class _Share(object):
+    """The chunks one node was asked for in a round, and who is asked for them now."""
+
+    def __init__(self, node: _Node, places: List[int]) -> None:
+        self.node = node            # the node that was asked first
+        self.places = places        # where the chunks are in the call
+        self.asked: set = set()     # the requests for them that are on their way
+        self.done = False
+        self.hedged = False
+        #: Every node that was asked for them, and when.
+        self.sent: Dict[Tuple[str, int], float] = {}
+
+
 def _said(body: bytes) -> Any:
     """What a node says of itself on `/healthz`: JSON."""
     return json.loads(body.decode("utf-8"))
@@ -144,12 +256,15 @@ class RemoteFan(object):
         and size of the object that holds the footers of its segments, or None
         (`remote.Bucket.footers.get`). A node is told it with its chunks, so that one
         with an empty cache fetches that object and not the end of every segment.
+    timeout, connect, probe, hedge: seconds, as the four variables above say them
+        when they are not given here.
     """
 
     def __init__(self, nodes: Sequence[str], key: bytes, root: Optional[str] = None,
                  reference: bool = False, local: Optional[fanout.Fan] = None,
                  min_rows: Optional[int] = None, timeout: Optional[float] = None,
-                 footers: Any = None) -> None:
+                 footers: Any = None, connect: Optional[float] = None,
+                 probe: Optional[float] = None, hedge: Optional[float] = None) -> None:
         self.addresses = parse_nodes(list(nodes))
         if not self.addresses:
             raise ValueError("no search node was named")
@@ -166,20 +281,23 @@ class RemoteFan(object):
             min_rows = int(text) if text.isdigit() else None
         self.min_chunks = fanout.MIN_CHUNKS if min_rows is None else 1
         self.min_rows = fanout.MIN_ROWS if min_rows is None else min_rows
-        if timeout is None:
-            text = (os.environ.get(TIMEOUT_VARIABLE) or "").strip()
-            try:
-                timeout = float(text) if text else DEFAULT_TIMEOUT
-            except ValueError:
-                timeout = DEFAULT_TIMEOUT
-        self.timeout = max(1.0, float(timeout))
+        self.timeout = _seconds(timeout, TIMEOUT_VARIABLE, DEFAULT_TIMEOUT, 1.0)
+        self.connect = min(self.timeout,
+                           _seconds(connect, CONNECT_VARIABLE, DEFAULT_CONNECT, 0.1))
+        self.probe = _seconds(probe, PROBE_VARIABLE, DEFAULT_PROBE, 0.0)
+        self.hedge = _seconds(hedge, HEDGE_VARIABLE, DEFAULT_HEDGE, 0.0)
         self._nodes: List[_Node] = []
         self._looked = 0.0
         self._first_look = threading.Lock()
         self._lock = threading.Lock()
         self._threads: Optional[ThreadPoolExecutor] = None
+        self._lookers: Optional[ThreadPoolExecutor] = None
         #: What was asked of the nodes: for the health page and the benchmarks.
-        self.counts = {"requests": 0, "failed": 0, "moved_chunks": 0, "local_chunks": 0}
+        self.counts = {"requests": 0, "failed": 0, "moved_chunks": 0, "local_chunks": 0,
+                       "given_up": 0, "hedged_chunks": 0}
+        #: When a node was last waited for until another had to be asked for its
+        #: chunks: such a node is the last to be asked for the chunks of another.
+        self._slow: Dict[Tuple[str, int], float] = {}
 
     # -- which nodes there are -----------------------------------------------------------
 
@@ -289,20 +407,26 @@ class RemoteFan(object):
     def worth(self, chunks: int, rows: int) -> bool:
         return self.workers > 1 and chunks >= self.min_chunks and rows >= self.min_rows
 
-    def scan(self, body: Dict[str, Any], items: List[Any]) -> Optional[List[Any]]:
+    def scan(self, body: Dict[str, Any], items: List[Any],
+             weigh: bool = False) -> Optional[List[Any]]:
         """`search.scan_chunk` for every item, in order (`fanout.Fan.scan`)."""
         try:
             packed = wire.pack(body)
         except wire.WireError:
-            return self.local.scan(body, items) if self.local is not None else None
+            return self.local.scan(body, items, weigh) if self.local is not None else None
+
+        def request(share: List[Any]) -> Dict[str, Any]:
+            asked = {"body": packed, "items": [self._named(item[0]) + list(item[1:])
+                                               for item in share]}
+            if weigh:
+                asked["weigh"] = True
+            return self._with_footers(asked, share)
+
         return self._spread(
-            SCAN_PATH, items,
-            lambda share: self._with_footers(
-                {"body": packed, "items": [self._named(item[0]) + list(item[1:])
-                                           for item in share]}, share),
-            wire.unpack_scanned,
-            lambda item, result: _complete_scan(body, item, result),
-            lambda share: self.local.scan(body, share) if self.local is not None else None)
+            SCAN_PATH, items, request, wire.unpack_scanned,
+            lambda item, result: _complete_scan(body, item, result, weigh),
+            lambda share: (self.local.scan(body, share, weigh)
+                           if self.local is not None else None))
 
     def page(self, items: List[Any]) -> Optional[List[Any]]:
         """Rows of some chunks as `(row, number of the event)` (`fanout.Fan.page`)."""
@@ -328,8 +452,10 @@ class RemoteFan(object):
     def close(self) -> None:
         with self._lock:
             threads, self._threads = self._threads, None
-        if threads is not None:
-            threads.shutdown(wait=False)
+            lookers, self._lookers = self._lookers, None
+        for pool in (threads, lookers):
+            if pool is not None:
+                pool.shutdown(wait=False)
         if self.local is not None:
             self.local.close()
 
@@ -403,23 +529,9 @@ class RemoteFan(object):
                 break
             if moved:
                 self.counts["moved_chunks"] += len(left)
-
-            def ask(pair: Tuple[_Node, Any]) -> Any:
-                try:
-                    return read(self._ask(pair[0], "POST", path, pair[1], self.timeout))
-                except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
-                    return err
-
-            answers = list(self._pool().map(ask, zip([node for node, _ in asked], payloads)))
-            left = []
-            for (node, share), answer in zip(asked, answers):
-                if not valid(share, answer):
-                    failed.add(node.place)
-                    self._drop(node)
-                    left.extend(share)
-                    continue
-                for at, result in zip(share, answer):
-                    results[at] = result
+            idle = [node for node, share in zip(nodes, shares) if not share]
+            left = self._round(path, asked, payloads, items, payload_of, read, valid,
+                               results, failed, idle)
             left.sort()
             moved = True
         if left:
@@ -432,14 +544,200 @@ class RemoteFan(object):
                 results[at] = result
         return results
 
+    # -- one round: every share on its way, until each is answered or given up ---------------
+
+    def _answer(self, node: _Node, path: str, payload: Any, read: Any, call: _Call) -> Any:
+        """What a node says of a share, or the error that makes the share another's."""
+        try:
+            return read(self._ask(node, "POST", path, payload, self.timeout, call))
+        except (_Down, KeyError, IndexError, TypeError, ValueError, OverflowError) as err:
+            return err
+        except Exception:  # noqa: BLE001 - what a socket that was shut under it raises
+            if call.given_up:
+                return _Down("%s: the request was given up" % (node.name,))
+            raise
+
+    def _alive(self, node: _Node) -> bool:
+        return self._health((node.name, node.host, node.port, node.secure)) is not None
+
+    def _there(self, nodes: List[_Node]) -> Set[Tuple[str, int]]:
+        """The places of those of `nodes` that say they are there. They are asked side
+        by side and waited for as long as one look may take (a connection and an
+        answer): one that has not said so by then, because its name is still being
+        looked up, has not. A node that could not be asked at all (every thread that
+        asks is held by an earlier look) is not counted against: nothing is known of
+        it."""
+        try:
+            with self._lock:
+                if self._lookers is None:
+                    self._lookers = ThreadPoolExecutor(_LOOKERS,
+                                                       thread_name_prefix="trailgrep-looks")
+                lookers = self._lookers
+            asked = [(lookers.submit(self._alive, node), node) for node in nodes]
+        except RuntimeError:        # the threads were stopped: `close` was called
+            return set([node.place for node in nodes])
+        done, _ = wait_for([future for future, _ in asked],
+                           timeout=2 * _HEALTH_TIMEOUT + _TICK)
+        there = set()
+        for future, node in asked:
+            if future in done:
+                try:
+                    if future.result():
+                        there.add(node.place)
+                except Exception:   # noqa: BLE001 - a look that failed is a miss
+                    pass
+            elif future.cancel():
+                there.add(node.place)
+        return there
+
+    def _round(self, path: str, asked: List[Tuple[_Node, List[int]]], payloads: List[Any],
+               items: List[Any], payload_of: Any, read: Any, valid: Any,
+               results: List[Any], failed: set,
+               idle: Sequence[_Node] = ()) -> List[int]:
+        """Send every share to its node and wait. The answers go into `results`; the
+        places of the chunks nobody answered for are returned, and the nodes that
+        failed are added to `failed`. `idle`: the nodes that got no share.
+
+        While it waits the search looks at its requests every `_TICK`: a node that no
+        longer says it is there is given up (`probe`), and what a slow node owes is
+        also asked of one that answered or was asked nothing (`hedge`), and of a
+        further one when that one is silent as well. A node that did not say it is
+        there and that another answered for is given up too: a search of several
+        rounds, and the searches after it, would wait for it again in each."""
+        pool = self._pool()
+        waiting: Dict[Future, Tuple[_Node, _Share, _Call]] = {}
+
+        def send(node: _Node, share: _Share, payload: Any) -> None:
+            call = _Call()
+            future = pool.submit(self._answer, node, path, payload, read, call)
+            share.asked.add(future)
+            share.sent[node.place] = time.monotonic()
+            waiting[future] = (node, share, call)
+
+        def forget(future: Future) -> _Share:
+            node, share, call = waiting.pop(future)
+            call.give_up()
+            share.asked.discard(future)
+            return share
+
+        def give_up(node: _Node) -> None:
+            """The node is not waited for, in this call and in those to come, until a
+            look at the nodes finds it again."""
+            failed.add(node.place)
+            self._drop(node)
+            self.counts["given_up"] += 1
+            for future in [future for future, sent in waiting.items()
+                           if sent[0].place == node.place]:
+                share = forget(future)
+                if not share.asked and not share.done:
+                    left.extend(share.places)
+
+        shares = []
+        for (node, places), payload in zip(asked, payloads):
+            shares.append(_Share(node, places))
+            send(node, shares[-1], payload)
+        left: List[int] = []
+        answered: List[_Node] = []      # the nodes that gave a good answer, the first first
+        misses: Dict[Tuple[str, int], int] = {}
+        watched = bool(self.probe or self.hedge)
+        tick = min([_TICK] + [seconds for seconds in (self.probe, self.hedge) if seconds])
+        last = time.monotonic()         # when the last good answer came
+        look = last + self.probe        # when the nodes are asked next whether they are there
+        try:
+            while waiting:
+                done, _ = wait_for(list(waiting), timeout=tick if watched else None,
+                                   return_when=FIRST_COMPLETED)
+                for future in done:
+                    if future not in waiting:
+                        continue                # given up a moment ago: its twin answered
+                    node, share, _ = waiting.pop(future)
+                    share.asked.discard(future)
+                    answer = future.result()    # raises what a node says of the index
+                    if valid(share.places, answer):
+                        share.done = True
+                        for at, result in zip(share.places, answer):
+                            results[at] = result
+                        answered.append(node)
+                        last = time.monotonic()
+                        if self.hedge:
+                            for place, since in share.sent.items():
+                                if place != node.place and last - since >= self.hedge:
+                                    self._slow[place] = last    # it was waited for
+                        for other in list(share.asked):
+                            forget(other)       # the same chunks, asked of a second node
+                        first = share.node
+                        if (first.place != node.place and misses.get(first.place)
+                                and first.place not in failed):
+                            give_up(first)      # not there, and another did its work
+                        continue
+                    failed.add(node.place)
+                    self._drop(node)
+                    if not share.asked:
+                        left.extend(share.places)
+                if not waiting:
+                    break
+                if self.probe and time.monotonic() >= look:
+                    owing: Dict[Tuple[str, int], _Node] = {}
+                    for node, _, _ in waiting.values():
+                        owing.setdefault(node.place, node)
+                    there = self._there(list(owing.values()))
+                    for place, node in owing.items():
+                        if place in there:
+                            misses.pop(place, None)
+                            continue
+                        misses[place] = misses.get(place, 0) + 1
+                        if misses[place] >= PROBE_MISSES:
+                            # It took the request and is no longer there: not waited for.
+                            give_up(node)
+                    look = time.monotonic() + self.probe
+                if self.hedge and (answered or idle):
+                    now = time.monotonic()
+                    late = now - last >= self.hedge
+                    # Who can be asked as well: a node that has answered, or one that
+                    # was asked nothing. Those that were not waited for lately first.
+                    able: List[_Node] = []
+                    for node in list(answered) + list(idle):
+                        if node.place not in failed and all(node.place != other.place
+                                                            for other in able):
+                            able.append(node)
+                    able.sort(key=lambda node: self._slow.get(node.place, 0.0))
+                    number = 0
+                    for share in shares:
+                        if not share.asked or share.done:
+                            continue
+                        if share.hedged:
+                            # The node that was asked as well is silent too: a further one.
+                            due = now - max(share.sent.values()) >= self.hedge
+                        else:
+                            due = late or bool(misses.get(share.node.place))
+                        others = [node for node in able if node.place not in share.sent]
+                        if not due or not others:
+                            continue
+                        try:
+                            payload = payload_of([items[at] for at in share.places])
+                        except _Down:
+                            continue
+                        share.hedged = True
+                        self.counts["hedged_chunks"] += len(share.places)
+                        send(others[number % len(others)], share, payload)
+                        number += 1
+        finally:
+            for future in list(waiting):        # an error ends the call: nothing is waited for
+                forget(future)
+        return left
+
     # -- one request -----------------------------------------------------------------------
 
     def _request(self, host: str, port: int, secure: bool, method: str, path: str,
-                 body: bytes, headers: Dict[str, str], timeout: float
-                 ) -> Tuple[int, Optional[str], bytes]:
+                 body: bytes, headers: Dict[str, str], timeout: float,
+                 call: Optional[_Call] = None) -> Tuple[int, Optional[str], bytes]:
         opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
-        connection = opener(host, port, timeout=timeout)
+        connection = opener(host, port, timeout=min(timeout, self.connect))
         try:
+            connection.connect()
+            if call is not None:
+                call.attach(connection)
+            connection.sock.settimeout(timeout)
             connection.request(method, path, body=body or None, headers=headers)
             response = connection.getresponse()
             return (response.status, response.getheader(signing.SIGNATURE_HEADER),
@@ -447,16 +745,19 @@ class RemoteFan(object):
         finally:
             connection.close()
 
-    def _ask(self, node: _Node, method: str, path: str, payload: Any, timeout: float) -> Any:
+    def _ask(self, node: _Node, method: str, path: str, payload: Any, timeout: float,
+             call: Optional[_Call] = None) -> Any:
         """The results of one signed request. `_Down` when the node cannot be used;
-        `Vanished` or `EngineError` when it says what is wrong with the index."""
+        `Vanished` or `EngineError` when it says what is wrong with the index. `call`:
+        what the request can be given up through while it is on its way."""
         body = wire.dumps(payload) if payload is not None else b""
         headers = dict(signing.sign(self.key, method, path, body))
         headers["Content-Type"] = "application/octet-stream"
         self.counts["requests"] += 1
         try:
             status, signature, data = self._request(node.host, node.port, node.secure,
-                                                    method, path, body, headers, timeout)
+                                                    method, path, body, headers, timeout,
+                                                    call)
         except (OSError, http.client.HTTPException) as err:
             raise _Down("%s: %s: %s" % (node.name, type(err).__name__, err))
         if status == 401:

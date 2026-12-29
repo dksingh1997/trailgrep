@@ -85,22 +85,23 @@ def place_of(host: Optional[str]) -> Optional[str]:
     each other's process ids. None when that cannot be said, and then no process is
     ever taken for gone.
 
-    It is made of the host name, the machine (`uuid.getnode`; a machine without a
-    hardware address gives every process another number, so no two agree), and on Linux
-    the boot id and the process-id namespace, which differ between containers that
-    share a volume and between two boots of one machine.
+    Linux supplies a boot ID and PID namespace, even on a host with no network
+    interface. A random fallback MAC address from uuid.getnode() would differ
+    for every process on such a host. Elsewhere retain the machine identifier.
     """
     if not host:
-        return None
-    try:
-        node = "%012x" % uuid.getnode()
-    except Exception:  # noqa: BLE001 - then nothing is said about the place
         return None
     boot = _first_line("/proc/sys/kernel/random/boot_id")
     try:
         space = os.readlink("/proc/self/ns/pid")
     except (OSError, AttributeError, NotImplementedError):
         space = ""
+    if boot and space:
+        return "|".join((str(host), "linux", boot, space))
+    try:
+        node = "%012x" % uuid.getnode()
+    except Exception:  # noqa: BLE001 - then nothing is said about the place
+        return None
     return "|".join((str(host), node, boot, space))
 
 

@@ -635,6 +635,7 @@ address       /srv/trailgrep/data/chunks
 answers       yes
 index prefix  trailgrep-
 chunk reader  native (the library written in Rust)
+chunk writer  native (the library written in Rust)
 indexes       1
 events        6000
 
@@ -646,11 +647,11 @@ The engine is the one `--engine` and `--engine-url` name, else `TRAILGREP_ENGINE
 `TRAILGREP_ENGINE_URL`, else the built-in engine with its folder in the data
 directory. The exit status is 1 when the engine does not answer.
 
-The row `chunk reader` is printed for the built-in engine only. It says which code
-reads chunks: `native (the library written in Rust)`, `Python`, or
-`Python (the reference format)`. With `--json` it is `chunk_reader`: `native`,
-`python` or `reference`. [The chunk engine](../operations/chunk-engine.md) says how
-to choose.
+The rows `chunk reader` and `chunk writer` are printed for the built-in engine only.
+They say which code reads chunks and which writes them:
+`native (the library written in Rust)`, `Python`, or `Python (the reference format)`.
+With `--json` they are `chunk_reader` and `chunk_writer`: `native`, `python` or
+`reference`. [The chunk engine](../operations/chunk-engine.md) says how to choose.
 
 The address of a service with no engine named is refused, because the engine that is
 used then keeps a folder:

@@ -88,6 +88,31 @@ def test_the_stand_in_answers_the_store(standin):
     assert counted["bytes_in"] == 10 + 3 + 10240
 
 
+def test_the_requests_of_a_client_come_over_a_connection_that_is_kept(standin, monkeypatch):
+    _, endpoint = standin
+    store = open_store("s3://standin/kept")
+    # The old way, which a limit of 0 still gives: a connection for every request.
+    monkeypatch.setenv("TRAILGREP_BUCKET_IDLE_CONNECTIONS", "0")
+    store.put("k", b"0123456789")
+    stats(endpoint, reset=True)
+    for _ in range(40):
+        assert read_range(store, "k", 2, 3) == b"234"
+    assert store.exists("k")
+    store.put("other", b"x")
+    old = stats(endpoint)
+    assert (old["get"], old["connections"]) == (40, 42)
+    monkeypatch.delenv("TRAILGREP_BUCKET_IDLE_CONNECTIONS")
+    stats(endpoint, reset=True)
+    for _ in range(40):
+        assert read_range(store, "k", 2, 3) == b"234"
+    assert store.exists("k") and not store.exists("nope")
+    store.put("other", b"y")
+    store.delete("other")
+    assert [info.key for info in store.list()] == ["k"]
+    kept = stats(endpoint)
+    assert (kept["get"], kept["connections"]) == (40, 1)
+
+
 def test_a_listing_longer_than_a_page_is_followed(standin):
     _, endpoint = standin
     store = open_store("s3://standin/many")

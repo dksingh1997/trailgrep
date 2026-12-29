@@ -3,6 +3,7 @@ ingest nodes, and the two systemd units for nodes on plain hosts. Nothing is sta
 the commands in them are read by the real command-line parser.
 """
 
+import json
 import os
 import re
 import shlex
@@ -56,6 +57,25 @@ def plain_settings(text):
 
 
 # --------------------------------------------------------------------------- Compose
+
+
+def test_the_image_and_the_units_share_four_heaps_among_their_threads():
+    """The C library's heap for each thread keeps what the thread freed; the processes
+    are started with four heaps, and the pages that say so name the same number."""
+    dockerfile = lib.read(os.path.join(DOCKER, "Dockerfile"))
+    block = re.search(r"(?m)^ENV (?:.*\\\n)*.*$", dockerfile).group(0)
+    assert re.search(r"(?m)^\s+MALLOC_ARENA_MAX=4 \\$", block), block
+    for name in ("trailgrep.service", "trailgrep-search-node.service",
+                 "trailgrep-ingest-node.service"):
+        unit = lib.read(os.path.join(SYSTEMD, name))
+        assert "\nEnvironment=MALLOC_ARENA_MAX=4\n" in unit, name
+        # The file of settings is read first in the unit, and what it says wins.
+        assert unit.index("EnvironmentFile=") < unit.index("Environment=MALLOC_ARENA_MAX")
+    settings = json.loads(lib.read(os.path.join(lib.ROOT, "docs", "architecture",
+                                                "cluster-settings.json")))
+    assert settings["server"]["process"]["MALLOC_ARENA_MAX"]["value"] == 4
+    page = lib.read(os.path.join(lib.ROOT, "docs", "site", "operations", "several-machines.md"))
+    assert "`MALLOC_ARENA_MAX=4`" in page
 
 
 def test_the_cluster_file_has_one_server_readers_and_writers():

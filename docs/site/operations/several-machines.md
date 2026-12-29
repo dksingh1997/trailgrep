@@ -102,11 +102,15 @@ is the same as without nodes.
 | `TRAILGREP_CLUSTER_KEY` | Server and every search node | none | The key requests between them are signed with. At least 16 characters, the same everywhere |
 | `TRAILGREP_CHUNK_SEARCH_NODES` | Server | none | The search nodes, as `http://host:port` addresses separated by commas. A host name that resolves to several addresses stands for all of them |
 | `TRAILGREP_CHUNK_SEARCH_NODE_TIMEOUT` | Server | `120` | Seconds the server waits for one node before it gives its chunks to the others |
+| `TRAILGREP_CHUNK_SEARCH_NODE_CONNECT_TIMEOUT` | Server | `3` | Seconds a node has to take a connection, never more than the timeout above. A node whose machine is gone is silent, it does not refuse |
+| `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` | Server | `2` | Seconds between two looks of a search at the nodes it waits for. A node that does not answer `/healthz` twice in a row is given up at once; so is one that missed a single look, once another node has answered for it. `0`: never looked at |
+| `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` | Server | `5` | Once a node has answered, or one was asked nothing: seconds without another answer before what the slower nodes still owe is also asked of such a node, and of a further one when that one is silent as long. What a node owes that missed a look is asked of one at once. `0`: never |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` | Server | The processors less one, at most 8 | Worker processes of the server itself. They read when no search node answers |
 | `TRAILGREP_CHUNK_GROUP_VALUES` | Server and every search node | `2048` | The most different values of a filter's fields in a chunk that are checked one by one. A chunk with more is answered through the words of the filter. It changes no answer |
 | `--listen` | Search node | `127.0.0.1:8291` | The address the node listens on |
 | `--workers` | Search node | `TRAILGREP_CHUNK_SCAN_WORKERS` in the environment of the node, else one for each processor of its machine, at most 64 | Processes of the node that read chunks, from 0 to 64 |
 | `TRAILGREP_CHUNK_CACHE_DIR`, `TRAILGREP_CHUNK_CACHE_BYTES` | Search node | A temporary folder, `8GiB` | Where a node keeps what it read from the bucket, and how much |
+| `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` | Search node | `8MiB` | How many bytes of whole replies a node keeps in memory for exact repeats of a request, as bytes or with a unit. `0` keeps none |
 
 To add a search node, start it and add its address to `TRAILGREP_CHUNK_SEARCH_NODES`.
 When the list holds one host name for all nodes, such as the name of a service in a
@@ -122,10 +126,41 @@ The signed `GET /v1/stats` response includes `scan_cache`. Its `hits` count
 reused answers, `shared` counts requests that joined a scan already running, and
 `misses` counts new scans, all measured in chunks. Check these alongside latency
 for first-time queries. A high hit rate can hide the cost of a cold scan.
+`hung_up` counts the answers a node had nowhere to send, because the server had
+closed the connection: it gave the node up, or took the answer of another node
+first. A number that keeps rising means the node is often the slow one.
 
-Each node retains up to 64 MiB of encoded answers in memory, separate from the
-disk cache above. Allow additional memory for Python objects, active requests
-and workers. Restarting a node clears the in-memory cache.
+For an aggregation a node answers with the different values of each chunk and how
+many events have each, not with one entry for each event, so the server's memory
+does not grow with the number of events it counts. The exceptions are `percentiles`,
+and a sum or an average of numbers with fractions: those need every event in the
+order it came in, and the server then holds a number for each matching event while
+it answers. Its memory grows with the size of such a search, so give the server
+room for the largest one you expect to run.
+
+The image and the unit files set `MALLOC_ARENA_MAX=4`. It is a setting of the C
+library, not of Trailgrep: by itself the C library keeps a heap for each thread, up to
+eight for every processor, and what a thread has freed stays with its heap. The server
+reads the answers of the nodes on up to 64 threads. With eight searches at once on a
+24 GB index and three nodes it held 840 to 930 MB with a heap for each thread and 450
+to 580 MB with four heaps, and answered as many searches. Set another number in the
+environment when you measure that it suits your machine better; `0` is the C library's
+own choice.
+
+Each node keeps up to 64 MiB of per-chunk scan answers. An additional 8 MiB
+stores encoded replies for exact repeats of an entire scan or page request.
+`TRAILGREP_CHUNK_REPLY_CACHE_BYTES` sets that size, and `0` turns this second
+cache off. It holds up to 512 replies, each at most 512 KiB, so it never holds
+more than 256 MiB whatever the setting. Its `reply_cache` counters measure
+requests, while `scan_cache` counts chunks only when the full reply was
+unavailable. Both report `entries` and `bytes`, and `reply_cache` reports its
+`limit`.
+
+The planner still discovers the live segments for each query. A change to the
+requested segments, rows, order, query or footer version changes the cache key.
+The node authenticates each request and signs each response. A restart clears
+both in-memory caches. Allow separate space for the disk cache, Python objects,
+active requests and workers.
 
 ## Ingest nodes
 
@@ -160,7 +195,18 @@ alone, and no file is ingested twice.
 
 To add an ingest node, start the same command on another machine. To take one away,
 stop it with Ctrl-C or `SIGTERM`: it writes down how far it got and lets go of its
-parts, and another node goes on at once.
+parts, and another node goes on at once. A node that is told to stop while it still
+starts has nothing to write down and leaves at once with status 143.
+
+A worker process tidies an index on a thread of its own, after the request that
+stored the events has answered: it merges small segments, removes the segments a
+merge replaced, names new segments in the commit record and writes the footers
+object. At most one further round waits for an index. A worker finishes what waits
+before it ends, so a node that is stopped can take as long as one merge to go. A
+worker that is killed while it merges loses nothing: another writer merges what
+gathered once its merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
+in the environment of a node to have its workers tidy before each request answers, as
+the server does. A value other than `1` or `0` stops the node when it starts.
 
 Every node of a job has to be started with the same path, source type, index and
 number of parts. A node that is started with other ones under the same job name stops
@@ -195,9 +241,16 @@ so stop every node of a job before you upgrade them.
 |---|---|
 | A search node stops answering | It gets no chunks until it answers again. The server looks every 10 seconds |
 | A search node fails in the middle of a search | Its chunks go to the other nodes in the same search. The search does not fail |
+| A search node is frozen, or its machine hangs, while a search waits for it | The search asks it every `TRAILGREP_CHUNK_SEARCH_NODE_PROBE_SECONDS` (2) whether it is there. Its chunks are asked of another node after the first look it misses, and it is given up when that node answers or it misses a second look |
+| A search node is there and slow, or one request of it hangs | After `TRAILGREP_CHUNK_SEARCH_NODE_HEDGE_SECONDS` (5) its chunks are also asked of another node, and of a third when the second is as slow. The first answer is used. The node stays in the list |
+| The store closes a connection that a node kept for its next request | A node looks at a kept connection before it writes to it, and opens a new one when the store has closed it. A read that was written at the same moment is sent once more; a write is tried again as after any failure. No search and no ingest call fails |
+| The store is away for some seconds: it restarts, or the network to it is down | Every request to it is sent again, 5 times in all (`TRAILGREP_BUCKET_ATTEMPTS`), with waits that add up to 3.75 to 7.5 seconds. A store that is back within 3.75 seconds fails no search and no ingest call. One that is away for longer fails those that were under way: a search answers with an error, and a batch is sent again by whoever sent it. More attempts cover a longer time: 8 cover 25 seconds. [Chunk engine](chunk-engine.md) has the table under "When the store does not answer" |
+| The connection to the bucket drops while a search reads a part of a segment | The rest of that part is asked for again, of the same version, three times at most (`TRAILGREP_BUCKET_BODY_RESUMES`). The search does not fail |
+| A worker process of a search node is killed, as the system does to a process that takes too much memory | Under a search, the node reads the chunks of that request itself. The next search gets a new set of worker processes, also when the worker was killed between two searches |
 | Every search node is gone | The worker processes of the server read the chunks. The search is slower and does not fail |
 | An ingest node is stopped | It writes its progress and releases its parts. Another node goes on at once, in the middle of the file |
 | An ingest node is killed, or its machine is lost | Its parts are free after `--lease-seconds`. Another node goes on after the last request that was written down |
+| An ingest node is held up for longer than `--lease-seconds`: its container was frozen, its machine slept | It sends nothing more for the part and another node goes on after the last request that was written down. The node says that it lost the lease, takes another part, and leaves with status 0 when it is stopped |
 | An ingest node is killed while it merges segments | The other nodes go on writing and do not merge until its merge lease ends, 95 seconds after it was last renewed. Then one of them merges what gathered |
 | A node or the server is held up while it merges or removes events, for longer than its lease | Another machine takes the lease and rewrites the index. The commit record of the first one is refused with status 409, and what it wrote is removed. Run again, its merge or deletion starts from the index as it is now |
 | The upload of a merged segment gets no answer and arrives later | No commit record names the segment. It is not read, and it is removed an hour later |
@@ -215,6 +268,7 @@ so stop every node of a job before you upgrade them.
 | The index is deleted, or deleted and created again, while a job has files written down as done | The nodes of the job ingest nothing and say so. Stop them, run the command once with `--forget`, and start them again |
 | A file is replaced or written to after it was listed | It is left out and counted as `changed`. The next look at the source ingests what is there then |
 | The bucket cannot be reached by an ingest node | The request is tried again every 5 seconds. After five failures in a row the worker process ends, and the node ends with status 1 |
+| A worker process of an ingest node is killed, as the system does to a process that takes too much memory | The node starts another in its place and says so on its standard error, at most `TRAILGREP_INGEST_WORKER_RESTARTS` times (5) and 5 seconds apart. What the worker held is ingested by another when its lease runs out. After the last allowed start the node goes on with the workers it has and ends with status 1 |
 | A file cannot be read | It is tried three times, marked failed and left. `trailgrep node status` counts it, and the node ends with status 1 |
 | The server stops | Searches and detections stop until it runs again. Ingest nodes go on |
 
@@ -243,6 +297,10 @@ A node starts as many worker processes as its machine has processors. A worker
 process decodes and filters chunks, or parses and compresses events, and that keeps
 one processor busy. It waits for the bucket in threads of its own, 16 unless
 `TRAILGREP_CHUNK_FETCH_THREADS` says otherwise, so waiting needs no further process.
+Each process keeps the connections of those threads open for the next request, up to
+`TRAILGREP_BUCKET_IDLE_CONNECTIONS` (16) for 4 seconds
+(`TRAILGREP_BUCKET_IDLE_SECONDS`), and opens no connection for a request while one is
+kept.
 
 More processes than processors add nothing. Twice the processors plus one is the usual
 number for processes that mostly wait. It was measured: 29 processes on 14 processors
@@ -252,6 +310,7 @@ searched as fast as 14, to within 4%, and ingested as fast as 10.
 |---|---|---|
 | `--workers` of a search node, or `TRAILGREP_CHUNK_SCAN_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well |
 | `--workers` of an ingest node, or `TRAILGREP_INGEST_WORKERS` in its environment | One for each processor, at most 64 | The machine has other work as well, or the job is a handful of files |
+| `TRAILGREP_INGEST_WORKER_RESTARTS` in the environment of an ingest node | `5`, from 0 to 1000 | Something else restarts the whole node when a worker is lost (`0`: a lost worker is not started again and the node ends with status 1), or workers are killed often and the node should keep starting them |
 | `TRAILGREP_CHUNK_SCAN_WORKERS` of the server | The processors less one, at most 8 | The server reads chunks itself and its machine has more than 9 processors |
 
 A search node that also has to hold other work, or a machine that runs a search node
@@ -625,6 +684,14 @@ not found. The figures are in `bench/results/chunk-engine-containers.json`.
   same time wait their turn at each node.
 - The server plans every search and reads the word index itself. Search nodes add
   reading capacity; they do not make a search that reads few chunks faster.
+- For a `percentiles`, and for a `sum`, `avg` or `stats` over values with a fraction,
+  a search node sends one number for each matching event and the server holds them
+  until the search ends: four bytes an event. The other aggregations are answered
+  from counts.
+- A search lists the index in the bucket before it asks a search node. While the
+  bucket does not answer, searches wait for it. In the failure drills the bucket was
+  frozen for 12 and 15 seconds: the searches of that time took that long, and none
+  failed or was wrong.
 - Detection rules that look at each event as it arrives are fed the events the server
   ingests, not the events ingest nodes write. Once a minute the server compares, for
   each index such a rule reads and each minute, what the rules were fed with what the

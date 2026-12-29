@@ -32,6 +32,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -45,7 +46,7 @@ from ..engine.chunk.segment import Vanished
 from . import signing, wire
 
 __all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
-           "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES"]
+           "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES", "REPLY_CACHE_VARIABLE"]
 
 DEFAULT_PORT = 8291
 SCAN_PATH, PAGE_PATH, HEALTH_PATH, STATS_PATH = "/v1/scan", "/v1/page", "/healthz", "/v1/stats"
@@ -62,6 +63,63 @@ _JOBS = itertools.count(1)
 _SCAN_BYTES = 64 << 20
 _SCAN_ENTRIES = 65536
 _SCAN_ITEM_BYTES = 256 << 10
+#: How many bytes of whole replies a node keeps (`_Replies`): a number of bytes or a
+#: size such as `8MiB`, as `TRAILGREP_CHUNK_CACHE_BYTES` is written. `0` keeps none:
+#: every request is then answered from the chunks, or from the scans of `_Scans`.
+REPLY_CACHE_VARIABLE = "TRAILGREP_CHUNK_REPLY_CACHE_BYTES"
+_REPLY_BYTES = 8 << 20
+#: Fixed: the most replies kept and the largest one that is kept. Together they bound
+#: what the setting above can make a node hold, at 256 MiB.
+_REPLY_ENTRIES = 512
+_REPLY_ITEM_BYTES = 512 << 10
+
+
+class _Replies:
+    """Encoded answers for exact batches of immutable chunks on one node.
+
+    The planner still discovers the live segments and sends every RPC. The key
+    includes the operation and all the wire bytes, including the ordered items,
+    segment identities, row selectors, scan flags, query and footer versions.
+    Store only the reply body. Sign it for the current authenticated request.
+    """
+
+    def __init__(self, limit: Optional[int] = None) -> None:
+        #: The most bytes kept: None is `_REPLY_BYTES`, 0 keeps no reply.
+        self.limit = limit
+        self.lock = threading.Lock()
+        self.saved: OrderedDict[Tuple[str, bytes], Tuple[bytes, int]] = OrderedDict()
+        self.size = self.hits = self.misses = 0
+
+    def _most(self) -> int:
+        return _REPLY_BYTES if self.limit is None else self.limit
+
+    def get(self, key: Tuple[str, bytes]) -> Optional[Tuple[bytes, int]]:
+        with self.lock:
+            item = self.saved.get(key)
+            if item is None:
+                self.misses += 1
+            else:
+                self.saved.move_to_end(key)
+                self.hits += 1
+            return item
+
+    def put(self, key: Tuple[str, bytes], data: bytes, chunks: int) -> None:
+        most = self._most()
+        if len(data) > min(most, _REPLY_ITEM_BYTES):
+            return
+        with self.lock:
+            # Another request can have filled this entry while we were reading.
+            if key in self.saved:
+                return
+            self.saved[key] = data, chunks
+            self.size += len(data)
+            while self.size > most or len(self.saved) > _REPLY_ENTRIES:
+                self.size -= len(self.saved.popitem(last=False)[1][0])
+
+    def stats(self) -> Dict[str, int]:
+        with self.lock:
+            return {"hits": self.hits, "misses": self.misses,
+                    "entries": len(self.saved), "bytes": self.size, "limit": self._most()}
 
 
 class _Scans:
@@ -82,7 +140,9 @@ class _Scans:
     def read(self, payload: Any, items: List[Any], run: Any) -> List[Any]:
         # Hash each item with the complete packed body, preserving key order.
         # Never retain the request, including a potentially very large query.
-        body = hashlib.sha256(wire.dumps(payload["body"])).digest()
+        # Weighed answers (`search.scan_chunk`) are other answers than plain ones.
+        body = hashlib.sha256(wire.dumps(payload["body"])
+                              + (b"\0weigh" if payload.get("weigh") is True else b"")).digest()
         keys = [hashlib.sha256(body + wire.dumps(item)).digest() for item in payload["items"]]
         flight: Future = Future()
         owned: List[bytes] = []
@@ -145,10 +205,13 @@ class SearchNode(object):
 
     engine: a chunk engine at the address the planner's engine has.
     key: the cluster key. workers: worker processes; fewer than 2 reads in the
-    process itself, one request at a time.
+    process itself, one request at a time. reply_cache_bytes: how many bytes of
+    whole replies are kept (None: what `TRAILGREP_CHUNK_REPLY_CACHE_BYTES` says, 8 MiB
+    when it is not set; 0: none).
     """
 
-    def __init__(self, engine: Any, key: bytes, workers: Optional[int] = None) -> None:
+    def __init__(self, engine: Any, key: bytes, workers: Optional[int] = None,
+                 reply_cache_bytes: Any = None) -> None:
         if getattr(engine, "name", None) != "chunk":
             raise ValueError("a search node reads the indexes of the chunk engine: set "
                              "TRAILGREP_ENGINE=chunk and the engine address the server has")
@@ -162,8 +225,14 @@ class SearchNode(object):
         self._fan: Optional[fanout.Fan] = None
         self._fan_lock = threading.Lock()
         self._scans = _Scans()
+        # A size that is none is an `EngineError`, when the node starts.
+        from ..engine.chunk.remote import _size
+
+        self._replies = _Replies(_size(reply_cache_bytes, REPLY_CACHE_VARIABLE, _REPLY_BYTES))
+        #: `hung_up`: the asker closed the connection before its answer was written
+        #: (a planner that gave up on this node, or asked another one as well).
         self._counts = {"scans": 0, "pages": 0, "chunks": 0, "refused": 0, "failed": 0,
-                        "busy_seconds": 0.0}
+                        "hung_up": 0, "busy_seconds": 0.0}
         self._count_lock = threading.Lock()
         self.started = time.time()
 
@@ -227,8 +296,11 @@ class SearchNode(object):
                 # The bucket object the readers of this process share.
                 open_bucket(bucket.spec).install_footers(group, named[0], named[1],
                                                          sorted(wanted[group].items()))
-            warm([(fanout._segment(locator, self.engine.formats), ordinal)
-                  for locator, ordinal in pairs])
+            segments = [(fanout._segment(locator, self.engine.formats), ordinal)
+                        for locator, ordinal in pairs]
+        # Keep strong references to these immutable segments after leaving the
+        # process-wide LRU lock. Network transfers for unrelated scans can overlap.
+        warm(segments)
 
     def _count(self, name: str, amount: Any = 1) -> None:
         with self._count_lock:
@@ -238,8 +310,12 @@ class SearchNode(object):
 
     def scan(self, payload: Any) -> Any:
         """`{"body": ..., "items": [[segment, size, chunk, index, inside, within,
-        paged], ...]}` to the packed answers, in the order of the items."""
+        paged], ...]}` to the packed answers, in the order of the items. With
+        `"weigh": true` the aggregation documents of a chunk come with the number of
+        events each stands for, and not once per event (`search.scan_chunk`): a
+        planner that can read that asks for it."""
         started = time.monotonic()
+        weigh = payload.get("weigh") is True
         body = wire.unpack(payload["body"])
         if not isinstance(body, dict):
             raise wire.WireError("the body of a search is an object")
@@ -248,22 +324,24 @@ class SearchNode(object):
                  for key, size, ordinal, index, inside, within, paged in payload["items"]]
         footers = payload.get("footers")
         self._check_footers(items, footers)
-        results = self._scans.read(payload, items, lambda todo: self._scan(body, todo, footers))
+        results = self._scans.read(payload, items,
+                                   lambda todo: self._scan(body, todo, footers, weigh))
         self._count("scans")
         self._count("chunks", len(items))
         self._count("busy_seconds", time.monotonic() - started)
         return results
 
-    def _scan(self, body: Dict[str, Any], items: List[Any], footers: Any) -> List[Any]:
+    def _scan(self, body: Dict[str, Any], items: List[Any], footers: Any,
+              weigh: bool = False) -> List[Any]:
         self._warm([(item[0], item[1]) for item in items], footers)
         results = None
         pool = self._pool()
         if pool is not None:
-            results = pool.scan(body, items)
+            results = pool.scan(body, items, weigh)
         if results is None:
             with _SERIAL:
                 results = fanout.scan(("node-%d-%d" % (os.getpid(), next(_JOBS)), body,
-                                       self.reference, items))
+                                       self.reference, items, weigh))
         return wire.pack_scanned(results)
 
     def page(self, payload: Any) -> Any:
@@ -295,6 +373,7 @@ class SearchNode(object):
             out: Dict[str, Any] = dict(self._counts)
         out["busy_seconds"] = round(out["busy_seconds"], 3)
         out["scan_cache"] = self._scans.stats()
+        out["reply_cache"] = self._replies.stats()
         out["workers"] = max(1, self.workers)
         out["uptime_seconds"] = round(time.time() - self.started, 1)
         bucket = self.engine.bucket
@@ -305,6 +384,29 @@ class SearchNode(object):
 
             out["bucket"] = open_bucket(bucket.spec).stats()
         return out
+
+    def encoded_answer(self, path: str, body: bytes) -> bytes:
+        """Only called after authenticating a POST. Never reuse errors or signatures."""
+        key = (path, hashlib.sha256(body).digest())
+        hit = self._replies.get(key)
+        if hit is not None:
+            data, chunks = hit
+            self._count("scans" if path == SCAN_PATH else "pages")
+            self._count("chunks", chunks)
+            return data
+        try:
+            payload = wire.loads(body)
+            answer = self.answer(path, payload)
+            data = wire.dumps(answer)
+        except wire.WireError as err:
+            return wire.dumps({"error": {"kind": "wire", "message": str(err)}})
+        results = answer.get("results")
+        if isinstance(results, list) and results and len(results) == len(payload["items"]):
+            if path == SCAN_PATH or (path == PAGE_PATH and all(
+                    isinstance(rows, list) and len(rows) == len(item[4])
+                    for rows, item in zip(results, payload["items"]))):
+                self._replies.put(key, data, len(results))
+        return data
 
     def answer(self, path: str, payload: Any) -> Dict[str, Any]:
         """The answer to a signed request, as `{"results": ...}` or `{"error": ...}`.
@@ -404,12 +506,8 @@ class _Handler(BaseHTTPRequestHandler):
         signature = self._signed("POST", body)
         if signature is None:
             return
-        try:
-            payload = wire.loads(body)
-        except wire.WireError as err:
-            self._reply(signature, {"error": {"kind": "wire", "message": str(err)}})
-            return
-        self._reply(signature, node.answer(self.path, payload))
+        data = node.encoded_answer(self.path, body)
+        self._send(200, data, signing.sign_reply(node.key, signature, 200, data))
 
 
 class _Server(ThreadingHTTPServer):
@@ -420,6 +518,14 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, address: Tuple[str, int], node: SearchNode) -> None:
         ThreadingHTTPServer.__init__(self, address, _Handler)
         self.node = node
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A planner that waits no longer for this node hangs up, and the answer then
+        # has nowhere to go. That is counted; it is not a fault of the node to print.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionError, TimeoutError)):
+            self.node._count("hung_up")
+            return
+        ThreadingHTTPServer.handle_error(self, request, client_address)
 
 
 def make_server(node: SearchNode, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> Any:
