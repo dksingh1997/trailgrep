@@ -15,7 +15,12 @@ prefix before saving the settled offsets, so a pre-receipt index cannot
 satisfy a checkpoint from after that exact same receipt.
 
 Generations fence delayed writes. Only the current holder writes its key and
-a late PUT from an earlier holder cannot replace a newer holder's record.
+a late PUT from an earlier holder cannot replace a newer holder's record. That
+holds only once the newer holder has a record of its own: a holder therefore
+writes its key, with the value it found, before the first checkpoint of its
+generation (`claim`). Until then the newest key is still the former holder's,
+and a write of that holder that arrives late would speak for the part while
+the checkpoint no longer says what it was about to publish.
 """
 
 from __future__ import annotations
@@ -23,6 +28,11 @@ from __future__ import annotations
 from typing import Any, List, Optional
 
 from ..objstore import LocalStore, read_current
+
+
+#: The record of a holder whose part has published nothing yet. A publication
+#: always holds a "/" (epoch, segment), so this cannot be taken for one.
+NOTHING = b"-"
 
 
 class IndexProgress:
@@ -53,7 +63,21 @@ class IndexProgress:
         return sorted(info.key for info in self.store.list(self.prefix + part))
 
     def current(self, keys: List[str]) -> Optional[bytes]:
-        return read_current(self.store, keys[-1]) if keys else None
+        """What the newest record says; None when the part has published nothing."""
+        if not keys:
+            return None
+        found = read_current(self.store, keys[-1])
+        return None if found == NOTHING else found
+
+    def newest(self, keys: List[str]) -> int:
+        """The greatest generation among the records of one part (`keys(part + ".g")`);
+        0 when there is none that says its number."""
+        found = 0
+        for key in keys:
+            number = key.rsplit(".g", 1)[-1]
+            if number.isdigit():
+                found = max(found, int(number))
+        return found
 
     def advance(self, generation: str, value: bytes, prior: List[str]) -> None:
         key = self.prefix + generation

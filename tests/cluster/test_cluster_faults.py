@@ -1142,10 +1142,16 @@ def test_index_and_progress_must_be_from_the_same_snapshot(tmp_path, later_index
 @pytest.mark.parametrize("as_bucket", [False, True])
 @pytest.mark.parametrize("written", [False, True])
 @pytest.mark.parametrize("failure", [Killed, OSError])
-@pytest.mark.parametrize("cut_at", [2, 3], ids=["settle", "next-reservation"])
+@pytest.mark.parametrize("cut_at", [1, 2, 3, 4],
+                         ids=["claim", "reservation", "settle", "next-reservation"])
 def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure, written,
                                                   as_bucket, cut_at):
+    """The record a holder keeps with the index is written four times before its
+    second segment: its own record before the first checkpoint, the reservation
+    of the first segment, its settlement, and the next reservation. Cut at any of
+    them, written or not, the next holder goes on and every event is there once."""
     wanted = fill(tmp_path, objects=1, per_object=3 * BATCH + 5)
+    published = BATCH if cut_at > 2 else 0
     settings = one_part(tmp_path)
     settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
     clock = Clock()
@@ -1169,12 +1175,15 @@ def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure
             except failure:
                 pass
         assert len(attempts) == cut_at
-        assert sequences(tmp_path) == wanted[:BATCH]
+        assert attempts[0] == ingestnode.NOTHING, "the holder's own record comes first"
+        assert [value.startswith(b"pending/") for value in attempts[1:]] \
+            == [True, False, True][:cut_at - 1]
+        assert sequences(tmp_path) == wanted[:published]
     finally:
         claimer.engine.close()
     clock.now += 70
     again = run(settings, clock=clock)
-    assert again["ok"] and again["events"] == len(wanted) - BATCH, again
+    assert again["ok"] and again["events"] == len(wanted) - published, again
     assert sequences(tmp_path) == wanted
     assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
 
@@ -1253,7 +1262,9 @@ def test_settled_job_rejects_index_from_before_its_last_receipt(tmp_path, monkey
 
     def snapshot(self, generation, value, prior):
         advance(self, generation, value, prior)
-        if not copy.exists():
+        # The holder's own record comes first and names no segment: the copy is
+        # the one that has the reservation and not yet the segment.
+        if not copy.exists() and value.startswith(b"pending/"):
             shutil.copytree(chunks, copy)
 
     with monkeypatch.context() as patch:
@@ -1265,6 +1276,8 @@ def test_settled_job_rejects_index_from_before_its_last_receipt(tmp_path, monkey
             shutil.rmtree(chunks / folder.name)
             shutil.copytree(folder, chunks / folder.name)
     assert sequences(tmp_path) == []
+    marker, = chunks.rglob("ingested.*")
+    assert marker.read_bytes().startswith(b"pending/")
     refused(run(settings), "StaleJob", "checkpoint", "restore")
     assert sequences(tmp_path) == []
 
@@ -1274,9 +1287,12 @@ def test_resolving_one_file_settles_the_whole_shared_receipt(tmp_path, monkeypat
     settings = one_part(tmp_path)
     advance = ingestnode.IndexProgress.advance
 
+    reserved = []
+
     def interrupt_settlement(self, generation, value, prior):
-        if not value.startswith(b"pending/"):
+        if reserved and not value.startswith(b"pending/"):
             raise Killed("after acknowledgement")
+        reserved.extend([value] if value.startswith(b"pending/") else [])
         advance(self, generation, value, prior)
 
     clock = Clock()
@@ -1305,6 +1321,174 @@ def test_resolving_one_file_settles_the_whole_shared_receipt(tmp_path, monkeypat
     assert not marker.read_bytes().startswith(b"pending/")
     (tmp_path / "moved").rename(missing)
     assert run(settings, clock=clock)["ok"]
+    assert sequences(tmp_path) == wanted
+
+
+def _holder(settings, clock, **options):
+    """What a claimer of the job reports when it runs after the lease of the holder
+    before it has run out."""
+    clock.now += 70
+    return run(settings, clock=clock, **options)
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+@pytest.mark.parametrize("published", [True, False])
+def test_a_late_index_record_of_a_former_holder_does_not_take_the_part_back(
+        tmp_path, monkeypatch, published, as_bucket):
+    """Never: a part that no holder can work on again, because a write of a former
+    holder reached the store late.
+
+    A holder saves the checkpoint of the segment it is about to publish, and its
+    record with the index is still on its way when the node stops: it has an error,
+    the store applies the write later. The next holder finds the segment was never
+    published, writes that down and stops before it publishes anything itself. Then
+    the late write arrives. It lands on the generation of the former holder, which
+    is not the newest record any more, because the next holder wrote its own before
+    its first checkpoint."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    clock = Clock()
+    before = 0
+    if published:
+        stop = threading.Event()
+        send = ingestnode._Guarded.ingest
+
+        def once(self, index, events):
+            reply = send(self, index, events)
+            stop.set()
+            return reply
+
+        with monkeypatch.context() as first:
+            first.setattr(ingestnode._Guarded, "ingest", once)
+            report = Claimer(settings, stop, clock=clock).run()
+        assert report["ok"] and report["events"] == BATCH, report
+        before = BATCH
+
+    advance = ingestnode.IndexProgress.advance
+    late = []
+    stop = threading.Event()
+
+    def held_up(self, generation, value, prior):
+        if value.startswith(b"pending/") and not late:
+            late.append((self.store, self.prefix + generation, value))
+            stop.set()                      # the node is stopped while its write is under way
+            raise OSError("timed out")
+        advance(self, generation, value, prior)
+
+    clock.now += 70
+    with monkeypatch.context() as former:
+        former.setattr(ingestnode.IndexProgress, "advance", held_up)
+        report = Claimer(settings, stop, clock=clock).run()
+    assert not report["ok"] and report["events"] == 0 and len(late) == 1, report
+    assert sequences(tmp_path) == wanted[:before]
+
+    stop = threading.Event()
+
+    def not_sent(self, index, events):
+        stop.set()
+        raise OSError("stopped before its own publication")
+
+    clock.now += 70
+    with monkeypatch.context() as next_holder:
+        next_holder.setattr(ingestnode._Guarded, "ingest", not_sent)
+        report = Claimer(settings, stop, clock=clock).run()
+    assert report["events"] == 0, report
+    state, = (tmp_path / "chunks").rglob("*.state.json")
+    assert "pending" not in json.loads(state.read_bytes()), "the receipt is settled"
+
+    store, key, value = late[0]
+    store.put(key, value)                   # the write of the former holder arrives
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 2
+
+    for expected in (len(wanted) - before, 0, 0):
+        report = _holder(settings, clock)
+        assert report["ok"] and report["events"] == expected, report
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+
+
+def test_a_holder_writes_its_own_index_record_before_its_first_checkpoint(tmp_path, monkeypatch):
+    """The order that keeps a late write of a former holder below the newest record:
+    the record of the generation, then its checkpoint. And only a holder that has
+    something to write down leaves one."""
+    fill(tmp_path, objects=1, per_object=2 * BATCH)
+    settings = one_part(tmp_path)
+    clock = Clock()
+    order = []
+    advance = ingestnode.IndexProgress.advance
+    put = LocalStore.put
+
+    def record(self, generation, value, prior):
+        order.append(("index", generation.rsplit(".g", 1)[-1], value))
+        advance(self, generation, value, prior)
+
+    def write(self, key, data, *more, **options):
+        if key.endswith(".state.json"):
+            order.append(("state", key.rsplit(".g", 1)[-1][:10], None))
+        return put(self, key, data, *more, **options)
+
+    monkeypatch.setattr(ingestnode.IndexProgress, "advance", record)
+    monkeypatch.setattr(LocalStore, "put", write)
+    _ingest_batches(tmp_path, 1, settings)
+    assert order[0] == ("index", "0000000001", ingestnode.NOTHING)
+    assert order[1][:2] == ("state", "0000000001")
+    assert order[2][0] == "index" and order[2][2].startswith(b"pending/")
+    del order[:]
+    assert _holder(settings, clock)["events"] == BATCH
+    kind, generation, value = order[0]
+    assert (kind, generation) == ("index", "0000000002")
+    assert value != ingestnode.NOTHING and not value.startswith(b"pending/"), \
+        "it says what the part was found to have published"
+    assert order[1][:2] == ("state", "0000000002")
+    del order[:]
+    # Nothing is left: a holder that writes nothing down leaves no record either.
+    assert _holder(settings, clock)["events"] == 0
+    assert order == []
+
+
+def test_index_records_stay_ahead_after_a_copy_without_leases(tmp_path, monkeypatch):
+    """A holder can stop between its own index record and its first checkpoint.
+    Its record then has a generation no checkpoint has. A copy of the stores that
+    leaves the leases out starts their numbers again: the next holder must not
+    write below that record, or the old one would be read as the newest for ever."""
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    clock = Clock()
+    _ingest_batches(tmp_path, 1, settings)
+    advance = ingestnode.IndexProgress.advance
+
+    def die_after(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        raise Killed("between the index record and the checkpoint")
+
+    for _ in range(2):
+        claimer = Claimer(settings, threading.Event(), clock=clock)
+        claimer.open()
+        clock.now += 70
+        try:
+            with monkeypatch.context() as cut:
+                cut.setattr(ingestnode.IndexProgress, "advance", die_after)
+                with pytest.raises(Killed):
+                    claimer._pass(ingestnode._new_report())
+        finally:
+            claimer.engine.close()
+    chunks = tmp_path / "chunks"
+    marker, = chunks.rglob("ingested.*")
+    assert marker.name.endswith(".g0000000003")
+    state, = chunks.rglob("*.state.json")
+    assert ".g0000000001." in state.name
+    for lease in list(chunks.rglob("*.lease.*")):
+        lease.unlink()
+    report = _holder(settings, clock)
+    assert report["ok"] and report["events"] == len(wanted) - BATCH, report
+    marker, = chunks.rglob("ingested.*")
+    assert marker.name.endswith(".g0000000004")
+    witness, = chunks.rglob("*.checkpoint.*")
+    assert ".g0000000004." in witness.name
+    for _ in range(2):
+        report = _holder(settings, clock)
+        assert report["ok"] and report["events"] == 0, report
     assert sequences(tmp_path) == wanted
 
 

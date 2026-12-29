@@ -37,8 +37,9 @@ What happens when a claimer stops:
 
 What the holder of a part writes down is not taken back by a holder before it.
 Each holder writes a state object of its own, named with its lease number or,
-when a restore reset lease numbering, one above the last state generation. What the part has got to is what all of its state objects say
-together: for each file the furthest that any holder wrote down
+when a restore reset lease numbering, one above the last generation that a state
+object or a record with the index has. What the part has got to is what all of its
+state objects say together: for each file the furthest that any holder wrote down
 (`_PartState.load`). A write of a former holder that arrives late, after the next
 holder has written, therefore changes nothing a reader sees: it can add what the
 engine accepted, and cannot remove what the next holder added. A holder removes the
@@ -87,7 +88,7 @@ from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner
                       compile_rule)
 from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
 from . import telemetry, writerlimits, writerwatch
-from .indexprogress import IndexProgress
+from .indexprogress import NOTHING, IndexProgress
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
@@ -383,6 +384,8 @@ class _PartState(object):
         self._publication: Optional[str] = None
         self._publishing: Optional[str] = None
         self._provisional = False
+        #: Whether this generation has its own record with the index (`_claim_index`).
+        self._claimed = False
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -505,6 +508,16 @@ class _PartState(object):
             return True
         self._index = index
         self._prior = index.keys(self.base.rsplit("/", 1)[-1] + ".g")
+        if self.own and self._protect:
+            # The record of a generation is written before its first checkpoint
+            # (`_claim_index`), so one can be there without a state object: its
+            # holder stopped in between. A copy without the leases must not put
+            # this holder's record below it, where the old one would outrank it.
+            prefix = self.base + ".g"
+            number = self.own[len(prefix):-len(_STATE)]
+            newest = index.newest(self._prior)
+            if number.isdigit() and newest >= int(number):
+                self.own = "%s%010d%s" % (prefix, newest + 1, _STATE)
         try:
             actual = index.current(self._prior)
         except FileNotFoundError:
@@ -535,8 +548,36 @@ class _PartState(object):
             self.writable = lambda: False
             raise
         self._provisional = provisional
+        self._claimed = True
         if not self.writable():
             raise _Halted("the lease ended while saving the publication checkpoint")
+
+    def _claim_index(self) -> None:
+        """Give this generation its own record with the index, saying what the part
+        was found to have published, before its first checkpoint is written.
+
+        Until a holder has a record, the newest one is the former holder's. A write
+        of that holder that arrives late (the reply was lost, the store was held up)
+        would then be read as the publication of the part, although the checkpoint
+        this holder wrote in the meantime no longer names it: every later holder
+        would refuse the part for good. With this record the late write lands on a
+        lower generation, which no reader looks at. It says nothing new, so a copy
+        of the index from before it and one from after it read the same."""
+        if self._index is None or self._claimed or not self.own or not self._protect:
+            return
+        if not self._publication:
+            value = NOTHING
+        else:
+            value = (b"pending/" if self._provisional else b"") + self._mark(self._publication)
+        generation = self.own.rsplit("/", 1)[-1][:-len(_STATE)]
+        try:
+            self._index.advance(generation, value, self._prior)
+        except BaseException:
+            # Written or not, it says what the part's checkpoint says now. Nothing
+            # more is written by this holder: the next one reads both again.
+            self.writable = lambda: False
+            raise
+        self._claimed = True
 
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
@@ -672,6 +713,10 @@ class _PartState(object):
             if self._provisional and self._publication and not any(
                     self._receipt(token) == self._publication for token in pending.values()):
                 self._advance_index(self._publication, provisional=False)
+            # Before the first checkpoint of this generation: see `_claim_index`.
+            self._claim_index()
+            if not self.writable():
+                return      # the lease ended meanwhile: as above, nothing is written
             self.store.put(self.own, json.dumps(
                 data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
             # Once per generation, after state is durable and before resolving

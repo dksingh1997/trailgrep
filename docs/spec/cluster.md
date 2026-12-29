@@ -246,6 +246,20 @@ stops that part with `StaleJob`, including when all its files look complete.
 After writing its own record the holder can remove earlier generations.
 `--forget` clears the job’s records and allows an intentional replay.
 
+Only the newest record of a part is read, so a holder needs a record of its own
+before it changes what the checkpoint says. It writes one, with the value it
+found, before the first checkpoint of its generation (`-` when the part has
+published nothing yet). That costs one more small write for each lease that
+writes something down. Without it the newest record would still be the former
+holder's, and a write of that holder that reaches the store late (a lost reply,
+a store that was held up) would be read as the part's publication after the new
+checkpoint had stopped naming it: every later holder would stop with `StaleJob`.
+With it the late write lands on a lower generation, which no reader looks at,
+and the next holder removes it. A holder that stops between its record and its
+first checkpoint leaves a record with a generation no state object has. When a
+restore omitted the leases, the next holder therefore numbers itself above the
+newest record as well as above the newest state object.
+
 The events themselves go where every ingest goes: each request to the engine becomes
 one segment object `<index id>/<id>.tgs`. Writers take no lock for that: a segment has
 a name of its own, so any number of them write at once.
