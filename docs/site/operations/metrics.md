@@ -220,6 +220,13 @@ workers survive worker replacement while the parent lives. Worker rows are
 sampled without stopping active processes. They are operational measurements,
 never a substitute for auditing the durable receipts and index.
 
+`trailgrep_writer_checkpoint_rechecks_total` counts inconclusive checkpoint reads
+before the writer takes a partition lease. The writer discards this read and must
+obtain the lease and read fresh state before it can ingest. A busy partition
+stays with its owner. Invalid state under lease increments
+`trailgrep_writer_checkpoint_failures_total` and stops that attempt without
+advancing the checkpoint. Investigate repeated rechecks even when a retry succeeds.
+
 A timed-out writer probe can disconnect before the node sends its reply.
 `trailgrep_node_scrape_disconnects_total` counts these broken or reset
 connections. Compare the counter with scrape failures and node pressure.

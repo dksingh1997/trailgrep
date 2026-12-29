@@ -152,10 +152,13 @@ def test_writer_converts_cumulative_worker_histogram_and_ignores_unknown_fields(
     cumulative = [0, 1, 2] + [3] * (len(telemetry.BUCKETS) - 2)
     text = _scrape(monkeypatch, "writer", {
         "writer_workers_alive": 3, "writer_worker_stalls_total": 2,
+        "writer_checkpoint_rechecks_total": 7, "writer_checkpoint_failures_total": 1,
         "writer_batch_duration_seconds": (cumulative, 0.065), "writer_secret": 99,
         "writer_last_commit_timestamp_seconds": 123,
     })
     assert "writer_secret" not in text
+    assert "trailgrep_writer_checkpoint_rechecks_total 7\n" in text
+    assert "trailgrep_writer_checkpoint_failures_total 1\n" in text
     assert "trailgrep_node_workers_alive 3\n" in text
     assert 'trailgrep_writer_batch_duration_seconds_bucket{le="0.025"} 2\n' in text
     assert "trailgrep_writer_batch_duration_seconds_count 3\n" in text

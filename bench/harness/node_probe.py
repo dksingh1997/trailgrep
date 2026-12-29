@@ -35,6 +35,7 @@ def probe(address: str) -> dict[str, Any]:
                         "node_workers_alive", "node_open_fds", "writer_events_committed_total",
                         "writer_last_progress_timestamp_seconds", "search_pool_active",
                         "search_pool_queued", "writer_lease_lost_total",
+                        "writer_checkpoint_rechecks_total", "writer_checkpoint_failures_total",
                         "writer_worker_stalls_total", "node_worker_restarts_total",
                         "writer_worker_restarts_total", "node_memory_oom_kills_total",
                         "node_cpu_limit_cores", "node_memory_limit_bytes",

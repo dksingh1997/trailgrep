@@ -540,14 +540,22 @@ class _PartState(object):
 
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
+        # Separate storage failures from bad checkpoint contents. Never include
+        # the body or provider error text in diagnostics.
+        message = "the state of an ingest job cannot be read: %s" % name
         try:
-            found = json.loads(read_current(self.store, name).decode("utf-8"))
+            data = read_current(self.store, name)
         except FileNotFoundError:
             return None
-        except ValueError:
-            found = None
+        except ValueError as err:
+            raise ValueError("%s (storage %s)" % (message, type(err).__name__)) from None
+        try:
+            found = json.loads(data.decode("utf-8"))
+        except ValueError as err:
+            raise ValueError("%s (%s, %d bytes)" % (
+                message, type(err).__name__, len(data))) from None
         if not isinstance(found, dict) or not isinstance(found.get("files"), dict):
-            raise ValueError("the state of an ingest job cannot be read: %s" % (name,))
+            raise ValueError("%s (invalid structure, %d bytes)" % (message, len(data)))
         return found
 
     # -- ingest.FileState ----------------------------------------------------------
@@ -1160,11 +1168,18 @@ class Claimer(object):
             state = _PartState(self.state_store, self._part(number) + _STATE,
                                self.rule.id, self.clock, epoch=self.epoch)
             state.monitor = self.monitor
-            if sign[0] is not None:
-                state.load([key for key, _ in sign[0]])
-            if not state.pending(parts[number]) and state.matches(self.index_progress):
-                self._known[number] = sign
-                continue
+            try:
+                if sign[0] is not None:
+                    state.load([key for key, _ in sign[0]])
+            except ValueError:
+                # This read only lets us skip finished parts. Another holder may
+                # still be publishing. Discard the entire speculative state, even
+                # if some files parsed, and require _work's fresh leased read.
+                self.monitor.inc("checkpoint_rechecks_total")
+            else:
+                if not state.pending(parts[number]) and state.matches(self.index_progress):
+                    self._known[number] = sign
+                    continue
             lease = Lease(self.state_store, self._part(number), self.owner,
                           seconds=self.settings.lease_seconds, clock=self.clock,
                           **self.lease_options)
@@ -1209,7 +1224,11 @@ class Claimer(object):
                                self.rule.id, self.clock, generation=generation,
                                epoch=self.epoch, protect=True)
             state.monitor = self.monitor
-            state.load()
+            try:
+                state.load()
+            except ValueError:
+                self.monitor.inc("checkpoint_failures_total")
+                raise
             if not state.matches(self.index_progress):
                 raise StaleJob("ingest checkpoint does not match the index for %s; "
                                "restore the job and index from the same snapshot" % state.base)

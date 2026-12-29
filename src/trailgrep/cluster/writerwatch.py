@@ -15,7 +15,8 @@ from . import telemetry
 
 _COUNTERS = ("events_committed_total", "events_rejected_total", "batch_failed_total", "raw_bytes_total",
              "lease_failures_total", "lease_lost_total", "lease_renewals_total",
-             "lease_contentions_total", "checkpoint_failures_total", "pressure_pauses_total",
+             "lease_contentions_total", "checkpoint_failures_total", "checkpoint_rechecks_total",
+             "pressure_pauses_total",
              "batch_count_total", "batch_duration_seconds_total", "index_bytes_total")
 _GAUGES = ("busy_workers", "partitions_held", "pending_receipts", "pending_objects",
            "pending_bytes")
