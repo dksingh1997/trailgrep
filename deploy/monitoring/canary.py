@@ -1,7 +1,7 @@
 """Write one synthetic JSON object, verify one exact match, export coarse timings.
 
 Run on an independent host, with a dedicated prefix watched by a custom:json
-ingest job. The monitor needs permission to create objects there and a separate
+ingest job. The monitor needs permission to create and remove its own objects there and a separate
 query:run API key restricted to the canary index. Never prints input data,
 transport errors, routes, identifiers or credentials.
 """
@@ -24,6 +24,16 @@ from trailgrep.objstore import open_store
 
 INDEX = "trailgrep-canary"
 MAX_REPLY = 65536
+REASONS = {"ok", "config", "upload", "query", "unavailable", "incomplete", "duplicate",
+           "timeout", "cleanup"}
+
+
+class ProbeFailure(ValueError):
+    """A bounded metric value. Never include an exception or request in this label."""
+
+
+class ProbeTimeout(TimeoutError):
+    """Distinguish zero matches from an unavailable API."""
 
 
 def query_body(marker):
@@ -69,29 +79,65 @@ def measure(source, query, timeout, clock=time.monotonic, sleep=time.sleep):
     body = query_body(marker)
     started = clock()
     deadline = started + timeout
-    source.put("probe-" + marker + ".json", (json.dumps(event) + "\n").encode())
+    key = "probe-" + marker + ".json"
+    try:
+        source.put(key, (json.dumps(event) + "\n").encode())
+    except Exception:
+        raise ProbeFailure("upload") from None
+    try:
+        return _wait(query, body, started, deadline, clock, sleep)
+    finally:
+        try:
+            source.delete(key)
+        except Exception:
+            raise ProbeFailure("cleanup") from None
+
+
+def _wait(query, body, started, deadline, clock, sleep):
+    first = None
+    status = "timeout"
     while clock() < deadline:
         try:
             result = query(body, max(0.001, deadline - clock()))
         except (ConnectionError, TimeoutError, http.client.IncompleteRead):
             result = None
+        except Exception:
+            raise ProbeFailure("query") from None
+        status = "unavailable" if result is None else "timeout"
         if result is not None:
-            meta = result.get("meta") or {}
-            if (meta.get("partial") or meta.get("approximate") or meta.get("exact") is not True
-                    or meta.get("more") or result.get("columns") != ["n"]):
-                raise ValueError("incomplete result")
+            if not isinstance(result, dict) or not isinstance(result.get("meta"), dict):
+                raise ProbeFailure("incomplete")
+            meta = result["meta"]
+            if (meta.get("partial") or meta.get("approximate") or meta.get("unacknowledged")
+                    or meta.get("exact") is not True or meta.get("more")
+                    or result.get("columns") != ["n"]):
+                raise ProbeFailure("incomplete")
             rows = result.get("rows")
-            if rows == [[1]] and clock() <= deadline:
-                return clock() - started
-            if rows != [[0]]:
-                raise ValueError("unexpected count")
-        sleep(max(0, min(1.0, deadline - clock())))
-    raise TimeoutError("no exact result")
+            if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
+                    or len(rows[0]) != 1 or type(rows[0][0]) is not int or rows[0][0] < 0):
+                raise ProbeFailure("incomplete")
+            count = rows[0][0]
+            if count > 1:
+                raise ProbeFailure("duplicate")
+            if first is not None and not count:
+                raise ProbeFailure("incomplete")
+            if count and clock() <= deadline:
+                if first is not None:
+                    return first
+                first = clock() - started
+        # Leave time for a second observation, even on a one-second test.
+        remaining = max(0.0, deadline - clock())
+        sleep(min(1.0, remaining / 2 if first is not None and result is not None else remaining))
+    raise ProbeTimeout(status)
 
 
-def write_metrics(path, seconds):
+def write_metrics(path, seconds, reason=None):
     """An atomic replacement for the node_exporter textfile collector."""
+    if reason not in REASONS:
+        reason = "ok" if seconds is not None else "config"
     lines = ["# TYPE trailgrep_canary_ok gauge", "trailgrep_canary_ok %d" % (seconds is not None),
+             "# TYPE trailgrep_canary_result gauge",
+             'trailgrep_canary_result{reason="%s"} 1' % reason,
              "# TYPE trailgrep_canary_last_attempt_timestamp_seconds gauge",
              "trailgrep_canary_last_attempt_timestamp_seconds %d" % time.time()]
     if seconds is not None:
@@ -119,15 +165,19 @@ def main(argv=None):
     if not 1 <= args.timeout <= 3600 or args.output.suffix != ".prom":
         parser.error("use --timeout 1..3600 and --output ending in .prom")
     seconds = None
+    reason = "config"
     try:
         if args.token_file.resolve() == args.output.resolve():
             return 2
         query = client(args.api, args.token_file.read_text().strip())
         seconds = measure(open_store(args.source), query, args.timeout)
+        reason = "ok"
+    except (ProbeFailure, ProbeTimeout) as error:
+        reason = str(error)
     except Exception:  # noqa: BLE001 - other errors may identify the source or contain credentials
         pass
     try:
-        write_metrics(args.output, seconds)
+        write_metrics(args.output, seconds, reason)
     except OSError:
         return 2
     return 0 if seconds is not None else 1

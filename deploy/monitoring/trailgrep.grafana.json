@@ -640,6 +640,239 @@
           "legendFormat": "writer {{instance}}"
         }
       ]
+    },
+    {
+      "id": 19,
+      "title": "Search and storage rejections per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(trailgrep_search_pool_rejected_total[5m])",
+          "legendFormat": "reader {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(trailgrep_search_rejected_total{job=\"trailgrep-planner\"}[5m])",
+          "legendFormat": "planner {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(trailgrep_storage_rejected_total[5m])",
+          "legendFormat": "storage {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Storage operations per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, operation, outcome) (rate(trailgrep_storage_requests_total[5m]))",
+          "legendFormat": "{{operation}} {{outcome}} {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Index integrity and pending receipts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "trailgrep_index_integrity_ok",
+          "legendFormat": "verified {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "trailgrep_index_unverified",
+          "legendFormat": "unverified {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "trailgrep_index_unresolved_receipts",
+          "legendFormat": "unresolved {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "title": "Admission slots and queue depth",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "trailgrep_search_pool_active",
+          "legendFormat": "reader active {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "trailgrep_search_pool_capacity",
+          "legendFormat": "reader capacity {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "trailgrep_search_pool_queued",
+          "legendFormat": "reader queued {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "trailgrep_search_active",
+          "legendFormat": "planner active {{instance}}"
+        },
+        {
+          "refId": "E",
+          "expr": "trailgrep_search_effective_capacity",
+          "legendFormat": "planner capacity {{instance}}"
+        },
+        {
+          "refId": "F",
+          "expr": "trailgrep_search_queued",
+          "legendFormat": "planner queued {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "title": "Writer lease events per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(trailgrep_writer_lease_renewals_total[5m])",
+          "legendFormat": "renewals {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(trailgrep_writer_lease_failures_total[5m])",
+          "legendFormat": "failures {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(trailgrep_writer_lease_lost_total[5m])",
+          "legendFormat": "lost {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "rate(trailgrep_writer_lease_contentions_total[5m])",
+          "legendFormat": "contentions {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "title": "Synthetic time to search and age of last attempt",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 88,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "trailgrep_canary_time_to_search_seconds",
+          "legendFormat": "time to search {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "time() - trailgrep_canary_last_attempt_timestamp_seconds",
+          "legendFormat": "age of last attempt {{instance}}"
+        }
+      ]
     }
   ]
 }

@@ -5,21 +5,37 @@ global:
   scrape_timeout: 5s
   evaluation_interval: 15s
 rule_files: [trailgrep.rules.yml]
+# Adjust TrailgrepInventoryMissing in trailgrep.rules.yml when scaling.
+alerting:
+  alertmanagers:
+    - scheme: https
+      tls_config:
+        ca_file: /etc/prometheus/trailgrep-ca.pem
+      static_configs:
+        - targets: [alerts.example.com:9093]
 scrape_configs:
   - job_name: trailgrep-planner
     scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/trailgrep-ca.pem
     authorization:
       credentials_file: /etc/prometheus/trailgrep.token
     static_configs:
       - targets: [vm1.example.com:18280]
+        # Remove this label on an API-only planner without the integrity job.
+        labels: {integrity_survey: enabled}
   - job_name: trailgrep-reader
     scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/trailgrep-ca.pem
     authorization:
       credentials_file: /etc/prometheus/trailgrep.token
     static_configs:
       - targets: [vm1.example.com:18291, vm2.example.com:18291, vm3.example.com:18291]
   - job_name: trailgrep-writer
     scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/trailgrep-ca.pem
     authorization:
       credentials_file: /etc/prometheus/trailgrep.token
     static_configs:

@@ -1,53 +1,268 @@
-# Run in this directory with promtool test rules alerts.test.yml.
+# Run promtool test rules alerts.test.yml from this directory.
 rule_files: [trailgrep.rules.yml, canary.rules.yml]
 evaluation_interval: 15s
 tests:
-  - name: Every primary and canary alert fires on its own signal
+  - name: TrailgrepMissingNode fires
     interval: 15s
     input_series:
       - {series: 'up{job="trailgrep-reader",instance="lost"}', values: '0+0x40'}
-      - {series: 'up{job="trailgrep-writer",instance="writer"}', values: '1+0x40'}
-      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
-      - {series: 'trailgrep_node_ready{instance="blocked"}', values: '0+0x40'}
-      - {series: 'trailgrep_search_outcomes_total{outcome="partial"}', values: '0+1x40'}
-      - {series: trailgrep_writer_workers_stalled, values: '1+0x40'}
-      - {series: trailgrep_writer_checkpoint_failures_total, values: '0+1x40'}
-      - {series: trailgrep_writer_pending_receipts, values: '1+0x40'}
-      - {series: trailgrep_writer_last_commit_timestamp_seconds, values: '1+0x40'}
-      - {series: trailgrep_search_pool_oldest_queued_seconds, values: '2+0x40'}
-      - {series: trailgrep_node_cpu_usage_seconds_total, values: '0+15x40'}
-      - {series: trailgrep_node_cpu_limit_cores, values: '1+0x40'}
-      - {series: trailgrep_node_memory_working_set_bytes, values: '95+0x40'}
-      - {series: trailgrep_node_memory_limit_bytes, values: '100+0x40'}
-      - {series: trailgrep_node_memory_oom_kills_total, values: '0+1x40'}
-      - {series: trailgrep_node_disk_free_inodes, values: '2+0x40'}
-      - {series: trailgrep_node_max_process_fds, values: '99+0x40'}
-      - {series: trailgrep_node_fd_limit, values: '100+0x40'}
-      - {series: trailgrep_storage_retries_total, values: '0+30x40'}
-      - {series: trailgrep_metrics_collector_errors_total, values: '0+1x40'}
-      - {series: trailgrep_index_integrity_ok, values: '0+0x40'}
-      - {series: trailgrep_canary_ok, values: '0+0x40'}
-      - {series: trailgrep_canary_time_to_search_seconds, values: '68+0x40'}
     promql_expr_test:
-      - expr: 'count(count by (alertname) (ALERTS{alertstate="firing"}))'
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMissingNode"}) > bool 0'
         eval_time: 8m
-        exp_samples: [{labels: '{}', value: 20}]
-      - expr: 'ALERTS{alertname="TrailgrepHighCPU",alertstate="firing"}'
-        eval_time: 4m
-        exp_samples: []
-  - name: Healthy targets and a brief CPU spike do not page
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepRoleUnavailable fires
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="lost"}', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepInventoryMissing fires
     interval: 15s
     input_series:
       - {series: 'up{job="trailgrep-reader",instance="reader"}', values: '1+0x40'}
-      - {series: 'up{job="trailgrep-writer",instance="writer"}', values: '1+0x40'}
-      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepRepeatedRestarts fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_uptime_seconds', values: '0 15 30 5 20 35 1+15x34'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepNodeNotReady fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_ready', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepNodeNotReady"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepIncompleteSearch fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_outcomes_total{outcome="integrity"}', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIncompleteSearch"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepWorkerStalled fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_workers_stalled', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepWorkerStalled"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepCheckpointFailures fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_checkpoint_failures_total', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCheckpointFailures"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepPublicationStalled fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_writer_pending_receipts', values: '1+0x40'}
+      - {series: 'trailgrep_writer_last_commit_timestamp_seconds', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepPublicationStalled"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepOverloadedReader fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_pool_rejected_total', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepHighCPU fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_cpu_usage_seconds_total', values: '0+15x40'}
+      - {series: 'trailgrep_node_cpu_limit_cores', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepHighCPU"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepMemoryPressure fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_memory_working_set_bytes', values: '95+0x40'}
+      - {series: 'trailgrep_node_memory_limit_bytes', values: '100+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMemoryPressure"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepOOM fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_memory_oom_kills_total', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOOM"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepDiskSpace fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_disk_free_inodes', values: '0+0x40'}
+      - {series: 'trailgrep_node_disk_total_inodes', values: '3000+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepDiskSpace"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepFileDescriptors fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_max_process_fds', values: '99+0x40'}
+      - {series: 'trailgrep_node_fd_limit', values: '100+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepFileDescriptors"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepStorageRetries fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_storage_retries_total', values: '0+30x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepStorageRetries"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepScrapeIncomplete fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_metrics_collector_errors_total', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepScrapeIncomplete"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepIndexIntegrity fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_index_integrity_ok', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepIntegritySurveyStale fires
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api",integrity_survey="enabled"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIntegritySurveyStale"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepCanaryFailed fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="upload"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryFailed"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepCanaryMissing fires
+    interval: 15s
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryMissing"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepCanarySlow fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_time_to_search_seconds', values: '68+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanarySlow"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Planner refusals are visible
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner"}', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Rapid worker replacement remains visible after recovery
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_worker_restarts_total', values: '0+1x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Stale canary with a textfile still present
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_last_attempt_timestamp_seconds', values: '0+0x80'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryMissing"}) > bool 0'
+        eval_time: 18m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: Healthy fleet with user scan limits and a scheduler-free planner stays quiet
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r2"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w2"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-planner",instance="api",integrity_survey="enabled"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-planner",instance="api-only"}', values: '1+0x40'}
       - {series: 'trailgrep_index_last_check_timestamp_seconds{job="trailgrep-planner",instance="api"}', values: '0+15x40'}
-      - {series: trailgrep_node_cpu_usage_seconds_total, values: '0+15x4 62+3x36'}
-      - {series: trailgrep_node_cpu_limit_cores, values: '1+0x40'}
-      - {series: trailgrep_node_ready, values: '1+0x40'}
-      - {series: trailgrep_canary_ok, values: '1+0x40'}
-      - {series: trailgrep_canary_last_attempt_timestamp_seconds, values: '0+15x40'}
+      - {series: 'trailgrep_node_uptime_seconds', values: '0+15x40'}
+      - {series: 'trailgrep_node_worker_restarts_total', values: '0+0x40'}
+      - {series: 'trailgrep_node_ready', values: '1+0x40'}
+      - {series: 'trailgrep_engine_up', values: '1+0x40'}
+      - {series: 'trailgrep_search_outcomes_total{outcome="partial"}', values: '0+1x40'}
+      - {series: 'trailgrep_search_outcomes_total{outcome="integrity"}', values: '0+0x40'}
+      - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner"}', values: '0+0x40'}
+      - {series: 'trailgrep_search_outcomes_total{outcome="rejected"}', values: '0+2x40'}
+      - {series: 'trailgrep_writer_workers_stalled', values: '0+0x40'}
+      - {series: 'trailgrep_writer_worker_stalls_total', values: '0+0x40'}
+      - {series: 'trailgrep_writer_checkpoint_failures_total', values: '0+0x40'}
+      - {series: 'trailgrep_writer_pending_receipts', values: '1+0x40'}
+      - {series: 'trailgrep_writer_last_commit_timestamp_seconds', values: '0+15x40'}
+      - {series: 'trailgrep_search_pool_oldest_queued_seconds', values: '0.2+0x40'}
+      - {series: 'trailgrep_search_pool_oldest_active_seconds', values: '2+0x40'}
+      - {series: 'trailgrep_search_pool_rejected_total', values: '0+0x40'}
+      - {series: 'trailgrep_node_cpu_usage_seconds_total', values: '0+15x4 62+3x36'}
+      - {series: 'trailgrep_node_cpu_limit_cores', values: '1+0x40'}
+      - {series: 'trailgrep_node_memory_working_set_bytes', values: '50+0x40'}
+      - {series: 'trailgrep_node_memory_limit_bytes', values: '100+0x40'}
+      - {series: 'trailgrep_node_memory_oom_kills_total', values: '0+0x40'}
+      - {series: 'trailgrep_node_disk_free_inodes', values: '0+0x40'}
+      - {series: 'trailgrep_node_disk_total_inodes', values: '0+0x40'}
+      - {series: 'trailgrep_node_disk_available_bytes', values: '4294967296+0x40'}
+      - {series: 'trailgrep_node_disk_total_bytes', values: '8589934592+0x40'}
+      - {series: 'trailgrep_node_max_process_fds', values: '50+0x40'}
+      - {series: 'trailgrep_node_fd_limit', values: '100+0x40'}
+      - {series: 'trailgrep_storage_retries_total', values: '0+0x40'}
+      - {series: 'trailgrep_metrics_collector_errors_total', values: '0+0x40'}
+      - {series: 'trailgrep_index_integrity_ok', values: '1+0x40'}
+      - {series: 'trailgrep_index_unverified', values: '0+0x40'}
+      - {series: 'trailgrep_canary_result{reason="ok"}', values: '1+0x40'}
+      - {series: 'trailgrep_canary_last_attempt_timestamp_seconds', values: '0+15x40'}
+      - {series: 'trailgrep_canary_time_to_search_seconds', values: '3+0x40'}
     promql_expr_test:
       - expr: 'ALERTS{alertstate="firing"}'
         eval_time: 8m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="TrailgrepHighCPU",alertstate="firing"}'
+        eval_time: 4m
+        exp_samples: []
+  - name: One transient bad survey does not page
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_index_integrity_ok', values: '0 0 0 1+0x38'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
+        eval_time: 30s
         exp_samples: []

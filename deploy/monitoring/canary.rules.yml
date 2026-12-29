@@ -3,10 +3,10 @@ groups:
   - name: trailgrep-canary
     rules:
       - alert: TrailgrepCanaryFailed
-        expr: trailgrep_canary_ok == 0
+        expr: trailgrep_canary_result{reason!="ok"} == 1
         labels: {severity: critical}
         annotations:
-          summary: "The synthetic object did not return exactly one complete search result."
+          summary: "Synthetic check failed during {{ $labels.reason }}. Inspect the independent monitor."
       - alert: TrailgrepCanaryMissing
         expr: time() - trailgrep_canary_last_attempt_timestamp_seconds > 900 or absent(trailgrep_canary_last_attempt_timestamp_seconds)
         for: 1m
