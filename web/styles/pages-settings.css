@@ -131,6 +131,27 @@
   margin: var(--s-1) 0 0;
 }
 
+.settings-user-name,
+.settings-user-status {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+  padding-block: var(--s-1);
+}
+
+.settings-user-status {
+  align-items: flex-start;
+  gap: var(--s-1);
+}
+
+.settings-user-status .badge {
+  height: auto;
+  min-height: 1.25rem;
+  white-space: normal;
+  padding-block: 2px;
+  border-radius: var(--radius);
+}
+
 .settings-roles-pick {
   display: flex;
   flex-direction: column;

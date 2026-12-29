@@ -44,23 +44,24 @@ export function rulesView(context) {
       key: "name",
       label: "Rule",
       primary: true,
+      minWidth: 270,
       render: (row) => h("span", { class: "detections-name" }, h("a", { class: "truncate", href: ctx.href("/detections/" + encodeURIComponent(row.id)), title: row.name }, row.name || row.id), h("span", { class: "detections-id mono truncate", title: row.id }, row.id)),
     },
-    { key: "status", label: "Status", width: 100, render: (row) => ruleStatus(row.status) },
-    { key: "severity", label: "Severity", width: 100, render: (row) => severityPill(row.severity) },
-    { key: "type", label: "Type", width: 90, render: (row) => ruleTypeLabel(row.type) },
+    { key: "status", label: "Status", width: 88, render: (row) => ruleStatus(row.status) },
+    { key: "severity", label: "Severity", width: 106, render: (row) => severityPill(row.severity) },
+    { key: "type", label: "Type", width: 100, render: (row) => ruleTypeLabel(row.type) },
     {
       key: "health",
       label: "Health",
-      width: 170,
+      width: 150,
       render: (row) => {
         const health = ruleHealth(row);
         return h("span", { class: "detections-health", title: health.text }, statusDot(HEALTH_DOT[health.status], { label: health.word }), row.last_run_at && health.status !== "error" ? h("span", { class: "muted" }, " ran ", timeAgo(row.last_run_at)) : null, health.status === "error" ? h("span", { class: "detections-health-error truncate" }, " " + (row.last_error || health.text)) : null);
       },
     },
-    { key: "hits_7d", label: "Alerts, 7 d", width: 90, align: "right", render: (row) => formatNumber(row.hits_7d || 0) },
-    { key: "last_fired_at", label: "Last fired", width: 100, render: (row) => (row.last_fired_at ? timeAgo(row.last_fired_at) : h("span", { class: "dim" }, "Never")) },
-    { key: "pack_id", label: "Pack", width: 100, optional: 1, render: (row) => (row.pack_id ? badge(row.pack_id) : h("span", { class: "dim" }, "Custom")) },
+    { key: "hits_7d", label: "Alerts, 7 d", width: 90, optional: 2, align: "right", render: (row) => formatNumber(row.hits_7d || 0) },
+    { key: "last_fired_at", label: "Last fired", width: 120, render: (row) => (row.last_fired_at ? timeAgo(row.last_fired_at) : h("span", { class: "dim" }, "Never")) },
+    { key: "pack_id", label: "Pack", width: 140, optional: 1, render: (row) => (row.pack_id ? badge(row.pack_id) : h("span", { class: "dim" }, "Custom")) },
   ];
 
   function hasFilters() {
@@ -81,7 +82,7 @@ export function rulesView(context) {
       );
       return;
     }
-    if (!tableEl) tableEl = table({ columns, rows, rowKey: "id", label: "Detection rules", onRowClick: (row) => ctx.navigate("/detections/" + encodeURIComponent(row.id)) });
+    if (!tableEl) tableEl = table({ columns, rows, rowHeight: 56, rowKey: "id", label: "Detection rules", onRowClick: (row) => ctx.navigate("/detections/" + encodeURIComponent(row.id)) });
     else tableEl.setRows(rows);
     slot.show(tableEl);
   }

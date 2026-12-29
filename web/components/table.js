@@ -17,7 +17,7 @@ function readingWidth(column) {
 }
 
 function narrow(column) {
-  return column.width && column.width < 94 && !column.primary;
+  return column.width && column.width <= 132 && !column.primary;
 }
 
 function cellValue(column, row) {
@@ -195,6 +195,10 @@ export function table(opts) {
       const out = column.render ? column.render(row, index) : undefined;
       if (out !== undefined && out !== null && typeof out === "object" && typeof out.nodeType === "number") {
         td.appendChild(out);
+        // A rendered pill, time or link may still be wider than the cell. Keep
+        // any more specific tooltip on the child (for example the exact time).
+        const label = out.textContent;
+        if (label && !out.title && !out.childElementCount) td.title = label.length > 600 ? label.slice(0, 600) + "\u2026" : label;
       } else {
         const text = printable(out === undefined ? cellValue(column, row) : out);
         td.textContent = text;

@@ -53,6 +53,8 @@ test("the queue shows a skeleton, then one row per alert with links", async () =
   assert.match(textOf(first), /High/, "severity is a word");
   assert.match(textOf(first), /Open/, "status is a word");
   const link = first.querySelector("a.alerts-title");
+  assert.ok(link.classList.contains("table-two-lines"));
+  assert.equal(el.querySelector(".alerts-list .table-wrap").style.getPropertyValue("--table-row-h"), "56px");
   assert.equal(link.getAttribute("href"), "#/alerts/" + P("alerts").items[0].id);
   const entity = first.querySelectorAll("a").find((a) => a.getAttribute("href").startsWith("#/entities/"));
   assert.equal(entity.getAttribute("href"), "#/entities/user/" + encodeURIComponent("arn:aws:iam::111122223333:user/alice"));

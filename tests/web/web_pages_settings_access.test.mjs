@@ -60,6 +60,9 @@ test("users: loading, then everyone with roles and status; an admin can act", as
   wait.resolve(payload("users"));
   await tick(8);
   const users = payload("users").items;
+  assert.ok(t.el.querySelector(".settings-user-name"));
+  assert.ok(t.el.querySelector(".settings-user-status"));
+  assert.equal(t.el.querySelector(".table-wrap").style.getPropertyValue("--table-row-h"), "56px");
   assert.equal(t.el.querySelectorAll("tbody tr").length, users.length);
   const text = textOf(t.el);
   for (const part of ["Ann Analyst", "ann@example.com", "analyst", "Invited, has not signed in", "Active"]) assert.ok(text.includes(part), part);

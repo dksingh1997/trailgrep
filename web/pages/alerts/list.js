@@ -169,29 +169,32 @@ export function render(context) {
           },
         }
       : null,
-    { key: "severity", label: "Severity", width: 100, render: (row) => severityPill(row.severity) },
-    { key: "title", label: "Alert", primary: true, minWidth: 200, render: (row) => h("a", { class: "alerts-title truncate", href: ctx.href("/alerts/" + encodeURIComponent(row.id)), title: row.title }, row.title || row.rule_name || row.id) },
+    { key: "severity", label: "Severity", width: 106, render: (row) => severityPill(row.severity) },
+    { key: "title", label: "Alert", primary: true, minWidth: 244, render: (row) => h("a", { class: "alerts-title table-two-lines", href: ctx.href("/alerts/" + encodeURIComponent(row.id)), title: row.title }, row.title || row.rule_name || row.id) },
     { key: "rule_name", label: "Rule", width: 140, optional: 1, render: (row) => h("a", { class: "truncate", href: ctx.href("/alerts", patchedQuery(ctx.query, { rule: row.rule_id })), title: "Show only alerts of " + (row.rule_name || row.rule_id) }, row.rule_name || row.rule_id) },
     {
       key: "entity",
       label: "Entity",
-      width: 130,
+      width: 150,
       render: (row) => {
         const entity = (row.entities || [])[0];
         // A group value the caller's role masks is withheld by the server: say so.
         if (!entity && (row.redacted || []).includes("group")) return h("span", { class: "muted", title: row.redacted_note || "Hidden because your role hides fields the rule uses." }, "Hidden by your role");
         if (!entity) return h("span", { class: "dim" }, row.group_value || "\u2013");
         const href = entityHref(ctx, entity.kind, entity.value);
-        return href ? h("a", { class: "truncate mono", href, title: entity.value }, entity.value) : h("span", { class: "truncate mono", title: String(entity.value) }, String(entity.value));
+        const value = String(entity.value);
+        const at = value.indexOf("@");
+        const label = at > 0 ? [value.slice(0, at), h("wbr"), value.slice(at)] : value;
+        return h(href ? "a" : "span", { class: "table-two-lines mono", href, title: value }, label);
       },
     },
-    { key: "status", label: "Status", width: 104, render: (row) => h("span", { class: "alerts-status" }, alertStatus(row.status), row.resolution ? h("span", { class: "muted" }, " " + words(row.resolution)) : null) },
+    { key: "status", label: "Status", width: 122, render: (row) => h("span", { class: "alerts-status" }, alertStatus(row.status), row.resolution ? h("span", { class: "muted" }, " " + words(row.resolution)) : null) },
     // Late or due: what the server says about the alert's response target. Nothing for a
     // severity without a target, or an alert that was answered in time.
-    { key: "sla", label: "Response", width: 112, optional: 2, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
-    { key: "assignee", label: "Assignee", width: 104, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
+    { key: "sla", label: "Response", width: 132, optional: 3, render: (row) => slaBadge(row, { quiet: true }) || h("span", { class: "dim" }, "\u2013") },
+    { key: "assignee", label: "Assignee", width: 110, optional: 2, render: (row) => (row.assignee ? h("span", { class: "truncate" }, row.assignee) : h("span", { class: "dim" }, "Nobody")) },
     { key: "count", label: "Events", width: 64, align: "right", render: (row) => formatNumber(row.count || 0) },
-    { key: "created_at", label: "Raised", width: 96, render: (row) => timeAgo(row.created_at) },
+    { key: "created_at", label: "Raised", width: 120, render: (row) => timeAgo(row.created_at) },
   ].filter(Boolean);
 
   function draw() {
@@ -213,7 +216,7 @@ export function render(context) {
       return;
     }
     if (!tableEl) {
-      tableEl = table({ columns, rows, rowKey: "id", label: "Alerts", onRowClick: (row) => ctx.navigate("/alerts/" + encodeURIComponent(row.id)) });
+      tableEl = table({ columns, rows, rowHeight: 56, rowKey: "id", label: "Alerts", onRowClick: (row) => ctx.navigate("/alerts/" + encodeURIComponent(row.id)) });
       tableEl.addEventListener("keydown", onKey);
       slot.show(tableEl);
     } else {

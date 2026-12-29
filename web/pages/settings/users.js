@@ -166,11 +166,11 @@ export function render(ctx) {
   function draw(items) {
     if (!items.length) return emptyState({ title: "No users yet", body: "Invite the first person.", action: manage ? { label: "Invite a user", onClick: () => inviteDialog(ctx, roles, reload) } : null, note: manage ? null : "Your role cannot invite users." });
     const columns = [
-      { key: "name", label: "User", primary: true, minWidth: 170, render: (u) => h("span", null, h("span", { class: "strong" }, u.name || u.username), u.name && u.name !== u.username ? h("span", { class: "muted small" }, " " + u.username) : null, isService(u) ? h("span", null, " ", badge("Service account", { tone: "info", title: "An identity for a program. It acts through API keys and never signs in." })) : null) },
-      { key: "roles", label: "Roles", width: 150, render: (u) => h("span", { class: "row-wrap" }, (u.roles || []).map((r) => badge(r, { tone: r === "admin" ? "accent" : "neutral" }))), value: (u) => (u.roles || []).join(" ") },
-      { key: "status", label: "Status", width: 150, render: (u) => h("span", { class: "row" }, badge((STATUS[u.status] || [u.status])[0], { tone: (STATUS[u.status] || [0, "neutral"])[1] }), u.locked ? badge("Locked", { tone: "warn", title: "Too many wrong passwords" }) : null), value: (u) => u.status },
-      { key: "auth", label: "Signs in with", optional: 2, width: 110, render: (u) => (isService(u) ? "API keys" : ({ password: "Password", oidc: "Single sign-on", sso: "Single sign-on", none: "Not set yet" })[u.auth] || u.auth || "\u2013") },
-      { key: "seen", label: "Last seen", optional: 1, width: 90, render: (u) => (u.last_seen_at ? formatAge(u.last_seen_at) : "Never") },
+      { key: "name", label: "User", primary: true, minWidth: 196, render: (u) => h("span", { class: "settings-user-name" }, h("span", { class: "strong truncate", title: u.name || u.username }, u.name || u.username), u.name && u.name !== u.username ? h("span", { class: "muted small truncate", title: u.username }, " " + u.username) : null, isService(u) ? h("span", null, " ", badge("Service account", { tone: "info", title: "An identity for a program. It acts through API keys and never signs in." })) : null) },
+      { key: "roles", label: "Roles", width: 164, render: (u) => h("span", { class: "row-wrap" }, (u.roles || []).map((r) => badge(r, { tone: r === "admin" ? "accent" : "neutral" }))), value: (u) => (u.roles || []).join(" ") },
+      { key: "status", label: "Status", width: 150, render: (u) => h("span", { class: "settings-user-status" }, badge((STATUS[u.status] || [u.status])[0], { tone: (STATUS[u.status] || [0, "neutral"])[1] }), u.locked ? badge("Locked", { tone: "warn", title: "Too many wrong passwords" }) : null), value: (u) => u.status },
+      { key: "auth", label: "Signs in with", optional: 2, width: 118, render: (u) => (isService(u) ? "API keys" : ({ password: "Password", oidc: "Single sign-on", sso: "Single sign-on", none: "Not set yet" })[u.auth] || u.auth || "\u2013") },
+      { key: "seen", label: "Last seen", optional: 1, width: 120, render: (u) => (u.last_seen_at ? formatAge(u.last_seen_at) : "Never") },
     ];
     // The server adds `mfa` only for a caller who may manage users.
     const withMfa = items.some((u) => u.mfa !== undefined && u.mfa !== null);
@@ -182,7 +182,7 @@ export function render(ctx) {
       columns.push({
         key: "actions",
         label: "Actions",
-        width: 100,
+        width: 112,
         render: (u) =>
           isService(u) ? button({ label: "Open", ariaLabel: "Open the service account " + u.username, size: "sm", href: ctx.href("/settings/service-accounts") }) :
           menuButton(button({ label: "Actions", ariaLabel: "Actions for " + u.username, size: "sm", iconAfter: "chevron-down" }), () => [
@@ -195,7 +195,7 @@ export function render(ctx) {
           ]),
       });
     }
-    return h("div", { class: "stack" }, h("p", { class: "muted small", role: "status" }, items.length + " users, " + items.filter((u) => u.status === "active").length + " active" + (withMfa ? (without ? ". " + without + (without === 1 ? " person signs" : " people sign") + " in with a password and no second step" : ". Everyone who signs in with a password has two-step sign-in on") : "")), table({ label: "Users", rows: items, columns, rowKey: (u) => u.id, virtual: false }));
+    return h("div", { class: "stack" }, h("p", { class: "muted small", role: "status" }, items.length + " users, " + items.filter((u) => u.status === "active").length + " active" + (withMfa ? (without ? ". " + without + (without === 1 ? " person signs" : " people sign") + " in with a password and no second step" : ". Everyone who signs in with a password has two-step sign-in on") : "")), table({ label: "Users", rowHeight: 56, rows: items, columns, rowKey: (u) => u.id, virtual: false }));
   }
 
   return settingsPage(ctx, "users", { actions: manage ? [button({ label: "Invite a user", icon: "plus", variant: "primary", onClick: () => inviteDialog(ctx, roles, reload) })] : [] }, () => {

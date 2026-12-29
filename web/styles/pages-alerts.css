@@ -181,8 +181,18 @@
   font-size: var(--fs-sm);
 }
 
-.alerts-title {
+.alerts-list .table-two-lines.mono {
+  font-size: var(--fs-sm);
+}
+
+.alerts-status > .muted {
   display: block;
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alerts-title {
   font-weight: 600;
 }
 

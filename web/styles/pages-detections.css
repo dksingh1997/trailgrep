@@ -48,10 +48,18 @@
 }
 
 .detections-health {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
+  line-height: 1.35;
+}
+
+.detections-health > :is(.muted, .detections-health-error) {
+  font-size: var(--fs-xs);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .detections-health-error {
