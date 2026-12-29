@@ -204,6 +204,51 @@ def damaged_copies(root: Path, archive: Path, snapshot: Path, manifest: dict) ->
     return rejected
 
 
+def progress_copies(root: Path, raw: Path, early: Path, snapshot: Path) -> list[str]:
+    """Test the writer directly, independently of the inventory verifier."""
+    rejected = []
+    for case in ("checkpoint_and_witness", "job_store", "job", "parts", "lease_only",
+                 "older_progress", "newer_progress"):
+        copy = root / ("progress-" + case)
+        old_index = case == "newer_progress"
+        count = 32 if old_index else 96
+        shutil.copytree(early if old_index else snapshot, copy)
+        progress = copy / "_ingest"
+        job = progress / "recovery"
+        if case in ("job_store", "older_progress", "newer_progress"):
+            shutil.rmtree(progress)
+            if case != "job_store":
+                shutil.copytree((snapshot if old_index else early) / "_ingest", progress)
+        elif case == "parts":
+            shutil.rmtree(job / "parts")
+        elif case == "job":
+            (job / "job.json").unlink()
+        else:
+            for path in (job / "parts").iterdir():
+                if ".lease." not in path.name:
+                    path.unlink()
+            if case == "lease_only":
+                (job / "job.json").unlink()
+        before = validate(copy, count, GROUPS)
+        report = _ingest_report(raw, copy)
+        require(not report["ok"] and report["events"] == 0 and
+                "StaleJob" in str(report["errors"]), "unsafe writer resume: " + case)
+        require(validate(copy, count, GROUPS) == before, "changed the index: " + case)
+        rejected.append(case)
+
+    # A missing lease is recoverable. Test two new holders so a leftover
+    # higher witness from before the restore cannot strand the second one.
+    copy = root / "lease-free"
+    shutil.copytree(snapshot, copy)
+    lease, = copy.rglob("*.lease.*")
+    lease.unlink()
+    require(ingest(raw, copy, stop_after=1)["events"] == 32 and
+            ingest(raw, copy)["events"] == 15 and ingest(raw, copy)["events"] == 0,
+            "lease-free copy could not resume exactly across restarts")
+    validate(copy, 143, GROUPS)
+    return rejected
+
+
 def exercise() -> dict:
     from trailgrep.server import backup
     from trailgrep.store import Store
@@ -217,8 +262,11 @@ def exercise() -> dict:
         source(raw, "b", 73, 143)
         with Store(str(data / "trailgrep.db"), env={}) as store:
             saved = store.create("saved_queries", {"name": "Recovery", "query": GROUPS})
-        first = ingest(raw, index, stop_after=3)
-        require(first["events"] == 96, "expected a partial object at the checkpoint")
+        early = root / "early"
+        require(ingest(raw, index, stop_after=1)["events"] == 32, "first batch missing")
+        shutil.copytree(index, early)
+        require(ingest(raw, index, stop_after=2)["events"] == 64,
+                "expected a partial object at the checkpoint")
         before = validate(index, 96, GROUPS)
 
         # Nothing has the databases, index, or checkpoints open now. Copy the
@@ -231,6 +279,7 @@ def exercise() -> dict:
         shutil.copytree(index, snapshot)
         check(snapshot, manifest)
         rejected = damaged_copies(root, archive, snapshot, manifest)
+        progress = progress_copies(root, raw, early, snapshot)
 
         recovery = root / "recovered"
         restored = recovery / "index"
@@ -261,7 +310,7 @@ def exercise() -> dict:
         return {"ok": True, "databases": len(db["databases"]), "index_files": len(manifest),
                 "snapshot_events": len(before), "resumed_events": replay["events"],
                 "verified_events": len(final), "replayed_on_restart": again["events"],
-                "damaged_copies_rejected": rejected}
+                "damaged_copies_rejected": rejected, "progress_copies_rejected": progress}
 
 
 def main() -> None:

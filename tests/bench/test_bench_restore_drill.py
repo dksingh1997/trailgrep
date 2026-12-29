@@ -33,6 +33,10 @@ def test_restore_drill_verifies_replay_and_leaves_deployment_alone(tmp_path):
     assert result["verified_events"] == 154
     assert result["replayed_on_restart"] == 0
     assert result["damaged_copies_rejected"] == ["metadata", "segment", "checkpoint"]
+    assert result["progress_copies_rejected"] == [
+        "checkpoint_and_witness", "job_store", "job", "parts", "lease_only",
+        "older_progress", "newer_progress",
+    ]
     assert drill.inventory(live) == original
     assert not list(scratch.iterdir())
 
