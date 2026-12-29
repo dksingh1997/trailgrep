@@ -872,7 +872,8 @@ def test_the_files_a_node_left_out_are_counted_over_its_worker_processes():
 
 
 
-@pytest.mark.parametrize("damage", ["short", "unknown", "negative", "bad_type", "pending"])
+@pytest.mark.parametrize("damage", ["short", "unknown", "negative", "bad_type", "pending",
+                                    "done_pending", "nan_updated", "number_etag"])
 def test_corrupt_progress_cannot_silently_repeat_or_skip_an_object(tmp_path, damage):
     store = LocalStore(str(tmp_path / "state"))
     first = part_state(store, 1)
@@ -887,6 +888,13 @@ def test_corrupt_progress_cannot_silently_repeat_or_skip_an_object(tmp_path, dam
         data["files"]["a"][2] = -1
     elif damage == "bad_type":
         data["files"]["a"][2] = 1.5
+    elif damage == "done_pending":
+        data["files"]["a"][1] = DONE
+        data["pending"] = {"a": {"request": {}}}
+    elif damage == "nan_updated":
+        data["files"]["a"][-1] = float("nan")
+    elif damage == "number_etag":
+        data["files"]["a"][0] = 5
     else:
         data["pending"] = {"missing": {}}
     store.put(first.own, json.dumps(data).encode())
@@ -899,3 +907,146 @@ def test_unstable_checkpoint_listing_never_becomes_an_empty_partition(tmp_path):
     state.names = lambda: ["parts/p0000.g0000000003.state.json"]
     with pytest.raises(ValueError, match="every read"):
         state.load()
+
+
+def test_publication_checkpoint_rechecks_lease_after_flush(tmp_path, monkeypatch):
+    clock = Clock()
+    state = part_state(LocalStore(str(tmp_path / "state")), 1)
+    deadline = clock.now + 10
+    state.writable = lambda: clock.now < deadline
+    original = state.flush
+
+    def slow_flush():
+        original()
+        clock.now = deadline
+
+    monkeypatch.setattr(state, "flush", slow_flush)
+    record = FileRecord(rule_id="r1", key="a", etag="e1", status=PARTIAL,
+                        events=10, pending={"request": {}})
+    with pytest.raises(ingestnode._Halted, match="while saving"):
+        state.checkpoint([record])
+
+
+def test_established_part_missing_its_checkpoint_cannot_replay(tmp_path):
+    wanted = fill(tmp_path, objects=4)
+    settings = one_part(tmp_path)
+    stop = threading.Event()
+    engine = Counting(engine_of(tmp_path), after={3: stop.set})
+    try:
+        first = Claimer(settings, stop, engine=engine).run()
+        assert first["events"] == 3 * BATCH < len(wanted)
+    finally:
+        engine.close()
+    original = sequences(tmp_path)
+    checkpoint, = (tmp_path / "chunks").rglob("*.state.json")
+    data = checkpoint.read_bytes()
+    checkpoint.unlink()
+    refused = Claimer(settings, threading.Event()).run()
+    assert not refused["ok"] and not refused["events"]
+    assert "restore" in refused["errors"][0] and "checkpoint" in refused["errors"][0]
+    assert sequences(tmp_path) == original
+    checkpoint.write_bytes(data)
+    assert Claimer(settings, threading.Event()).run()["ok"]
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("*.checkpoint.*"))) == 1
+
+
+def test_lease_ends_after_first_batch_before_second_send(tmp_path, monkeypatch):
+    fill(tmp_path, objects=1, per_object=3 * BATCH)
+    clock = Clock()
+    attempts = []
+    # Count calls before the engine can independently reject publication. A
+    # later checkpoint failure does not excuse sending a batch after expiry.
+    engine = Counting(engine_of(tmp_path), before={1: lambda: attempts.append(1),
+                                                   2: lambda: attempts.append(2)})
+    claimer = Claimer(one_part(tmp_path), threading.Event(), engine=engine, clock=clock)
+    original = ingestnode._PartState.progress
+
+    def commit_then_expire(state, items):
+        original(state, items)
+        clock.now += 120
+
+    monkeypatch.setattr(ingestnode._PartState, "progress", commit_then_expire)
+    try:
+        claimer.open()
+        assert claimer._pass(ingestnode._new_report()) == "lost"
+        assert attempts == [1]
+        assert engine.requests == 1
+        assert engine.events == BATCH
+    finally:
+        engine.close()
+
+
+def test_writer_passes_only_its_share_of_input_bytes_to_the_runner(tmp_path, monkeypatch):
+    fill(tmp_path, objects=1, per_object=1)
+    monkeypatch.setenv("TRAILGREP_INGEST_MAX_INFLIGHT_BYTES", str(4 << 20))
+    seen = []
+    original = ingestnode.IngestRunner
+
+    def capture(*args, **kwargs):
+        seen.append(kwargs["batch_bytes"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ingestnode, "IngestRunner", capture)
+    settings = one_part(tmp_path, workers=4, batch_bytes=16 << 20)
+    assert Claimer(settings, threading.Event()).run()["ok"]
+    assert seen == [1 << 20]
+
+
+def test_source_and_state_listing_advance_the_stall_watchdog(tmp_path, monkeypatch):
+    from trailgrep.cluster import writerwatch
+
+    fill(tmp_path, objects=7, per_object=2)
+    clock = Clock()
+    monkeypatch.setattr(writerwatch, "shared_time", clock)
+    progress = writerwatch.Progress(3)
+
+    class SlowStore(LocalStore):
+        def list(self, prefix=""):
+            for info in super().list(prefix):
+                clock.now += 1.25
+                assert not progress.stale(clock.now), "an advancing listing was declared stalled"
+                yield info
+
+    state = SlowStore(str(tmp_path / "state"))
+    for number in range(6):
+        state.put("shared/parts/unused-%03d" % number, b"1")
+    source = SlowStore(str(tmp_path / "source"))
+    report = Claimer(one_part(tmp_path), threading.Event(), source=source, monitor=progress,
+                     state=(state, "shared/")).run()
+    assert report["ok"] and report["events"] == 14
+    assert progress.stale(clock.now + 4), "a genuinely idle worker must still expire"
+
+
+def test_pending_age_is_source_age_and_clears_on_commit(tmp_path):
+    from trailgrep.cluster import writerwatch
+
+    fill(tmp_path, objects=1, per_object=2)
+    source, = (tmp_path / "source").rglob("*.json.gz")
+    os.utime(source, (1000000000.0, 1000000000.0))
+    watch = writerwatch.Watch(1, 60)
+    seen = []
+    engine = Counting(engine_of(tmp_path), before={1: lambda: seen.append(watch.stats())})
+    try:
+        assert Claimer(one_part(tmp_path), threading.Event(), engine=engine,
+                       monitor=watch.workers[0]).run()["ok"]
+        assert seen[0]["writer_oldest_pending_seconds"] > 1000000
+        assert seen[0]["writer_pending_objects"] == 1
+        assert watch.stats()["writer_oldest_pending_seconds"] == 0
+    finally:
+        engine.close()
+
+
+def test_writer_retains_latest_errors_per_worker_and_in_aggregate(tmp_path, monkeypatch):
+    worker = Claimer(one_part(tmp_path), threading.Event())
+    monkeypatch.setattr(worker, "open", lambda: None)
+
+    def report_errors(report):
+        report["errors"].extend("failure %d" % n for n in range(23))
+        return ingestnode._IDLE
+
+    monkeypatch.setattr(worker, "_pass", report_errors)
+    report = worker.run()
+    assert report["errors"] == ["failure %d" % n for n in range(3, 23)]
+    result = ingestnode._summed([report, {"errors": ["newest"]}], 10, 2)
+    assert result["errors"] == report["errors"][1:] + ["newest"]

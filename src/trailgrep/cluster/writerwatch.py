@@ -21,7 +21,7 @@ _GAUGES = ("busy_workers", "partitions_held", "pending_receipts", "pending_objec
            "pending_bytes")
 _TIMES = ("last_progress_timestamp_seconds", "last_commit_timestamp_seconds")
 _FIELDS = {key: pos for pos, key in enumerate(
-    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "alive", "recovery_start"))}
+    _COUNTERS + _GAUGES + _TIMES + ("deadline", "ready", "since", "oldest_pending", "alive", "recovery_start"))}
 _COUNT = len(_FIELDS)
 _WIDTH = _COUNT + len(telemetry.BUCKETS) + 1
 
@@ -64,7 +64,7 @@ class Progress:
         self.reset()
 
     def reset(self) -> None:
-        for field in _GAUGES + ("ready", "since"):
+        for field in _GAUGES + ("ready", "since", "oldest_pending"):
             self.set(field, 0)
         self.set("alive", 1)
         # Startup includes interpreter import, opening the index and verifying
@@ -99,13 +99,24 @@ class Progress:
             telemetry.observe("writer_recovery_seconds", now - since)
         self.set("last_progress_timestamp_seconds", time.time())
 
+    def advancing(self) -> None:
+        """Record work on listings or state without announcing a successful recovery.
+
+        Unlike a timer thread, only the claimer that advances the iterator can
+        extend its own deadline. Avoid a shared-array write for every object.
+        """
+        now = shared_time()
+        if now + self.seconds - self.get("deadline") >= min(1.0, self.seconds / 3):
+            self.set("deadline", now + self.seconds)
+            self.set("last_progress_timestamp_seconds", time.time())
+
     def acquired(self) -> None:
         self.set("partitions_held", 1)
         self.set("since", shared_time())
         self.touch()
 
     def released(self) -> None:
-        for field in _GAUGES + ("since",):
+        for field in _GAUGES + ("since", "oldest_pending"):
             self.set(field, 0)
 
     def batch(self, start: float, committed: Optional[int]) -> None:
@@ -158,6 +169,7 @@ class Watch:
             writer_worker_restarts_total=self.restarts,
             writer_worker_stalls_total=self.stalls,
             writer_oldest_pending_seconds=max(
-                [0.0] + [now - p.get("since") for p in alive if p.get("since")]),
+                [0.0] + [time.time() - p.get("oldest_pending") for p in alive
+                         if p.get("oldest_pending")]),
         )
         return out

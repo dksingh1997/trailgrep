@@ -12,6 +12,8 @@ small objects next to the index (or in the store `--state` names):
     _ingest/<job>/parts/p0007.lease.<number>        who works on part 7 (`lease.py`)
     _ingest/<job>/parts/p0007.g<number>.state.json  which objects of part 7 are done, as
                                                     the holder of lease <number> wrote it
+    _ingest/<job>/parts/p0007.g<number>.checkpoint.<epoch>
+                                                    independent record of that checkpoint
 
 The objects of the source are spread over `partitions` parts by a hash of their keys.
 A process (a claimer; a node runs `workers` of them) looks for a part that has
@@ -142,6 +144,9 @@ STATE_VERSION = 2
 _KNOWN_VERSIONS = (1, 2)
 #: How the name of a state object ends. `p0007.state.json` is what version 1 wrote.
 _STATE = ".state.json"
+# A separate witness survives an accidentally omitted checkpoint on restore.
+# It follows the same generation and epoch fencing as the state it protects.
+_WITNESS = ".checkpoint."
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
 
 #: What a pass came to. `_LOST`: the lease of the part ended while the claimer worked on
@@ -342,11 +347,14 @@ class _PartState(object):
     written all the same it gets a name no one else has.
     epoch: the mark of the job (`job.json`). State with another mark was written for
     a job that was forgotten since, and is not read.
+    protect: leased claimers leave a witness after the first checkpoint of
+    their generation. An incomplete restore must not restart at offset zero.
+    Older snapshots without witnesses still need an external backup inventory.
     """
 
     def __init__(self, store: Any, key: str, rule_id: str,
                  clock: Callable[[], float] = time.time, generation: int = 0,
-                 epoch: str = "") -> None:
+                 epoch: str = "", protect: bool = False) -> None:
         self.store = store
         self.key = key
         self.rule_id = rule_id
@@ -363,14 +371,27 @@ class _PartState(object):
         self.monitor: Optional[writerwatch.Progress] = None
         self._staged_bytes = 0
         self._todo: Dict[str, int] = {}
+        self._modified: Dict[str, float] = {}
+        self._witnesses: List[str] = []
+        self._witness_suffix = _WITNESS + (self.epoch.encode().hex() or "0")
+        self._witnessed = False
+        self._protect = protect
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
 
     def names(self) -> List[str]:
         """The state objects of the part that are in the store now."""
-        return sorted(info.key for info in self.store.list(self.base + ".")
-                      if info.key.endswith(_STATE))
+        names = []
+        self._witnesses = []
+        for info in self.store.list(self.base + "."):
+            if self.monitor:
+                self.monitor.advancing()
+            if info.key.endswith(_STATE):
+                names.append(info.key)
+            elif info.key.endswith(self._witness_suffix):
+                self._witnesses.append(info.key)
+        return sorted(names)
 
     def load(self, names: Optional[Iterable[str]] = None) -> "_PartState":
         """Read what every holder of the part wrote down, and keep for each object
@@ -384,8 +405,13 @@ class _PartState(object):
         for _ in range(4):
             listed = self.names() if names is None else sorted(names)
             self.files, self._others, gone = {}, [], False
+            loaded = set()
             for name in listed:
+                if self.monitor:
+                    self.monitor.advancing()
                 found = self._read(name)
+                if self.monitor:
+                    self.monitor.advancing()
                 if found is None:
                     gone = True
                     continue
@@ -393,6 +419,7 @@ class _PartState(object):
                     self._others.append(name)
                 if str(found.get("epoch") or "") != self.epoch:
                     continue        # of a job that was forgotten since
+                loaded.add(name)
                 pending = found.get("pending", {})
                 if not isinstance(pending, dict) or any(
                         key not in found["files"] or not isinstance(token, dict)
@@ -420,6 +447,14 @@ class _PartState(object):
                     before = self.files.get(key)
                     self.files[key] = record if before is None else _further(before, record)
             if not gone or names is not None:
+                # Only the fresh, leased listing is authoritative. Preliminary
+                # listings can race compaction by the previous holder.
+                if names is None and self.own and self._witnesses:
+                    newest = max(self._witnesses)
+                    if newest[:-len(self._witness_suffix)] + _STATE not in loaded:
+                        raise StaleJob("missing established ingest checkpoint for %s; "
+                                       "restore the job and index from the same snapshot"
+                                       % self.base)
                 break
         else:
             # With a lease, never proceed using an incomplete set of offsets.
@@ -452,6 +487,7 @@ class _PartState(object):
         self.files[record.key] = record
         if record.status == DONE:
             self._todo.pop(record.key, None)
+            self._modified.pop(record.key, None)
         self._dirty = True
 
     def checkpoint(self, records: List[FileRecord]) -> None:
@@ -516,6 +552,20 @@ class _PartState(object):
         try:
             self.store.put(self.own, json.dumps(
                 data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+            # Once per generation, after state is durable and before resolving
+            # its pending publication. An old holder can only write its own
+            # lower-generation witness. Legacy jobs without an epoch can
+            # still be read and acquire witnesses on their next leased write.
+            if self._protect and not self._witnessed:
+                marker = self.own[:-len(_STATE)] + self._witness_suffix
+                self.store.put(marker, b"1")
+                self._witnessed = True
+                for prior in self._witnesses:
+                    if prior < marker:
+                        try:
+                            self.store.delete(prior)
+                        except OSError:
+                            pass  # only the greatest generation is authoritative
         except Exception:
             if self.monitor:
                 self.monitor.inc("checkpoint_failures_total")
@@ -523,6 +573,7 @@ class _PartState(object):
         if self.monitor:
             self.monitor.set("pending_objects", len(self._todo))
             self.monitor.set("pending_bytes", sum(self._todo.values()))
+            self.monitor.set("oldest_pending", min(self._modified.values(), default=0))
             self.monitor.set("pending_receipts", _receipt_count(pending.values()))
             self.monitor.touch()
         self._dirty = False
@@ -777,7 +828,8 @@ class Claimer(object):
     def _has_progress(self) -> bool:
         """Whether a node of the job has written down anything it ingested."""
         for info in self.state_store.list(self.prefix + "parts/"):
-            if info.key.endswith(_STATE):
+            self.monitor.advancing()
+            if info.key.endswith(_STATE) or _WITNESS in info.key[len(self.prefix):]:
                 return True
         return False
 
@@ -905,6 +957,7 @@ class Claimer(object):
         count = int(self.settings.partitions)
         seen = matching = 0
         for info in self.source.list(self.rule.prefix):
+            self.monitor.advancing()
             seen += 1
             if not self.plan.matches(info.key):
                 continue
@@ -946,8 +999,10 @@ class Claimer(object):
         if telemetry.pressure() or self._full():
             return "paused"
         parts, marks = self._parts()
-        listing = dict((info.key, info.etag) for info in
-                       self.state_store.list(self.prefix + "parts/"))
+        listing = {}
+        for info in self.state_store.list(self.prefix + "parts/"):
+            self.monitor.advancing()
+            listing[info.key] = info.etag
         leases: Dict[str, List[Tuple[str, str]]] = {}
         for key in sorted(listing):
             part, found, _ = key.partition(_LEASE_PART)
@@ -981,6 +1036,7 @@ class Claimer(object):
                 continue
             state = _PartState(self.state_store, self._part(number) + _STATE,
                                self.rule.id, self.clock, epoch=self.epoch)
+            state.monitor = self.monitor
             if sign[0] is not None:
                 state.load([key for key, _ in sign[0]])
             if not state.pending(parts[number]):
@@ -990,7 +1046,9 @@ class Claimer(object):
                           seconds=self.settings.lease_seconds, clock=self.clock,
                           **self.lease_options)
             try:
+                self.monitor.advancing()
                 acquired = lease.take()
+                self.monitor.advancing()
             except Exception:
                 self.monitor.inc("lease_failures_total")
                 raise
@@ -1026,10 +1084,14 @@ class Claimer(object):
             # Read again with the lease held: what was looked at before may be old.
             state = _PartState(self.state_store, self._part(number) + _STATE,
                                self.rule.id, self.clock, generation=generation,
-                               epoch=self.epoch).load()
-            todo = state.pending(infos)
+                               epoch=self.epoch, protect=True)
             state.monitor = self.monitor
+            state.load()
+            todo = state.pending(infos)
             state._todo = {item.key: int(item.size or 0) for item in todo}
+            state._modified = {item.key: item.last_modified.timestamp() for item in todo
+                               if item.last_modified is not None}
+            self.monitor.set("oldest_pending", min(state._modified.values(), default=0))
             self.monitor.set("pending_objects", len(todo))
             self.monitor.set("pending_bytes", sum(state._todo.values()))
             self.monitor.set("pending_receipts", _receipt_count(
@@ -1142,7 +1204,7 @@ class Claimer(object):
         while not self.stop.is_set():
             try:
                 # Bound retained failure messages even on a long-lived watch.
-                del report["errors"][20:]
+                del report["errors"][:-20]
                 outcome = self._pass(report)
                 self.monitor.touch(ready=outcome not in (_FAILED, "paused"))
             except StaleJob as err:
@@ -1186,7 +1248,7 @@ class Claimer(object):
                 failures = unsettled = 0
                 self.monitor.touch(self.settings.interval)
                 self.stop.wait(self.settings.interval)
-        del report["errors"][20:]
+        del report["errors"][:-20]
         report["files_seen"], report["files_matching"] = self.files_seen, self.files_matching
         # Not ok: it gave up, or it was sent away with a failure it had not got past.
         # A lease that was lost is said in `errors` and is no such failure: the part is
@@ -1348,7 +1410,7 @@ def _summed(reports: List[Dict[str, Any]], seconds: float, workers: int,
         if report.get("files_seen", 0) >= out["files_seen"]:
             out["files_seen"] = report.get("files_seen", 0)
             out["files_matching"] = report.get("files_matching", 0)
-    del out["errors"][20:]
+    del out["errors"][:-20]
     out["busy_seconds"] = round(out["busy_seconds"], 3)
     out["cpu_seconds"] = round(out["cpu_seconds"], 3)
     out["seconds"] = round(seconds, 3)
@@ -1636,7 +1698,9 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
     store.delete(prefix + "job.json")
     removed = 0
     for key in listing:
-        if key.endswith(_STATE):
+        if _WITNESS in key[len(prefix):]:
+            store.delete(key)
+        elif key.endswith(_STATE):
             store.delete(key)
             removed += 1
     return {"job": settings.job, "states": removed}

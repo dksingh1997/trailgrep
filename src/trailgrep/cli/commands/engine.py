@@ -399,12 +399,25 @@ def engine_verify(ctx: Context) -> int:
             result = verify(name, deep=ctx.args.deep)
             rows.append(dict(result, index=name, ok=not result["unresolved"]))
         except (_package().EngineError, OSError, ValueError) as err:
-            # Storage failures may include sensitive object identifiers or URLs.
-            rows.append({"index": name, "ok": False, "error": type(err).__name__})
-    ok = bool(rows) and all(row["ok"] for row in rows)
+            # Keep the operator's next step without leaking storage URLs,
+            # credentials or the names of source objects in a provider error.
+            if isinstance(err, PermissionError):
+                reason = "Read access denied. Check the storage credentials."
+            elif isinstance(err, FileNotFoundError):
+                reason = "Missing index data. Check the snapshot and storage location."
+            elif isinstance(err, OSError):
+                reason = "Storage read failed. Check storage availability and retry."
+            else:
+                reason = "Index verification failed. Check the snapshot before repair."
+            rows.append({"index": name, "ok": False, "error": type(err).__name__,
+                         "diagnostic": reason})
+    # A successful listing of an empty deployment is a valid empty inventory.
+    ok = all(row["ok"] for row in rows)
     columns = [("index", "index"), ("events", "events"), ("segments", "segments"),
                ("chunks", "chunks"), ("unresolved", "unresolved"),
-               ("status", lambda r: "ok" if r["ok"] else "FAILED")]
+               ("status", lambda r: "ok" if r["ok"] else "FAILED"),
+               ("diagnostic", lambda r: r.get("diagnostic") or
+                ("Unresolved publication receipts" if r.get("unresolved") else ""))]
     ctx.emit({"ok": ok, "deep": ctx.args.deep, "indexes": rows},
              output.table(rows, columns) if rows else "No indexes to verify.")
     return 0 if ok else 1

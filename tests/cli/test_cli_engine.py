@@ -555,3 +555,55 @@ def test_verify_reads_exact_live_events_and_fails_on_an_absent_segment(tmp_path)
     result = cli.run("engine", "verify", "--index", "main", "--deep", "--json")
     assert result.code == 1 and not result.json()["ok"]
     assert str(folder) not in result.out
+
+
+def test_verify_checks_deep_corruption_and_fails_with_safe_diagnostic(tmp_path):
+    cli, engine = chunk_cli(tmp_path, batches=1)
+    segment = engine._folder("main").live()[0]
+    offset = segment.chunks[0].offset
+    path = next(tmp_path.rglob("*.tgs"))
+    data = bytearray(path.read_bytes())
+    data[offset + 10] ^= 1
+    path.write_bytes(data)
+    try:
+        assert cli.ok("engine", "verify", "--json").json()["ok"]
+        result = cli.run("engine", "verify", "--deep", "--json")
+        assert result.code == 1 and not result.json()["ok"]
+        assert result.json()["indexes"][0]["diagnostic"]
+    finally:
+        engine.close()
+
+
+def test_verify_reports_missing_publication_receipt(tmp_path, monkeypatch):
+    from trailgrep.engine.chunk import store
+    monkeypatch.setattr(store, "SEAL_SECONDS", 600)
+    cli, engine = chunk_cli(tmp_path, batches=1)
+    try:
+        folder = engine._folder("main")
+        receipt, = folder.survey().receipts.values()
+        (Path(folder.path) / receipt).unlink()
+        result = cli.run("engine", "verify", "--json")
+        assert result.code == 1
+        row, = result.json()["indexes"]
+        assert row["unresolved"] == 1 and not row["ok"]
+    finally:
+        engine.close()
+
+
+def test_verify_accepts_empty_inventory_and_never_prints_storage_urls(tmp_path, monkeypatch):
+    cli, engine = chunk_cli(tmp_path, batches=0)
+    try:
+        def fail(*args, **kwargs):
+            raise PermissionError("https://user:never-print-this@bucket.example/secret-object")
+
+        monkeypatch.setattr(engine, "verify_index", fail)
+        for flags in ((), ("--json",)):
+            result = cli.run("engine", "verify", *flags)
+            assert result.code == 1 and "access denied" in result.out
+            assert "never-print-this" not in result.out + result.err
+            assert "secret-object" not in result.out + result.err
+        monkeypatch.setattr(engine, "list_indexes", lambda: [])
+        assert cli.ok("engine", "verify", "--json").json() == {
+            "ok": True, "indexes": [], "deep": False}
+    finally:
+        engine.close()

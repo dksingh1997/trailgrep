@@ -347,3 +347,29 @@ def test_a_take_that_returns_after_its_own_expiry_is_refused(store, monkeypatch)
     monkeypatch.setattr(lease_module, "put_if_absent", expired)
     assert not lease.take()
     assert lease.generation == 0
+
+
+def test_slow_renewal_uses_request_expiry_in_lease_and_renewer(store, monkeypatch):
+    clock = Clock()
+    lease = lease_of(store, "a", clock)
+    assert lease.take()
+    kept = Renewer(lease)
+    clock.now += 5
+    expected = clock.now + lease.seconds
+    put = store.put
+    writes = []
+
+    def delayed(key, body):
+        writes.append(key)
+        put(key, body)
+        clock.now += 20
+        kept._done.set()
+
+    monkeypatch.setattr(store, "put", delayed)
+    monkeypatch.setattr(kept._done, "wait", lambda seconds: kept._done.is_set())
+    kept._run()  # Exactly one successful renewal, no wall-clock sleeps.
+    assert lease.valid_until == expected
+    clock.now = expected
+    assert not kept.held
+    assert not lease.renew()
+    assert len(writes) == 1, "renewing an expired lease must not write to storage"
