@@ -87,6 +87,7 @@ from ..ingest import (DONE, FAILED, PARTIAL, FileRecord, IndexRule, IngestRunner
                       compile_rule)
 from ..objstore import ObjectInfo, open_listed, put_if_absent, read_current
 from . import telemetry, writerlimits, writerwatch
+from .indexprogress import IndexProgress
 from ..objstore.lease import _PART as _LEASE_PART
 from ..objstore.lease import LEASE_SECONDS, MARGIN_SECONDS, Lease, Renewer, new_owner
 
@@ -377,6 +378,10 @@ class _PartState(object):
         self._witness_suffix = _WITNESS + (self.epoch.encode().hex() or "0")
         self._witnessed = False
         self._protect = protect
+        self._index: Optional[IndexProgress] = None
+        self._prior: List[str] = []
+        self._publication: Optional[str] = None
+        self._publishing: Optional[str] = None
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -416,6 +421,7 @@ class _PartState(object):
                         self.own = "%s%010d%s" % (prefix, int(number) + 1, _STATE)
             self.files, self._others, gone = {}, [], False
             loaded = set()
+            self._publication = self._publishing = None
             for name in listed:
                 if self.monitor:
                     self.monitor.advancing()
@@ -435,6 +441,16 @@ class _PartState(object):
                         key not in found["files"] or not isinstance(token, dict)
                         for key, token in pending.items()):
                     raise ValueError("cannot read pending ingest receipts in %s" % name)
+                # State names are sorted. Only the newest generation speaks
+                # for the publication, even if an older writer arrives late.
+                self._publication = found.get("publication")
+                self._publishing = found.get("publishing")
+                if any(value is not None and (not isinstance(value, str) or not value)
+                       for value in (self._publication, self._publishing)):
+                    raise ValueError("cannot read ingest publication in %s" % name)
+                if self._publishing and not any(
+                        self._receipt(token) == self._publishing for token in pending.values()):
+                    raise StaleJob("missing pending receipt in ingest checkpoint %s" % name)
                 for key, item in found["files"].items():
                     try:
                         etag, status, events, raw, bad, rejected, error, attempts, updated = item
@@ -470,6 +486,33 @@ class _PartState(object):
             # With a lease, never proceed using an incomplete set of offsets.
             raise ValueError("ingest progress changed during every read of %s" % self.key)
         return self
+
+    @staticmethod
+    def _receipt(token: Any) -> Optional[str]:
+        request = token.get("request") if isinstance(token, dict) else None
+        if isinstance(request, dict) and request.get("kind") == "receipt":
+            return request.get("segment")
+        return None
+
+    def _mark(self, segment: str) -> bytes:
+        return (self.epoch + "/" + segment).encode()
+
+    def matches(self, index: Optional[IndexProgress]) -> bool:
+        """Compare a point-in-time copy with its job. An unleased check is
+        advisory only: on any mismatch take the lease and read again."""
+        if index is None:
+            return True
+        self._index = index
+        self._prior = index.keys(self.base.rsplit("/", 1)[-1] + ".g")
+        try:
+            actual = index.current(self._prior)
+        except FileNotFoundError:
+            return False  # another holder advanced the part while we looked
+        if self._publishing and actual == self._mark(self._publishing):
+            self._publication = self._publishing
+        self._publishing = None
+        expected = self._mark(self._publication) if self._publication else None
+        return actual == expected
 
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
@@ -508,14 +551,34 @@ class _PartState(object):
         for record in records:
             self.put(record)
         if pending:
-            self.flush()
+            request = next((r.pending.get("request") for r in records
+                            if isinstance(r.pending, dict)), None)
+            if self._index is not None and isinstance(request, dict) \
+                    and request.get("kind") == "receipt":
+                self._publishing = request["segment"]
+            try:
+                self.flush()
+                if self._publishing and self._index is not None:
+                    if not self.writable():
+                        raise _Halted("the lease ended while saving the publication checkpoint")
+                    assert self.own is not None
+                    generation = self.own.rsplit("/", 1)[-1][:-len(_STATE)]
+                    try:
+                        self._index.advance(generation, self._mark(self._publishing), self._prior)
+                    except Exception:
+                        if self.monitor:
+                            self.monitor.inc("checkpoint_failures_total")
+                        raise
+                    self._publication, self._publishing = self._publishing, None
+            except Exception:
+                # A lost PUT reply at either store leaves the prior or new
+                # checkpoint possible. Never overwrite it on the way out.
+                self.writable = lambda: False
+                raise
             # One checkpoint can cover many objects of the same segment.
-            if self.monitor:
-                request = next((r.pending.get("request") for r in records
-                                if isinstance(r.pending, dict)), None)
-                if isinstance(request, dict) and request.get("kind") == "receipt" \
-                        and isinstance(request.get("size"), int):
-                    self._staged_bytes += request["size"]
+            if self.monitor and isinstance(request, dict) and request.get("kind") == "receipt" \
+                    and isinstance(request.get("size"), int):
+                self._staged_bytes += request["size"]
             if not self.writable():
                 raise _Halted("the lease ended while saving the publication checkpoint")
         # After a verdict, progress or the end of this pass flushes the resolved
@@ -556,6 +619,10 @@ class _PartState(object):
             (key, [r.etag, r.status, r.events, r.raw_bytes, r.bad_records, r.rejected,
                    r.error, r.attempts, r.updated_at]) for key, r in self.files.items())
         data = {"v": STATE_VERSION, "written": now, "epoch": self.epoch, "files": files}
+        if self._publication:
+            data["publication"] = self._publication
+        if self._publishing:
+            data["publishing"] = self._publishing
         pending = {key: r.pending for key, r in self.files.items() if r.pending is not None}
         if pending:
             data["pending"] = pending
@@ -770,6 +837,7 @@ class Claimer(object):
         #: What the engine says the index is (`Engine.index_uid`), as it was when the
         #: job was agreed on; None: the engine cannot tell.
         self.uid: Optional[str] = None
+        self.index_progress: Optional[IndexProgress] = None
         #: The mark of the job, from `job.json`: state with another one is not read.
         self.epoch = ""
 
@@ -805,6 +873,14 @@ class Claimer(object):
                 if not self.engine.index_exists(self.rule.index):
                     raise
         self.uid = self._index_uid()
+        self.index_progress = IndexProgress.for_job(
+            self.engine, self.rule.index, self.uid, settings.job)
+        if found is None and self.index_progress and self.index_progress.keys():
+            # A competing node can create the job and publish between reads.
+            found = self._read_job()
+            if found is None:
+                raise StaleJob("missing job for established ingest checkpoint; "
+                               "restore the job and index from the same snapshot")
         self._agree(found)
 
     def _job(self) -> Dict[str, Any]:
@@ -1049,7 +1125,7 @@ class Claimer(object):
             state.monitor = self.monitor
             if sign[0] is not None:
                 state.load([key for key, _ in sign[0]])
-            if not state.pending(parts[number]):
+            if not state.pending(parts[number]) and state.matches(self.index_progress):
                 self._known[number] = sign
                 continue
             lease = Lease(self.state_store, self._part(number), self.owner,
@@ -1097,6 +1173,9 @@ class Claimer(object):
                                epoch=self.epoch, protect=True)
             state.monitor = self.monitor
             state.load()
+            if not state.matches(self.index_progress):
+                raise StaleJob("ingest checkpoint does not match the index for %s; "
+                               "restore the job and index from the same snapshot" % state.base)
             todo = state.pending(infos)
             state._todo = {item.key: int(item.size or 0) for item in todo}
             state._modified = {item.key: item.last_modified.timestamp() for item in todo
@@ -1124,7 +1203,7 @@ class Claimer(object):
             subset = _Subset(self.source, todo,
                              lambda: bool(not held() or self.stop.is_set()))
             guarded = _Guarded(self.engine,
-                               lambda: bool(held() and not self.stop.is_set()
+                               lambda: bool(state.writable() and not self.stop.is_set()
                                             and not self._full()))
             guarded.monitor = self.monitor
             runner = IngestRunner(subset, guarded, [self.rule], state,
@@ -1681,7 +1760,7 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
                clock: Callable[[], float] = time.time) -> Dict[str, Any]:
     """Forget what a job wrote down, so that the nodes started next read every object
     of the source again: the way to start over after the index was deleted, or when
-    its events are to be ingested once more. The index is not touched.
+    its events are to be ingested once more. The index's events are not touched.
 
     Every node of the job has to be stopped first. A part that is held (a node still
     runs, or was killed less than `lease_seconds` ago) is a ValueError, and nothing is
@@ -1713,6 +1792,12 @@ def forget_job(settings: NodeSettings, engine: Any = None, state: Any = None,
             % (len(held), "" if len(held) == 1 else "s", settings.job,
                "is" if len(held) == 1 else "are", ", ".join(sorted(set(held))[:5]),
                int(settings.lease_seconds + MARGIN_SECONDS)))
+    if getattr(claimer.engine, "name", None) == "chunk" and claimer.engine.index_exists(
+            claimer.rule.index):
+        progress = IndexProgress.for_job(claimer.engine, claimer.rule.index,
+                                         claimer._index_uid(), settings.job)
+        if progress:
+            progress.forget()
     store.delete(prefix + "job.json")
     removed = 0
     for key in listing:

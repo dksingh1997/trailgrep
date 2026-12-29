@@ -12,6 +12,7 @@ read was ingested for the etag of the listing, and then again for its own.
 
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -1084,3 +1085,153 @@ def test_a_newer_checkpoint_witness_cannot_be_satisfied_by_an_older_state(tmp_pa
     marker.with_name(marker.name.replace(".g0000000001.", ".g0000000002.")).write_bytes(b"1")
     refused(run(one_part(tmp_path)), "StaleJob", "missing established ingest checkpoint")
     assert sequences(tmp_path) == list(range(BATCH))
+
+
+@pytest.mark.parametrize("damage", ["state_and_marker", "whole_job_store", "job", "parts",
+                                    "lease_only", "external_store", "index_marker"])
+def test_index_rejects_lost_ingest_progress(tmp_path, damage):
+    fill(tmp_path, objects=1, per_object=4 * BATCH)
+    external = damage == "external_store"
+    settings = one_part(tmp_path, state=(tmp_path / "external").as_uri() if external else None)
+    _ingest_batches(tmp_path, 2, settings)
+    root = tmp_path / "chunks" / "_ingest"
+    if damage == "whole_job_store":
+        shutil.rmtree(root)
+    elif damage == "external_store":
+        shutil.rmtree(tmp_path / "external")
+    elif damage == "parts":
+        shutil.rmtree(root / JOB / "parts")
+    elif damage == "job":
+        (root / JOB / "job.json").unlink()
+    elif damage == "index_marker":
+        marker, = (tmp_path / "chunks").rglob("ingested.*")
+        marker.unlink()
+    else:
+        for f in root.rglob("*"):
+            if f.is_file() and ".lease." not in f.name:
+                if damage == "lease_only" or f.name != "job.json":
+                    f.unlink()
+    for _ in range(2):
+        refused(run(settings), "StaleJob", "checkpoint", "restore")
+        assert sequences(tmp_path) == list(range(2 * BATCH))
+
+
+@pytest.mark.parametrize("later_index", [True, False])
+@pytest.mark.parametrize("completed", [True, False])
+def test_index_and_progress_must_be_from_the_same_snapshot(tmp_path, later_index, completed):
+    count = 3 * BATCH + (0 if completed else 5)
+    fill(tmp_path, objects=1, per_object=count)
+    _ingest_batches(tmp_path, 1)
+    chunks, saved = tmp_path / "chunks", tmp_path / "saved"
+    shutil.copytree(chunks, saved)
+    _ingest_batches(tmp_path, 2)
+    if completed:
+        # Exercise the fast path that would otherwise accept a completed part.
+        assert run(one_part(tmp_path))["events"] == 0
+    for folder in saved.iterdir():
+        if (folder.name == "_ingest") == later_index and folder.is_dir():
+            shutil.rmtree(chunks / folder.name)
+            shutil.copytree(folder, chunks / folder.name)
+    refused(run(one_part(tmp_path)), "StaleJob", "checkpoint", "restore")
+    assert sequences(tmp_path) == list(range((3 if later_index else 1) * BATCH))
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+@pytest.mark.parametrize("written", [False, True])
+@pytest.mark.parametrize("failure", [Killed, OSError])
+def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure, written, as_bucket):
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH + 5)
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    clock = Clock()
+    claimer = Claimer(settings, threading.Event(), clock=clock)
+    claimer.open()
+    advance = ingestnode.IndexProgress.advance
+    attempts = []
+
+    def fail(self, generation, value, prior):
+        attempts.append(value)
+        if len(attempts) != 2 or written:
+            advance(self, generation, value, prior)
+        if len(attempts) == 2:
+            raise failure("interrupted index checkpoint")
+
+    try:
+        with monkeypatch.context() as cut:
+            cut.setattr(ingestnode.IndexProgress, "advance", fail)
+            try:
+                claimer._pass(ingestnode._new_report())
+            except failure:
+                pass
+        assert len(attempts) == 2
+        assert sequences(tmp_path) == wanted[:BATCH]
+    finally:
+        claimer.engine.close()
+    clock.now += 70
+    again = run(settings, clock=clock)
+    assert again["ok"] and again["events"] == len(wanted) - BATCH, again
+    assert sequences(tmp_path) == wanted
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+
+
+def test_forget_clears_only_its_jobs_index_progress(tmp_path):
+    wanted = fill(tmp_path, objects=1, per_object=3)
+    first, second = one_part(tmp_path), one_part(tmp_path, job=JOB + ".other")
+    assert run(first)["ok"]
+    assert run(second)["ok"]
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 2
+    assert ingestnode.forget_job(first)["states"] == 1
+    assert not list((tmp_path / "chunks" / "_ingest" / JOB).rglob("*.checkpoint.*"))
+    assert len(list((tmp_path / "chunks").rglob("ingested.*"))) == 1
+    assert run(second)["events"] == 0
+    assert run(first)["events"] == len(wanted)
+    assert sequences(tmp_path) == sorted(wanted * 3)
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_checkpoint_store_failure_before_the_index_mark_is_recoverable(tmp_path, monkeypatch, written):
+    wanted = fill(tmp_path, objects=1, per_object=3 * BATCH)
+    settings = one_part(tmp_path)
+    claimer = Claimer(settings, threading.Event())
+    claimer.open()
+    store = claimer.state_store
+    put = store.put
+    attempts = []
+
+    def fail(key, data):
+        if key.endswith(".state.json") and "publishing" in json.loads(data):
+            attempts.append(key)
+            if len(attempts) == 2:
+                if written:
+                    put(key, data)
+                raise OSError("lost checkpoint reply")
+        put(key, data)
+
+    try:
+        monkeypatch.setattr(store, "put", fail)
+        try:
+            claimer._pass(ingestnode._new_report())
+        except OSError:
+            pass
+        assert len(attempts) == 2
+    finally:
+        claimer.engine.close()
+    assert sequences(tmp_path) == wanted[:BATCH]
+    again = run(settings)
+    assert again["ok"] and again["events"] == len(wanted) - BATCH, again
+    assert sequences(tmp_path) == wanted
+
+
+def test_witness_alone_prevents_recreating_a_lost_index(tmp_path):
+    fill(tmp_path, objects=1, per_object=3)
+    settings = one_part(tmp_path)
+    assert run(settings)["ok"]
+    checkpoint, = (tmp_path / "chunks").rglob("*.state.json")
+    checkpoint.unlink()
+    engine = engine_of(tmp_path)
+    try:
+        engine.delete_index(INDEX)
+        refused(run(settings), "StaleJob", "does not exist")
+        assert not engine.index_exists(INDEX)
+    finally:
+        engine.close()

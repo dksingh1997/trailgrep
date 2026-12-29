@@ -341,6 +341,21 @@ trusted storage. Restore into empty, isolated destinations and compare inventori
 before starting any process. Recheck event identities and queries before allowing
 writers to resume, then compare new and old IDs again after a second restart.
 
+For partition writers on receipt-enabled chunk indexes, preserve the
+`ingested.*` objects **inside the index** as well. Each links one part to the
+last segment it checkpointed, even if you keep `--state` in a different store.
+When an established part loses its progress, or its saved publication disagrees
+with the index, the writer stops with `StaleJob`. Restore both stores from the
+same verified snapshot. Using `--forget` to bypass this check can duplicate all
+the events already present in the index.
+
+A stopped copy with intact progress can resume even if the lease object was
+omitted. Leave live leases alone. Restart all writers on the same release.
+Older snapshots that predate these records gain protection for each part on
+its next receipt checkpoint. If both the index-side record and all progress
+are absent, the writer cannot distinguish a damaged restore from a new job.
+Keep the independent inventory and verify it before starting writers.
+
 This rehearsal covers a consistent local snapshot of the partition writer and the
 built-in chunk engine. It does not exercise a live copy, an older database against a
 newer index, restoration of a remote bucket, or recovery of a lost secret key.
