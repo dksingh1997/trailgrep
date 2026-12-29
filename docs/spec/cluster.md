@@ -236,9 +236,12 @@ The chunk writer also keeps an independent record under the index itself,
 `<index id>/ingested.<index tag>.<hex job name>.p0007.g<number>`. This stores the
 job epoch and the latest segment ID for one part. The writer first checkpoints
 the pending receipt with its previous and proposed publication IDs, then saves
-the proposed ID in the index, then allows the engine to publish. On takeover
-either ID can match a pending checkpoint. The ordinary receipt protocol resolves
-the offsets. A settled checkpoint must match the saved ID exactly. A mismatch
+the proposed ID with a `pending/` prefix in the index, then allows the engine
+to publish. The ordinary receipt protocol resolves the offsets. Before writing
+settled offsets, the writer replaces the provisional index record with the
+settled ID. This costs one additional small write per settled publication.
+A provisional record is accepted only with a matching unresolved receipt.
+A settled checkpoint requires a settled record with the same ID. A mismatch
 stops that part with `StaleJob`, including when all its files look complete.
 After writing its own record the holder can remove earlier generations.
 `--forget` clears the job’s records and allows an intentional replay.

@@ -1142,7 +1142,9 @@ def test_index_and_progress_must_be_from_the_same_snapshot(tmp_path, later_index
 @pytest.mark.parametrize("as_bucket", [False, True])
 @pytest.mark.parametrize("written", [False, True])
 @pytest.mark.parametrize("failure", [Killed, OSError])
-def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure, written, as_bucket):
+@pytest.mark.parametrize("cut_at", [2, 3], ids=["settle", "next-reservation"])
+def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure, written,
+                                                  as_bucket, cut_at):
     wanted = fill(tmp_path, objects=1, per_object=3 * BATCH + 5)
     settings = one_part(tmp_path)
     settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
@@ -1154,9 +1156,9 @@ def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure
 
     def fail(self, generation, value, prior):
         attempts.append(value)
-        if len(attempts) != 2 or written:
+        if len(attempts) != cut_at or written:
             advance(self, generation, value, prior)
-        if len(attempts) == 2:
+        if len(attempts) == cut_at:
             raise failure("interrupted index checkpoint")
 
     try:
@@ -1166,7 +1168,7 @@ def test_recover_interrupted_index_progress_write(tmp_path, monkeypatch, failure
                 claimer._pass(ingestnode._new_report())
             except failure:
                 pass
-        assert len(attempts) == 2
+        assert len(attempts) == cut_at
         assert sequences(tmp_path) == wanted[:BATCH]
     finally:
         claimer.engine.close()
@@ -1238,3 +1240,69 @@ def test_witness_alone_prevents_recreating_a_lost_index(tmp_path):
         assert not engine.index_exists(INDEX)
     finally:
         engine.close()
+
+
+@pytest.mark.parametrize("as_bucket", [False, True])
+def test_settled_job_rejects_index_from_before_its_last_receipt(tmp_path, monkeypatch, as_bucket):
+    """Both snapshots name the same segment. Only one has its committed receipt."""
+    wanted = fill(tmp_path, objects=1, per_object=BATCH)
+    settings = one_part(tmp_path)
+    settings.options.update(as_bucket=as_bucket, cache_dir=str(tmp_path / "cache"), lease_settle=0)
+    chunks, copy = tmp_path / "chunks", tmp_path / "before-receipt"
+    advance = ingestnode.IndexProgress.advance
+
+    def snapshot(self, generation, value, prior):
+        advance(self, generation, value, prior)
+        if not copy.exists():
+            shutil.copytree(chunks, copy)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ingestnode.IndexProgress, "advance", snapshot)
+        assert run(settings)["ok"]
+    assert sequences(tmp_path) == wanted
+    for folder in copy.iterdir():
+        if folder.name != "_ingest" and folder.is_dir():
+            shutil.rmtree(chunks / folder.name)
+            shutil.copytree(folder, chunks / folder.name)
+    assert sequences(tmp_path) == []
+    refused(run(settings), "StaleJob", "checkpoint", "restore")
+    assert sequences(tmp_path) == []
+
+
+def test_resolving_one_file_settles_the_whole_shared_receipt(tmp_path, monkeypatch):
+    wanted = fill(tmp_path, objects=2, per_object=BATCH // 2)
+    settings = one_part(tmp_path)
+    advance = ingestnode.IndexProgress.advance
+
+    def interrupt_settlement(self, generation, value, prior):
+        if not value.startswith(b"pending/"):
+            raise Killed("after acknowledgement")
+        advance(self, generation, value, prior)
+
+    clock = Clock()
+    worker = Claimer(settings, threading.Event(), clock=clock)
+    worker.open()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(ingestnode.IndexProgress, "advance", interrupt_settlement)
+            with pytest.raises(Killed):
+                worker._pass(ingestnode._new_report())
+    finally:
+        worker.engine.close()
+    clock.now += 70
+    assert sequences(tmp_path) == wanted
+    chunks = tmp_path / "chunks"
+    state, = chunks.rglob("*.state.json")
+    assert len(json.loads(state.read_bytes())["pending"]) == 2
+    marker, = chunks.rglob("ingested.*")
+    assert marker.read_bytes().startswith(b"pending/")
+    # One source object is temporarily absent. Recovery settles the common
+    # receipt when it resolves the other, before saving that file's offset.
+    missing = next((tmp_path / "source").rglob("file-001.json.gz"))
+    missing.rename(tmp_path / "moved")
+    assert run(settings, clock=clock)["ok"]
+    marker, = chunks.rglob("ingested.*")
+    assert not marker.read_bytes().startswith(b"pending/")
+    (tmp_path / "moved").rename(missing)
+    assert run(settings, clock=clock)["ok"]
+    assert sequences(tmp_path) == wanted

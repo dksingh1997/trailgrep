@@ -9,8 +9,10 @@ is the job epoch and a unique segment ID, unaffected by compaction or expiry.
 Order matters. The checkpoint containing an unresolved receipt is durable
 first, then this record, then the engine can publish the segment. Before the
 receipt is settled the checkpoint describes *both* the last publication and
-the one in flight. The existing receipt protocol decides whether to advance
-the offsets. After settlement the checkpoint must match exactly.
+the one in flight. Its index record starts with "pending/". The existing
+receipt protocol decides whether to advance the offsets. Clear the pending
+prefix before saving the settled offsets, so a pre-receipt index cannot
+satisfy a checkpoint from after that exact same receipt.
 
 Generations fence delayed writes. Only the current holder writes its key and
 a late PUT from an earlier holder cannot replace a newer holder's record.

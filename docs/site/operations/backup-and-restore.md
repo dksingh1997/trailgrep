@@ -346,8 +346,11 @@ writers to resume, then compare new and old IDs again after a second restart.
 For partition writers on receipt-enabled chunk indexes, preserve the
 `ingested.*` objects **inside the index** as well. Each links one part to the
 last segment it checkpointed, even if you keep `--state` in a different store.
-When an established part loses its progress, or its saved publication disagrees
-with the index, the writer stops with `StaleJob`. Restore both stores from the
+The provisional record written before a receipt and the settled record written
+afterward can name the same segment. Keep the recorded phase intact. A settled
+job cannot resume from a provisional index snapshot. When an established part
+loses its progress, or its saved publication disagrees with the index, the writer
+stops with `StaleJob`. Restore both stores from the
 same verified snapshot. Using `--forget` to bypass this check can duplicate all
 the events already present in the index.
 

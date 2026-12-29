@@ -382,6 +382,7 @@ class _PartState(object):
         self._prior: List[str] = []
         self._publication: Optional[str] = None
         self._publishing: Optional[str] = None
+        self._provisional = False
         #: The state objects of other holders that `load` read: removed once the own
         #: object holds what they said.
         self._others: List[str] = []
@@ -508,11 +509,34 @@ class _PartState(object):
             actual = index.current(self._prior)
         except FileNotFoundError:
             return False  # another holder advanced the part while we looked
-        if self._publishing and actual == self._mark(self._publishing):
-            self._publication = self._publishing
+        if self._publishing:
+            candidate = self._mark(self._publishing)
+            if actual in (candidate, b"pending/" + candidate):
+                self._publication = self._publishing
         self._publishing = None
         expected = self._mark(self._publication) if self._publication else None
-        return actual == expected
+        # A pre-receipt copy of an index can name exactly the same segment
+        # as a later, completed checkpoint. Only an unresolved checkpoint
+        # still has the receipt token needed to recover that earlier copy.
+        self._provisional = bool(expected and actual == b"pending/" + expected and any(
+            self._receipt(record.pending) == self._publication for record in self.files.values()))
+        return actual == expected or self._provisional
+
+    def _advance_index(self, segment: str, provisional: bool) -> None:
+        assert self._index is not None and self.own is not None
+        generation = self.own.rsplit("/", 1)[-1][:-len(_STATE)]
+        mark = self._mark(segment)
+        try:
+            self._index.advance(generation, b"pending/" + mark if provisional else mark,
+                                self._prior)
+        except BaseException:
+            # A lost reply or interrupted write leaves either phase possible. Keep the durable
+            # pending checkpoint intact until the next holder can check it.
+            self.writable = lambda: False
+            raise
+        self._provisional = provisional
+        if not self.writable():
+            raise _Halted("the lease ended while saving the publication checkpoint")
 
     def _read(self, name: str) -> Optional[Dict[str, Any]]:
         """What one state object says; None when it is not there."""
@@ -548,6 +572,15 @@ class _PartState(object):
         pending = any(record.pending is not None for record in records)
         if pending and not self.writable():
             raise _Halted("the lease ended before the publication checkpoint")
+        # Recovery can resolve only one of several files sharing a receipt
+        # when another source object is absent. Its verdict covers the whole
+        # segment, even if other files still carry the same pending token.
+        if not pending and self._provisional and self._publication and any(
+                r.key in self.files and self._receipt(self.files[r.key].pending) == self._publication
+                for r in records):
+            if not self.writable():
+                raise _Halted("the lease ended before the publication checkpoint")
+            self._advance_index(self._publication, provisional=False)
         for record in records:
             self.put(record)
         if pending:
@@ -561,10 +594,8 @@ class _PartState(object):
                 if self._publishing and self._index is not None:
                     if not self.writable():
                         raise _Halted("the lease ended while saving the publication checkpoint")
-                    assert self.own is not None
-                    generation = self.own.rsplit("/", 1)[-1][:-len(_STATE)]
                     try:
-                        self._index.advance(generation, self._mark(self._publishing), self._prior)
+                        self._advance_index(self._publishing, provisional=True)
                     except Exception:
                         if self.monitor:
                             self.monitor.inc("checkpoint_failures_total")
@@ -627,6 +658,12 @@ class _PartState(object):
         if pending:
             data["pending"] = pending
         try:
+            # The last receipt is settled before its offsets become durable.
+            # Never infer this from the segment ID alone: the same ID was
+            # already reserved before the engine acknowledged publication.
+            if self._provisional and self._publication and not any(
+                    self._receipt(token) == self._publication for token in pending.values()):
+                self._advance_index(self._publication, provisional=False)
             self.store.put(self.own, json.dumps(
                 data, sort_keys=True, separators=(",", ":")).encode("utf-8"))
             # Once per generation, after state is durable and before resolving
