@@ -73,3 +73,69 @@ The gate detects identical reports even if the revision is changed. It cannot
 prove run isolation or independence from aggregate JSON, authenticate the
 underlying event stream, or tell whether recovery required operator intervention.
 Keep the run logs, input manifest and orchestration timeline with the evidence.
+
+## Repeat both Docker failure plans locally
+
+Use a clean checkout, an idle Docker host and a fresh output directory. The
+input is a private local directory containing the 200 gzipped files one level
+down, such as `copy-00/file.json.gz`. Set `RAW` to that directory. Keep the
+independent source manifest and digests outside the test bucket. For the
+reference workload, check 19,392,070 events and 23,892,234,520 expanded bytes
+before starting. Reserve capacity for both the input and temporary segments.
+
+The following Bash session builds the current checkout once. To run offline
+with a matching local image, set `image` to its tag and skip the build. The library copied from the
+image must match the CPU architecture of the Linux containers. The fleet
+uses the checked-out Python source, the native library and its own isolated
+S3 stand-in. No cloud credentials are needed.
+
+```bash
+set -euo pipefail
+: "${RAW:?Set RAW to the local CloudTrail input directory}"
+test -d "$RAW"
+export PYTHONPATH="$PWD/src:$PWD"
+mkdir -p bench/out
+run=$(mktemp -d "$PWD/bench/out/run-XXXXXXXX")
+id=$(basename "$run" | tr '[:upper:]' '[:lower:]')
+image="trailgrep-lab:$(git rev-parse HEAD)"
+git archive HEAD | docker build -t "$image" -f deploy/docker/Dockerfile -
+cid=$(docker create "$image")
+trap 'docker rm -v "$cid" >/dev/null' EXIT
+docker cp "$cid:/opt/trailgrep/app/src/trailgrep/_native/libtrailgrep_core.so" "$run/native.so"
+docker rm -v "$cid" >/dev/null
+trap - EXIT
+python3 -m bench.harness.fleet_drills prepare --raw "$RAW" --oracle "$run/oracle"
+python3 - "$run/oracle/manifest.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    reference = json.load(stream)
+actual = len(reference["files"]), reference["rows"], reference["raw_bytes"]
+if actual != (200, 19392070, 23892234520):
+    raise SystemExit(f"Unexpected source inventory {actual}")
+PY
+
+common=(--image "$image" --raw "$RAW" --oracle "$run/oracle" --library "$run/native.so"
+        --readers 3 --reader-workers 8 --writers 6 --partitions 64
+        --set TRAILGREP_CHUNK_ROWS=8000 --set TRAILGREP_CHUNK_COMPRESSION=auto)
+for round in 1 2; do
+  python3 -m bench.harness.fleet_drills run "${common[@]}" \
+    --out "$run/auto-$round" --tag "$id-auto-$round" \
+    --paired-auto --phases ingest-drills,merge,sweep --merge-kills --quiet-seconds 12
+  python3 -m bench.harness.fleet_drills run "${common[@]}" \
+    --out "$run/standard-$round" --tag "$id-standard-$round" \
+    --monitor --plan standard --quiet-seconds 30
+done
+printf 'Evidence directory %s\n' "$run"
+```
+
+The empty `--merge-kills` argument in the automatic plan disables merge
+interruptions there. The standard plan tests two interrupted merges. In each
+automatic round verify both pairs have increased restart counts, new start
+times, readiness and exact results across the failure windows. Check all
+three audits per round and zero work on replay. Keep the four `report.json`
+files for `--drills`. The command above generates correctness evidence only.
+It does not create the separate timed `metrics.json` inputs. Never use the
+paced clients' request rate as the maximum warm throughput.
+
+The [three-VM procedure](three-vm-validation.md) covers testing against
+external object storage, TLS, the eight-hour soak and provider cleanup.
