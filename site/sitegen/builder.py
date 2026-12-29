@@ -86,9 +86,12 @@ def _assets(config: Config) -> Dict[str, bytes]:
         if os.path.isfile(path):
             files["assets/" + name] = _read(path).encode("utf-8")
     files["assets/favicon.svg"] = brand.FAVICON_SVG.encode("utf-8")
-    # Ship the same local art in the app wheel and in standalone static exports.
-    for filename in ("valley.jpg", "ice.jpg", "dune.jpg"):
-        with open(os.path.join(REPO, "web", "styles", "art", filename), "rb") as image:
+    # Only the landscape is also used on sign-in. The two marketing covers
+    # stay out of the app wheel and the authenticated workspace.
+    with open(os.path.join(REPO, "web", "styles", "art", "valley.jpg"), "rb") as image:
+        files["assets/valley.jpg"] = image.read()
+    for filename in ("ice.jpg", "dune.jpg"):
+        with open(os.path.join(HERE, "assets", "art", filename), "rb") as image:
             files["assets/" + filename] = image.read()
     return files
 

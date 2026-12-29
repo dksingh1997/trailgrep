@@ -335,11 +335,10 @@ in the header and no query suggestions. Desktop navigation can collapse to icons
 preference lives in `trailgrep.rail` in the browser and works for the current session
 when storage is unavailable.
 
-The light and dark themes share their accent and mark with the public site. The three
-decorative images in `styles/art/` ship with the app and are copied by the site builder.
-The app serves them locally under its existing content security policy. No third-party
-fonts, image hosts or analytics are needed. Keep each JPEG below 240,000 bytes. The
-website and web tests allow only those known covers.
+Home uses a chart, warning and clock icon for its query suggestions. The only photo
+in the app bundle is the local sign-in landscape in `styles/art/`. The public website
+uses that landscape and two additional images from its own assets folder. No
+third-party fonts, image hosts or analytics are needed.
 
 To review the flow, run the empty demo first and visit setup at a narrow width.
 Then start the seeded demo, open an example on Home, change its time window, run it,

@@ -791,38 +791,31 @@ a.home-step-label {
 
 .composer-examples {
   margin-top: var(--s-4);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-3);
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
 }
 
 .composer-example {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  text-align: left;
   gap: var(--s-2);
-  padding: var(--s-2);
+  min-height: 2.625rem;
+  padding: var(--s-2) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: 2rem;
   background: var(--surface);
   color: var(--text-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-sm);
-  font-weight: 550;
+  font-size: var(--fs-md);
+  font-weight: 500;
   cursor: pointer;
 }
 
-.composer-example::before {
-  content: "";
-  flex: 0 0 3.25rem;
-  height: 3rem;
-  background: var(--surface-2) center / cover;
-  border-radius: var(--radius);
+.composer-example .icon {
+  flex: none;
+  color: var(--accent);
 }
-
-.composer-example:nth-child(1)::before, .auth-brand::before { background-image: url("art/valley.jpg"); }
-.composer-example:nth-child(2)::before { background-image: url("art/dune.jpg"); }
-.composer-example:nth-child(3)::before { background-image: url("art/ice.jpg"); }
-.composer-example .icon { margin-left: auto; order: 1; color: var(--text-3); flex: none; }
 
 .composer-example:hover {
   background: var(--accent-soft);
@@ -837,6 +830,7 @@ a.home-step-label {
 .auth-brand { flex-wrap: wrap; }
 .auth-brand::before {
   content: "";
+  background-image: url("art/valley.jpg");
   flex: 0 0 calc(100% + 2 * var(--inset));
   height: clamp(5rem, 14vh, 8rem);
   margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--s-4);
@@ -845,15 +839,8 @@ a.home-step-label {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
-@media (max-width: 50rem) {
-  .composer-example .icon { display: none; }
-}
-
 @media (max-width: 40rem) {
-  .composer-examples { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-  .composer-example { flex: 1 1 100%; padding: var(--s-1); gap: var(--s-3); }
-  .composer-example::before { flex-basis: 3rem; height: 2rem; }
-  .composer-example .icon { display: block; margin-right: var(--s-2); }
+  .composer-example { min-height: 2.75rem; padding-inline: var(--s-3); }
   .home-search { margin-block: var(--s-2); }
   .home-question { margin-bottom: var(--s-4); }
   .shell-bare { padding-block: var(--s-4); }

@@ -35,10 +35,11 @@ def test_index_and_assets_are_served_with_the_right_types(app):
     assert b'<script type="module" src="app.js">' in index.body
     assert get(app, "/index.html").body == index.body
     assert get(app, "/app.js").header("Content-Type") == "text/javascript; charset=utf-8"
-    for image in ("ice", "dune", "valley"):
-        art = get(app, "/styles/art/%s.jpg" % image)
-        assert art.status == 200 and art.header("Content-Type") == "image/jpeg"
-        assert art.body.startswith(b"\xff\xd8") and len(art.body) < 240000
+    art = get(app, "/styles/art/valley.jpg")
+    assert art.status == 200 and art.header("Content-Type") == "image/jpeg"
+    assert art.body.startswith(b"\xff\xd8") and len(art.body) < 240000
+    for name in ("ice", "dune"):
+        assert get(app, "/styles/art/%s.jpg" % name).status == 404
     assert get(app, "/lib/api.js?v=1").status == 200
     assert get(app, "/styles/tokens.css").header("Content-Type") == "text/css; charset=utf-8"
     assert get(app, "/favicon.svg").header("Content-Type") == "image/svg+xml"
@@ -162,12 +163,13 @@ def test_served_code_has_no_other_origin_or_inline_style():
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
             if name.endswith(".css"):
-                # The landing screens use only these bundled, same-origin photographs.
+                # Only the sign-in banner uses a local photograph. Query
+                # suggestions have their own icons and load no raster assets.
                 if name == "pages.css":
-                    for image in ("ice", "dune", "valley"):
-                        reference = 'url("art/%s.jpg")' % image
-                        assert reference in text
-                        text = text.replace(reference, "")
+                    banner = 'url("art/valley.jpg")'
+                    assert text.count(banner) == 1
+                    assert banner in text.split(".auth-brand::before {", 1)[1].split("}", 1)[0]
+                    text = text.replace(banner, "")
                 assert not re.search(r"@import|url\s*\(", text, re.IGNORECASE), path
             if name.endswith(".js"):
                 assert not re.search(r"import\s*\(?\s*[\"']https?:", text), path
