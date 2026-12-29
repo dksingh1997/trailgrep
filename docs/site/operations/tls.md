@@ -220,3 +220,13 @@ These settings are independent of the public API certificate.
 - The TLS handshakes were tested in memory, with the Python build of the development
   machine. The server was not put behind a real proxy or a public certificate for
   this page.
+
+### Trust for private reader certificates
+
+For a private CA, set `SSL_CERT_FILE` on the planner to a PEM bundle that
+includes the private CA and all public roots the process needs. The planner
+loads the bundle once when it opens an HTTPS reader fleet. Restart the planner
+after replacing the bundle. A certificate must cover the configured host name
+or IP address. The reader and writer count failed TLS negotiations in
+`trailgrep_node_tls_handshake_failures_total`. Compare increases with certificate
+rotation, failed readiness probes and clients using the wrong protocol.

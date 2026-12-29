@@ -50,6 +50,7 @@ import json
 import os
 import select
 import socket
+import ssl
 import threading
 import time
 from array import array
@@ -295,6 +296,12 @@ class RemoteFan(object):
             raise ValueError("search nodes are named, and the cluster key is not set: "
                              "set %s to the key the nodes have" % (signing.KEY_VARIABLE,))
         self.key = key
+        # Some system TLS libraries ignore SSL_CERT_FILE when loading the
+        # platform defaults. Load a configured bundle explicitly, once, and
+        # keep both chain and host name verification enabled.
+        self._tls = None
+        if any(urlsplit(address).scheme == "https" for address in self.addresses):
+            self._tls = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
         self.root = os.path.abspath(root) if root else None
         self.reference = bool(reference)
         self.local = local
@@ -832,14 +839,18 @@ class RemoteFan(object):
                  body: bytes, headers: Dict[str, str], timeout: float,
                  call: Optional[_Call] = None, *, signed: bool = False
                  ) -> Tuple[int, Optional[str], bytes]:
-        opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
         key = (host, port, secure)
         keep = signed and call is not None and method == "POST"
         opened, connection = self._borrow(key) if keep else (0.0, None)
         reused = connection is not None
         try:
             if connection is None:
-                connection = opener(host, port, timeout=min(timeout, self.connect))
+                opening = min(timeout, self.connect)
+                if secure:
+                    connection = http.client.HTTPSConnection(host, port, timeout=opening,
+                                                             context=self._tls)
+                else:
+                    connection = http.client.HTTPConnection(host, port, timeout=opening)
                 connection.connect()
             if call is not None:
                 call.attach(connection)

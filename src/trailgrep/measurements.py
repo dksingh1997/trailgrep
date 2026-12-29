@@ -35,6 +35,7 @@ _COUNTERS = {
     "lock_refusals_total",
     "storage_requests_total", "storage_retries_total", "storage_rejected_total",
     "node_metric_worker_errors_total", "node_scrape_disconnects_total",
+    "node_tls_handshake_failures_total",
     "writer_merges_deferred_total",
     "writer_chunks_created_total", "writer_segments_created_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
@@ -253,6 +254,8 @@ def snapshot(role: str) -> list:
     for rows in groups:
         _combine(events, rows)
     # A rate can see the first failed request only if a zero baseline exists.
+    if role in ("reader", "writer"):
+        events.setdefault("node_tls_handshake_failures_total", {}).setdefault((), 0)
     if role == "planner":
         for kind in ("new", "reused"):
             events.setdefault("search_reader_connections_total", {}).setdefault((("kind", kind),), 0)

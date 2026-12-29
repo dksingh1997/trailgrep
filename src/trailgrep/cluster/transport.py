@@ -7,6 +7,8 @@ import threading
 from http.server import ThreadingHTTPServer
 from typing import Any
 
+from .. import measurements
+
 REUSE = "X-Trailgrep-Reuse"
 CERT = "TRAILGREP_CLUSTER_TLS_CERT"
 KEY = "TRAILGREP_CLUSTER_TLS_KEY"
@@ -84,6 +86,15 @@ class NodeServer(ThreadingHTTPServer):
                 return
             self._claimed[key] = True
         try:
+            # Do this in the bounded handler, never in the accept loop. Only
+            # failures of this handshake count here, not application faults.
+            if self._tls is not None:
+                try:
+                    request.do_handshake()
+                except OSError:
+                    measurements.inc("node_tls_handshake_failures_total")
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, client_address)
         finally:
             with self._slot_lock:

@@ -10,7 +10,8 @@ import threading
 
 import pytest
 
-from trailgrep.cluster import remotefan, telemetry, transport
+from trailgrep import measurements
+from trailgrep.cluster import remotefan, telemetry, transport, wire
 from trailgrep.cluster.searchnode import SearchNode, make_server
 from trailgrep.engine import open_engine
 
@@ -48,6 +49,12 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
     monkeypatch.setenv(transport.REQUIRE, "1")
     monkeypatch.setenv(telemetry.TOKEN, "local-token-for-tests")
     trust = ssl.create_default_context(cafile=str(cert))
+
+    def failures():
+        return next(rows[()] for name, _, rows in measurements.snapshot("reader")
+                    if name == "node_tls_handshake_failures_total")
+
+    before = failures()
     with contextlib.ExitStack() as stack:
         engine = open_engine("chunk", str(tmp_path / "data"), scan_workers=0, search_nodes=())
         stack.callback(engine.close)
@@ -81,6 +88,18 @@ def test_node_ports_with_a_private_ca(tmp_path, monkeypatch):
             with contextlib.closing(http.client.HTTPSConnection(host, port, timeout=2)) as conn:
                 with pytest.raises(ssl.SSLCertVerificationError):
                     conn.request("GET", "/healthz")
+        # Repeat signed work on the trusted TLS listener with the real client.
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+        monkeypatch.setattr(node, "encoded_answer", lambda *_: wire.dumps({"results": [1]}))
+        fan = remotefan.RemoteFan(["https://127.0.0.1:%s" % reader.server_port], node.key)
+        stack.callback(fan.close)
+        target = fan.nodes()[0]
+        for _ in range(2):
+            assert fan._ask(target, "POST", "/v1/scan", {}, 3, remotefan._Call()) == [1]
+        assert len(fan._idle) == 1
+        fan.close()
+        assert not fan._idle
+    assert failures() >= before + 2
 
 
 @pytest.mark.parametrize("when", ["before", "during", "after"])
