@@ -998,6 +998,7 @@ def test_source_and_state_listing_advance_the_stall_watchdog(tmp_path, monkeypat
     from trailgrep.cluster import writerwatch
 
     fill(tmp_path, objects=7, per_object=2)
+    monkeypatch.setattr(ingestnode, "MAX_FAILURES", 1)
     clock = Clock()
     monkeypatch.setattr(writerwatch, "shared_time", clock)
     progress = writerwatch.Progress(3)
@@ -1010,8 +1011,10 @@ def test_source_and_state_listing_advance_the_stall_watchdog(tmp_path, monkeypat
                 yield info
 
     state = SlowStore(str(tmp_path / "state"))
+    # Include the leased part's own prefix. Its fresh listing must keep
+    # advancing even after the earlier all-parts listing has completed.
     for number in range(6):
-        state.put("shared/parts/unused-%03d" % number, b"1")
+        state.put("shared/parts/p0000.unused-%03d" % number, b"1")
     source = SlowStore(str(tmp_path / "source"))
     report = Claimer(one_part(tmp_path), threading.Event(), source=source, monitor=progress,
                      state=(state, "shared/")).run()
