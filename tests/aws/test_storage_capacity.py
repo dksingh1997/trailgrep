@@ -75,6 +75,91 @@ def test_error_body_holds_its_slot_and_counts_as_error_once(bound, monkeypatch, 
     assert response.stream.read() == b"rror"
     response.close()
     response.close()
-    assert outcomes == ["error"]
+    assert outcomes == ["server_error" if status >= 500 else "client_error"]
     assert capacity._inflight == 0
     call().close()
+
+
+@pytest.mark.parametrize("status,expected", [
+    (200, "ok"), (304, "conditional"), (404, "not_found"), (412, "conditional"),
+    (403, "client_error"), (503, "server_error"),
+])
+def test_storage_outcomes_and_defaults(monkeypatch, bound, status, expected):
+    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_READS", "")
+    monkeypatch.setenv("TRAILGREP_STORAGE_MAX_CONTROL", "3")
+    assert capacity.limits()["reads"] == 32 and capacity.limits()["control"] == 3
+    events = []
+    monkeypatch.setattr(capacity.measurements, "inc", lambda name, **kw: events.append(kw))
+    request = Request("HEAD", "https://unused.test/path")
+    capacity.send(request, lambda _: Response(status, {})).close()
+    assert [e["labels"]["outcome"] for e in events] == [expected]
+
+
+def test_real_pooled_transport_honours_permits_and_explicit_lease_reserve(bound, monkeypatch):
+    from trailgrep.aws import pool
+    calls = []
+    def transport(request):
+        calls.append(request.method)
+        return Response(200, {"Content-Length": "1"}, stream=io.BytesIO(b"x"))
+    monkeypatch.setattr(pool._POOL, "send", transport)
+    req = Request("GET", "https://unused.test/object", timeout=0.05)
+    one = pool.pooled_transport(req)
+    try:
+        with pytest.raises(TransportError, match="admission"):
+            pool.pooled_transport(req)
+        with capacity.control_requests():
+            pool.pooled_transport(req).close()
+        assert calls == ["GET", "GET"]
+        with pytest.raises(TransportError, match="admission"):
+            pool.pooled_transport(req)
+    finally:
+        one.close()
+    assert capacity._inflight == 0
+
+
+def test_read_failure_and_early_close_release_once(bound, monkeypatch):
+    class Broken(io.BytesIO):
+        def read(self, size=-1):
+            raise OSError("broken")
+    outcomes = []
+    monkeypatch.setattr(capacity.measurements, "inc",
+                        lambda name, labels: outcomes.append(labels["outcome"]))
+    first = capacity.send(Request("GET", "https://unused.test/path"),
+                          lambda _: Response(200, {}, stream=Broken()))
+    with pytest.raises(OSError):
+        first.stream.read()
+    assert capacity._inflight == 0
+    first.close()
+    second = call()
+    second.stream.read(1)
+    second.close()
+    second.close()
+    third = call()
+    assert third.stream.read() == b"abcde"
+    third.close()
+    assert outcomes == ["error", "aborted", "ok"] and capacity._inflight == 0
+
+
+def test_fifo_waiters_cannot_be_overtaken(bound):
+    import time
+    import threading
+    gate = capacity._queues["reads"]
+    order = []
+    def acquire(number):
+        release = capacity._take("reads", time.monotonic() + 4)
+        order.append(number)
+        release()
+    held = call()
+    workers = [threading.Thread(target=acquire, args=(i,)) for i in range(4)]
+    try:
+        for i, worker in enumerate(workers, 1):
+            worker.start()
+            until = time.monotonic() + 1
+            while len(gate.waiters) < i and time.monotonic() < until:
+                time.sleep(0.005)
+            assert len(gate.waiters) == i
+    finally:
+        held.close()
+    for worker in workers:
+        worker.join(5)
+    assert order == list(range(4))

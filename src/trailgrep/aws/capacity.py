@@ -14,7 +14,10 @@ import stat
 import tempfile
 import threading
 import time
-from typing import Any, Callable
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator
 
 from .. import measurements
 from .http import Request, Response, TransportError
@@ -44,13 +47,16 @@ def _count(change: int) -> None:
 @functools.lru_cache(maxsize=1)
 def limits() -> dict:
     settings = {}
-    for name, variable, default in (("reads", "TRAILGREP_STORAGE_MAX_READS", 32),
-                                    ("writes", "TRAILGREP_STORAGE_MAX_WRITES", 8)):
-        value = os.environ.get(variable, str(default))
-        if not value.isdecimal() or not 1 <= int(value) <= 1024:
-            raise ValueError("%s must be between 1 and 1024" % variable)
+    for name, variable, default, high in (
+        ("reads", "TRAILGREP_STORAGE_MAX_READS", 32, 1024),
+        ("writes", "TRAILGREP_STORAGE_MAX_WRITES", 8, 1024),
+        ("control", "TRAILGREP_STORAGE_MAX_CONTROL", 2, 256),
+    ):
+        value = os.environ.get(variable, "").strip() or str(default)
+        if (not value.isascii() or not value.isdecimal() or len(value) > 12
+                or not 1 <= int(value) <= high):
+            raise ValueError("%s must be between 1 and %d" % (variable, high))
         settings[name] = int(value)
-    settings["control"] = 2
     return settings
 
 
@@ -69,35 +75,102 @@ def _semaphore(pool: str) -> threading.BoundedSemaphore:
     return threading.BoundedSemaphore(limits()[pool])
 
 
+_control: ContextVar[bool] = ContextVar("trailgrep_storage_control", default=False)
+
+
+@contextmanager
+def control_requests() -> Iterator[None]:
+    """Reserve capacity for lease renewal, independently of thread names."""
+    token = _control.set(True)
+    try:
+        yield
+    finally:
+        _control.reset(token)
+
+
+class _Queue:
+    def __init__(self) -> None:
+        self.cv = threading.Condition()
+        self.waiters: deque = deque()
+        self.offset = os.getpid()
+
+    def attempt(self, pool: str) -> Any:
+        if fcntl is None:
+            gate = _semaphore(pool)
+            return gate.release if gate.acquire(False) else None
+        limit = limits()[pool]
+        for n in range(limit):
+            number = (self.offset + n) % limit
+            path = os.path.join(_folder(), "%s-%d" % (pool, number))
+            fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+            except BaseException:
+                os.close(fd)
+                raise
+            else:
+                self.offset = number + 1
+                return functools.partial(os.close, fd)
+        return None
+
+
+_queues = {name: _Queue() for name in ("reads", "writes", "control")}
+
+
+def _after_fork() -> None:
+    global _guard, _inflight, _queues
+    _guard = threading.Lock()
+    _inflight = 0
+    _queues = {name: _Queue() for name in _queues}
+    _semaphore.cache_clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
 def _take(pool: str, deadline: float) -> Callable:
     from .. import searchguard
-    limit = limits()[pool]
-    if fcntl is None:
-        gate = _semaphore(pool)
-        while time.monotonic() < deadline:
-            searchguard.check()
-            if gate.acquire(timeout=min(0.05, max(0, deadline - time.monotonic()))):
-                return gate.release
-    else:
-        folder = _folder()
-        offset = (os.getpid() + threading.get_native_id()) % limit
-        while time.monotonic() < deadline:
-            searchguard.check()
-            for num in range(limit):
-                path = os.path.join(folder, "%s-%d" % (pool, (offset + num) % limit))
-                fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    os.close(fd)
-                except BaseException:
-                    os.close(fd)
-                    raise
-                else:
-                    return functools.partial(os.close, fd)
-            time.sleep(min(0.005, max(0, deadline - time.monotonic())))
+    queue = _queues[pool]
+    ticket = object()
+    backoff = 0.01
+    with queue.cv:
+        queue.waiters.append(ticket)
+        try:
+            while time.monotonic() < deadline:
+                searchguard.check()
+                delay = deadline - time.monotonic()
+                if queue.waiters[0] is ticket:
+                    unlock = queue.attempt(pool)
+                    if unlock:
+                        def release() -> None:
+                            with queue.cv:
+                                unlock()
+                                queue.cv.notify_all()
+                        return release
+                    # Only the head probes cross-process locks. A local release
+                    # wakes it immediately, other processes cannot signal this CV.
+                    if fcntl is not None:
+                        delay = min(delay, backoff)
+                        backoff = min(0.1, backoff * 2)
+                queue.cv.wait(searchguard.wait_time(max(0, delay)))
+        finally:
+            queue.waiters.remove(ticket)
+            queue.cv.notify_all()
     measurements.inc("storage_rejected_total")
     raise TransportError("object storage admission timed out")
+
+
+def _outcome(status: int) -> str:
+    if status == 404:
+        return "not_found"
+    if status in (304, 412):
+        return "conditional"
+    if status >= 500:
+        return "server_error"
+    return "client_error" if status >= 300 else "ok"
 
 
 class _Stream(io.RawIOBase):
@@ -115,13 +188,13 @@ class _Stream(io.RawIOBase):
         try:
             data = self.stream.read(size)
         except BaseException:
-            self.finish(False)
+            self.finish("error")
             self.close()
             raise
         if self.expected >= 0:
             self.expected -= len(data)
         if self.expected == 0 or (size != 0 and not data) or size is None or size < 0:
-            self.finish(self.expected <= 0)
+            self.finish(None if self.expected <= 0 else "error")
         return data
 
     def readinto(self, buffer: Any) -> int:
@@ -134,7 +207,7 @@ class _Stream(io.RawIOBase):
             try:
                 self.stream.close()
             finally:
-                self.finish(self.expected <= 0)
+                self.finish("aborted")
                 super().close()
 
 
@@ -142,7 +215,7 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
     from .. import searchguard
     op = operation(request.method, request.url)
     pool = "reads" if request.method in ("GET", "HEAD") else "writes"
-    if threading.current_thread().name.startswith("trailgrep-lease"):
+    if _control.get():
         pool = "control"
     started = time.monotonic()
     deadline = started + request.timeout
@@ -151,10 +224,10 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
     _count(1)
     measurements.observe("storage_wait_seconds", admitted - started, {"operation": op})
     settled = False
-    successful = False
+    outcome = "error"
     settle_lock = threading.Lock()
 
-    def finish(ok: bool) -> None:
+    def finish(override: Any = None) -> None:
         nonlocal settled
         # A cancellation may close the stream at the same time as EOF. Never
         # release a file descriptor twice, even if its number was reused.
@@ -165,7 +238,7 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
         release()
         _count(-1)
         measurements.inc("storage_requests_total", labels={
-            "operation": op, "outcome": "ok" if ok and successful else "error"})
+            "operation": op, "outcome": override or outcome})
         measurements.observe("storage_duration_seconds", time.monotonic() - admitted,
                           {"operation": op})
 
@@ -179,15 +252,15 @@ def send(request: Request, transport: Callable[[Request], Response]) -> Response
         length = int(value) if value.isdecimal() else -1
         # Error replies also consume a connection until their body is drained
         # or closed. Capture only the status, never the response in its own callback.
-        successful = response.status < 300
+        outcome = _outcome(response.status)
         if (request.method == "HEAD" or length == 0 or response.status in (204, 304) or
                 response._stream is None):
-            finish(successful)
+            finish()
         else:
             response._stream = _Stream(response.stream, finish, length)
         return response
     except BaseException:
-        finish(False)
+        finish("error")
         raise
 
 

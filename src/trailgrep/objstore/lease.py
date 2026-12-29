@@ -317,7 +317,10 @@ class Renewer(object):
         lease = self.lease
         while not self._done.wait(max(0.05, lease.seconds / 3.0)):
             try:
-                if not lease.renew():
+                from ..aws.capacity import control_requests
+                with control_requests():
+                    renewed = lease.renew()
+                if not renewed:
                     if self._observe:
                         self._observe("lease_failures_total")
                     self.lost = True

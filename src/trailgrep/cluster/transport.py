@@ -17,9 +17,9 @@ REQUIRE = "TRAILGREP_CLUSTER_REQUIRE_TLS"
 
 def required() -> bool:
     flag = os.environ.get(REQUIRE, "0").strip().lower()
-    if flag not in ("0", "1", "false", "true"):
+    if flag not in ("", "0", "1", "false", "true", "yes", "no", "off", "on"):
         raise ValueError(REQUIRE + " must be 0 or 1")
-    return flag in ("1", "true")
+    return flag in ("1", "true", "on", "yes")
 
 
 class NodeServer(ThreadingHTTPServer):
