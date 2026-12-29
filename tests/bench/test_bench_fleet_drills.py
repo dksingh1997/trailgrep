@@ -945,3 +945,16 @@ def test_page_counts_and_requested_id_are_checked_after_convergence(record, expe
     facts = dict(names={"CreateKeyPair": 200})
     assert drills.classify(dict(record, at=201, client="one"), facts, 200,
                            {"one": True}, {}) == expect
+
+
+def test_report_does_not_copy_credentials_or_untrusted_values_from_settings():
+    settings = drills.settings_of(["TRAILGREP_CHUNK_ROWS=8000", "TRAILGREP_CHUNK_COMPRESSION=auto",
+                                   "TRAILGREP_BUCKET_RETRY_SECONDS=0.25", "TRAILGREP_PASSWORD=123",
+                                   "TRAILGREP_BUCKET_ATTEMPTS=private", "TRAILGREP_FUTURE=url?sig=private"])
+    assert drills._public_settings(settings) == {
+        "TRAILGREP_CHUNK_ROWS": "8000", "TRAILGREP_CHUNK_COMPRESSION": "auto",
+        "TRAILGREP_BUCKET_RETRY_SECONDS": "0.25", "TRAILGREP_PASSWORD": "[hidden]",
+        "TRAILGREP_BUCKET_ATTEMPTS": "[hidden]", "TRAILGREP_FUTURE": "[hidden]"}
+    with pytest.raises(drills.DrillError) as caught:
+        drills.settings_of(["invalid=private"])
+    assert "private" not in str(caught.value)

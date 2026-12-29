@@ -374,7 +374,7 @@ def client(args: Any) -> int:
                     record["n"] = rows[0].get("n") if rows else None
             except Exception as err:  # noqa: BLE001 - every failure is an answer here
                 record.update(seconds=time.perf_counter() - began,
-                              error="%s: %s" % (type(err).__name__, str(err)[:300]))
+                              error=type(err).__name__)
             fan = getattr(engine, "_fan", None)
             after = dict(getattr(fan, "counts", {}) or {})
             moved = {key: after[key] - before.get(key, 0) for key in after
@@ -913,7 +913,8 @@ class Fleet(object):
         try:
             getattr(self, "_" + kind)(self.targets(target), **options)
         except Exception as err:  # noqa: BLE001 - the plan goes on, the report says it
-            error = "%s: %s" % (type(err).__name__, err)
+            # Docker timeout exceptions can contain the full environment.
+            error = type(err).__name__
         self.mark("drill_end", phase=phase, kind=kind, target=target, error=error,
                   states={name: self.state(name) for name in self.targets(target)})
 
@@ -1313,11 +1314,25 @@ def settings_of(words: Optional[Iterable[str]]) -> Dict[str, str]:
         name, mark, value = str(word).partition("=")
         if not mark or not name.startswith("TRAILGREP_") or not name[10:].replace(
                 "_", "").isalnum() or name != name.upper():
-            raise DrillError("--set takes TRAILGREP_NAME=VALUE: %r" % (word,))
+            raise DrillError("--set takes TRAILGREP_NAME=VALUE")
         if name in found:
             raise DrillError("--set names %s twice" % (name,))
         found[name] = value
     return found
+
+
+def _public_settings(settings: Dict[str, str]) -> Dict[str, str]:
+    """Keep common benchmark parameters, never arbitrary environment values."""
+    numeric = {"TRAILGREP_CHUNK_ROWS", "TRAILGREP_CHUNK_SCAN_WORKERS",
+               "TRAILGREP_BUCKET_ATTEMPTS", "TRAILGREP_BUCKET_RETRY_SECONDS",
+               "TRAILGREP_BUCKET_REQUEST_SECONDS"}
+    result = {}
+    for name, value in settings.items():
+        allowed = ((name in numeric and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value))
+                   or (name == "TRAILGREP_CHUNK_COMPRESSION"
+                       and value in ("auto", "deflate", "zstd", "none")))
+        result[name] = value if allowed else "[hidden]"
+    return result
 
 
 def only_kinds(ingest: List[Tuple[float, str, str, Dict[str, Any]]],
@@ -1355,7 +1370,8 @@ def run(args: Any) -> int:
     phases = args.phases.split(",")
     with open(os.path.join(fleet.out, "plan.json"), "w") as out:
         json.dump({"plan": plan_name,
-                   "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only, "set": given,
+                   "monitor": getattr(args, "monitor", False), "seed": args.seed, "only": args.only,
+                   "set": _public_settings(given),
                    "ingest": ingest_plan,
                    "search": search_plan, "phases": phases, "code": args.code,
                    "image": args.image, "writers": args.writers, "readers": args.readers},
