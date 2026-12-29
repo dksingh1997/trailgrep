@@ -150,6 +150,15 @@ requests. Keep the listener private. Every `/v1/` request requires the
 cluster signature. `GET /metrics` returns 401 unless you configure and send
 its separate bearer credential. Never give the scraper the cluster key.
 
+For bursts of scans and page requests, the planner can reuse a connection
+after verifying the previous response signature and consuming the entire
+body. Each request still has its own signature, deadline and admission check.
+The planner keeps at most one spare connection per endpoint and eight in
+total. It stops using a socket after 250 ms of inactivity or ten seconds of
+age. The reader reserves at most eight connections for reuse, capped by its
+active request limit, and waits up to one second for the next request. Health
+probes use fresh connections. Older readers can serve one request per socket.
+
 The reader reserves a slot and accounts for body bytes before reading a scan
 or page request. A full queue, excess bytes, queue timeout or sustained
 resource pressure can produce a 429. The planner can reassign that share in the

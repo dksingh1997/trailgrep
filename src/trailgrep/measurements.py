@@ -29,6 +29,7 @@ _LABELS = {
     "storage_wait_seconds": {"operation": _OPS},
     "storage_duration_seconds": {"operation": _OPS},
     "search_outcomes_total": {"outcome": _SEARCH},
+    "search_reader_connections_total": {"kind": {"new", "reused"}},
 }
 _COUNTERS = {
     "lock_refusals_total",
@@ -38,7 +39,7 @@ _COUNTERS = {
     "writer_chunks_created_total", "writer_segments_created_total",
     "search_outcomes_total", "search_rejected_total", "search_hedged_chunks_total",
     "search_moved_chunks_total", "search_local_fallback_chunks_total",
-    "search_remote_failures_total", "search_abandoned_total",
+    "search_remote_failures_total", "search_abandoned_total", "search_reader_connections_total",
 }
 _GAUGES = {"search_active", "search_queued", "storage_inflight"}
 _TIMINGS = {"lock_wait_seconds", "lock_held_seconds",
@@ -253,6 +254,8 @@ def snapshot(role: str) -> list:
         _combine(events, rows)
     # A rate can see the first failed request only if a zero baseline exists.
     if role == "planner":
+        for kind in ("new", "reused"):
+            events.setdefault("search_reader_connections_total", {}).setdefault((("kind", kind),), 0)
         for outcome in sorted(_SEARCH):
             events.setdefault("search_outcomes_total", {}).setdefault((("outcome", outcome),), 0)
     recovery = {"planner": "search_recovery_seconds", "writer": "writer_recovery_seconds"}

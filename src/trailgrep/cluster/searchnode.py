@@ -51,7 +51,7 @@ from ..engine.chunk import fanout
 from ..engine.chunk.segment import Vanished
 from . import signing, telemetry, wire
 from .readerpool import Busy, ReaderPool
-from .transport import NodeServer
+from .transport import REUSE, NodeServer
 
 __all__ = ["SearchNode", "make_server", "serve", "DEFAULT_PORT", "SCAN_PATH", "PAGE_PATH",
            "HEALTH_PATH", "STATS_PATH", "MAX_REQUEST_BYTES", "REPLY_CACHE_VARIABLE"]
@@ -514,6 +514,8 @@ class SearchNode(object):
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "trailgrep-node"
+    disable_nagle_algorithm = True
+    wbufsize = 16384
     sys_version = ""
 
     def log_message(self, *args: Any) -> None:    # the node keeps counts, not a log
@@ -527,8 +529,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if signature is not None:
             self.send_header(signing.SIGNATURE_HEADER, signature)
+        # Only negotiate short reuse for authenticated work. Refuse to hold
+        # a socket idle once it could displace active requests or probes.
+        reuse = status == 200 and signature is not None and self.headers.get(REUSE) == "1"
+        if reuse:
+            if self.server.keep(self.connection):
+                self.send_header(REUSE, "1")
+            else:
+                self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
+        self.wfile.flush()
+        if reuse and not self.close_connection:
+            self.connection.settimeout(1)
 
     def _signed(self, method: str, body: bytes) -> Optional[str]:
         """The signature of the request when it is good, else None after a 401."""
@@ -642,7 +655,36 @@ class _Server(NodeServer):
         self.node = node
         # Leave room for probes and signed stats when the search queue is full.
         limit = node.admission.capacity + node.admission.queue_capacity
-        super().__init__(address, _Handler, max_connections=limit + 8)
+        self._keepers: set = set()
+        self._keep_limit = min(8, node.admission.capacity)
+        super().__init__(address, _Handler, max_connections=limit + 8 + self._keep_limit)
+
+    def keep(self, request: Any) -> bool:
+        with self._slot_lock:
+            if request in self._keepers:
+                return True
+            if len(self._keepers) >= self._keep_limit:
+                return False
+            self._keepers.add(request)
+            return True
+
+    def close_request(self, request: Any) -> None:
+        with self._slot_lock:
+            self._keepers.discard(request)
+        super().close_request(request)
+
+    def server_close(self) -> None:
+        # Closing the listening socket alone leaves accepted connections open.
+        with self._slot_lock:
+            self._keep_limit = 0
+            sockets = list(self._keepers)
+            self._keepers.clear()
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        super().server_close()
 
     def refuse(self, request: Any) -> None:
         self.node._count("refused")

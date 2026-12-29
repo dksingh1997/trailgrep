@@ -7,6 +7,7 @@ import threading
 from http.server import ThreadingHTTPServer
 from typing import Any
 
+REUSE = "X-Trailgrep-Reuse"
 CERT = "TRAILGREP_CLUSTER_TLS_CERT"
 KEY = "TRAILGREP_CLUSTER_TLS_KEY"
 REQUIRE = "TRAILGREP_CLUSTER_REQUIRE_TLS"

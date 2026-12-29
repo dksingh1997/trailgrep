@@ -48,6 +48,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import select
 import socket
 import threading
 import time
@@ -97,6 +98,10 @@ _HEALTH_TIMEOUT = 2.0
 #: The threads that ask the nodes a search waits for whether they are there.
 _LOOKERS = 8
 _MAX_THREADS = 64
+# One spare socket per address. Never retain a connection across discovery
+# intervals, even if a busy planner keeps it in use.
+_MAX_IDLE = 8
+_IDLE_SECONDS = 0.25
 _CODE_BYTES = array("I").itemsize   # search._Thin.export
 
 
@@ -208,6 +213,12 @@ class _Call(object):
                 raise _Down("the request was given up before it was sent")
             self._connection = connection
 
+    def detach(self) -> bool:
+        """Transfer a completed call's socket only if cancellation has not won."""
+        with self._lock:
+            self._connection = None
+            return not self.given_up
+
     def give_up(self) -> None:
         """Wake the thread that waits for the answer: it then sees a connection that
         ended. The socket is shut and not closed here; the thread of the request closes
@@ -298,6 +309,8 @@ class RemoteFan(object):
                            _seconds(connect, CONNECT_VARIABLE, DEFAULT_CONNECT, 0.1))
         self.probe = _seconds(probe, PROBE_VARIABLE, DEFAULT_PROBE, 0.0)
         self.hedge = _seconds(hedge, HEDGE_VARIABLE, DEFAULT_HEDGE, 0.0)
+        self._idle: Dict[Tuple[str, int, bool], Tuple[float, float, Any]] = {}
+        self._closing = False
         self._nodes: List[_Node] = []
         self._looked = 0.0
         self._first_look = threading.Lock()
@@ -409,15 +422,23 @@ class RemoteFan(object):
                      if node is not None]
         except RuntimeError:
             return []
+        # A DNS change must not leave old endpoints occupying the idle cache.
+        active = {(node.host, node.port, node.secure) for node in found}
         with self._lock:
             self._nodes = found
+            removed = [self._idle.pop(k) for k in list(self._idle) if k not in active]
+        for _, _, connection in removed:
+            connection.close()
         return list(found)
 
     def _drop(self, node: _Node) -> None:
         with self._lock:
             self._nodes = [kept for kept in self._nodes if kept.place != node.place]
+            idle = self._idle.pop((node.host, node.port, node.secure), None)
             self.counts["failed"] += 1
             telemetry.inc("search_remote_failures_total", 1)
+        if idle is not None:
+            idle[2].close()
 
     # -- what the search code asks ---------------------------------------------------------
 
@@ -481,8 +502,12 @@ class RemoteFan(object):
 
     def close(self) -> None:
         with self._lock:
+            self._closing = True
+            idle, self._idle = self._idle, {}
             threads, self._threads = self._threads, None
             lookers, self._lookers = self._lookers, None
+        for _, _, connection in idle.values():
+            connection.close()
         for pool in (threads, lookers):
             if pool is not None:
                 pool.shutdown(wait=False)
@@ -787,22 +812,65 @@ class RemoteFan(object):
 
     # -- one request -----------------------------------------------------------------------
 
+    def _borrow(self, key: Tuple[str, int, bool]) -> Tuple[float, Any]:
+        now = time.monotonic()
+        with self._lock:
+            saved = self._idle.pop(key, None)
+        if saved is not None:
+            opened, returned, connection = saved
+            if now - returned < _IDLE_SECONDS and now - opened < REFRESH_SECONDS:
+                try:
+                    # A FIN or unexpected unread bytes invalidate an idle socket.
+                    if not select.select([connection.sock], [], [], 0)[0]:
+                        return opened, connection
+                except (OSError, ValueError, TypeError):
+                    pass
+            connection.close()
+        return now, None
+
     def _request(self, host: str, port: int, secure: bool, method: str, path: str,
                  body: bytes, headers: Dict[str, str], timeout: float,
-                 call: Optional[_Call] = None) -> Tuple[int, Optional[str], bytes]:
+                 call: Optional[_Call] = None, *, signed: bool = False
+                 ) -> Tuple[int, Optional[str], bytes]:
         opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
-        connection = opener(host, port, timeout=min(timeout, self.connect))
+        key = (host, port, secure)
+        keep = signed and call is not None and method == "POST"
+        opened, connection = self._borrow(key) if keep else (0.0, None)
+        reused = connection is not None
         try:
-            connection.connect()
+            if connection is None:
+                connection = opener(host, port, timeout=min(timeout, self.connect))
+                connection.connect()
             if call is not None:
                 call.attach(connection)
+            if keep:
+                telemetry.inc("search_reader_connections_total",
+                              labels={"kind": "reused" if reused else "new"})
+                headers[transport.REUSE] = "1"
+            else:
+                headers["Connection"] = "close"
             connection.sock.settimeout(timeout)
             connection.request(method, path, body=body or None, headers=headers)
             response = connection.getresponse()
-            return (response.status, response.getheader(signing.SIGNATURE_HEADER),
-                    response.read())
+            status = response.status
+            signature = response.getheader(signing.SIGNATURE_HEADER)
+            data = response.read()
+            if signed and status == 200 and not signing.verify_reply(
+                    self.key, headers[signing.SIGNATURE_HEADER], status, data, signature):
+                raise _Down("%s:%d gave an answer that is not signed with the cluster key"
+                            % (host, port))
+            if (keep and call is not None and status == 200 and not response.will_close
+                    and response.getheader(transport.REUSE) == "1" and connection.sock is not None
+                    and call.detach()):
+                with self._lock:
+                    if (not self._closing and key not in self._idle
+                            and len(self._idle) < _MAX_IDLE):
+                        self._idle[key] = opened, time.monotonic(), connection
+                        connection = None
+            return status, signature, data
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def _ask(self, node: _Node, method: str, path: str, payload: Any, timeout: float,
              call: Optional[_Call] = None) -> Any:
@@ -820,9 +888,9 @@ class RemoteFan(object):
             headers["X-Trailgrep-Budget-Ms"] = str(max(1, int(timeout * 1000)))
         self.counts["requests"] += 1
         try:
-            status, signature, data = self._request(node.host, node.port, node.secure,
-                                                    method, path, body, headers, timeout,
-                                                    call)
+            status, _, data = self._request(node.host, node.port, node.secure,
+                                            method, path, body, headers, timeout,
+                                            call, signed=True)
         except (OSError, http.client.HTTPException) as err:
             raise _Down("%s: %s: %s" % (node.name, type(err).__name__, err))
         if status == 429:
@@ -833,10 +901,6 @@ class RemoteFan(object):
                         % (node.name, signing.WINDOW_SECONDS))
         if status != 200:
             raise _Down("%s answered with status %d" % (node.name, status))
-        if not signing.verify_reply(self.key, headers[signing.SIGNATURE_HEADER], status,
-                                    data, signature):
-            raise _Down("%s gave an answer that is not signed with the cluster key"
-                        % (node.name,))
         said = wire.loads(data)
         if not isinstance(said, dict):
             raise _Down("%s gave an answer that cannot be read" % (node.name,))

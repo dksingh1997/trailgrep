@@ -330,3 +330,13 @@ monitor and the writer must see the same files.
   this page. Use the [health API](health.md) for those.
 - The metrics token cannot be limited to an address. Restrict who can reach the page
   at the network or the proxy if the token is not enough.
+
+### Planner connections to readers
+
+`trailgrep_search_reader_connections_total{kind="new"}` and
+`trailgrep_search_reader_connections_total{kind="reused"}` count which
+connection the planner selected for a scan or page request. They exclude
+health and stats calls. Compare the rates with remote failures and
+`trailgrep_search_recovery_seconds`. A high reuse rate counts transports,
+including requests that subsequently failed. The reader reply cache measures
+how much scan work was avoided.

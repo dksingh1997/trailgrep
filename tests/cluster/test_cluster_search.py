@@ -1640,6 +1640,7 @@ def test_a_connection_is_waited_for_less_long_than_an_answer(monkeypatch):
             self.sock = Socket()
 
         def request(self, method, path, body=None, headers=None):
+            assert headers["Connection"] == "close"
             seen.append(("sent", path))
 
         def getresponse(self):
@@ -2084,3 +2085,113 @@ def test_fast_reader_reply_keeps_the_socket_timeout_unless_budget_is_shorter(mon
         assert len(changes) == 1 and 0 < changes[0] <= 0.5
     else:
         assert not changes
+
+
+def test_buffered_reader_flushes_while_the_request_still_owns_capacity():
+    import io
+    from types import SimpleNamespace
+
+    from trailgrep.cluster.readerpool import ReaderPool
+
+    pool = ReaderPool()
+    flushed = []
+
+    class Output(io.BytesIO):
+        def flush(self):
+            flushed.append((pool.stats()["active"], self.getvalue()))
+
+    handler = object.__new__(searchnode._Handler)
+    handler.server = SimpleNamespace(node=SimpleNamespace(
+        admission=pool, key=KEY, encoded_answer=lambda *_: b"verified"))
+    handler.connection = SimpleNamespace(gettimeout=lambda: 10.0)
+    handler.path = SCAN_PATH
+    handler.request_version = "HTTP/1.1"
+    handler.requestline = "POST /v1/scan HTTP/1.1"
+    handler.headers = {"Content-Length": "2"}
+    handler.rfile = io.BytesIO(b"{}")
+    handler.wfile = Output()
+    handler._signed = lambda *_: "test"
+    handler.do_POST()
+    assert len(flushed) == 1 and flushed[0][0] == 1 and flushed[0][1].endswith(b"\r\n\r\nverified")
+    assert pool.stats()["active"] == 0
+
+
+def test_only_signed_complete_reader_connections_can_change_owners(tmp_path, monkeypatch):
+    node = Running(str(tmp_path))
+    fan = remotefan.RemoteFan([node.url], KEY)
+    monkeypatch.setattr(node.node, "_scan", lambda *_: [[1, None, None]])
+    from trailgrep import measurements
+
+    def counts():
+        return next(rows for name, _, rows in measurements.snapshot("planner")
+                    if name == "search_reader_connections_total")
+
+    original = remotefan._IDLE_SECONDS
+    before = counts()
+    try:
+        target = fan.nodes()[0]
+        key = target.host, target.port, target.secure
+
+        def scan(call):
+            return fan._ask(target, "POST", SCAN_PATH, _scan_payload(1), 3, call)
+
+        call = remotefan._Call()
+        assert scan(call) == [[1, None, None]]
+        first = fan._idle[key][2]
+        assert call._connection is None
+        call.give_up()  # A losing hedge must never shut down the next request.
+        assert scan(remotefan._Call()) == [[1, None, None]]
+        assert fan._idle[key][2] is first
+        after = counts()
+        for kind in ("new", "reused"):
+            label = (("kind", kind),)
+            assert after[label] == before[label] + 1
+        monkeypatch.setattr(remotefan, "_IDLE_SECONDS", 0)
+        assert scan(remotefan._Call()) == [[1, None, None]]
+        assert first.sock is None and fan._idle[key][2] is not first
+        monkeypatch.setattr(remotefan, "_IDLE_SECONDS", original)
+        # Corrupt only the outgoing header. Both sides use the same signer.
+        send = searchnode._Handler._send
+
+        def bad_header(handler, status, body, signature):
+            send(handler, status, body, "bad")
+
+        monkeypatch.setattr(searchnode._Handler, "_send", bad_header)
+        with pytest.raises(remotefan._Down, match="not signed"):
+            scan(remotefan._Call())
+        assert not fan._idle
+    finally:
+        fan.close()
+        node.stop()
+
+
+def test_late_cancel_cannot_release_a_cancelled_socket_to_another_search():
+    call = remotefan._Call()
+    call.attach(http.client.HTTPConnection("unused"))
+    call.give_up()
+    assert not call.detach()
+    assert call._connection is None
+
+
+def test_reader_spare_sockets_are_bounded_and_closed_on_shutdown(tmp_path, monkeypatch):
+    node = Running(str(tmp_path))
+    fans = [remotefan.RemoteFan([node.url], KEY) for _ in range(2)]
+    monkeypatch.setattr(node.node, "_scan", lambda *_: [[1, None, None]])
+    node.server._keep_limit = 1
+    try:
+        for fan in fans:
+            target = fan.nodes()[0]
+            assert fan._ask(target, "POST", SCAN_PATH, _scan_payload(1),
+                            3, remotefan._Call()) == [[1, None, None]]
+        assert len(fans[0]._idle) == 1 and not fans[1]._idle
+        assert len(node.server._keepers) == 1
+        key, (_, _, conn) = next(iter(fans[0]._idle.items()))
+        node.stop()
+        assert not node.server._keepers
+        assert _settled(lambda: bool(remotefan.select.select([conn.sock], [], [], 0)[0]))
+        assert fans[0]._borrow(key)[1] is None
+        assert conn.sock is None
+    finally:
+        for fan in fans:
+            fan.close()
+        node.stop()
