@@ -233,11 +233,21 @@ same request again would fail the same way.
 
 The other way round holds too: once the events of a request are stored, the answer is
 200. Something that goes wrong after that point, such as the server failing to write
-down when the connection last received events, is written to the server's log and
-made up with the connection's next request. It is not answered as an error, because a
-sender that repeats a request whose events are stored would have them indexed twice.
-The same is true of the Splunk HEC, OpenTelemetry and Elasticsearch-compatible
-endpoints and of the syslog listeners.
+down when the connection last received events and how many, is written to the server's
+log and made up with the connection's next request. It is not answered as an error,
+because a sender that repeats a request whose events are stored would have them
+indexed twice. The same is true of the Splunk HEC, OpenTelemetry and
+Elasticsearch-compatible endpoints and of the syslog listeners.
+
+Until that next request the note is behind by one request. The connection's count of
+received events lacks its events, and a connection that had received nothing before
+goes on saying that it waits for its first event (`waiting_for_first_event`, and the
+reason of the `waiting` status) until the events are indexed, normally a few seconds
+later.
+What is still to be written down is held in the server's memory only, so a restart
+before the connection's next request loses it, and the count then stays short by those
+events. The events are not lost in either case: they are in storage, and they are
+indexed.
 
 ## Limits
 
