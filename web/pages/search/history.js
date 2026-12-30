@@ -18,13 +18,18 @@ const HOW = { export: "exported", job: "run as a job" };
 // "Last 24 hours · run 3 times · 435 events · 5 minutes ago"
 // The server remembers how many events the filter matched. Behind a stage (`| where`,
 // `| head 10`, `| stats`) that is not what the query gave, and the line says whose count
-// it is.
+// it is. A run that stopped before it had counted them all has no total: the line then
+// says how many it had found as "at least", and never leaves the number out as if the
+// run had none.
 export function historyFacts(row) {
   const out = [];
   if (row.range) out.push(rangeLabel(row.range));
   if (row.runs > 1) out.push("run " + formatNumber(row.runs) + " times");
   if (HOW[row.how]) out.push(HOW[row.how]);
-  if (row.matched !== null) out.push((stageNames(row.text || "").length > 0 ? "the filter matched " : "") + plural(row.matched, "event", "events"));
+  const whose = stageNames(row.text || "").length > 0 ? "the filter matched " : "";
+  if (typeof row.matched === "number") out.push(whose + plural(row.matched, "event", "events"));
+  else if (typeof row.atLeast === "number") out.push(whose + "at least " + plural(row.atLeast, "event", "events"));
+  else if (row.cut === true) out.push("stopped before every event was counted");
   if (row.ranAt) out.push(formatAge(row.ranAt));
   return out.join(" \u00b7 ");
 }
