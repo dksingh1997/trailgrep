@@ -195,6 +195,44 @@ If the answer to placing a hold has `notes`, read them: the hold is recorded and
 deletions are refused, but the engine could not be told to stop its retention, so it
 still removes old events until the server's next attempt succeeds.
 
+### A hold and another request at the same moment
+
+For one index, these take turns: placing and releasing a hold, deleting the index,
+creating it, deleting matching events, the removal of old events, and every change of
+its description or retention. One of them decides at a time, and it reads the index's
+record again when its turn comes. This holds between the threads of one server process
+and between the server processes that share a data directory. So a hold that answered
+200 is in force from that moment, whatever was sent together with it:
+
+| Sent at the same moment | The hold | The other request |
+|---|---|---|
+| `DELETE /v1/indexes/{name}`, and the deletion is first | 404 `not_found`. The index is gone and no hold is recorded | 200 |
+| `DELETE /v1/indexes/{name}`, and the hold is first | 200 | 409 `legal_hold`. The index and its events are kept |
+| `PATCH /v1/indexes/{name}` with a description or `retention_days` | 200 | 200. The hold stays. A new period is saved and reaches the engine when the hold is released |
+| `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200 |
+
+A hold never answers 200 for an index whose deletion also answered 200, and a change of
+another setting never removes a hold or puts a released one back. An index that is
+created under a name whose record is still held, because the index was removed in the
+search engine itself, is held from its first event.
+
+A request waits for its turn for up to 30 seconds. Then it answers 503 `index_busy`:
+nothing was changed and nothing was sent to the engine, so send it again. A deletion of
+matching events that got this answer is listed as `failed` with a note that says so,
+and hides no event. Set `TRAILGREP_INDEX_GATE_WAIT_SECONDS` (0 to 3600; 0 does not
+wait) where the deletion of a very large index takes longer than that.
+
+409 `index_changed` means that the record of the index was changed by something that
+does not take turns, for example a server of an older version during an upgrade, while
+this request was deciding. Nothing was written. Read the index and repeat the request.
+
+The turns are kept with one empty lock file for each index, in the folder
+`.index-gates` beside the server's database. Leave the files where they are; they hold
+no data and a backup does not need them. A server process that stops or is killed gives
+its turn back at once. On a system without POSIX file locks, which is Windows, the
+turns hold inside one server process only: run one server process for a data directory
+there.
+
 ## Delete matching events
 
 Use this for a privacy erasure request, or to remove a secret that was logged by

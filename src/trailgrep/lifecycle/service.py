@@ -105,7 +105,7 @@ class Lifecycle(object):
             try:
                 # With the gate: a hold that is being written is waited for and then
                 # seen, and one that is written next waits until the engine is done.
-                with holds.gate(name):
+                with holds.gate(self.app, name):
                     if name in held_back:
                         allowed, why = False, ("its retention period could not be brought "
                                                "in line with the search engine")

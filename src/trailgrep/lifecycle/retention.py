@@ -23,6 +23,7 @@ What an index record carries for it:
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..engine import EngineError
+from ..queryapi.errors import conflict
 from ..queryapi.timerange import rfc3339
 
 __all__ = ["KIND", "apply", "reconcile", "engine_days", "target", "may_expire", "CANNOT",
@@ -33,6 +34,8 @@ CANNOT = ("The period is saved, but this search engine cannot change the retenti
           "existing index, so it is not enforced.")
 HELD = ("The index is under legal hold, so nothing is removed. The period is saved and "
         "takes effect when the hold is released.")
+#: For `apply`: the caller did not say which record body it read.
+_UNSEEN = object()  # type: Any
 
 
 def engine_days(app: Any, engine_name: str) -> Tuple[bool, Optional[int]]:
@@ -57,7 +60,8 @@ def target(body: Dict[str, Any]) -> Tuple[bool, Optional[int]]:
 
 
 def apply(app: Any, engine_name: str, actor: Any = None, now: Optional[float] = None,
-          body: Optional[Dict[str, Any]] = None, detail: Any = None) -> Dict[str, Any]:
+          body: Optional[Dict[str, Any]] = None, detail: Any = None,
+          base: Any = _UNSEEN) -> Dict[str, Any]:
     """Make the engine hold what the record of `engine_name` asks for.
 
     Returns `{"applied", "managed", "engine_days", "note"}`. `applied` is true when the
@@ -70,10 +74,37 @@ def apply(app: Any, engine_name: str, actor: Any = None, now: Optional[float] = 
     write of an index record, so one request must make one write. `detail` goes into
     that audit event: a mapping, or a function of the result that returns one. The
     engine is asked first, so the write can say what it answered; when the write then
-    fails, the engine gets back the period it held and the error is raised."""
+    fails, the engine gets back the period it held and the error is raised.
+
+    All of it happens with the gate of the index held (`holds.gate`), and the record is
+    read with it held: what the engine is told is what the record asks for at that
+    moment, not what it asked for before a hold was placed or released. A caller that
+    gives `body` made it from the record it read with the same gate held, and says in
+    `base` which body it read (None: there was no record). Should the record have been
+    changed all the same since then, or by the time it is written (by something that
+    does not take the gate), nothing is written, the engine gets back what it held and
+    409 `index_changed` is raised: a whole record is never written over a change its
+    writer did not see."""
+    from .holds import gate
+    with gate(app, engine_name):
+        return _apply(app, engine_name, actor, now, body, detail, base)
+
+
+def _changed(engine_name: str) -> Exception:
+    return conflict(
+        "The settings of the index %s were changed by another request at the same moment. "
+        "Nothing was changed by this one. Read the index again and repeat the request if "
+        "it is still wanted." % engine_name, "index_changed", index=engine_name)
+
+
+def _apply(app: Any, engine_name: str, actor: Any, now: Optional[float],
+           body: Optional[Dict[str, Any]], detail: Any, base: Any) -> Dict[str, Any]:
+    """`apply`, with the gate of the index held."""
     store = app.store
     record = store.find(KIND, engine_name)
     current = record.body if record is not None else {}
+    if body is not None and base is not _UNSEEN and (base or {}) != current:
+        raise _changed(engine_name)
     final = dict(current) if body is None else dict(body)
     managed, days = target(final)
     result = {"applied": False, "managed": managed, "engine_days": None, "note": None}
@@ -112,6 +143,8 @@ def apply(app: Any, engine_name: str, actor: Any = None, now: Optional[float] = 
 
     def write(stored: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if body is not None:
+            if stored != current:
+                raise _changed(engine_name)
             return final        # the caller's change and the engine's answer
         for name in ("retention_engine_days", "retention_pending", "retention_applied_at"):
             if name in final:   # only what the engine answered: keep what others changed
@@ -188,7 +221,9 @@ def _keep_trying(app: Any, record: Any) -> None:
         stored["retention_pending"] = True
 
     try:
-        app.store.mutate(KIND, record.id, write)
+        from .holds import gate
+        with gate(app, record.id):
+            app.store.mutate(KIND, record.id, write)
     except Exception:  # noqa: BLE001 - the daily comparison still finds it
         pass
 
