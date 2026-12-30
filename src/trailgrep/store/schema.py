@@ -119,6 +119,28 @@ def _m6_audit_outbox_place(conn: sqlite3.Connection) -> None:
                  "(substr(time, 1, 23), event_id)")
 
 
+def _m7_alert_time(conn: sqlite3.Connection) -> None:
+    # Every alert has a `time`: the lists and the counts that ask for a period ask for a
+    # range of it, and an alert without it is in none of their answers. The server gives
+    # one to each alert it opens (`trailgrep.detect.store.alert_from_detection`). An
+    # alert that an earlier build, or another program, stored without one gets it here,
+    # once: its own `created_at` where the body holds that text, which is what `time`
+    # would have been, and otherwise the moment its record was written, to the
+    # millisecond and in the form a time is written in (`2026-12-20T10:05:00.000Z`), so
+    # that it compares with the bounds of a period as every other `time` does. Nothing
+    # else of the alert changes, its version and `updated_at` included: nobody changed
+    # it. An alert that has a `time` is not touched. On a table of 100,000 alerts
+    # without one this step took two to three seconds; with nothing to repair it reads
+    # the alerts once, a tenth of a second for as many.
+    time, made = body_expr("time"), body_expr("created_at")
+    conn.execute(
+        "UPDATE alerts SET body = json_set(body, '%s', CASE"
+        " WHEN json_type(body, '%s') = 'text' AND %s != '' THEN %s"
+        " ELSE substr(created_at, 1, 23) || 'Z' END)"
+        " WHERE %s IS NULL OR %s = ''"
+        % (json_path("time"), json_path("created_at"), made, made, time, time))
+
+
 class Migration:
     def __init__(self, version: int, name: str, apply: Callable[[sqlite3.Connection], None]):
         self.version = version
@@ -133,6 +155,7 @@ MIGRATIONS = [
     Migration(4, "single sign-on and SCIM tables", _m4_sso_scim),
     Migration(5, "connections, cases, entities, exceptions, reports, playbooks", _m5_product),
     Migration(6, "order of the audit outbox", _m6_audit_outbox_place),
+    Migration(7, "time of every alert", _m7_alert_time),
 ]  # type: List[Migration]
 
 

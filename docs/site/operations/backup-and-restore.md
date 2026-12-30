@@ -29,7 +29,7 @@ trailgrep --data-dir /srv/data backup /srv/backups/trailgrep-backup.tar.gz
 ```text
 Backup written to /srv/backups/trailgrep-backup.tar.gz (8.6 KB).
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
-Store schema version 6, Trailgrep 0.1.0.
+Store schema version 7, Trailgrep 0.1.0.
 Not in the backup: 1 other file in the data directory (24 B), such as lookup table files. Copy them separately.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
@@ -41,7 +41,7 @@ trailgrep restore /srv/backups/trailgrep-backup.tar.gz --check
 ```
 
 ```text
-The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T07:14:21Z by Trailgrep 0.1.0, store schema version 6.
+The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T07:14:21Z by Trailgrep 0.1.0, store schema version 7.
   trailgrep.db                      589.8 KB  sha256 88aaec9f3a482525
 ```
 
@@ -527,7 +527,7 @@ the in-memory test engine:
    `PRAGMA integrity_check`.
 3. A second server started on the copies, with the same secret key and an **empty**
    engine. It showed the user, the three rules and the three alerts, and
-   `schema_version` 6.
+   `schema_version` 7.
 4. A backfill on the existing index rule: 0 objects.
 5. A new index rule with the same settings and a backfill: 1 object, 5 events,
    searchable.

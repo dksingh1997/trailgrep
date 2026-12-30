@@ -37,6 +37,9 @@ MAX_NOTE_CHARS = 10000
 Keep = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
 #: Alerts read at once while a page is filled alert by alert (`keep`).
 _KEEP_READ = 1000
+#: What the metadata store is asked for the detections that are not suppressed: a
+#: detection that does not say is not (`Detection.suppressed`), and None stands for those.
+_NOT_SUPPRESSED = (False, None)
 
 
 class AlertError(ValueError):
@@ -65,13 +68,34 @@ def _actor_name(actor: Any) -> str:
     return "unknown"
 
 
-def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
-    """The alert opened for a detection. It carries a copy of what triage needs."""
+def raised_at(detection: Dict[str, Any], now: Optional[float] = None) -> Optional[str]:
+    """When a detection was raised, as the text an alert keeps as its `time`: the
+    detection's `_time`. For a detection that does not say, the end of the window it
+    was found in, or the time of its newest event; and with none of these `now`, the
+    moment the alert is opened (None without one)."""
+    for name in ("_time", "window_end", "event_time"):
+        value = detection.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return iso(now) if now is not None else None
+
+
+def alert_from_detection(detection: Dict[str, Any],
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """The alert opened for a detection. It carries a copy of what triage needs.
+
+    This is the one place the body of an alert is made, whoever opens it (a rule's
+    evaluation, a check of past data that keeps its alerts, the server about itself,
+    the demo). Every alert gets a `time` here (`raised_at`): the lists and the counts
+    that ask for a period ask the database for a range of it, and an alert without it
+    would be in none of their answers. `now` is the moment the alert is opened.
+    """
+    raised = raised_at(detection, now)
     alert: Dict[str, Any] = {"detection_id": detection.get("detection_id"), "status": "open",
                              "assignee": None, "notes": [], "resolution": None, "case_id": None,
-                             "created_at": detection.get("_time"),
-                             "updated_at": detection.get("_time"),
-                             "time": detection.get("_time"),
+                             "created_at": raised,
+                             "updated_at": raised,
+                             "time": raised,
                              "acknowledged_at": None, "closed_at": None,
                              "resolved_at": None, "reopened_count": 0}
     for key in _COPIED:
@@ -312,7 +336,9 @@ class DetectionStore(object):
     # -- alerts ------------------------------------------------------------------
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        """Open the alert for a detection and return it."""
+        """Open the alert for a detection and return it. Its `time` is what the detection
+        says (`raised_at`); this store has no clock to give one to a detection that
+        says nothing."""
         alert = alert_from_detection(detection)
         with self._lock:
             alert["id"] = "alr_" + str(detection.get("detection_id") or len(self._alerts))[2:]
@@ -572,7 +598,7 @@ class StoreDetectionStore(DetectionStore):
         elif rule_ids is not None:
             filters["rule_id"] = list(rule_ids)
         if suppressed is not None:
-            filters["suppressed"] = bool(suppressed)
+            filters["suppressed"] = True if suppressed else list(_NOT_SUPPRESSED)
         if start is not None or end is not None:
             span: Dict[str, Any] = {}
             if start is not None:
@@ -589,7 +615,7 @@ class StoreDetectionStore(DetectionStore):
     def fired_times(self, rule_id: str, dedup_key: str,
                     status: Optional[str] = None) -> List[float]:
         filters: Dict[str, Any] = {"rule_id": rule_id, "dedup_key": dedup_key,
-                                   "suppressed": False}
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if status is not None:
             filters["status"] = status
         page = self.store.list("detections", filters, limit=200, order="desc")
@@ -605,7 +631,9 @@ class StoreDetectionStore(DetectionStore):
         return alert
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        body = alert_from_detection(detection)
+        """The one place a record of an alert is created. It always has a `time`: a
+        detection that says nothing of when it was raised is an alert of this moment."""
+        body = alert_from_detection(detection, self.store.now())
         return self._alert(self.store.create("alerts", body))
 
     def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -726,7 +754,8 @@ class StoreDetectionStore(DetectionStore):
     def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
                          status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         """See `DetectionStore.detection_counts`: one grouped count in the database."""
-        filters: Dict[str, Any] = {"rule_id": list(rule_ids), "suppressed": False}
+        filters: Dict[str, Any] = {"rule_id": list(rule_ids),
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if start is not None:
             filters["_time"] = {"gte": iso(start)}
         if status is not None:

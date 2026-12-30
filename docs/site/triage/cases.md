@@ -399,7 +399,9 @@ the target; the target lists it in `merged_from`.
 
 `GET /v1/cases` lists cases, newest first. Filters: `status`, `severity`, `owner` (or
 `assignee`), `tag`, `q` for text in the title or the description, and `alert_id` to find
-the case of an alert.
+the case of an alert. A case that was stored without a status (one written into the
+database by another program) is shown as `open` everywhere, and `status=open` lists and
+counts it.
 
 ## Case figures
 
@@ -453,6 +455,14 @@ The period is the last 30 days unless you pass `start` and `end`, in the forms t
 query API takes (`-7d`, `-2w`, an RFC 3339 time, `now`). `start=all` counts from the
 first case. The call needs `cases:read`, and it counts only the cases you may see.
 
+The figures are made of the newest cases, at most 20,000 of them
+(`TRAILGREP_CASES_METRICS_SCAN`, from 100 to 1,000,000). When there are more cases than
+that, `partial` is `true` and `note` says how many were read, and the app prints that
+sentence under the figures. Every figure is then of the cases that were read: a case
+opened before them is in none of the figures, also when it is still open or was resolved
+in the period. Raise the setting to count them. The cases are read for each call, so a
+larger number takes time and memory in proportion.
+
 ## Parameters that are not known
 
 Every case route refuses a query parameter or a body field it does not know. The error
@@ -494,8 +504,9 @@ names it and lists what the route accepts:
   sharing and is hidden pin by pin, as described under Pins.
 - Files cannot be attached. Pin events and queries, and link outside documents in
   notes.
-- The case figures read the newest 20,000 cases. With more, `partial` is `true` and
-  `note` says how many were read.
+- The case figures read the newest 20,000 cases, or the number set with
+  `TRAILGREP_CASES_METRICS_SCAN`. With more, `partial` is `true` and `note` says how
+  many were read.
 - The hash of a pinned event shows that the copy in the case is the one that was
   pinned. It is stored in the case next to the copy, so it does not protect against
   someone who can change both.

@@ -752,9 +752,8 @@ class Store(AuditMixin, UsageMixin):
                         clauses.append("%s %s ?" % (expr, _OPS[op]))
                         params.append(_scalar(value, field))
                     elif op == "in":
-                        values = [_scalar(item, field) for item in value]
-                        clauses.append("%s IN (%s)" % (expr, ", ".join("?" * len(values)))
-                                       if values else "0")
+                        clause, values = _any_of(expr, value, field)
+                        clauses.append(clause)
                         params.extend(values)
                     elif op == "prefix":
                         clauses.append("substr(%s, 1, ?) = ?" % expr)
@@ -772,9 +771,8 @@ class Store(AuditMixin, UsageMixin):
                             "lte, in, prefix, exists or contains (a list in the body)"
                             % (op, field), field=field)
             elif isinstance(condition, (list, tuple, set, frozenset)):
-                values = [_scalar(item, field) for item in condition]
-                clauses.append("%s IN (%s)" % (expr, ", ".join("?" * len(values)))
-                               if values else "0")
+                clause, values = _any_of(expr, condition, field)
+                clauses.append(clause)
                 params.extend(values)
             elif condition is None:
                 clauses.append("%s IS NULL" % expr)
@@ -806,6 +804,9 @@ class Store(AuditMixin, UsageMixin):
         prefix, exists and contains (the field is a list in the body and holds this
         value). A field is a dotted body path, or one of id, created_at, updated_at,
         created_by, version. Conditions are AND-ed.
+        A record that does not have the field passes none of these, except that None
+        in a list of values ({field: [a, None]}, or "in") stands for the records
+        without the field: those are found as well.
         order: "asc" (oldest first) or "desc" (newest first).
         cursor: `next_cursor` from the previous page, with the same filters and order.
 
@@ -1042,6 +1043,18 @@ class Store(AuditMixin, UsageMixin):
                 self._audit_event(conn, actor_dict(actor), "secrets.rotate", None, "success",
                                   {"values": rewritten, "key_id": self.box.key_id})
         return rewritten
+
+
+def _any_of(expr: str, wanted: Any, field: str) -> Tuple[str, List[Any]]:
+    """The clause for "`expr` is one of `wanted`", and its values. None among them
+    stands for the records that do not have the field: no value compares equal to
+    nothing, so it is asked for by name."""
+    wanted = list(wanted)
+    values = [_scalar(item, field) for item in wanted if item is not None]
+    clause = "%s IN (%s)" % (expr, ", ".join("?" * len(values))) if values else "0"
+    if len(values) < len(wanted):
+        clause = "(%s OR %s IS NULL)" % (clause, expr)
+    return clause, values
 
 
 def _scalar(value: Any, field: str) -> Any:

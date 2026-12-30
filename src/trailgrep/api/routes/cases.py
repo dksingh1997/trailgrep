@@ -167,8 +167,25 @@ def _case_scan() -> int:
 
 
 CASE_SCAN = _case_scan()
-#: How many of the newest cases the metrics read. More than this and the answer says so.
-METRICS_SCAN = 20000
+#: The most cases the case figures are made of, newest first:
+#: `TRAILGREP_CASES_METRICS_SCAN`, from 100 to 1,000,000. With more cases than that the
+#: figures are of the newest ones only, and the answer says so (`partial` and `note`).
+METRICS_SCAN_VARIABLE = "TRAILGREP_CASES_METRICS_SCAN"
+DEFAULT_METRICS_SCAN = 20000
+
+
+def _metrics_scan() -> int:
+    """`TRAILGREP_CASES_METRICS_SCAN`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(METRICS_SCAN_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_METRICS_SCAN
+    except ValueError:
+        found = DEFAULT_METRICS_SCAN
+    return max(100, min(found, 1000000))
+
+
+METRICS_SCAN = _metrics_scan()
 
 
 def _view(request: Any) -> Any:
@@ -268,7 +285,9 @@ def get_metrics(app: Any, request: Any) -> Any:
     """Case figures over a period (the last 30 days unless `start` and `end` say
     otherwise; `start=all` is from the first case): opened, resolved, open now by
     severity, the median and 90th percentile time to resolve, per owner and per
-    resolution. Only the cases the caller may see are counted. See
+    resolution. Only the cases the caller may see are counted. The figures are made of
+    the newest cases, 20,000 unless the server is set otherwise; when there are more,
+    `partial` is true and `note` says how many were read. See
     `trailgrep.cases.metrics`."""
     _only_query(request, "start", "end")
     first, last = resolve_window(request.str_query("start"), request.str_query("end"),
@@ -277,7 +296,9 @@ def get_metrics(app: Any, request: Any) -> Any:
     view = _view(request)
     records, cursor, read = [], None, 0
     while read < METRICS_SCAN:
-        items, cursor = cases.list(limit=500, cursor=cursor)
+        # No more than is left of the bound, so the figures are of that many cases.
+        items, cursor = cases.list(limit=max(1, min(500, METRICS_SCAN - read)),
+                                   cursor=cursor)
         read += len(items)
         records.extend(record for record in items
                        if view.unrestricted or _visible(app, view, record))

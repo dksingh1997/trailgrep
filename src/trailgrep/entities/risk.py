@@ -36,6 +36,7 @@ same number wherever one caller sees the entity.
 """
 
 import math
+import os
 from fractions import Fraction
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
@@ -51,9 +52,25 @@ __all__ = ["SETTING", "DEFAULTS", "LEVELS", "MAX_ALERTS", "SEVERITIES", "STATES"
 
 #: The name of the setting that holds the overrides.
 SETTING = "entity_risk"
-#: The most alerts one pass reads. A window that holds more is scored from the newest
-#: ones, and the score says so (`partial`).
-MAX_ALERTS = 2000
+#: The most alerts one pass reads: `TRAILGREP_ENTITIES_RISK_ALERTS`, from 100 to
+#: 1,000,000. A window that holds more is scored from the newest ones, and the score
+#: says so (`partial`).
+MAX_ALERTS_VARIABLE = "TRAILGREP_ENTITIES_RISK_ALERTS"
+DEFAULT_MAX_ALERTS = 2000
+
+
+def _max_alerts() -> int:
+    """`TRAILGREP_ENTITIES_RISK_ALERTS`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 100 to 1,000,000."""
+    text = os.environ.get(MAX_ALERTS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_MAX_ALERTS
+    except ValueError:
+        found = DEFAULT_MAX_ALERTS
+    return max(100, min(found, 1000000))
+
+
+MAX_ALERTS = _max_alerts()
 _PAGE = 1000
 WEEK_SECONDS = 7 * 86400
 

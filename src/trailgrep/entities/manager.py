@@ -446,15 +446,46 @@ class EntityService(object):
         the caller see; no event is read. So `events` and `events_7d` are None, not
         known, and not 0: the list said of an entity with a hundred events that it
         had none. The page of the entity counts them."""
+        return self.watchlist_page(kind, with_alerts, view)["items"]
+
+    def watchlist_page(self, kind: Optional[str] = None, with_alerts: bool = False,
+                       view: Any = None) -> Dict[str, Any]:
+        """The watchlist as the list route answers it: `{"items", "total", "next"}`, the
+        items being those of `watchlist`. Their alert figures come from one pass over
+        the alert store, as in `search`. When that pass stopped at `risk_alerts` the
+        answer says so in the words of the list: `partial` is true, `capped` names
+        `alerts_7d` or `risk`, and `notes` holds the sentences."""
         items = [dict(_blank(item["kind"], item["value"]), events=None, events_7d=None, **item)
                  for item in self._stored(kind, "", watched=True)[0]]
+        out = {"items": items, "total": len(items), "next": None}  # type: Dict[str, Any]
         if with_alerts and items:
             seen = self.alert_pass(view)
             for item in items:
                 key = (item["kind"], fold(item["kind"], item["value"]))
                 item["alerts_7d"] = seen.week.get(key, 0)
                 item["risk"] = seen.of(item["kind"], item["value"], watched=True)
-        return items
+            capped = []  # type: List[Dict[str, Any]]
+            notes = []  # type: List[str]
+            self._alert_cuts(seen, capped, notes)
+            if capped:
+                out.update(partial=True, capped=capped, notes=notes)
+        return out
+
+    def _alert_cuts(self, seen: Any, capped: List[Dict[str, Any]], notes: List[str]) -> None:
+        """Say what a pass over the alert store that stopped at `risk_alerts` leaves
+        short: `alerts_7d` when the last seven days hold more alerts than were read,
+        the risk scores when the risk window does."""
+        if seen.week_cut:
+            capped.append({"what": "alerts_7d", "kind": None, "field": None,
+                           "limit": self.risk_alerts})
+            notes.append("alerts_7d counts the newest %s alerts of the week only; the "
+                         "week holds more." % format(self.risk_alerts, ","))
+        if seen.cut:
+            capped.append({"what": "risk", "kind": None, "field": None,
+                           "limit": self.risk_alerts})
+            notes.append("The risk scores are made from the newest %s alerts of the last "
+                         "%d days; there are more, so a score may be too low."
+                         % (format(self.risk_alerts, ","), seen.config.window_days))
 
     def _stored(self, kind: Optional[str], needle: str, watched: bool = False
                 ) -> Tuple[List[Dict[str, Any]], bool]:
@@ -835,17 +866,8 @@ class EntityService(object):
                     known = exact.get(key)
                     items[key]["events_7d"] = known if known is not None \
                         else recent[key].events
-        if seen is not None and seen.week_cut and page:
-            capped.append({"what": "alerts_7d", "kind": None, "field": None,
-                           "limit": self.risk_alerts})
-            notes.append("alerts_7d counts the newest %s alerts of the week only; the "
-                         "week holds more." % format(self.risk_alerts, ","))
-        if seen is not None and seen.cut and page:
-            capped.append({"what": "risk", "kind": None, "field": None,
-                           "limit": self.risk_alerts})
-            notes.append("The risk scores are made from the newest %s alerts of the last "
-                         "%d days; there are more, so a score may be too low."
-                         % (format(self.risk_alerts, ","), seen.config.window_days))
+        if seen is not None and page:
+            self._alert_cuts(seen, capped, notes)
         if any(entry["what"] in ("values", "field") for entry in capped):
             notes.append("total counts the entities that were found; there may be more.")
         return {"items": page, "total": len(items) if ranked_total is None else ranked_total,
