@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+from ..core import yamlnumber
 from .result import Notes, TranslateError, Translation, Unsupported
 from .scanner import translate_scanner_query
 from .scanner_rules import (ConvertedRule, Refusal, RuleConversion, convert_scanner_rule_files,
@@ -80,7 +81,7 @@ def _documents(text: str) -> List[Any]:
     if ":" not in text or "\n" not in text.strip():
         return []
     try:
-        loaded = [doc for doc in yaml.safe_load_all(text) if doc is not None]
+        loaded = [doc for doc in yamlnumber.safe_load_all(text) if doc is not None]
     except (yaml.YAMLError, RecursionError):
         return []
     docs: List[Any] = []

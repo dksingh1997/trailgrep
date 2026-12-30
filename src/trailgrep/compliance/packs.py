@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 
+from trailgrep.core import yamlnumber
 from trailgrep.query import QueryError, parse
 
 __all__ = ["PackError", "UnknownPack", "PLATFORM_SOURCES", "default_dir", "load_packs",
@@ -217,7 +218,7 @@ def _library(folder: str) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, str]]:
         return {}, {}
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
+            data = yamlnumber.safe_load(handle)
     except (OSError, UnicodeError, yaml.YAMLError) as err:
         return {}, {_WHOLE_FILE: "%s cannot be read: %s" % (LIBRARY_FILE,
                                                             " ".join(str(err).split()))}
@@ -293,7 +294,7 @@ def load_pack_text(text: str, library: Optional[Mapping[str, Dict[str, Any]]] = 
     """Check one pack given as YAML text and return it. `wrong` holds the reason for
     every shared item that could not be read, so a pack that uses one says why."""
     try:
-        data = yaml.safe_load(text)
+        data = yamlnumber.safe_load(text)
     except yaml.YAMLError as err:
         raise PackError("%s is not valid YAML: %s" % (name, " ".join(str(err).split())))
     if not isinstance(data, Mapping):

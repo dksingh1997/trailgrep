@@ -11,7 +11,7 @@ import json
 import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-from trailgrep.core import jsondepth
+from trailgrep.core import jsondepth, jsonnumber
 
 __all__ = ["ApiError", "Request", "Response", "MAX_BODY_BYTES", "human_size"]
 
@@ -192,8 +192,12 @@ class Request(object):
             return None
         if self.content_type in ("application/yaml", "application/x-yaml", "text/yaml"):
             import yaml
+
+            from trailgrep.core import yamlnumber
             try:
-                self._json = yaml.safe_load(self.text())
+                # `yamlnumber`: PyYAML reads a whole number of any length with `int()`.
+                # A long one is refused unread, as in a JSON body.
+                self._json = yamlnumber.safe_load(self.text())
             except yaml.YAMLError as err:
                 raise ApiError.bad_request("The YAML body does not parse: %s" % (err,))
             except RecursionError:
@@ -201,6 +205,12 @@ class Request(object):
             return self._json
         try:
             self._json = jsondepth.loads(self.text())
+        except jsonnumber.TooLarge as err:
+            # The decoder did not read the digits: a million of them take seconds on
+            # Python 3.9, with every other thread of the server waiting, and this is
+            # read for callers that have not signed in.
+            raise ApiError.bad_request("The JSON body holds %s. Send it as text, in "
+                                       "quotes, if it is not a number." % (err,))
         except ValueError as err:
             raise ApiError.bad_request("The JSON body does not parse: %s" % (err,))
         except RecursionError:

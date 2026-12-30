@@ -66,10 +66,12 @@ def declared(folder: str) -> List[Dict[str, Any]]:
     """The `lookup_tables` of the pack in `folder`, checked. A pack without any has
     none. Raises `PackTablesError` for an entry that cannot be used."""
     import yaml
+
+    from trailgrep.core import yamlnumber
     path = os.path.join(folder, PACK_FILE)
     try:
         with open(path, encoding="utf-8") as handle:
-            doc = yaml.safe_load(handle)
+            doc = yamlnumber.safe_load(handle)
     except (OSError, yaml.YAMLError) as err:
         raise PackTablesError("%s cannot be read: %s" % (path, err))
     entries = (doc or {}).get("lookup_tables") if isinstance(doc, dict) else None

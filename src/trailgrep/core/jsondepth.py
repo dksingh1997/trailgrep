@@ -34,6 +34,8 @@ import os
 import re
 from typing import Any, Callable, Mapping, Optional, Tuple, Union
 
+from . import jsonnumber
+
 __all__ = ["DEFAULT_MAX_DEPTH", "LEAST_MAX_DEPTH", "MAX_DEPTH", "MOST_MAX_DEPTH", "TooDeep",
            "VARIABLE", "brackets", "check", "configured", "exceeds", "is_deep", "loads",
            "opened", "raw_decode", "too_deep"]
@@ -234,7 +236,7 @@ def exceeds(text: Text, start: int = 0, end: Optional[int] = None,
     if not isinstance(part, str):
         part = bytes(part)
     try:
-        value = json.loads(part)
+        value = jsonnumber.loads(part)
     except RecursionError:
         return True     # deeper than the decoder goes, which is deeper than any limit here
     except UnicodeDecodeError:
@@ -255,17 +257,29 @@ def check(text: Text, value: Any, start: int = 0, end: Optional[int] = None,
 
 
 def loads(data: Text, limit: Optional[int] = None,
-          decode: Callable[[Any], Any] = json.loads) -> Any:
+          decode: Callable[[Any], Any] = jsonnumber.strict_loads) -> Any:
     """`json.loads` that refuses a value nested deeper than `limit` with `TooDeep`.
 
     Decoded first: text that is not JSON raises what `decode` raises for it, unless it
-    nests deeper than `limit` before the damage. `decode` is the decoder to use when it
-    is not the plain one.
+    nests deeper than `limit` before the damage.
+
+    No decoder here reads a whole number of more than 309 digits: a million of them
+    take seconds on Python 3.9, in which no other thread runs. The usual one,
+    `jsonnumber.strict_loads`, refuses such a number with `jsonnumber.TooLarge` (a
+    ValueError whose words say why), which is the answer for a request. JSON that is
+    data passes `jsonnumber.loads`, in which the number is null. A value that is both
+    too deep and holds such a number is too deep, wherever the number stands: how far
+    a decoder gets before it meets the number differs between Pythons.
     """
     if limit is None:
         limit = MAX_DEPTH
     try:
         value = decode(data)
+    except jsonnumber.TooLarge:
+        text = data if isinstance(data, str) else bytes(data).decode("utf-8", "replace")
+        if brackets(text) > limit and opened(text) > limit:
+            raise _refusal(limit) from None
+        raise
     except ValueError as err:
         if _damage_is_deep(err, limit):
             raise _refusal(limit) from None

@@ -182,8 +182,10 @@ class RuleBook(object):
             extra = {}
         if isinstance(raw, str):
             import yaml
+
+            from trailgrep.core import yamlnumber
             try:
-                raw = yaml.safe_load(raw)
+                raw = yamlnumber.safe_load(raw)
             except yaml.YAMLError as err:
                 raise ApiError.bad_request("The rule is not valid YAML: %s"
                                            % " ".join(str(err).split()), "invalid_rule")

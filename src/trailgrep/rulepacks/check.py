@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from trailgrep.core import yamlnumber
 from trailgrep.core.flatten import iter_leaves
 from trailgrep.core.timeutil import (UTC, epoch_seconds, parse_duration, parse_rfc3339,
                                      to_rfc3339)
@@ -135,7 +136,7 @@ def check_rule(path: str, seen_ids: Optional[Dict[str, str]] = None) -> List[Pro
 
     try:
         with open(path, encoding="utf-8") as handle:
-            rule = yaml.safe_load(handle)
+            rule = yamlnumber.safe_load(handle)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as err:
         return [bad("cannot read: %s" % (err,))]
     if not isinstance(rule, dict):

@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import yaml
 
+from trailgrep.core import yamlnumber
 from trailgrep.core.timeutil import to_rfc3339
 from trailgrep.query import QueryError, ast, parse
 
@@ -686,7 +687,7 @@ def _plain(value: Any) -> Any:
 def parse_rule_text(text: str, path: Optional[str] = None) -> Rule:
     """A rule from YAML (or JSON, which is YAML) text."""
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlnumber.safe_load(text)
     except yaml.YAMLError as err:
         raise RuleError("is not valid YAML: %s" % (" ".join(str(err).split()),), file=path)
     if not isinstance(doc, dict):

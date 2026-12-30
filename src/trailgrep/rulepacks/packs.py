@@ -52,6 +52,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 import yaml
 
+from trailgrep.core import yamlnumber
 from trailgrep.store.errors import DuplicateError, NotFoundError, VersionConflictError
 
 from .check import rule_files
@@ -67,7 +68,8 @@ TACTICS = ("reconnaissance", "resource-development", "initial-access", "executio
            "privilege-escalation", "defense-evasion", "credential-access", "discovery",
            "lateral-movement", "collection", "command-and-control", "exfiltration", "impact")
 
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+#: PyYAML's C parser where there is one, with the limit on whole numbers (`yamlnumber`).
+_LOADER = yamlnumber.FastLoader
 _SPAN = re.compile(r"^([0-9]+)([smhd])$")
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _DURATIONS = ("window", "every", "dedup", "within")

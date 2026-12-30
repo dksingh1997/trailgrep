@@ -61,7 +61,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
-from trailgrep.core import jsondepth
+from trailgrep.core import digits, jsondepth
 
 from . import door
 from . import protobuf as pb
@@ -404,7 +404,9 @@ def _json_int(value: Any, what: str, bits: int = 64, signed: bool = False) -> in
             number = int(value)
     elif isinstance(value, str):
         try:
-            number = int(value.strip(), 10)
+            # `whole`: text of more digits than a number has is refused unread. A
+            # request has room for a million, and reading them takes seconds.
+            number = digits.whole(value)
         except ValueError:
             number = None
     low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
