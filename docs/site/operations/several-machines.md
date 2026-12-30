@@ -312,10 +312,14 @@ starts has nothing to write down and leaves at once with status 143.
 A worker process tidies an index on a thread of its own, after the request that
 stored the events has answered: it merges small segments, removes the segments a
 merge replaced, names new segments in the commit record and writes the footers
-object. At most one further round waits for an index. A worker finishes what waits
-before it ends, so a node that is stopped can take as long as one merge to go. A
-worker that is killed while it merges loses nothing: another writer merges what
-gathered once its merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
+object. At most one further round waits for an index. A worker that is told to stop
+starts no merge any more. It finishes the merge that is under way, and the round that
+waits only names new segments in the commit record and writes the footers object. So
+a node that is stopped takes as long as the rest of one merge to go, and the next
+writer merges what it left. Over a slow store a node used to start one merge after
+another on its way out and was killed when its time to stop was over. A worker that is
+killed while it merges loses nothing: another writer merges what gathered once its
+merge lease has ended. Set `TRAILGREP_CHUNK_BACKGROUND_MAINTENANCE=0`
 in the environment of a node to have its workers tidy before each request answers, as
 the server does. A value other than `1` or `0` stops the node when it starts.
 

@@ -440,8 +440,12 @@ for: it ran on and was killed when its time to stop was over.
 
 - **Ingest node.** Its worker processes ignore both signals. The main process tells
   them to stop; each sends no further request, writes its progress, releases its parts
-  and ends. A worker that has not ended after 120 seconds is killed, and what it held
-  is taken over as after any kill.
+  and ends. With the chunk engine a worker also starts no merge of small segments from
+  then on (`ChunkEngine.leaving`, which the node sets to its stop signal): it finishes
+  the one that is under way, and the next writer merges what is left. A merge reads and
+  writes whole segments, and over a slow store one takes longer than a node is given.
+  A worker that has not ended after 120 seconds is killed, and what it held is taken
+  over as after any kill.
 - **Search node, and the worker processes of the server.** The workers are a pool of
   the standard library, which ends them with `SIGTERM` and takes the lock of its task
   queue to do so. A worker that the signal to the group killed while it waited for a

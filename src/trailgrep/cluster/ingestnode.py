@@ -1022,6 +1022,10 @@ class Claimer(object):
         settings = self.settings
         if self.engine is None:
             self.engine = _open_engine(settings)
+        if hasattr(self.engine, "leaving"):
+            # The chunk engine asks this before each merge nobody asked for: a node that
+            # was told to stop starts none, so it ends within the time it is given.
+            self.engine.leaving = self.stop.is_set
         if self.source is None:
             self.source = open_store(settings.source)
         if self.state_store is None:

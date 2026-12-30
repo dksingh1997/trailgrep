@@ -827,6 +827,22 @@ Found in two reviews of the built-in engine and of what writes to it, on 26 Dece
   that is given no name is named after its folder, and a name holds 128 characters.
   Such a name is now the last 117 characters of the path behind `...`; the path
   itself is kept whole.
+- An ingest node on a disk smaller than its part cache stopped for good. The cache
+  of the chunk engine may hold 8 GiB and nothing gave room back, so the node saw less
+  free room than it wants for a batch and stayed not ready. The cache now leaves
+  `TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES` (256 MiB) of its disk free, and a writer
+  that lacks room for a batch asks the cache for it before it waits.
+- An ingest node with a small memory limit was killed while it merged. Where many
+  segments had gathered, one merge of all of them was started; in an ingest of 24 GB
+  with a limit of 1.5 GiB three of six writers lost a worker that way and 912
+  segments were left where 29 are with room. A merge that nobody asked for now reads
+  no more than fits in the memory the node has left
+  (`TRAILGREP_MERGE_MEMORY_FACTOR`, 6). A merge that is asked for is made as before.
+- An ingest node that was told to stop went on merging. Over a store held to 8 MB a
+  second a writer finished one merge, started the next and was killed when its time
+  to stop was over. A node that is told to stop now starts no merge: it finishes the
+  one under way and the next writer merges what is left. No event was lost either
+  way.
 
 ### Known limits
 

@@ -523,7 +523,8 @@ def wants_merge(live: Sequence[Segment]) -> bool:
     return bool(_pools(live, False))
 
 
-def _compact_once(folder: IndexFolder, force: bool) -> int:
+def _compact_once(folder: IndexFolder, force: bool,
+                  leaving: Optional[Callable[[], bool]] = None) -> int:
     live = folder.live()
     pools = _pools(live, force)
     if not pools and not force:
@@ -564,6 +565,9 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
         if len(group) > 1 or (force and _untidy(group[0])):
             # Finish each atomic replacement before yielding. The caller
             # still seals and sweeps the index when an automatic merge waits.
+            if not force and leaving is not None and leaving():
+                merge_waits()   # the node was told to stop: the next writer merges these
+                break
             if not force and defer_merge(folder, sum(segment.size for segment in group), len(live)):
                 break
             _merge(folder, group)
@@ -582,14 +586,21 @@ def _compact_once(folder: IndexFolder, force: bool) -> int:
     return done
 
 
-def compact(folder: IndexFolder, force: bool = False) -> int:
+def compact(folder: IndexFolder, force: bool = False,
+            leaving: Optional[Callable[[], bool]] = None) -> int:
     """Merge the small segments of the index and return how many merges were done.
     Without `force` nothing happens until `COMPACT_AT` small segments of one tier have
     gathered, and one round of merges is done. With it the merging goes on until a round finds
     nothing to do, so a second call has nothing to do either; and a segment whose token
-    index is one piece where a new one would be cut into slices is written again."""
+    index is one piece where a new one would be cut into slices is written again.
+
+    `leaving` is asked before each merge that nobody asked for: when it says True the
+    node of this writer was told to stop, and no further merge is started. One that
+    is under way is finished, because it replaces its segments in one step. A merge
+    reads and writes whole segments, which over a slow store takes longer than a node
+    is given to stop; the segments stay as they are for the next writer."""
     folder.sweep()
-    done = _compact_once(folder, force)
+    done = _compact_once(folder, force, leaving)
     rounds = 1
     while force and rounds < _MAX_ROUNDS:
         more = _compact_once(folder, True)

@@ -153,6 +153,11 @@ def _renamed(err: EngineError) -> EngineError:
     return EngineError(message, status=err.status, body=err.body)
 
 
+def _staying() -> bool:
+    """What `ChunkEngine.leaving` says until a node sets it: nobody told it to stop."""
+    return False
+
+
 def background_maintenance(value: Any = None) -> bool:
     """What `MAINTENANCE_VARIABLE` says, or `value` in its place: True when it is not
     set. Anything but `1` and `0` is an error, and not a guess at what was meant."""
@@ -251,6 +256,12 @@ class ChunkEngine(object):
             self.search_nodes = []
         #: The key requests to the nodes are signed with; None: `TRAILGREP_CLUSTER_KEY`.
         self.cluster_key = options.get("cluster_key")
+        #: Asked before each merge that nobody asked for (`_tidy`): True when the node
+        #: this engine writes for was told to stop. An ingest node sets it to its own
+        #: stop signal. A merge started then would be cut off when the node is killed
+        #: at the end of the time it is given to stop, and over a slow store one merge
+        #: takes longer than that.
+        self.leaving: Callable[[], bool] = _staying
         self._fan_lock = threading.Lock()
         self._fan: Any = None
         self._folders: Dict[str, IndexFolder] = {}
@@ -908,14 +919,17 @@ class ChunkEngine(object):
         try:
             looked = folder.survey()
             found = looked.found
-            merge = maintain.wants_merge(looked.live())
+            # A node that is leaving starts no merge. What is quick is still done: the
+            # segments of new events are named in the commit record, and the footers
+            # object is written.
+            merge = maintain.wants_merge(looked.live()) and not self.leaving()
             overdue = folder.overdue(found)
             if not merge and not overdue and not folder.seal_due(looked) \
                     and not folder.footers_due(found):
                 return
             with folder.locked(wait=False) as held:
                 if held and merge:
-                    maintain.compact(folder)      # sweeps first
+                    maintain.compact(folder, leaving=self.leaving)      # sweeps first
                 elif held and overdue:
                     folder.sweep()
                 if held:
