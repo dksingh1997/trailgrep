@@ -37,6 +37,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 from urllib.parse import unquote, urlparse
 
 from ... import measurements
+from ...core.scrub import scrub
 from ..contract import exact_total
 from .. import (INDEX_NAME, PROFILES, EngineError, IndexCaps, caps_for, engine_index_id)
 from ..fake import parse_query_text, plan_search
@@ -117,12 +118,9 @@ def _said(err: BaseException) -> str:
     """An error as a log gets it: its kind and what it says, without anything that
     looks like a credential. A store names its requests in its errors, signed ones
     too."""
-    text = "%s: %s" % (type(err).__name__, err)
     try:
-        from ...server.logs import scrub
-
-        return scrub(text)
-    except Exception:  # noqa: BLE001 - what cannot be cleaned is not written
+        return scrub("%s: %s" % (type(err).__name__, err))
+    except Exception:  # noqa: BLE001 - what cannot be said or cleaned is not written
         return type(err).__name__
 
 
