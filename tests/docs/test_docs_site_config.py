@@ -140,6 +140,27 @@ READ_ELSEWHERE = {
     "TRAILGREP_GCS_HMAC_SECRET": "trailgrep/objstore/gcs.py",
     "TRAILGREP_AZURE_STORAGE_ACCOUNT": "trailgrep/objstore/azure.py",
     "TRAILGREP_AZURE_STORAGE_KEY": "trailgrep/objstore/azure.py",
+    # Round seven. How long the things below wait, look again or keep, each read by
+    # the module that uses it.
+    "TRAILGREP_AUDIT_OUTBOX_SCAN": "trailgrep/server/auditlog.py",
+    "TRAILGREP_BACKUP_LEFTOVER_SECONDS": "trailgrep/server/backup.py",
+    "TRAILGREP_CHUNK_RECEIPT_WAIT_SECONDS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CHUNK_VOID_SECONDS": "trailgrep/engine/chunk/store.py",
+    "TRAILGREP_CONNECTIONS_GONE_ATTEMPTS": "trailgrep/connections/runner.py",
+    "TRAILGREP_DETECT_RULE_EVENTS": "trailgrep/detect/evaluator.py",
+    "TRAILGREP_DETECT_RULE_SCAN": "trailgrep/detect/evaluator.py",
+    "TRAILGREP_DETECT_WHOLE_KEEP": "trailgrep/detect/evaluator.py",
+    "TRAILGREP_INDEX_GATE_WAIT_SECONDS": "trailgrep/lifecycle/holds.py",
+    "TRAILGREP_QUERY_JOB_BEAT_SECONDS": "trailgrep/queryapi/jobs.py",
+    "TRAILGREP_QUERY_JOB_HOLDER_SILENT_SECONDS": "trailgrep/queryapi/jobs.py",
+    "TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS": "trailgrep/queryapi/jobs.py",
+    "TRAILGREP_READY_DATABASE_SECONDS": "trailgrep/api/routes/core.py",
+    "TRAILGREP_READY_ENGINE_SECONDS": "trailgrep/api/routes/core.py",
+    "TRAILGREP_SCHEDULER_START_RETRY_SECONDS": "trailgrep/server/scheduler.py",
+    "TRAILGREP_SYSINDEX_INLINE_SECONDS": "trailgrep/sysindex/writer.py",
+    "TRAILGREP_SYSINDEX_REQUEST_SECONDS": "trailgrep/sysindex/writer.py",
+    "TRAILGREP_SYSINDEX_STOP_SECONDS": "trailgrep/sysindex/service.py",
+    "TRAILGREP_SYSINDEX_UNSURE_SECONDS": "trailgrep/sysindex/writer.py",
 }
 # `env:NAME` in a destination or playbook names a variable the operator chooses: the
 # value is read from the environment under that name, which need not be a setting.

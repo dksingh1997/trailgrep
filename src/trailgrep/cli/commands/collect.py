@@ -246,15 +246,6 @@ def run_ingest(ctx: Context) -> None:
                          "see them all." % args.source)
     store, prefix, exact, where = _open_source(args.path)
     engine = ctx.open_engine()
-    try:
-        created = not engine.index_exists(args.index)
-        if created:
-            engine.create_index(args.index, profile=args.profile)
-    except EngineError as err:
-        if err.status is None:
-            raise CliError("The search engine at %s cannot be reached: %s. Start it, or "
-                           "pass --engine-url." % (ctx.engine_url, err))
-        raise CliError("The index %s could not be prepared: %s" % (args.index, err))
 
     identity = hashlib.sha1(("%s\n%s\n%s" % (where, args.index, args.source)).encode("utf-8"))
     rule = IndexRule(id="cli-" + identity.hexdigest()[:16], name="trailgrep ingest %s" % where,
@@ -268,19 +259,43 @@ def run_ingest(ctx: Context) -> None:
                        "--data-dir." % (ctx.data_dir, err.strerror or err))
     runner = IngestRunner(store, engine, [rule], state)
     plan = runner.plans[0]
+    try:
+        created, replaced = _prepare_index(ctx, engine, runner, rule, args.profile)
+    except BaseException:
+        state.close()
+        raise
     summary = {"index": args.index, "index_created": created, "source": args.source,
                "path": where}  # type: Dict[str, Any]
+    if replaced:
+        summary["index_replaced"] = True
 
     def once() -> Dict[str, Any]:
         if args.workers > 1:
             return _totals_view(runner.backfill(rule, workers=args.workers))
         return _totals_view(runner.run_once())
 
+    def same_index() -> None:
+        """With --watch, before each later round: the index is still there, and what
+        was ingested in the rounds before is in it."""
+        try:
+            uid = _index_uid(engine, args.index)
+        except EngineError as err:
+            if err.status != 404:
+                raise
+            raise CliError("The index %s was deleted while this command was running, so "
+                           "nothing more is ingested. Run the command again: it creates "
+                           "the index and ingests every file into it." % args.index)
+        if runner.bind(rule.id, uid):
+            summary["index_replaced"] = True
+            ctx.note("The index %s was deleted and created again while this command "
+                     "was running. Every file is ingested into it again." % args.index)
+
     try:
         try:
             _add(summary, once())
             while args.watch:
                 ctx.deps.sleep(args.interval)
+                same_index()
                 _add(summary, once())
         except KeyboardInterrupt:
             if not args.watch:
@@ -319,10 +334,51 @@ def run_ingest(ctx: Context) -> None:
                        % (summary["failed"], "" if summary["failed"] == 1 else "s"))
 
 
+def _index_uid(engine: Any, name: str) -> Optional[str]:
+    """What the engine says the index is: another text for every creation of the
+    name. None when the engine cannot tell."""
+    asked = getattr(engine, "index_uid", None)
+    found = asked(name) if callable(asked) else None
+    return None if found is None else str(found)
+
+
+def _prepare_index(ctx: Context, engine: Any, runner: Any, rule: Any,
+                   profile: str) -> Tuple[bool, bool]:
+    """Create the index when it is missing, and tie what the data directory remembers
+    about the files to the index as it is now (`IngestRunner.bind`).
+
+    Returns `(the index was created, what was remembered was for another index)`.
+    The second is true after the index was deleted, or deleted and created again:
+    the files that were ingested into the one that is gone are ingested again.
+    """
+    from trailgrep.engine import EngineError
+    name = rule.index
+    try:
+        created = not engine.index_exists(name)
+        replaced = False
+        if created:
+            # Written down before the index is there: should the command stop in
+            # between, the next run does not take the new, empty index for the one
+            # the files went into.
+            replaced = runner.bind(rule.id, None, created=True)
+            engine.create_index(name, profile=profile)
+        replaced = runner.bind(rule.id, _index_uid(engine, name)) or replaced
+    except EngineError as err:
+        if err.status is None:
+            raise CliError("The search engine at %s cannot be reached: %s. Start it, or "
+                           "pass --engine-url." % (ctx.engine_url, err))
+        raise CliError("The index %s could not be prepared: %s" % (name, err))
+    return created, replaced
+
+
 def _ingest_text(summary: Dict[str, Any]) -> str:
     lines = []  # type: List[str]
     if summary.get("index_created"):
         lines.append("Created the index %s." % summary["index"])
+    if summary.get("index_replaced"):
+        lines.append("The index %s is not the one these files were ingested into before: "
+                     "that one was deleted. What was remembered about the files was for "
+                     "it, so every file is ingested again." % summary["index"])
     files = summary.get("objects", 0)
     if files:
         lines.append("Ingested %d file%s, %d events (%s) into %s in %.1f s." % (
