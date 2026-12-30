@@ -159,6 +159,13 @@ certificate; the snippets from the API include those lines.
 old socket and opens a new one; a new name, allow list or receiver takes effect without
 that. `DELETE` closes the port. Listeners are stored, so they are back after a restart.
 
+The allow list is a permission, also for a sender that is already connected. When the
+list changes, every open TCP or TLS connection from an address the new list does not
+include is closed, and nothing that connection delivers from then on is stored: not a
+line that was on its way, and not the lines the listener had read from it and was
+still holding. They are counted under `dropped.not_allowed`. Connections from addresses
+that are still allowed stay open.
+
 A port that another listener already has, or that another program on the machine
 holds, is refused with 409 and `"code": "port_in_use"`. UDP and TCP ports are counted
 separately, so one UDP and one TCP listener can share a number; TCP and TLS cannot.
@@ -230,11 +237,11 @@ dropped.
 
 | Counter | Counts |
 |---|---|
-| `received` | Datagrams and framed messages seen, and connections refused by the allow list |
+| `received` | Datagrams and framed messages seen, and connections refused or closed by the allow list |
 | `accepted` | Lines taken into the listener's buffer |
 | `stored` | Lines written to object storage. From there they are indexed like any pushed event |
 | `dropped.too_large` | Messages over the size limit. The default is 64 KB for UDP and 256 KB for TCP and TLS |
-| `dropped.not_allowed` | Datagrams and connections from an address outside `allow` |
+| `dropped.not_allowed` | Datagrams and connections from an address outside `allow`. Also each open connection that was closed because `allow` changed, and the lines read from it that were not in the buffer yet |
 | `dropped.buffer_full` | UDP datagrams that arrived while the buffer was full |
 | `dropped.malformed` | Empty datagrams, broken framing, failed TLS handshakes |
 | `dropped.connection_limit` | TCP connections refused because the listener already held 256, or because the server could not start a thread to read one more |
