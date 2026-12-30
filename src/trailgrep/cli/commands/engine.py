@@ -212,9 +212,13 @@ def _open_target(ctx: Context, package: Any, provider: str, url: str) -> Any:
 
 
 def _answers(engine: Any) -> bool:
+    """Whether the engine answers its health check, waited for no longer than
+    `TRAILGREP_HEALTH_ENGINE_SECONDS`: one that hangs does not answer."""
+    from trailgrep.health import probe
     try:
-        return bool(engine.health())
-    except Exception:  # noqa: BLE001 - an engine that fails its health check is down
+        return bool(probe.alone("cli-engine", engine.health, probe.ENGINE_SECONDS,
+                                "its health check"))
+    except Exception:  # noqa: BLE001 - an engine that fails or hangs in its check is down
         return False
 
 

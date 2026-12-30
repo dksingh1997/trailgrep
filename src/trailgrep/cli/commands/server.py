@@ -5,7 +5,7 @@ import importlib
 import inspect
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .. import output
 from ..context import Context, engine_index_prefix, engine_setting_error, interactive
@@ -438,6 +438,32 @@ def _index_prefix(ctx: Context, engine: Dict[str, Any]) -> Optional[str]:
     return None if found == DEFAULT_INDEX_PREFIX else found
 
 
+def _trouble_rows(status: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """The rows of the status text for the platform watchdog and for each service that
+    did not start or runs without something it needs. A server that reports none of
+    these, an older one for example, gets no row."""
+    rows = []  # type: List[Tuple[str, str]]
+    watchdog = status.get("watchdog")
+    if isinstance(watchdog, dict):
+        refused = int(watchdog.get("start_failures") or 0)
+        if not watchdog.get("expected"):
+            text = "not meant to run in this process"
+        elif watchdog.get("running"):
+            text = "running"
+        else:
+            text = "not running; the server keeps trying to start it"
+        if refused:
+            text += " (%d start%s refused)" % (refused, "" if refused == 1 else "s")
+        rows.append(("watchdog", text))
+    services = status.get("services")
+    services = services if isinstance(services, dict) else {}
+    for key, what in (("failed", "did not start"), ("impaired", "impaired")):
+        found = services.get(key)
+        for name, why in sorted(found.items()) if isinstance(found, dict) else ():
+            rows.append(("service", "%s %s: %s" % (name, what, output.cell(why, None))))
+    return rows
+
+
 def run_status(ctx: Context) -> None:
     status = ctx.client().status()
     state = status.get("status")
@@ -467,6 +493,7 @@ def run_status(ctx: Context) -> None:
             ("secret key", "set" if store.get("secret_key_set") else "not set"),
             ("scheduler", "running" if scheduler.get("running") else "not running"),
         ]
+        rows.extend(_trouble_rows(status))
         prefix = _index_prefix(ctx, engine)
         if prefix:
             rows.insert(4, ("index prefix", "%s (TRAILGREP_ENGINE_INDEX_PREFIX): every index "
