@@ -52,7 +52,7 @@ from . import rejects as rejected
 from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
-from .metering import Batch, MeteredEngine, first_time, rfc3339
+from .metering import Batch, MeteredEngine, claim, first_time, rfc3339
 from .runtime import (Answer, BufferGone, ClaimedState, PrefixedStreamState,
                       RecordingBuffer, buffer_ids, buffer_payload, event_hook, event_id,
                       explain, not_among, pack_ids, unpack_ids)
@@ -236,7 +236,8 @@ class Worker(object):
             clock=svc.now,
             published=delay.published_reader(source_type) if method == "pull" else None,
             on_failure=lambda err, index, batch: self.not_counted(record.id, err, index, batch),
-            first_time=lambda request: first_time(svc.state, record.id, request))
+            first_time=lambda request: first_time(svc.state, record.id, request),
+            claim=lambda meter, request: claim(svc.state, record.id, meter, request))
         if method == "s3":
             live.settings = store.reveal("storage_accounts", account.id).body if account else {}
             live.store = svc.clients.object_store(live.settings)

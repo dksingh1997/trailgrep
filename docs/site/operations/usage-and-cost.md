@@ -91,6 +91,15 @@ Consequences worth knowing:
 - An answer of the engine that does not account for every event of a request is not
   counted. The events are sent again, and are counted with the request that is
   accepted.
+- An event that a server process stored and did not count, because the process
+  stopped before the search engine answered, is counted by the process that starts
+  next. With the built-in engine the record of finished files holds a receipt for
+  every request that was on its way. The next process asks the engine about it, and
+  counts the events when the engine says that they are in the index: once, with the
+  time of that count. It does not count them when the engine says that they are not;
+  they are then sent again and counted with that request. This holds for a
+  connection that reads a bucket, polls an API or reads a stream, and for a
+  [backfill](../ingestion/backfill.md), under "A server that stops".
 
 Not metered at all: queries, scanned bytes, users, API calls, rules, alerts, sources
 and agents. The usage API says so itself, in the `not_metered` list of `GET /v1/usage`.
@@ -585,10 +594,16 @@ full. These are planning figures built on the assumptions above. See
   over the `_usage` index.
 - Usage is counted for each index and source type. Per-connection figures are exact
   only in the `_usage` index.
-- A server process that is killed in the moment between the search engine storing a
-  request and the usage being written leaves the events of that one request stored
-  and not counted. A request that fails, or whose outcome the engine can only tell
-  later, is counted as described under "What is metered".
+- Before it counts a request that has a receipt, the server writes down that it
+  does, so that a receipt left behind is not counted a second time. A server process
+  that is killed in the moment between that note and the usage being written leaves
+  the events of that one request stored and not counted: at most 2,000 events for a
+  connection, and for a backfill the requests one worker finished since it last
+  wrote a position down. With an engine that gives no receipt (Quickwit, or an index
+  of the built-in engine that was created before segments had receipts) the events
+  of a request that was on its way when the process was killed are sent again by the
+  next run and counted with that request. A request that fails, or whose outcome the
+  engine can only tell later, is counted as described under "What is metered".
 - Usage cannot be attributed to a team except through the index or the source type. Give
   each team its own index when you need chargeback.
 - The estimate rounds each index to cents and adds the rounded amounts and the base
