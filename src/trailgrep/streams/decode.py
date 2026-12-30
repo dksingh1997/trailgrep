@@ -18,7 +18,7 @@ import json
 import zlib
 from typing import Any, Dict, List
 
-from trailgrep.core import jsondepth
+from trailgrep.core import jsondepth, jsonnumber
 
 # A record may not inflate to more than this, so a tiny hostile record cannot fill memory.
 MAX_INFLATED_BYTES = 64 * 1024 * 1024
@@ -76,7 +76,7 @@ def cloudwatch_events(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         event: Dict[str, Any] = {}
         if isinstance(message, str) and message[:1] == "{":
             try:
-                parsed = jsondepth.loads(message)
+                parsed = jsondepth.loads(message, None, jsonnumber.loads)
             except (ValueError, RecursionError):
                 # RecursionError: nested deeper than `jsondepth.MAX_DEPTH`, or than the
                 # decoder goes. Kept as text, like a line that is not JSON.
@@ -108,7 +108,7 @@ def decode_payload(data: bytes) -> List[Dict[str, Any]]:
         return []
     if text[0] in "{[":
         try:
-            value = json.loads(text)
+            value = jsonnumber.loads(text)
         except (ValueError, RecursionError):
             value = None
         # Nested deeper than an event may be (a list may be one level deeper than the
@@ -133,7 +133,7 @@ def decode_payload(data: bytes) -> List[Dict[str, Any]]:
         parsed: Any = line
         if line[0] == "{":
             try:
-                parsed = jsondepth.loads(line)
+                parsed = jsondepth.loads(line, None, jsonnumber.loads)
             except (ValueError, RecursionError):
                 parsed = line
         events.append(_as_event(parsed))

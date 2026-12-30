@@ -33,7 +33,7 @@ import zlib
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from trailgrep.core import jsondepth
+from trailgrep.core import jsondepth, jsonnumber
 
 from .senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
 
@@ -41,7 +41,9 @@ GZIP_MAGIC = b"\x1f\x8b"
 INFLATE_SLICE = 64 * 1024   # bytes of a gzip body handed to zlib at a time
 MAX_ERRORS_SHOWN = 10
 MAX_REFUSED_TEXTS = 100   # rejected items of one request whose text is handed on
-_DECODER = json.JSONDecoder()
+# A whole number beyond the largest float is null in an event, as in a file that is
+# read (`jsonnumber`): one such value fails every sum over its field.
+_DECODER = json.JSONDecoder(parse_int=jsonnumber.whole)
 
 # Splunk HEC status codes and texts, as its documentation lists them.
 HEC_SUCCESS = {"text": "Success", "code": 0}
@@ -197,7 +199,7 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
     parsed_whole = False
     if text[0] in "[{":
         try:
-            whole = json.loads(text)
+            whole = jsonnumber.loads(text)
             parsed_whole = True
         except (ValueError, RecursionError):
             parsed_whole = False
@@ -227,7 +229,7 @@ def parse_json_events(data: bytes, refused: Optional[List[Any]] = None
         if not line:
             continue
         try:
-            items.append(jsondepth.loads(line, limit))
+            items.append(jsondepth.loads(line, limit, jsonnumber.loads))
         except (ValueError, RecursionError):
             # RecursionError: an item nested deeper than the limit, or than the
             # decoder goes.
@@ -351,7 +353,7 @@ def json_line(text: str) -> Optional[Dict[str, Any]]:
     if line[:1] != "{" or line[-1:] != "}":
         return None
     try:
-        found = jsondepth.loads(line)
+        found = jsondepth.loads(line, None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) and found else None

@@ -476,7 +476,11 @@ def _json_double(value: Any) -> Any:
     if isinstance(value, bool):
         raise _Rejected("doubleValue is not a number")
     if isinstance(value, (int, float)):
-        return _number(float(value))
+        try:
+            return _number(float(value))
+        except OverflowError:
+            # A whole number beyond the largest double: infinite, as `1e999` is.
+            return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, str):
         if value in ("NaN", "Infinity", "-Infinity"):
             return value

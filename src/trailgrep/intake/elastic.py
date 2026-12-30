@@ -42,7 +42,7 @@ import uuid
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.connections.senders import MAX_BODY_BYTES, MAX_EVENT_BYTES, MAX_EVENTS
-from trailgrep.core import jsondepth
+from trailgrep.core import jsondepth, jsonnumber
 
 from . import door
 from .errors import DoorRejected
@@ -190,7 +190,7 @@ def _document(bulk: Bulk, verb: str, index: Optional[str], ident: Optional[str],
                 "The document is larger than %d KB, the most one event may be."
                 % (max_event_bytes // 1024,))
     try:
-        event = jsondepth.loads(document)
+        event = jsondepth.loads(document, None, jsonnumber.loads)
     except (ValueError, RecursionError):
         return ("mapper_parsing_exception",
                 "The document is not valid JSON, so it was not stored.")

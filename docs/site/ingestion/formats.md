@@ -111,7 +111,9 @@ handled like damaged JSON, and reading resumes on the next line.
 Three more rules apply to every format:
 
 - `NaN` and `Infinity` are not JSON. They are stored as `null`. So is a number too
-  large for a 64-bit float, such as `1e999`: it would read as infinity.
+  large for a 64-bit float, such as `1e999`: it would read as infinity. A whole number
+  beyond the largest float (more than 309 digits, say) is stored as `null` as well, in
+  a file and in an event that is pushed: no sum or average could use it.
 - A field of the source whose name starts with `_` is renamed with the prefix `src`, so
   `_raw` becomes `src_raw`. Names that start with `_` are reserved for Trailgrep.
 - A file that ends in the middle of a compressed stream is an error for that object, not

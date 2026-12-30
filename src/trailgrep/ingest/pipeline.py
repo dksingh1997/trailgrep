@@ -23,6 +23,7 @@ from trailgrep.core import (
     UTC,
     event_id,
     jsondepth,
+    jsonnumber,
     long_value_paths,
     parse_time,
     rename_reserved,
@@ -205,7 +206,7 @@ def _wrapped(event: Dict[str, Any], stats: ObjectStats) -> bool:
             continue
         if stats.wrapped_json < WRAPPED_CONFIRMED:
             try:
-                inner = jsondepth.loads(text)
+                inner = jsondepth.loads(text, None, jsonnumber.loads)
             except (ValueError, RecursionError):
                 continue
             if type(inner) is not dict or not inner:

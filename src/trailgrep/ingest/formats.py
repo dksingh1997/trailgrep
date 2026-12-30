@@ -23,7 +23,7 @@ from decimal import Decimal
 from operator import length_hint
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from trailgrep.core import jsondepth
+from trailgrep.core import jsondepth, jsonnumber
 
 # Turns one line of text into a record, or into None to skip the line.
 LineParser = Callable[[str], Optional[Dict[str, Any]]]
@@ -74,13 +74,16 @@ def _finite(text: str, _float: Any = float, _most: float = _INFINITY) -> Optiona
 
 
 # NaN and Infinity are not JSON; the engine would reject them, so they become null.
+# A whole number beyond the largest float becomes null as well (`jsonnumber.whole`): it
+# is `1e999` in another spelling, and one such value fails every sum over its field.
 # `strict=False` accepts raw control characters inside strings, which real logs contain.
 _DECODER = json.JSONDecoder(strict=False, parse_constant=lambda name: None,
-                            parse_float=_finite)
+                            parse_float=_finite, parse_int=jsonnumber.whole)
 #: `json.loads` for JSON that a record holds as text in one of its fields: the values
 #: that are not JSON become null there as they do in the record itself.
 decode_field_json = json.JSONDecoder(parse_constant=lambda name: None,
-                                     parse_float=_finite).decode
+                                     parse_float=_finite,
+                                     parse_int=jsonnumber.whole).decode
 _SCAN = _DECODER.scan_once
 _DECODE = _DECODER.decode
 _ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str)
