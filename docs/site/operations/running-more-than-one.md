@@ -312,6 +312,10 @@ resuming clear the error streak, a pushed request counts what it received, a can
 marks a backfill. Each such change is one transaction that changes only its own fields,
 so a request answered by one process does not undo the cursor that the other process
 saved at the same moment, and no event is read from a vendor twice because of it.
+The health of a connection is checked by the process that runs the connections and
+by every request that pauses, resumes or rotates one. A system detection
+(`system.source.*`) is raised once for each episode whichever of them looks, and
+resolved once; see [Source health](../ingestion/source-health.md).
 
 Two processes that start at the same moment on a new data directory, on one of an
 earlier release that has to be brought up to date, or on one that a restore brought
@@ -324,9 +328,26 @@ When a process stops, or loses the lease, it starts no further run. Runs that we
 waiting for a free thread are dropped; the process that runs the connections next does
 them. Runs and backfills that are under way get 20 seconds in all to end, so that the
 lease is given up in time. The environment variable `TRAILGREP_CONNECTIONS_STOP_SECONDS`
-sets that time, from 0 (do not wait) to 600. A run that takes longer is left to end by
-itself and the log says how many there were. Nothing of it is lost: a run that is cut
-off continues from what it saved, as after a crash.
+sets that time, from 0 (do not wait) to 600.
+
+A run that is under way is told to stop, and ends at its next safe point instead of
+going on beside the process that runs the connections by then:
+
+- a storage connection takes no further file and asks its queue no more; a listing
+  that was cut short is made again by the next run, from the same place;
+- a pull connection asks the vendor for no further page, and a pause before another
+  try ends at once; the pages of the poll that was cut short are not kept, so the next
+  run asks for them again;
+- a push connection takes no further buffer file;
+- a stream connection reads no further; what it read is stored and its position kept;
+- inside a file, the run stops after the events it has read, and the file is read on
+  from there.
+
+Such a run records neither a success nor a failure: the error count of the connection
+and the time of its next run stay as they were. What a run cannot cut short is the one
+request it is in (to a vendor, a queue or a store): a run that is still in it after
+the stop time is left to end by itself, and the log says how many there were. Nothing
+of it is lost: a run that is cut off continues from what it saved, as after a crash.
 
 ## What is kept by each process
 

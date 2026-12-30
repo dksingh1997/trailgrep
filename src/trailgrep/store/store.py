@@ -28,6 +28,7 @@ from typing import (Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequ
 
 from trailgrep import measurements
 from trailgrep.core.tenancy import tenant_id
+from trailgrep.sqlitefile import wal_mode
 
 from . import validators as _validators  # noqa: F401  (registers the built-in hooks)
 from .audit import AuditMixin
@@ -120,33 +121,12 @@ class Store(AuditMixin, UsageMixin):
         conn.execute("PRAGMA busy_timeout = %d" % int(self.busy_timeout * 1000))
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._memory:
-            self._wal(conn)
+            # Processes that start together on a new data directory all ask for WAL
+            # mode, and whoever does not come first is refused at once: `wal_mode`
+            # asks again until the busy timeout set above is over.
+            wal_mode(conn)
             conn.execute("PRAGMA synchronous = NORMAL")
         return conn
-
-    def _wal(self, conn: sqlite3.Connection) -> None:
-        """Put the database in WAL mode.
-
-        Processes that start together on a new data directory all ask for it. Whoever
-        does not come first is told "database is locked" at once: for this statement
-        SQLite does not wait as it does for every other. So it is asked again until it
-        answers or the busy timeout is over; once the first process has made the
-        change, the others find the mode already there.
-        """
-        deadline = time.monotonic() + self.busy_timeout
-        pause = 0.001
-        while True:
-            try:
-                conn.execute("PRAGMA journal_mode = WAL")
-                return
-            except sqlite3.OperationalError as err:
-                text = str(err).lower()
-                if ("locked" not in text and "busy" not in text) \
-                        or time.monotonic() >= deadline:
-                    conn.close()
-                    raise
-            time.sleep(pause)
-            pause = min(pause * 2, 0.05)
 
     def _conn(self) -> sqlite3.Connection:
         """This thread's connection (one shared connection for ":memory:")."""

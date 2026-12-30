@@ -276,26 +276,67 @@ def newest_objects(store: ObjectStore, prefix: str, accept: Callable[[str], bool
     Walks down the key space taking the last child first, because dated layouts
     (`.../2026/12/24/...`) sort oldest to newest. This finds the newest folder without
     listing the bucket; within the folders it visits it returns the newest objects.
+    `read_newest` also says whether it looked at everything on its way.
+    """
+    return read_newest(store, prefix, accept, want, budget)[0]
+
+
+def read_newest(store: ObjectStore, prefix: str, accept: Callable[[str], bool],
+                want: int = 3, budget: int = 30
+                ) -> Tuple[List[ObjectInfo], Dict[str, Any]]:
+    """`newest_objects` with a second value, `{"list_calls": ..., "truncated": ...}`.
+
+    `truncated` is True when the walk did not look at everything on its way: a level
+    it read holds more than one read of it returns (`read_level`), or it stopped
+    after `budget` list calls or 16 levels down with fewer than `want` objects. The
+    objects are then the newest of what was looked at, which need not be the newest
+    there are, and an empty answer does not say that the prefix holds no such object.
     """
     found: List[ObjectInfo] = []
     calls = [0]
+    cut = [False]
 
     def visit(current: str, depth: int) -> None:
-        if calls[0] >= budget or len(found) >= want or depth > 16:
+        if len(found) >= want:
+            return
+        if calls[0] >= budget or depth > 16:
+            cut[0] = True       # a level that is there and was not looked at
             return
         calls[0] += 1
-        children, objects = list_level(store, current)
+        children, objects, more = read_level(store, current)
+        cut[0] = cut[0] or more
         good = sorted((info for info in objects if accept(info.key)),
                       key=lambda info: info.last_modified, reverse=True)
         found.extend(good[:want - len(found)])
         for child in sorted(children, reverse=True):
-            if len(found) >= want or calls[0] >= budget:
+            if len(found) >= want:
                 break
             visit(child, depth + 1)
 
     visit(prefix, 0)
     found.sort(key=lambda info: info.last_modified, reverse=True)
-    return found[:want]
+    return found[:want], {"list_calls": calls[0], "truncated": cut[0]}
 
 
-__all__ = ["discover", "list_level", "newest_objects", "read_level", "suggest_prefix"]
+def newest_note(scanned: Optional[Dict[str, Any]], shown: int,
+                collected: bool = False) -> Optional[str]:
+    """What a preview tells the person when `read_newest` did not look at everything
+    (`scanned`, its second value) and found `shown` objects. None when it did.
+    `collected`: the objects are what a connection collected, not files under a prefix
+    the person chose."""
+    if not scanned or not scanned.get("truncated"):
+        return None
+    if collected:
+        return ("Not everything this connection has collected was looked at, so newer "
+                "events than the ones shown here may exist.")
+    if shown:
+        return ("Not everything under this prefix was listed, so newer files than the "
+                "ones shown here may exist. To preview one part of it, use a longer "
+                "prefix: one year or one month, say.")
+    return ("Not everything under this prefix was listed, so files that match may exist "
+            "where Trailgrep did not look. Use a longer prefix (one year or one month, "
+            "say), or paste events into `samples`.")
+
+
+__all__ = ["discover", "list_level", "newest_note", "newest_objects", "read_level",
+           "read_newest", "suggest_prefix"]

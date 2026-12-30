@@ -76,7 +76,7 @@ class Runs(object):
         monkeypatch.setattr(service_module.monitor, "check",
                             lambda svc, now: self.checked.append(now) or [])
 
-    def __call__(self, record, now=None):
+    def __call__(self, record, now=None, stop=None):
         with self.guard:
             self.begun.append((record.id, now))
         self.began.release()

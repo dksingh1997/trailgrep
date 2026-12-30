@@ -231,9 +231,9 @@ def test_a_started_service_does_not_run_a_changed_connection_beside_its_run(
     connection_id = _connection(api, transport)
     real, results, ended = svc.worker.run, [], threading.Semaphore(0)
 
-    def run(record, now=None):
+    def run(record, now=None, stop=None):
         try:
-            results.append(real(record, now))
+            results.append(real(record, now, stop))
             return results[-1]
         finally:
             ended.release()

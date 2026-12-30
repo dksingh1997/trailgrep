@@ -38,6 +38,10 @@ what happens to a buffer file that is lost before it was indexed.
 
 A run that could not read, could not index, lost events or had to read a file again
 ends as a failed run that says so; what it did store stays stored.
+
+A run that is told to stop (`Live.stop` of the worker: the service stops, or the process
+lost the worker lease) ends before its next read. What it read is in buffer files and
+the positions behind them are committed; the next run indexes them.
 """
 
 from __future__ import annotations
@@ -90,7 +94,7 @@ def run_stream(worker: Any, record: Any, live: Any, now: float) -> None:
         except Exception as err:  # noqa: BLE001 - raised at the end of the run
             failed = err  # nothing is read before this went through
     for _ in range(2 * running.STREAM_STEPS if failed is None else 0):
-        if reads >= running.STREAM_STEPS:
+        if reads >= running.STREAM_STEPS or live.stop.is_set():
             break
         replays = stream.stats.replays
         try:
@@ -129,6 +133,11 @@ def run_stream(worker: Any, record: Any, live: Any, now: float) -> None:
         except Exception:  # noqa: BLE001 - an error that takes no mark waits as it is
             pass
     _say_unread(worker.svc, record, stream, now)
+    if live.stop.is_set():
+        # The run was told to stop (`Live.stop`). What it read is in buffer files that
+        # are on the list of what waits, and the positions behind them are committed:
+        # the next run indexes them. This one writes no file again and indexes none.
+        return
     # What waits is indexed whatever the reads met: it is stored, and a stream that
     # cannot be read may stay so for long. A failure here is the one the run reports.
     said = _restore(worker, record, live, stream, now)
@@ -319,6 +328,8 @@ def _index(worker: Any, record: Any, live: Any, stream: Any, now: float) -> List
     said: List[str] = []
     try:
         for key in keys:
+            if live.stop.is_set():
+                return said  # told to stop: the files wait as they are, on the list
             found = stream.described(key)
             if found is None:
                 plain.append(key)  # written before files were described: as it was

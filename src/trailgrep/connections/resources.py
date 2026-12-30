@@ -20,7 +20,7 @@ from trailgrep.store.secrets import is_marker
 from . import cloudstorage
 from .catalog import require_source
 from .checks import all_ok, storage_checks
-from .discover import newest_objects
+from .discover import newest_note, read_newest
 from .drafts import (ACCOUNT_FIELDS, check_account, check_index, duration_seconds,
                      secret_names, shown_config)
 from .errors import ConnectionsError, bad, conflict, failed_checks, not_found
@@ -221,7 +221,8 @@ def delete_rule(svc: Any, rule_id: str, actor: Any = None) -> None:
 
 def preview_rule(svc: Any, body: Any) -> Dict[str, Any]:
     """`POST /v1/index-rules/preview`: how a rule, saved (`index_rule_id`) or drafted,
-    would parse the newest objects under its prefix, or the `samples` in the body."""
+    would parse the newest objects under its prefix, or the `samples` in the body.
+    `scanned` says how far the look for those objects went (`read_newest`)."""
     if not isinstance(body, dict):
         raise bad("Send a JSON object with `index_rule_id`, or with `source_type`, "
                   "`storage_account_id` and `prefix`.")
@@ -250,6 +251,7 @@ def preview_rule(svc: Any, body: Any) -> Dict[str, Any]:
         plan = compile_checked(build_rule("preview", merged))
         store: Any = MemoryStore({SAMPLE_KEY: samples_object(samples)})
         infos = list(store.list(""))
+        scanned = None
     else:
         check_choices(merged)
         plan = compile_checked(build_rule("preview", merged))
@@ -261,7 +263,8 @@ def preview_rule(svc: Any, body: Any) -> Dict[str, Any]:
                 store = svc.clients.object_store(account)
             else:
                 store = svc.clients.system_store()
-            infos = newest_objects(store, plan.rule.prefix, plan.matches, want=MAX_FILES)
+            infos, scanned = read_newest(store, plan.rule.prefix, plan.matches,
+                                         want=MAX_FILES)
         except ConnectionsError:
             raise
         except Exception as err:  # noqa: BLE001
@@ -270,6 +273,11 @@ def preview_rule(svc: Any, body: Any) -> Dict[str, Any]:
             raise failed_checks("Trailgrep could not read sample files. %s %s"
                                 % (found["detail"], found["fix"] or ""), [found])
     out = preview_objects(store, infos, plan, limit)
+    if scanned is not None:
+        out["scanned"] = scanned
+        note = newest_note(scanned, len(infos))
+        if note:
+            out["warnings"].append(note)
     out.update(source_type=merged["source_type"], format=plan.format,
                compression=plan.compression,
                transforms=plan.rule.steps or [{"type": "normalize"}])

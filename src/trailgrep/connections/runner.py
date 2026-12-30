@@ -38,6 +38,11 @@ it is not taken a second time (`Worker._ask_again`, `Worker._taken_again`):
     an object nothing was sent of   its events are in the answer and are buffered and
                                     indexed like those of any poll
 
+Stopping. A run that is under way when the service is asked to stop (the server stops,
+or it lost the worker lease and another process runs the connections) ends at its next
+page or batch, and the next run goes on from what is written down: `Live.stop`,
+`ConnectionsService.run_stop`.
+
 Times. Object timestamps come from the storage system, so "is this object new" is
 decided against the real clock. Everything else uses the app's clock.
 """
@@ -148,6 +153,9 @@ class Live(object):
         self.lock = threading.Lock()
         # Set by `Worker.forget` while a run holds the lock: the run drops it at its end.
         self.stale = False
+        # While a run goes on: set when the service is asked to stop. The run looks at
+        # it between its pages and batches and ends there (`ConnectionsService.run_stop`).
+        self.stop = threading.Event()
         self.signature: Any = None
         self.plan: Any = None
         self.store: Any = None
@@ -263,7 +271,8 @@ class Worker(object):
     def _done(self, connection_id: str, live: Live) -> None:
         """The end of a run: give the connection free, and first drop what `forget` had
         to leave to the run. Under the guard, so that a `forget` either finds the run
-        still there or finds the connection free."""
+        still there or finds the connection free. A connection that was deleted
+        during the run has its state removed again, with what the run wrote since."""
         with self._guard:
             if not live.stale:
                 live.lock.release()
@@ -276,6 +285,7 @@ class Worker(object):
                 if self._lives.get(connection_id) is live:
                     del self._lives[connection_id]
                 live.lock.release()
+        self.svc.drop_gone(connection_id)
 
     def close(self) -> None:
         for connection_id in list(self._lives):
@@ -335,6 +345,7 @@ class Worker(object):
             live.interval = float(duration_seconds(saved.get("interval") or "1m", "interval"))
             if method == "pull":
                 live.collector = svc.clients.collector(source_type, dict(live.settings))
+                svc.stop_between_requests(live, live.collector)
             elif method == "stream":
                 from trailgrep.streams.runner import StreamRunner
                 with self._guard:
@@ -352,7 +363,8 @@ class Worker(object):
         # any more. Such a run fails (`_store_answered`), which is what makes the
         # connection wait longer between two tries.
         live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
-                                   on_event=event_hook(detect, live.plan),
+                                   on_event=svc.stop_between_events(
+                                       live, event_hook(detect, live.plan)),
                                    max_rejects=rejected.PER_OBJECT,
                                    retry_store_failures=True)
         live.runner.on_object = lambda result: self._object(live, result)
@@ -582,14 +594,20 @@ class Worker(object):
 
     # -- one run -------------------------------------------------------------------------
 
-    def run(self, record: Any, now: Optional[float] = None) -> bool:
+    def run(self, record: Any, now: Optional[float] = None,
+            stop: Optional[threading.Event] = None) -> bool:
         """Do one connection's due work. Returns False when nothing was attempted: the
-        previous run is still going, or the connection is backing off."""
+        previous run is still going, or the connection is backing off.
+
+        stop: set when the run is to end at its next page or batch (`Live.stop`);
+        the one of the service when none is given. A run that was told so records
+        neither that it went well nor that it failed."""
         with self._guard:   # with `forget`: never a run on what is being dropped
             live = self._lives.setdefault(record.id, Live())
             if not live.lock.acquire(False):
                 return False
         try:
+            live.stop = stop if stop is not None else self.svc.run_stop()
             now = self.svc.now() if now is None else float(now)
             state = self.svc.state.get(record.id)
             if (state.get("next_run_at") or 0) > now:
@@ -608,12 +626,14 @@ class Worker(object):
                 getattr(self, "_run_" + record.body["method"])(record, live, state, now, stage)
                 self._store_answered(live)
             except Exception as err:  # noqa: BLE001 - recorded, shown in health, retried
-                self._failed(record, live, err, now, stage[0])
+                if not live.stop.is_set():
+                    self._failed(record, live, err, now, stage[0])
             else:
-                self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
-                                      auth_failures=None, last_error=None,
-                                      throttled_until=None, next_run_at=None,
-                                      gone_buffers=None)
+                if not live.stop.is_set():
+                    self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
+                                          auth_failures=None, last_error=None,
+                                          throttled_until=None, next_run_at=None,
+                                          gone_buffers=None)
             finally:
                 keeper, live.rejects = live.rejects, None
                 if keeper is not None:
@@ -709,6 +729,8 @@ class Worker(object):
         cutoff = started - WARM_START_SECONDS
         newest: Any = None
         for info in live.store.list(plan.rule.prefix):
+            if live.stop.is_set():
+                return  # told to stop: the next run looks for the newest file again
             when = info.last_modified.timestamp()
             if cutoff <= when < floor and plan.matches(info.key) and (
                     newest is None or when > newest.last_modified.timestamp()) and (
@@ -725,10 +747,14 @@ class Worker(object):
                 stage: List[str]) -> None:
         _folder_must_exist(live)
         self._warm_start(record, live, state, now)
+        if live.stop.is_set():
+            return  # told to stop: the queue and the listing are left as they are
         since = state.get("live_since") or 0
         if live.queue is not None:
             self._queue_depth(record.id, live, state, now)
             for _ in range(QUEUE_POLLS):
+                if live.stop.is_set():
+                    break  # told to stop: what the queue still holds waits in it
                 stage[0] = "queue"
                 events = live.queue.poll()
                 if not events:
@@ -774,6 +800,8 @@ class Worker(object):
 
         def new_objects() -> Any:
             for info in live.store.list(plan.rule.prefix):
+                if live.stop.is_set():
+                    return  # told to stop: the listing ends here (see below)
                 if info.last_modified.timestamp() < floor:
                     continue
                 if not plan.matches(info.key):
@@ -789,6 +817,11 @@ class Worker(object):
         totals = self._timed(record.id, live, lambda: live.runner.watch(new_objects()),
                              written.get, delay.OBJECT_MODIFIED)
         self._count(record.id, totals, now)
+        if live.stop.is_set():
+            # The listing may not have been walked to its end. The floor stays, and
+            # the next run lists from it at once: it passes over the files that are
+            # written down as read and goes on with the rest.
+            return
         changes: Dict[str, Any] = {"next_list_at": now + live.interval}
         if not totals.failed:
             changes["list_floor"] = min([started - LIST_GRACE_SECONDS] + growing)
@@ -848,7 +881,15 @@ class Worker(object):
         not missed. Of any other object that is gone nothing certain was indexed: the
         objects that are there are indexed first, then the run fails with `BufferGone`
         (see `_gone`)."""
-        infos = [info for info in (object_info(live.store, key) for key in keys) if info]
+        looked: List[Any] = []
+        for key in keys:
+            if live.stop.is_set():
+                # Told to stop: the keys that were not looked for wait as they are.
+                # They must not pass for objects that are gone.
+                keys = keys[:len(looked)]
+                break
+            looked.append(object_info(live.store, key))
+        infos = [info for info in looked if info]
         there = set(info.key for info in infos)
         state = self.svc.state
         noted = state.pending_etags(connection_id, keys=keys)
@@ -1418,9 +1459,17 @@ class Worker(object):
             state = update(record.id, cursor={"value": pending.get("cursor")}, pending=None)
         if (state.get("next_poll_at") or 0) > now:
             return
+        if live.stop.is_set():
+            return  # told to stop: the vendor is not asked
         saved = state.get("cursor")
         events, cursor = live.collector.poll(saved.get("value") if isinstance(saved, dict)
                                              else None)
+        if live.stop.is_set():
+            # Told to stop while the vendor was asked. Its answer is not kept: nothing
+            # is saved, the cursor stays, and the next run asks for the same events. A
+            # poll saved from here on would be one the run does not index any more,
+            # beside the poll of the process that runs the connection by now.
+            return
         update(record.id, next_poll_at=now + live.interval)
         events = [event for event in events if isinstance(event, dict)]
         again = state.get("refetch")
