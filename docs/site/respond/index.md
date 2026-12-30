@@ -185,6 +185,11 @@ changes and how to undo it.
 - The approval is for the playbook as it was when the run was requested. If the playbook
   is changed or deleted while a run waits, the run is cancelled and you request a new
   one.
+- A run is made from one version of the playbook: its steps, how many people must
+  approve it, whether it is enabled and how often it may run all come from the same
+  saved version. A run that is requested at the moment the playbook is saved is either
+  a run of the earlier version, which the save cancels, or a run of the saved version
+  with everything the saved version asks for. It is never a mix of the two.
 - `POST /v1/playbook-runs/{run_id}/reject` ends a waiting run without running anything
   more. Anyone with `alerts:write`, such as the person who asked, can `cancel` a run
   that has not finished.

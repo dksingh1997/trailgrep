@@ -61,6 +61,16 @@ class _NotCounted(Exception):
         self.problem = problem
 
 
+class _Refused(Exception):
+    """Raised inside the transaction that creates a run: no run is created, and the
+    refusal is recorded as a denied request once the transaction has ended (what is
+    written inside a transaction that is undone is undone with it)."""
+
+    def __init__(self, error: ApiError, target: Dict[str, Any], detail: Dict[str, Any]):
+        Exception.__init__(self, str(error))
+        self.error, self.target, self.detail = error, target, detail
+
+
 def principal_of(request: Any) -> Any:
     found = getattr(request, "principal", request)
     return Principal.system() if found is None else found
@@ -250,28 +260,59 @@ class RunsMixin(object):
     def run(self, request: Any, playbook_id: str, alert_id: Any = None, inputs: Any = None,
             trigger: str = "manual") -> Dict[str, Any]:
         """Ask for a run. Low-risk steps start at once, in order; the run stops at the
-        first step that needs approval. Returns the run as it stands when this returns."""
+        first step that needs approval. Returns the run as it stands when this returns.
+
+        The playbook is read once, inside the transaction that creates the run, and the
+        run is made from that one record: its steps, its version, how many people must
+        approve it, whether it may run at all and how often. So a save that arrives
+        while a run is being asked for is either before the run, which is then a run of
+        the saved playbook in every respect, or after it, and then the save cancels the
+        run. Every later decision (an approval, a rejection, the start of a step) is
+        taken on what the run recorded here."""
         principal = principal_of(request)
         store = self.app.store
-        playbook = store.get("playbooks", playbook_id)
-        target = {"kind": "playbook", "id": playbook.id, "name": playbook.body.get("name")}
-        if not self.engine.switched_on():
-            self._refuse_off(request, "playbook_run.request", target)
-        if playbook.body.get("enabled") is False:
-            raise ApiError.conflict("This playbook is disabled. Enable it before running it.",
-                                    code="playbook_disabled")
         inputs = self._inputs(inputs)
         alert = self._alert(alert_id)
-        now = self.app.now()
-        moment = timestamp(now)
         requester = who(principal)
         # Kept on the run: the key that asked may be gone when someone approves.
         requester["behind"] = people_behind(store, principal.kind, principal.key_id,
                                              principal.user_id)
+        try:
+            with store.transaction():
+                record, body, bad = self._create_run(principal, playbook_id, alert, inputs,
+                                                     trigger, requester)
+        except _Refused as refused:
+            self.app.audit(request, "playbook_run.request", refused.target, refused.detail,
+                           "denied")
+            raise refused.error
+        self.engine.audit(request, "playbook_run.request", record.id, record.body,
+                          {"trigger": trigger, "alert_id": body["alert_id"],
+                           "requested_by": requester["name"], "error": body.get("error")},
+                          "failure" if bad is not None else "success")
+        if bad is None:
+            record = self.engine.advance(record.id, principal)
+        return self.run_view(record)
+
+    def _create_run(self, principal: Any, playbook_id: str, alert: Optional[Dict[str, Any]],
+                    inputs: Dict[str, Any], trigger: str,
+                    requester: Dict[str, Any]) -> Tuple[Any, Dict[str, Any], Any]:
+        """The part of `run` that is one transaction: read the playbook, decide, create.
+        Returns the run record, the body it was created with and the step that could not
+        be built, if any. `playbook` below is the only read of the playbook."""
+        store = self.app.store
+        playbook = self._revealed(playbook_id)
+        target = {"kind": "playbook", "id": playbook.id, "name": playbook.body.get("name")}
+        if not self.engine.switched_on():
+            raise _Refused(ApiError.conflict(OFF_MESSAGE, code="respond_disabled"), target,
+                           {"reason": "respond_disabled"})
+        if playbook.body.get("enabled") is False:
+            raise ApiError.conflict("This playbook is disabled. Enable it before running it.",
+                                    code="playbook_disabled")
+        now = self.app.now()
+        moment = timestamp(now)
         nonce = random_source.token_hex(16)
-        revealed = self._revealed(playbook.id)
-        scope = self._scope(revealed, alert, inputs, "", requester["name"], moment, trigger)
-        steps = self.engine.preview(revealed, scope, nonce)
+        scope = self._scope(playbook, alert, inputs, "", requester["name"], moment, trigger)
+        steps = self.engine.preview(playbook, scope, nonce)
         bad = self._first_error(steps)
         if bad is not None and trigger != "alert":
             raise ApiError.bad_request(
@@ -280,7 +321,7 @@ class RunsMixin(object):
                 code="step_not_ready", step=bad[1].get("step"))
         body = {
             "playbook_id": playbook.id, "playbook_name": playbook.body.get("name"),
-            "playbook_version": revealed.version, "status": "running", "trigger": trigger,
+            "playbook_version": playbook.version, "status": "running", "trigger": trigger,
             "requested_by": requester["name"], "requester": requester,
             "requested_at": moment, "time": moment, "touched_at": moment,
             "alert_id": alert["id"] if alert else None, "alert": alert, "input": inputs,
@@ -297,32 +338,25 @@ class RunsMixin(object):
             for index, step in enumerate(steps):
                 step["status"] = "failed" if index == bad[0] else "skipped"
         limit = playbook.body.get("max_runs_per_hour") or model.DEFAULT_RATE
-        with store.transaction():
-            used = self._used(playbook.id, now)
-            record = None if used >= limit else store.create("playbook_runs", body,
-                                                             actor=principal)
-        if record is None:
-            self.app.audit(request, "playbook_run.request", target,
-                           {"reason": "rate_limited", "runs_last_hour": used}, "denied")
-            raise ApiError(429, "rate_limited",
-                           "This playbook has run %d times in the last hour, which is its "
-                           "limit. Try again later, or raise max_runs_per_hour." % used,
-                           limit=limit, window_seconds=RATE_WINDOW_SECONDS)
+        used = self._used(playbook.id, now)
+        if used >= limit:
+            raise _Refused(ApiError(
+                429, "rate_limited",
+                "This playbook has run %d times in the last hour, which is its "
+                "limit. Try again later, or raise max_runs_per_hour." % used,
+                limit=limit, window_seconds=RATE_WINDOW_SECONDS), target,
+                {"reason": "rate_limited", "runs_last_hour": used})
+        record = store.create("playbook_runs", body, actor=principal)
         if bad is None:
             # Build the steps once more now that the run has an id, so that a template
             # using {{ run.id }} is shown to the approver exactly as it will be sent.
+            # In the same transaction: the run is never stored without them.
             scope["run"]["id"] = record.id
-            again = self.engine.preview(revealed, scope, nonce)
+            again = self.engine.preview(playbook, scope, nonce)
             record = store.mutate("playbook_runs", record.id,
                                   lambda found: found.update({"results": again}),
                                   actor=principal)
-        self.engine.audit(request, "playbook_run.request", record.id, record.body,
-                          {"trigger": trigger, "alert_id": body["alert_id"],
-                           "requested_by": requester["name"], "error": body.get("error")},
-                          "failure" if bad is not None else "success")
-        if bad is None:
-            record = self.engine.advance(record.id, principal)
-        return self.run_view(record)
+        return record, body, bad
 
     # -- approval ----------------------------------------------------------------
 
