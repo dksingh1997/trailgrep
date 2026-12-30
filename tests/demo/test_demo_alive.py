@@ -112,7 +112,9 @@ def test_nothing_is_wrong_on_arrival(served, monkeypatch):
     usage = collections.namedtuple("usage", "total used free")
     monkeypatch.setattr(checks.shutil, "disk_usage",
                         lambda path: usage(200 << 30, 100 << 30, 100 << 30))
-    health = _get(served["app"], "/v1/health")
+    # The answer is kept for a while, and an earlier test of this module may have had it
+    # made with the real disk: the checks are run again.
+    health = _get(served["app"], "/v1/health?refresh=true")
     assert health["status"] == "ok", health
 
 
