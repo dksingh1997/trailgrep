@@ -91,6 +91,7 @@ client.logout()
 | `meta` | The metadata of the result: `matched`, `scanned`, `partial`, `more`, `indexes`, `notes` and the timings |
 | `is_table` | `True` when the rows are table rows, `False` when they are events |
 | `more` | `True` when the result is cut: more rows match than were returned |
+| `partial` | `True` when the rows were made from part of the events that match: the search stopped early |
 | `indexes` | The indexes the query searched |
 | `notes` | What the server had to say about the result, as sentences |
 
@@ -100,15 +101,47 @@ return and defaults to 100. `index` limits the search to one index, a pattern su
 `aws-*`, or a list of them; without it the query searches the indexes it names, or every
 index the key may read.
 
+`limit` and `max_rows` count rows of the result. They do not shorten what a stage is
+computed over: `stats`, `timechart`, `sort` and the other stages run over every event
+that matches, and the rows are cut after that. `... | stats count()` with one row asked
+for is the count of every matching event.
+
+A search can also stop before it has read every matching event, at a scan limit for
+example. A result made from part of the events is not the answer: a count is short, a
+group can be missing, and a sorted list need not hold the rows that belong at its top.
+The server marks such a result `partial`, and the SDK does not return it as if it were
+whole. `client.query`, `client.query_iter` and `client.query.histogram` raise `ApiError`
+with the code `incomplete_result` and the status 0. The message carries what the server
+said, and the details hold `partial` (true), `rows` and `notes`. Asking for few rows
+does not change this, since one row of a short count is as wrong as many. Pass
+`allow_partial=True` to get the result as it is, with `.partial` true and the reason in
+`.notes`. `client.query.run(...)` checks nothing: read `meta.partial` yourself there.
+
+```python
+from trailgrep.sdk import ApiError, Client
+
+client = Client()
+try:
+    rows = client.query("eventName=ConsoleLogin | stats count() as n", start="-30d")
+    print("logins:", rows[0]["n"])
+except ApiError as error:
+    if error.code != "incomplete_result":
+        raise
+    print("not counted:", " ".join(error.details["notes"]))
+```
+
 For a result too large for one response, `client.query_iter(text, start, end)` runs the
 query as a background job and yields rows page by page. If you stop iterating early, the
-job is cancelled. A job keeps a limited number of rows and a search can stop early. When
-the job does not hold every row that matches, the iterator yields the rows it holds and
-then raises `ApiError` with the code `incomplete_result`, so a loop never takes a cut
-result for a whole one. Pass `max_rows` to ask for the first rows only: that many rows
-then end the loop without an error. Keep the object `query_iter` returns to read, after
-its last row, `.more` (whether rows that match are missing), `.notes` (what the server
-said about the result) and `.job_id`.
+job is cancelled. A job keeps a limited number of rows. When the job does not hold every
+row that matches, the iterator yields the rows it holds and then raises `ApiError` with
+the code `incomplete_result`, so a loop never takes a cut result for a whole one. Pass
+`max_rows` to ask for the first rows only: that many rows then end the loop without an
+error. Rows of a `partial` result are a different case. The error is raised before the
+first of them is yielded, whatever `max_rows` is, so code that takes one row and leaves
+does not leave with a wrong number. Keep the object `query_iter` returns to read, after
+its last row or after the error, `.more` (whether rows that match are missing),
+`.partial` (whether the rows were made from part of the events), `.notes` (what the
+server said about the result) and `.job_id`.
 
 ```python
 from trailgrep.sdk import Client
@@ -125,7 +158,11 @@ print(total)
 `client.query.export(text, format="csv")` returns the whole result as the bytes of a CSV
 or JSON lines file. The bytes carry what the server said about the file before its first
 row: `.more` is `True` when the file is cut and `None` when the server could not tell,
-and `.note` says what to do. A download that the server breaks off part way raises
+and `.note` says what to do. A file that holds the first rows of the whole answer is
+returned that way. A file whose rows were made from part of the events that match is
+not: `export` raises `incomplete_result` for it, as `client.query` does, unless you pass
+`allow_partial=True`, and `.partial` is then `True`. A download that the server breaks
+off part way raises
 `ApiError` with the code `incomplete_response`, and no bytes are returned. See
 [Export a result](../query/saved-and-jobs.md#export-a-result).
 
@@ -142,6 +179,13 @@ client = Client()
 for event in client.query.follow("eventName=ConsoleLogin", index="cloudtrail", polls=30):
     print(event["_time"], event.get("sourceIPAddress"))
 ```
+
+A tail can leave events out: more arrived in one second than one call reads, or the tail
+fell too far behind and began again at the newest events. The answer says so (`skipped`,
+`reset`), and `follow` does not go on as if nothing were missing. It raises `ApiError`
+with the code `incomplete_result` before the events of that answer are yielded, because
+the hole lies before them. A search finds what was left out. Pass `allow_partial=True`
+for a tail that goes on through such answers, as a tail on a screen does.
 
 ## Groups of methods
 
@@ -235,10 +279,36 @@ newest = list(client.rules.iter(limit=10, status="active"))
 `iter(limit=N)` stops after `N` items. `client.paginate(path, query)` does the same for
 any list endpoint.
 
+An `iter` method yields the items and keeps nothing else of an answer, so it does not
+end quietly on a list that is not whole. It reads on for as long as the server gives a
+cursor, also from a page that holds no item, and it raises `ApiError` with the code
+`incomplete_result` in three cases:
+
+| The server says | What it means | When the error is raised |
+|---|---|---|
+| `partial` on a page | The page was made from part of the data: a read stopped at a limit, or a field held more values than the list reads | Before an item of that page is yielded |
+| `truncated`, `more`, `incomplete` or `cut` on the last page | Items are missing and there is no cursor to read them with | After the last item |
+| A cursor it gave before | The list cannot be read to its end | After the items of that page |
+
+`limit=N` reached is your own cut and raises nothing. `client.paginate`,
+`client.entities.iter`, `client.entities.iter_timeline` and `client.audit.iter` take
+`allow_partial=True` to yield what there is and end without an error. A `list` method
+returns the page as the API sends it, with these keys in it, and checks nothing.
+
+`client.audit.iter(...)` reads the audit log to its end in this way. The server looks at
+a limited number of waiting events in one read, so a page can hold no event and still
+have a `next`. An empty `items` from `client.audit.list(...)` says that the log has no
+such event only when `truncated` is false.
+
 `client.entities.search(...)` is such a list. It takes `kind`, `q`, `sort` (`events`,
 `alerts` or `risk`), `min_risk`, `limit` and `cursor`, and `client.entities.iter(...)`
 follows the pages. `client.entities.kinds()` lists the kinds the server knows. Each item
 has `risk` when the key may read alerts: a score from 0 to 100, a level and the reasons.
+The list marks itself `partial` when entities can be missing from it or its figures
+were made from part of the data, and `capped` and `notes` say what was cut.
+`client.entities.iter(...)` raises for such a list; shorten the time range, type a search
+text, or pass `allow_partial=True`. `client.entities.iter_timeline(kind, value)` yields
+an entity's events and raises in the same way when the read stopped at the scan limit.
 
 ```python
 from trailgrep.sdk import Client

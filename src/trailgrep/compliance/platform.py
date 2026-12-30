@@ -20,16 +20,20 @@ Limits worth knowing, repeated in each table's note where they matter:
   or lost its credentials. A source that was never connected leaves no such alert.
 - `rule_coverage` lists rules by tag and id. A rule in the list watches for something;
   it is not proof that the thing did not happen.
+- `rule_changes` and `access_changes` read the `_audit` index. A change whose audit
+  event still waits to be indexed is not in it yet. The table then counts those changes
+  in its note and is marked incomplete (`"incomplete": True`), as it is when the search
+  stopped at its scan limit.
 """
 
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.server.visibility import Visibility
 from trailgrep.store import parse_timestamp
 
 from .packs import matches
 
-__all__ = ["collect", "SOURCES", "AUDIT_QUERIES"]
+__all__ = ["collect", "SOURCES", "AUDIT_QUERIES", "AUDIT_ACTIONS", "WAITING_LOOK"]
 
 _SOURCE_PROBLEMS = {
     "system.source.quiet": "No events arrived",
@@ -47,6 +51,16 @@ AUDIT_QUERIES = {
                       "| fields _time, actor.name, action, target.kind, target.name, outcome, changed "
                       "| sort _time",
 }
+#: The actions each audit trail source reads: the `action=(...)` of its query.
+AUDIT_ACTIONS = {
+    "rule_changes": ("rule.*", "rule_exception.*", "rule_pack.*"),
+    "access_changes": ("user.*", "role.*", "group.*", "api_key.*", "sso_connection.*",
+                       "scim_token.*"),
+}
+#: How many of the audit events that still wait to be indexed one table looks at, to
+#: count the changes among them that it does not hold.
+WAITING_LOOK = 20000
+_MICROS_A_SECOND = 10 ** 6
 
 
 def _iso(epoch: Optional[float]) -> Optional[str]:
@@ -139,6 +153,19 @@ def _role_definitions(app: Any, request: Any, control: Mapping[str, Any], start:
             "note": "Role definitions as of the time the report was built."}
 
 
+def _waiting(app: Any, source: str, start: int, end: int) -> Tuple[int, bool]:
+    """The changes of a source whose audit events still wait to be indexed: `(how many,
+    whether more events wait than were looked at)`. The period is taken with its last
+    second, so that no change at its end is left uncounted."""
+    places = app.store.newest_audit((int(end) + 1) * _MICROS_A_SECOND,
+                                    int(start) * _MICROS_A_SECOND, WAITING_LOOK + 1)
+    looked = places[:WAITING_LOOK]
+    events = app.store.audit_events([outbox_id for _, outbox_id in looked])
+    count = sum(1 for event in events.values()
+                if matches(event.get("action") or "", AUDIT_ACTIONS[source]))
+    return count, len(places) > len(looked)
+
+
 def _audit(source: str) -> Callable[..., Dict[str, Any]]:
     def run(app: Any, request: Any, control: Mapping[str, Any], start: int,
             end: int) -> Dict[str, Any]:
@@ -146,8 +173,19 @@ def _audit(source: str) -> Callable[..., Dict[str, Any]]:
                            source="compliance")
         rows = [[", ".join(str(item) for item in value) if isinstance(value, list) else value
                  for value in row] for row in (result.rows or [])]
-        return {"columns": list(result.columns or []), "rows": rows,
-                "note": "From the product's audit trail (the _audit index)."}
+        notes = ["From the product's audit trail (the _audit index)."]
+        if (getattr(result, "meta", None) or {}).get("partial"):
+            notes.append("The search of the audit trail stopped at its scan limit before it "
+                         "had read every event, so changes may be missing.")
+        count, more = _waiting(app, source, start, end)
+        if count:
+            notes.append("Changes whose audit events still wait to be indexed are not in "
+                         "this table: %d." % count)
+        if more:
+            notes.append("More audit events wait to be indexed than were looked at (%d), so "
+                         "further changes may be missing." % WAITING_LOOK)
+        return {"columns": list(result.columns or []), "rows": rows, "note": " ".join(notes),
+                "incomplete": len(notes) > 1}
     return run
 
 
@@ -283,5 +321,6 @@ SOURCES = {
 
 def collect(app: Any, request: Any, source: str, control: Mapping[str, Any], start: int,
             end: int) -> Dict[str, Any]:
-    """Run one platform source. Returns `{"columns", "rows", "note"}`."""
+    """Run one platform source. Returns `{"columns", "rows", "note"}`, and
+    `"incomplete": True` where the source knows of rows that the table does not hold."""
     return SOURCES[source](app, request, control, start, end)

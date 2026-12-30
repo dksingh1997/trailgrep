@@ -126,10 +126,14 @@ def test_the_summary_line_says_of_how_many_rows():
     assert summary.headline(found["sections"][1]) == "Few: 250 rows"
 
 
-def test_events_are_capped_by_the_query_and_say_nothing_of_a_cut():
+def test_events_are_capped_by_the_query_and_say_how_many_match():
+    # The query returns ten events and counts the 250 that match: the section says so,
+    # where it used to give the ten as if they were all.
     found = document([{"title": "Events", "query": "*", "limit": 10}])
     table = found["sections"][0]["blocks"][0]["table"]
-    assert len(table["rows"]) == 10 and "truncated" not in table
+    assert len(table["rows"]) == 10
+    assert table["total_rows"] == 250 and table["truncated"] is True
+    assert summary.headline(found["sections"][0]) == "Events: 10 of 250 rows"
 
 
 def test_kept_leaves_a_short_table_alone_and_copies_a_long_one():

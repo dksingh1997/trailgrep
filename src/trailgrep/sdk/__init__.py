@@ -8,10 +8,12 @@
 
 `Client` talks HTTP by default. `LocalTransport(app)` runs the same calls against an app
 in this process, with no server and no socket; a test passes its own transport callable.
-`Rows` is what a query returns (a list with `meta`, `more` and `indexes`), `JobRows` what
-`query_iter` returns (the rows of a background query one at a time, with `more`, `notes`
-and `meta` once it has ended) and `Export` what an export returns (bytes with `more`,
-`note` and `row_cap`).
+`Rows` is what a query returns (a list with `meta`, `more`, `partial` and `indexes`),
+`JobRows` what `query_iter` returns (the rows of a background query one at a time, with
+`more`, `partial`, `notes` and `meta` once it has ended) and `Export` what an export
+returns (bytes with `more`, `note`, `row_cap` and `partial`). A result the server marks
+`partial` was made from part of the events that match: the query helpers raise
+`ApiError` with the code `incomplete_result` for it unless `allow_partial=True` is passed.
 """
 
 from .client import DEFAULT_API_URL, Client, Export, JobRows, Rows

@@ -25,6 +25,17 @@ A run is `succeeded` (output kept for download), `delivered` (also sent), or `fa
 with a reason. A part of the report that fails makes the run `failed`; its output is
 kept so the failed part can be read, but it is not sent.
 
+What a run does not hold
+    A part whose query did not read every matching event (the scan limit, a read of
+    the engine that stopped early, segments whose publication could not be verified)
+    is a failure of the run, like a part that could not be run: `incomplete` lists such
+    parts with the reason, the run is `failed`, and its output is kept, marked, and not
+    sent. A part that keeps its `limit` of rows where its query returned more is what
+    the limit asks for, so the run goes on and is sent; `cut` lists such parts with the
+    numbers ("2 of 8 rows"), and every format says the same. `complete` is true only
+    for a run with neither, with no part that failed and no section that was left out:
+    a run is the whole answer to what the report asks only when it says so.
+
 Dashboards in a report
     A dashboard has an owner and is shared with some people (`trailgrep.dashboards.sharing`).
     A report may name one only when the account that saves the report, its owner, may
@@ -49,7 +60,7 @@ from trailgrep.store import NotFoundError, StoreError, ValidationError, new_id, 
 from . import deliver as delivery
 from . import model, render
 from . import schedule as schedules
-from .runner import Runner, first_failure
+from .runner import Runner, cuts, first_failure, unfinished
 from .runner import skipped as left_out
 from .runs import DEFAULT_KEEP, RunLog
 
@@ -347,7 +358,7 @@ class ReportService(object):
                 "range": None,
                 "format": record.body.get("format") or "html", "errors": 0, "files": [],
                 "bytes": 0, "delivery": None, "scope": None, "skipped": [],
-                "dashboards": []}
+                "dashboards": [], "incomplete": [], "cut": [], "complete": False}
 
     def _finish(self, actor: Any, run: Dict[str, Any],
                 files: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -402,7 +413,12 @@ class ReportService(object):
                                             ran_as=run["ran_as"], as_owner=as_owner)
             run["period"] = document["period"]
             run["errors"] = document["errors"]
+            # Said before anything is rendered or sent, so no later step can drop it.
+            run["incomplete"] = unfinished(document["sections"])
+            run["cut"] = cuts(document["sections"])
             run["skipped"] = left_out(document["sections"])
+            run["complete"] = not (document["errors"] or run["incomplete"] or run["cut"]
+                                   or run["skipped"])
             run["dashboards"] = self._held(body, document)
             files = render.render(document, run["format"])
             total = sum(len(item["data"]) for item in files)
@@ -462,8 +478,12 @@ class ReportService(object):
                                         report_id=report_id, ran_as=who(request.principal))
         files = render.render(document, cleaned["format"])
         failed = first_failure(document)
+        incomplete, cut = unfinished(document["sections"]), cuts(document["sections"])
         return {"format": cleaned["format"], "period": document["period"],
                 "ran_as": document["ran_as"], "errors": document["errors"],
+                "incomplete": incomplete, "cut": cut,
+                "complete": not (document["errors"] or incomplete or cut
+                                 or document["skipped"]),
                 "error": None if failed is None else "%s: %s" % (failed["where"],
                                                                  failed["message"]),
                 "files": [{"name": item["name"], "content_type": item["content_type"],

@@ -3,7 +3,7 @@
 // catalog's description of it.
 
 import { h, replace } from "../../lib/dom.js";
-import { badge, checkbox, emptyState, errorPanel, input, skeleton, statusDot, secretInput } from "../../components/index.js";
+import { badge, checkbox, emptyState, errorPanel, input, listCut, skeleton, statusDot, secretInput } from "../../components/index.js";
 import { STATUS_LABELS, connectionStatus, errorExtra, methodLabel } from "./model.js";
 
 export function isForbidden(err) {
@@ -31,20 +31,26 @@ export function noAccess(what, err) {
 // stays, dimmed. Failure: what failed, why, the fix and Retry; a 403 gets the
 // no-permission panel instead.
 //   loader({what: "Could not load connections", noun: "connections", load, draw, skeleton})
+// A block that shows a list names its rows (`rows: ["connection", "connections"]`) and
+// reads it with `everyPage`: `load: (from) => everyPage(ask, { limit: 500, from })`. A
+// list that was not read to its end says so above what `draw` made, with Load more.
+// `read` picks the list out of a load that answers more than the list.
 export function loader(opts) {
   const el = h("div", { class: "conn-loader", "aria-busy": "true" });
   let seq = 0;
   let drawn = false;
-  async function run() {
+  let last = null;
+  async function run(onward) {
     const mine = ++seq;
     el.setAttribute("aria-busy", "true");
     if (drawn) el.classList.add("is-stale");
     else replace(el, opts.skeleton ? opts.skeleton() : skeleton({ lines: 4 }));
     try {
-      const data = await opts.load();
+      const data = await opts.load(onward === true ? last : null);
       if (mine !== seq) return;
       drawn = true;
-      replace(el, opts.draw(data));
+      last = opts.rows ? (opts.read ? opts.read(data) : data) : null;
+      replace(el, opts.rows ? listCut(last, opts.rows[0], opts.rows[1], { onMore: () => run(true) }) : null, opts.draw(data));
     } catch (err) {
       if ((err && err.cancelled) || mine !== seq) return;
       drawn = false;

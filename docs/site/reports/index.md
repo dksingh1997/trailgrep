@@ -142,11 +142,35 @@ hard to read on paper. `limit` is the largest number of rows a section keeps, fr
 When a query returns more rows than the section's `limit`, the section keeps the first
 `limit` rows in the order the query gave them, in every format. That holds for a table
 of groups too, such as `stats count() by user`: sort it in the query (`| sort -count`)
-to choose the rows that are kept. Each format says when rows were left out. The HTML
-page says so under the table. The JSON document carries `total_rows` and `truncated`
-on the part's `table`. The CSV archive holds a second file next to the part's, named
-`...-rows-left-out.csv`, with the rows kept, the rows returned and the rows left out.
-The summary line of the section reads `10 of 250 rows`.
+to choose the rows that are kept.
+
+The limit is applied once, to the result of the query, before anything is drawn. The
+chart, the single number, the table on the page and the table behind them are all made
+from the rows that were kept. No kind of chart and no option in `options` shows a row
+past the limit: `rows` (how many rows of a table the page shows) can show fewer rows
+than the limit and never more, and `limit` and `series_limit` (how many groups and
+series a chart draws) choose among the kept rows. A chart over time that was cut draws
+the buckets it kept, and does not draw the others as empty.
+
+Each format says when rows were left out, with the numbers:
+
+| Where | What it says |
+|---|---|
+| The HTML page | `Showing 10 of 250 rows.` under a table; `Drawn from the first 10 of 250 rows the query returned.` under a chart; `This number is taken from the first 10 of 250 rows the query returned.` under a single number |
+| The JSON document | `cut` on the part: `kept`, `of`, `at_least`, `limit`. `total_rows` and `truncated` on the part's `table` |
+| The CSV archive | A second file next to the part's, named `...-rows-left-out.csv`, with one row: `rows_kept`, `rows_returned`, `rows_left_out`. The file of the rows itself stays a plain table |
+| The email | `Not every row is in this report.` and one line for each such part: `By user: 10 of 250 rows` |
+| The summary | The line of the section reads `10 of 250 rows` |
+| The run | `cut` lists each such part, and `complete` is `false` |
+
+For a section that lists events, the second number is how many events match. When the
+engine cannot count them, the numbers read `10 of at least 11 rows`: `at_least` is
+`true`, and the columns of the CSV file are `rows_returned_at_least` and
+`rows_left_out_at_least`.
+
+A run that kept its limit of rows is not a failure. It is delivered, and it says so
+everywhere. A result that does not cover every matching event is a failure: see
+"Results that are not complete" under "Runs".
 
 A query is checked when you save the report. A query that does not parse is refused
 with the position of the mistake.
@@ -415,6 +439,43 @@ failed section, so you can see what went wrong. A failed report is not delivered
 
 A section that is left out because its dashboard is not shared with the account the
 run is made as does not fail the run. See "Dashboards in a report" above.
+
+### Results that are not complete
+
+A query does not always read every matching event. The scan limit stops a search that
+has to check too many events one by one. A read of the engine can stop early or come
+back short. Segments whose publication cannot be verified are left out. A list of
+groups can be cut. The query says so itself (`partial` in its `meta`), and its figures
+are then a lower bound.
+
+A report with such a part is not a success:
+
+- The run is `failed`. `error` names the first such part and gives the reason of the
+  query, for example `Events: The result does not cover every matching event, so its
+  figures are a lower bound. Read the newest 2 of 8 matching events (the scan limit is
+  2); the result covers those only. Narrow the time range or the filter.`
+- `incomplete` on the run lists every such part: `id`, `title`, `code` and `message`.
+  `code` is `partial_result`, `unverified_publication` (segments were left out), or
+  `lower_bound` (a single number that counts the events that were read, where more
+  match and the engine cannot count them). `errors` counts these parts too.
+- The run is not delivered, as for any failed run.
+- The output is kept and marked. The HTML page prints `Incomplete:` and the reason
+  above the part, in the place and color of a failure. The JSON document carries
+  `incomplete` on the part and the query's own `meta` (`exact`, `partial`, `more`,
+  `matched`, `scanned`, `notes`). The CSV archive holds a file named
+  `...-incomplete.csv` next to the part's, with the columns `incomplete` and `reason`.
+
+The same holds for a panel of a dashboard in a report and for an item of a compliance
+pack, each of which counts as a part. It holds for a scheduled run, for "Run now" and
+for a preview, which answers with `incomplete`, `cut` and `complete` too.
+
+`complete` on a run is `true` only when no part failed, none is incomplete, none kept
+fewer rows than its query returned, and no section was left out. A run that is
+`succeeded` or `delivered` with `complete: false` holds less than the report asks for,
+and `cut` or `skipped` says what.
+
+To get a complete run, narrow the period or the filter of the query, or count in the
+query (`| count`, `| stats count() by ...`) where you listed events.
 
 ## Limits
 

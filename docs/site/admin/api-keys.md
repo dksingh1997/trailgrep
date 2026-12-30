@@ -69,7 +69,10 @@ The roles on a key are a ceiling, checked against the owner on every request:
 
 - If the owner loses a role, the key loses it at the same moment.
 - If the owner gains a role later, the key does **not** gain it.
-- If the owner is disabled or deleted, the key stops working and is deleted.
+- If the owner is disabled or deleted, the key stops working and is deleted. A key
+  that was being created at that moment is not created: the request is answered 400 for
+  a disabled owner and 404 for a deleted one, and nothing comes back when the owner is
+  enabled again.
 
 For automation, create a [service account](service-accounts.md) and give it exactly the
 roles the job needs:
@@ -158,6 +161,25 @@ The answer holds the keys that were last used more than 90 days ago, and the key
 were never used and were created more than 90 days ago. `created_by` with a user id
 keeps the keys that person made, for themselves or for anyone else; use it when someone
 leaves. With either filter the answer is the whole list and not a page.
+
+## Listing every key
+
+Without a filter, `GET /v1/api-keys` answers one page: `items`, the cursor of the page
+after it as `next`, and `total`, the number of keys there are. A page holds 50 keys
+unless `limit` asks for more, and never more than 500. To read every key, ask again with
+`cursor` set to `next` until `next` is `null`:
+
+```bash
+curl -H "Authorization: Bearer $TRAILGREP_API_KEY" \
+  "https://trailgrep.example.com/v1/api-keys?limit=500&cursor=$NEXT"
+```
+
+The page **Settings > API keys** does this for you. It reads page after page, 500 keys
+at a time, so the list and its counts are of every key and not of the first page. It
+stops after 40 pages, which is 20,000 keys. Past that it says so above the list, for
+example "The first 20,000 of 31,400 API keys are shown.", and **Load more** reads the
+next 40 pages. The other lists of the web app work the same way: a list is all of it, or
+it says how much of it you are looking at.
 
 ## Revoking
 
@@ -258,6 +280,10 @@ administrator; see [Authentication](authentication.md). After you have created y
 users and keys, revoke the bootstrap key and
 remove the variable. If the variable stays set, the key is created again whenever it is
 missing.
+
+Several server processes may start on one empty data directory at the same moment with
+the same variable, for example a server and a worker. One of them creates the `admin`
+account and the key; the others find the key there and start as well.
 
 ## Limits
 

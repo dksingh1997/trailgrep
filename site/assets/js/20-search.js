@@ -3,11 +3,16 @@
    asked: words that name no subject ("how", "do", "the") are left out when the query has
    other words, and a word in another form ("crashes", "stored", "writing") also matches
    its other forms as whole words. Every word that is left must match somewhere, except
-   that a page may miss one word of a query of three or more, which costs it a title hit.
-   Pages are ranked by how many query words hit the title, then by a score that prefers
-   headings over the description, the description over body text, the word as typed over
-   another form of it, a title word that few titles have, and a title the query covers
-   whole. */
+   that a page may miss one word of a query of three or more.
+
+   Pages are ranked by one score. Each searched word counts where the page is most about
+   it: in its title or its address, else in the folder it is in, else in its headings, its
+   description and its text. A word that few pages have counts for more than one that most
+   have, so "cloudtrail" decides before "logs" does. A page whose title the question
+   covers whole comes before one whose longer title only contains the words, and a title
+   that has the question as it was typed, question words included, before both: that is
+   what puts "What is SIEM?" first for "what is a SIEM", where the word "siem" alone is in
+   the title of forty pages. */
 (function (root) {
   "use strict";
 
@@ -22,11 +27,14 @@
     }).filter(function (term) { return term.length > 0; });
   }
 
-  var FILLER = {};
+  // Without a prototype: "constructor" is a word like any other, not a filler word.
+  var FILLER = Object.create(null);
   ("a about am an and any are as at be been being but by can could did do does doing for " +
    "from had has have how i if in into is it its many me much my of on or our should so " +
    "some than that the their them then there these they this those to up us was we were " +
-   "what when where which who whom why will with would you your").split(" ")
+   "what when where which who whom why will with would you your " +
+   "between difference differences during per through via within without " +
+   "explain find get know mean means need please see show tell want").split(" ")
     .forEach(function (word) { FILLER[word] = true; });
   var VERB = ["", "s", "es", "e", "ed", "ing", "ion", "ions"];
 
@@ -63,6 +71,12 @@
     else if ((match = /^(.{4,})ed$/.exec(word))) { base = single(match[1]); }
     else if ((match = /^(.{4,})ions?$/.exec(word))) { base = match[1]; }
     else if ((match = /^(.{4,})e$/.exec(word))) { base = match[1]; endings = ["ing", "ion", "ions"]; }
+    // A short word has only its "-ing" form and back: "tune" and "tuning", "size" and
+    // "sizing". "-ion" would make "notion" of "note", and "string" is no form of "stre".
+    else if ((match = /^(.{3})ing$/.exec(word)) && /[aeiouy]/.test(match[1])) {
+      return [match[1] + "e", match[1] + "es", match[1] + "ed"];
+    }
+    else if ((match = /^(.{3})e$/.exec(word))) { return [match[1] + "ing"]; }
     if (base === null) { return []; }
     return endings.map(function (ending) { return base + ending; })
       .filter(function (form) { return form !== word; });
@@ -78,86 +92,273 @@
     return 0;
   }
 
+  /* What one query word is worth on a page, by where it is found. The page's names (its
+     title and its address) say what it is about. The three values are close on purpose: a
+     name that has the word in any form is about it, and the lower ones only put the word
+     as it was typed first. Each is above what a page can collect without a name (46), so
+     a page named for a word comes before one that mentions it in every other place. */
+  var NAME = 100;        // the word as typed, or its plural, is a word of the title or the address
+  var NAME_START = 80;   // a longer word of a name starts with it ("detect" in "Detections")
+  var NAME_FORM = 70;    // a name has another form of it ("writing" for "write")
+  /* A folder above the page in its address ("ingestion" of "docs/ingestion/sources/okta/")
+     says where the page belongs: that share of what its own names are worth. Half is
+     enough to put the pages of a section before articles that mention its subject, and
+     too little to pass a page that has the word in its own name. */
+  var FOLDER = 0.5;
+  /* Without a name, the places that mention the word add up: a heading says that the page
+     has a part about it, the description that the part matters, the text only that the
+     word is there. Each place is worth more than all the places after it together, so a
+     heading decides before the description and the description before the text; another
+     form of the word is worth about two thirds of the word as typed. */
+  var HEADING = 30;
+  var HEADING_FORM = 20;
+  var DESCRIPTION = 12;
+  var DESCRIPTION_FORM = 8;
+  var BODY = 4;
+  var BODY_FORM = 2;
+  /* A title that the query covers whole is worth one more hit in a name; one that it
+     covers in part, that part of it. This is what puts "AWS CloudTrail" before a long
+     title that ends in "with AWS CloudTrail" for the query "cloudtrail". An address whose
+     own name is the query, "docs/admin/mfa/" for "mfa", counts as a title covered whole. */
+  var COVER = 100;
+  /* A title that has the question as it was typed, question words included, or an address
+     that is the question: "what is siem" for the page "What is SIEM? ...". Worth one more
+     hit in a name for every word that is searched. A title that has all the searched words
+     one after the other in the order they were typed, "test rule" in "Testing rules",
+     counts by the share of the title that those words are, so a long title that only
+     contains the question does not come before the page that is named for its subject. A
+     title of two words or more that the question has whole and asks more than, as "rotate
+     api keys" has "API keys", counts for its own words. */
+  var PHRASE = 100;
+  /* A heading or a description that has the whole question counts less than a title that
+     has it: the page has a part about the question, it is not named for it. Both together
+     count as a title does. Less than this, and a page with the words scattered over its
+     title would come before the page with a section that is the question. */
+  var PART_PHRASE = 80;
+  var EXACT = 1000;      // the title is the query: nothing may come before that page
+  /* A question is searched by its first words. Every word costs a pass over the text of
+     every page, so a page of text pasted into the box would hold the browser for seconds
+     at each key; a question that someone types has fewer words than this once the filler
+     words are left out. */
+  var MAX_SEARCHED = 12;
+
+  /* The little words that join the words of a question or of a title, which a reader adds
+     and leaves out freely. They are left out when the two are compared as they were
+     written: "what is a SIEM" asks for the page "What is SIEM?", and "backup restore" for
+     "Backup and restore". The other words stay: "metrics" and "alerts" are not next to each
+     other in "SOC metrics that explain why alerts wait". */
+  var LITTLE = Object.create(null);
+  "a an and as at by for from in into of on or the to with".split(" ")
+    .forEach(function (word) { LITTLE[word] = true; });
+
+  function nameWords(text) {
+    return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(function (word) {
+      return word.length > 1 && !FILLER[word];
+    });
+  }
+
+  /* The words of a text in their order, without the little words and the punctuation. */
+  function inOrder(text) {
+    return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(function (word) {
+      return word.length > 0 && !LITTLE[word];
+    });
+  }
+
   /* Add the lower-cased haystacks to each page once. */
   function prepare(index) {
     var pages = (index && index.pages) || [];
     pages.forEach(function (page) {
       if (page._t !== undefined) { return; }
+      // The own name of a page in its address is the last part of the path, "what-is-siem"
+      // of "docs/siem/what-is-siem/"; the parts before it are the folders it is in.
+      var parts = String(page.u || "").split("/").filter(function (part) { return part.length > 0; });
+      var name = parts.length ? parts[parts.length - 1] : "";
       page._t = hay(page.t);
+      page._a = hay(name.replace(/[^a-z0-9]+/gi, " "));
+      page._f = hay(parts.slice(0, -1).join(" ").replace(/[^a-z0-9]+/gi, " "));
       page._d = hay(page.d);
       page._h = (page.h || []).map(function (heading) { return hay(heading[0]); });
       page._x = " " + (page.x || "") + " ";
-      page._w = String(page.t || "").toLowerCase().split(/[^a-z0-9]+/).filter(function (word) {
-        return word.length > 1 && !FILLER[word];
-      });
+      page._w = nameWords(page.t);
+      page._n = nameWords(name);
+      // The title, the headings and the description as they read, as lists of words to
+      // hold against the words that are searched and as text to hold against the question.
+      page._to = inOrder(page.t);
+      page._ho = (page.h || []).map(function (heading) { return inOrder(heading[0]); });
+      page._do = inOrder(page.d);
+      page._tp = " " + page._to.join(" ") + " ";
+      page._ap = " " + inOrder(name).join(" ") + " ";
+      page._hp = page._ho.map(function (list) { return " " + list.join(" ") + " "; });
+      page._dp = " " + page._do.join(" ") + " ";
     });
     return pages;
   }
 
-  /* True when every word of the page's title is one the query asks for. */
-  function covers(page, words) {
-    if (!page._w.length) { return false; }
-    return page._w.every(function (titleWord) {
-      return words.some(function (word) {
-        return titleWord.indexOf(word.text) === 0 || word.forms.indexOf(" " + titleWord + " ") >= 0;
-      });
+  /* The share of a word of a page that a query word asks for: 1 when it is the word or
+     another form of it, the share of its letters when the query has only its start
+     ("back" is half of "backfill"), 0 when it is another word. */
+  function shareOf(pageWord, word) {
+    return pageWord === word.text + "s" || word.forms.indexOf(" " + pageWord + " ") >= 0 ? 1 :
+      pageWord.indexOf(word.text) === 0 ? word.text.length / pageWord.length : 0;
+  }
+
+  /* The share of a name that the query asks for: 1 when it asks for every word of it. */
+  function covered(nameOf, words) {
+    if (!nameOf.length) { return 0; }
+    var total = 0;
+    nameOf.forEach(function (nameWord) {
+      var best = 0;
+      words.forEach(function (word) { best = Math.max(best, shareOf(nameWord, word)); });
+      total += best;
     });
+    return total / nameOf.length;
+  }
+
+  /* How many of the searched words, in the order they were typed, some words of a name, a
+     heading or a description are, one after the other: 2 for "api key" in "API keys", and
+     for "test rule" in "Testing rules". */
+  function together(pageWords, words) {
+    var best = { from: 0, length: 0 };
+    for (var at = 0; at < pageWords.length; at += 1) {
+      for (var i = 0; i < words.length && words.length - i > best.length; i += 1) {
+        var length = 0;
+        while (i + length < words.length && at + length < pageWords.length &&
+               shareOf(pageWords[at + length], words[i + length]) > 0) { length += 1; }
+        if (length > best.length) { best = { from: i, length: length }; }
+      }
+    }
+    return best;
+  }
+
+  /* What a hit of kind 2 (the word) or 1 (another form) is worth in a name. */
+  function inName(text, word) {
+    var kind = found(text, word);
+    if (!kind) { return 0; }
+    return kind === 1 ? NAME_FORM :
+      text.indexOf(word.needle + " ") >= 0 || text.indexOf(word.needle + "s ") >= 0 ? NAME : NAME_START;
   }
 
   function search(index, query, limit) {
-    var words = asked(query).map(function (word) {
+    var words = asked(query).slice(0, MAX_SEARCHED).map(function (word) {
       return { text: word, needle: " " + word,
                forms: forms(word).map(function (form) { return " " + form + " "; }) };
     });
     if (!words.length) { return []; }
     var spare = words.length >= 3 ? 1 : 0;  // a question of three words may miss one
-    var results = [];
     var pages = prepare(index);
-    words.forEach(function (word) {  // a word that few titles have says more about a page
-      var titles = 0;
-      pages.forEach(function (page) { if (found(page._t, word)) { titles += 1; } });
-      word.rare = titles ? Math.round(120 / titles) : 0;
-    });
+    var typed = inOrder(query).join(" ");
+    var isPhrase = typed.indexOf(" ") > 0;  // a question of one word is no phrase
+    // The question was typed with words that are not searched: a title that has it with
+    // those words, "What is SIEM?" for "what is a siem", is the question.
+    var isQuestion = typed.split(" ").length > words.length;
+    var hits = [];
+    // Where each word is found on each page, and on how many pages it is found at all.
+    words.forEach(function (word) { word.pages = 0; });
     pages.forEach(function (page) {
-      var score = 0;
-      var titleHits = 0;
-      var heading = -1;
-      var missed = 0;
+      var row = [];
       for (var i = 0; i < words.length; i += 1) {
         var word = words[i];
-        var gained = 0;
-        var inTitle = found(page._t, word);
-        if (inTitle) {
-          titleHits += 1;
-          gained += (inTitle === 1 ? 60 : page._t.indexOf(word.needle + " ") >= 0 ? 140 : 100) + word.rare;
-        }
-        var best = 0;  // the word itself in a heading counts twice what another form does
+        var best = 0;  // the word itself in a heading counts more than another form
         var at = -1;
         for (var h = 0; h < page._h.length && best < 2; h += 1) {
           var kind = found(page._h[h], word);
           if (kind > best) { best = kind; at = h; }
         }
-        if (best) {
-          gained += best === 2 ? 30 : 15;
-          if (heading < 0) { heading = at; }
-        }
-        var inText = found(page._d, word);
-        if (inText) { gained += inText === 2 ? 10 : 5; }
-        inText = found(page._x, word);
-        if (inText) { gained += inText === 2 ? 3 : 1; }
-        if (!gained) {
+        var text = found(page._d, word);
+        var body = found(page._x, word);
+        var own = inName(page._a, word);
+        var hit = { name: Math.max(inName(page._t, word), own), own: own > 0,
+                    folder: FOLDER * inName(page._f, word), at: at };
+        hit.worth = Math.max(hit.name, hit.folder,
+                             (best === 2 ? HEADING : best === 1 ? HEADING_FORM : 0) +
+                             (text === 2 ? DESCRIPTION : text === 1 ? DESCRIPTION_FORM : 0) +
+                             (body === 2 ? BODY : body === 1 ? BODY_FORM : 0));
+        if (hit.worth) { word.pages += 1; }
+        row.push(hit);
+      }
+      hits.push(row);
+    });
+    // A word that few pages have says more about a page than one that most have: "logs"
+    // and "search" are on nearly every page, "cloudtrail" on a few. This is the usual
+    // inverse document frequency; the half and the one keep it above zero for a word that
+    // every page has.
+    var weightOfAll = 0;
+    words.forEach(function (word) {
+      word.rare = word.pages ?
+        Math.log((pages.length - word.pages + 0.5) / (word.pages + 0.5) + 1) : 0;
+      weightOfAll += word.rare;
+    });
+    var results = [];
+    pages.forEach(function (page, number) {
+      var row = hits[number];
+      var score = 0;
+      var named = 0;        // how many words the title or the own name of the page has
+      var weightNamed = 0;  // the weight of the words that any name of the page has
+      var heading = -1;
+      var missed = 0;
+      var i;
+      for (i = 0; i < words.length; i += 1) {
+        var hit = row[i];
+        if (!hit.worth) {
           missed += 1;
           if (missed > spare) { return; }  // every word must match somewhere
+          continue;
         }
-        score += gained;
+        if (hit.name) { named += 1; }
+        if (hit.name || hit.folder) { weightNamed += words[i].rare; }
+        if (heading < 0 && hit.at >= 0) { heading = hit.at; }
+        score += hit.worth * words[i].rare;
       }
-      if (titleHits && covers(page, words)) { score += 60; }
-      if (String(page.t).toLowerCase() === String(query).trim().toLowerCase()) { score += 500; }
-      results.push({ page: page, score: score, titleHits: titleHits, rank: titleHits - missed,
-                     heading: titleHits === words.length ? -1 : heading });
+      if (named) {
+        // An address whose own name the question asks for whole, "mfa" of "docs/admin/mfa/",
+        // counts as a title that it covers whole.
+        score += COVER * weightNamed *
+          (covered(page._n, words) === 1 ? 1 : covered(page._w, words));
+      }
+      var phrase = 0;  // the share of the question that the page has as it was typed
+      if (isPhrase && named && isQuestion &&
+          (page._tp.indexOf(" " + typed) >= 0 || page._ap === " " + typed + " ")) {
+        phrase = 1;
+      } else if (words.length > 1 && named) {
+        var run = together(page._to, words);
+        if (run.length > 1 && run.length === words.length) {
+          // The searched words are in the title in their order: they count by the share
+          // of the title that they are, all of "Testing rules" for "test rule" and less
+          // than half of "Who created a service account key? Check Google SecOps" for
+          // "create a service account".
+          phrase = covered(page._n, words) === 1 ? 1 : covered(page._w, words);
+        } else if (run.length > 1 && run.length === page._to.length) {
+          // The question asks for more than the title names: the title counts for its own
+          // words, "API keys" for two of the three words of "rotate api keys".
+          var weightRun = 0;
+          for (i = run.from; i < run.from + run.length; i += 1) { weightRun += words[i].rare; }
+          phrase = weightRun / weightOfAll;
+        }
+      }
+      if (PHRASE * phrase < PART_PHRASE && (isPhrase || words.length > 1)) {
+        var whole = words.length > 1 ? words.length : -1;
+        var parts = 0;  // the description and the headings that have the question
+        if ((isPhrase && page._dp.indexOf(" " + typed) >= 0) ||
+            together(page._do, words).length === whole) {
+          parts += 1;
+        }
+        for (i = 0; i < page._hp.length; i += 1) {
+          if ((isPhrase && page._hp[i].indexOf(" " + typed) >= 0) ||
+              together(page._ho[i], words).length === whole) {
+            parts += 1;
+            heading = i;
+            break;
+          }
+        }
+        phrase = Math.max(phrase, Math.min(1, parts * PART_PHRASE / PHRASE));
+      }
+      score += PHRASE * weightOfAll * phrase;
+      if (String(page.t).toLowerCase() === String(query).trim().toLowerCase()) { score += EXACT; }
+      results.push({ page: page, score: score, titleHits: named,
+                     heading: named === words.length ? -1 : heading });
     });
     results.sort(function (a, b) {
-      return b.rank - a.rank || b.score - a.score ||
+      return b.score - a.score ||
         a.page.t.length - b.page.t.length || (a.page.t < b.page.t ? -1 : a.page.t > b.page.t ? 1 : 0);
     });
     return results.slice(0, limit || 12);

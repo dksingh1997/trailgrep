@@ -41,7 +41,7 @@ from .predicate import (
 )
 from .result import Result
 
-__all__ = ["run_stages", "newest_first_key"]
+__all__ = ["run_stages", "newest_first_key", "oldest_first_key", "TIME_KEY_WIDTH"]
 
 Record = Dict[str, Any]
 MAX_VALUES = 100  # values(f) keeps this many distinct values
@@ -65,23 +65,60 @@ def _runs(records: List[Record]) -> Iterable[List[Record]]:
 # --------------------------------------------------------------------------- ordering
 
 
+#: The characters of the millisecond an event happened at, as the two keys below spell
+#: it: `2026-12-24T09:55:00` and three digits. The keys are compared as text, so every
+#: one of them is this wide.
+TIME_KEY_WIDTH = 22
+
+
+def _millisecond(event: Any) -> Optional[str]:
+    """The millisecond an event happened at, in `TIME_KEY_WIDTH` characters that compare
+    the way instants do; None when its `_time` is missing or names no instant.
+
+    What an engine hands back (`...:SSZ`, `...:SS.fffZ`) and every other string an
+    engine keeps as a date is read by `instant_key`, without parsing a date for the
+    spellings of an engine. Anything else is read as the stages read the time of a
+    record (`_record_micros`): a time without a zone, which is UTC, an offset written
+    without a colon, and seconds since the epoch, or milliseconds and finer by the
+    size of the number, as a number or as text."""
+    value = event.get("_time") if event.__class__ is dict else None
+    moment = instant_key(value)
+    if moment is None:
+        micros = time_micros(value)
+        if micros is None:
+            return None
+        try:
+            # The engine's spelling of that instant, without its `Z`, as `instant_key`
+            # gives it: nineteen characters to the second, "." and the fraction.
+            moment = format_micros(micros - micros % 1000)[:-1]
+        except (OverflowError, ValueError):
+            return None
+    # Three digits of the fraction, filled up, are the millisecond.
+    return moment[:19] + (moment[20:23] + "000")[:3]
+
+
 def newest_first_key(event: Any) -> Tuple[int, str]:
-    """Where an event belongs when the events of several reads are put together newest
-    first (`events.sort(key=newest_first_key, reverse=True)`): by the millisecond it
-    happened at, which is what an engine orders its own hits by. The sort is stable, so
-    the events of one millisecond stay in the order their read gave them, and the events
-    of a single read are left exactly as the engine ordered them.
+    """Where an event belongs when events are put in order newest first
+    (`events.sort(key=newest_first_key, reverse=True)`): by the millisecond it happened
+    at, which is what an engine orders its own hits by. The sort is stable, so the
+    events of one millisecond stay in the order they came in, and the events of a
+    single read are left exactly as the engine ordered them.
 
     The text of `_time` does not say when an event happened: `...:05Z` is the oldest
-    instant of its second and reads later than `...:05.9Z`, and a time written with an
-    offset is not one written with `Z`. An event whose `_time` is missing or is not a
-    timestamp comes after every event that has one."""
-    moment = instant_key(event.get("_time")) if event.__class__ is dict else None
-    if moment is None:
-        return (0, "")
-    # `instant_key`: nineteen characters to the second, then "." and the fraction
-    # without its trailing zeros. Three digits of it, filled up, are the millisecond.
-    return (1, moment[:19] + (moment[20:23] + "000")[:3])
+    instant of its second and reads later than `...:05.9Z`, `.5` reads later than
+    `.51`, and a time written with an offset is not one written with `Z`. An event
+    whose `_time` is missing or names no instant (`_millisecond`) comes after every
+    event that has one."""
+    moment = _millisecond(event)
+    return (0, "") if moment is None else (1, moment)
+
+
+def oldest_first_key(event: Any) -> Tuple[int, str]:
+    """`newest_first_key` for the other direction (`events.sort(key=oldest_first_key)`):
+    oldest first by the millisecond, the events of one millisecond in the order they
+    came in, and an event without a time after every event that has one, here too."""
+    moment = _millisecond(event)
+    return (1, "") if moment is None else (0, moment)
 
 
 def sort_key(value: Any) -> Optional[Tuple[int, Any]]:

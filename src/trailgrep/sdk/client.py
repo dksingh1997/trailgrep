@@ -24,7 +24,8 @@ from . import resources
 from .errors import ApiError
 from .transport import Transport, UrllibTransport
 
-__all__ = ["Client", "Rows", "JobRows", "Export", "DEFAULT_API_URL"]
+__all__ = ["Client", "Rows", "JobRows", "Export", "DEFAULT_API_URL", "INCOMPLETE",
+           "CUT_FLAGS", "incomplete", "not_whole", "said", "stopped_early"]
 
 DEFAULT_API_URL = "http://127.0.0.1:8280"
 USER_AGENT = "trailgrep-sdk/0.1"
@@ -32,6 +33,12 @@ PAGE_SIZE = 100
 JOB_PAGE = 1000
 JOB_POLL_SECONDS = 0.5
 JOB_TIMEOUT_SECONDS = 600.0
+#: The code of the `ApiError` raised for a result that is not the whole answer.
+INCOMPLETE = "incomplete_result"
+#: Keys of a list answer that say items are missing from it, when their value is true,
+#: a count above zero or a list that is not empty. With a `next` the list is read on;
+#: on a page without one it ends cut.
+CUT_FLAGS = ("truncated", "more", "incomplete", "cut")
 SESSION_COOKIE = "trailgrep_session"
 HALF_SESSION_COOKIE = "trailgrep_mfa"
 SECOND_STEP_CODES = ("mfa_required", "mfa_enrollment_required")
@@ -41,14 +48,17 @@ class JobRows(object):
     """What `Client.query_iter` returns: the rows of a background query, one at a time.
 
     Iterate it once. After its last row, `more` says whether rows that match are
-    missing from the ones it gave (None until then), `notes` what the server said about
-    the result, `meta` the result's metadata and `job_id` the job. `close()` stops
-    early and cancels the job, as leaving the loop does.
+    missing from the ones it gave (None until then), `partial` whether the rows were
+    made from part of the events that match (None until then; see `Rows.partial`),
+    `notes` what the server said about the result, `meta` the result's metadata and
+    `job_id` the job. `close()` stops early and cancels the job, as leaving the loop
+    does.
     """
 
     def __init__(self) -> None:
         self.job_id = None  # type: Optional[str]
         self.more = None  # type: Optional[bool]
+        self.partial = None  # type: Optional[bool]
         self.meta = {}  # type: Dict[str, Any]
         self._rows = iter(())  # type: Iterator[Dict[str, Any]]
 
@@ -96,6 +106,16 @@ class Rows(list):
         return bool(self.meta.get("more"))
 
     @property
+    def partial(self) -> bool:
+        """True when the rows were made from part of the events that match: the search
+        stopped early (a scan limit, a read the engine cut short, segments that were
+        left out). A count is then short, a group can be missing and a sorted list need
+        not hold the rows that belong at its top. `client.query` raises `ApiError`
+        (`incomplete_result`) for such a result unless it is called with
+        `allow_partial=True`; `notes` says what stopped the search."""
+        return stopped_early(self.meta)
+
+    @property
     def indexes(self) -> List[str]:
         """The indexes the query searched, as the server reports them."""
         return list(self.meta.get("indexes") or [])
@@ -116,6 +136,64 @@ class Rows(list):
         return cls(result.get("events") or [], None, result.get("meta"))
 
 
+def stopped_early(meta: Any) -> bool:
+    """Whether the server says a result was made from part of the events that match
+    (`meta.partial`): a read stopped early, so the rows are not the answer to the query.
+    `meta.more` alone does not say that. It is also true of a whole list or table of
+    which the first rows were returned, as `limit` or `max_rows` asked."""
+    return isinstance(meta, Mapping) and bool(meta.get("partial"))
+
+
+def incomplete(what: str, rows: Optional[int], notes: List[str],
+               details: Optional[Dict[str, Any]] = None) -> ApiError:
+    """The error for a result that was made from part of the events that match. `what`
+    names the result (`The result of the query`), `rows` is how many rows it has (None
+    when that is not known, as for a file) and `notes` what the server said about it."""
+    said = " ".join(notes)
+    found = dict(details or {}, notes=list(notes), partial=True)
+    if rows is not None:
+        found["rows"] = rows
+    return ApiError(
+        0, INCOMPLETE,
+        "%s was made from part of the events that match, not from all of them, so it "
+        "is not the answer to the query.%s Narrow the time range or the filter, or pass "
+        "`allow_partial=True` to take it as it is."
+        % (what, " " + said if said else ""), found)
+
+
+def said(answer: Any) -> List[str]:
+    """What an answer says about itself, as sentences: its `notes`, its `note` and the
+    notes of its `meta`."""
+    found = []  # type: List[str]
+    if not isinstance(answer, Mapping):
+        return found
+    meta = answer.get("meta") if isinstance(answer.get("meta"), Mapping) else {}
+    for notes in (answer.get("notes"), answer.get("note"), meta.get("notes")):
+        if isinstance(notes, str):
+            notes = [notes]
+        for note in notes if isinstance(notes, (list, tuple)) else []:
+            if isinstance(note, str) and note and note not in found:
+                found.append(note)
+    return found
+
+
+def not_whole(what: str, why: str, rows: int, notes: List[str],
+              details: Optional[Dict[str, Any]] = None) -> ApiError:
+    """The error for a list or a stream that is not all there is. `what` names it
+    (`The list at /v1/entities`), `why` says in a sentence what is missing, `rows` is
+    how many items were handed over before the error and `notes` what the server said."""
+    remarks = " ".join(notes)
+    return ApiError(
+        0, INCOMPLETE,
+        "%s %s%s Pass `allow_partial=True` to take what there is."
+        % (what, why, " " + remarks if remarks else ""),
+        dict(details or {}, rows=rows, notes=list(notes)))
+
+
+def _items(count: int, name: str = "item") -> str:
+    return "%d %s%s" % (count, name, "" if count == 1 else "s")
+
+
 class Export(bytes):
     """The bytes of an exported file, with what the server said about it before the
     first byte.
@@ -124,11 +202,16 @@ class Export(bytes):
         is whole, None when the server could not tell (the header `X-Trailgrep-More`).
     note: what to do about a file that is cut or may be, or None (`X-Trailgrep-Note`).
     row_cap: the most rows any export holds, or None (`X-Trailgrep-Row-Cap`).
+    partial: True when the rows of the file were made from part of the events that
+        match (`X-Trailgrep-Partial`): a search stopped early, and a table in the file
+        is built from the events it read. `client.query.export` raises for such a file
+        unless it is called with `allow_partial=True`.
     """
 
     more = None      # type: Optional[bool]
     note = None      # type: Optional[str]
     row_cap = None   # type: Optional[int]
+    partial = False  # type: bool
 
     @classmethod
     def from_response(cls, data: bytes, headers: Mapping[str, str]) -> "Export":
@@ -138,6 +221,7 @@ class Export(bytes):
         found.note = headers.get("x-trailgrep-note") or None
         cap = str(headers.get("x-trailgrep-row-cap") or "").strip()
         found.row_cap = int(cap) if cap.isdigit() else None
+        found.partial = str(headers.get("x-trailgrep-partial") or "").strip().lower() == "true"
         return found
 
 
@@ -393,11 +477,27 @@ class Client(object):
 
     def paginate(self, path: str, query: Optional[Mapping[str, Any]] = None,
                  limit: Optional[int] = None, page_size: Optional[int] = None,
-                 cursor_param: str = "cursor") -> Iterator[Any]:
-        """Yield every item of a list endpoint, asking for the next page as needed.
+                 cursor_param: str = "cursor", allow_partial: bool = False) -> Iterator[Any]:
+        """Yield every item of a list endpoint, asking for the next page as needed. A
+        page is followed for as long as the server gives a cursor, also from a page
+        that holds no item.
 
         limit: stop after this many items (None: all of them).
         page_size: how many to ask for per request; the server caps it.
+
+        A list that is not whole does not pass for one. `ApiError` with the code
+        `incomplete_result` is raised:
+
+        - when a page says that it was made from part of the data (`partial`: a read
+          that stopped at a limit, a field whose values were not all listed), before an
+          item of that page is yielded;
+        - when the last page says that items are missing (`truncated`, `more`,
+          `incomplete` or `cut`) and gives no cursor to read on with;
+        - when the server gives the cursor of an earlier page again, so the list cannot
+          be read to its end.
+
+        `allow_partial=True` yields what there is and ends without an error. Reaching
+        `limit` is the cut you asked for and raises nothing.
         """
         wanted = dict(query or {})
         if page_size is not None:
@@ -406,19 +506,43 @@ class Client(object):
             wanted["limit"] = PAGE_SIZE if limit is None else max(1, min(PAGE_SIZE, limit))
         given = 0
         seen = set()  # cursors already used: a server that repeats one must not loop us
+        what = "The list at %s" % path
         while True:
             page = self.get(path, dict(wanted))
-            items = page.get("items") if isinstance(page, dict) else page
-            for item in items or []:
+            listed = isinstance(page, dict)
+            items = (page.get("items") if listed else page) or []
+            if listed and not allow_partial and (stopped_early(page)
+                                                 or stopped_early(page.get("meta"))):
+                # Before the items of the page: each of them is made from part of the data.
+                raise not_whole(
+                    what, "was made from part of the data and not from all of it, so it "
+                    "is not the whole list.", given, said(page),
+                    {"path": path, "partial": True})
+            for item in items:
                 if limit is not None and given >= limit:
                     return
                 given += 1
                 yield item
-            following = page.get("next") if isinstance(page, dict) else None
-            if following is None or following == "" or following in seen:
-                return
             if limit is not None and given >= limit:
                 return
+            following = page.get("next") if listed else None
+            if following is None or following == "":
+                cut = [name for name in CUT_FLAGS if page.get(name)] if listed else []
+                if cut and not allow_partial:
+                    details = {"path": path}  # type: Dict[str, Any]
+                    details.update((name, page[name]) for name in cut)  # as the server said
+                    raise not_whole(
+                        what, "ends after %s, and the server says that more belong to it "
+                        "(`%s`) without a cursor to read on with." % (_items(given), cut[0]),
+                        given, said(page), details)
+                return
+            if following in seen:
+                if allow_partial:
+                    return
+                raise not_whole(
+                    what, "cannot be read to its end: after %s the server gave the cursor "
+                    "of an earlier page again." % _items(given), given, said(page),
+                    {"path": path, "cursor": following})
             seen.add(following)
             wanted[cursor_param] = following
 
@@ -427,8 +551,8 @@ class Client(object):
     def query_iter(self, text: str, start: Any = None, end: Any = None,
                    max_rows: Optional[int] = None, max_scan: Optional[int] = None,
                    page_size: int = JOB_PAGE, poll: float = JOB_POLL_SECONDS,
-                   timeout: float = JOB_TIMEOUT_SECONDS, index: Any = None
-                   ) -> JobRows:
+                   timeout: float = JOB_TIMEOUT_SECONDS, index: Any = None,
+                   allow_partial: bool = False) -> JobRows:
         """Run a query in the background and yield its rows one at a time, a page per
         request, so a large result never sits in memory at once.
 
@@ -441,20 +565,34 @@ class Client(object):
         range with more events than one query returns, a scan limit), `ApiError` with
         the code `incomplete_result` is raised after the last row the job has, and its
         message carries what the server said. The one cut that raises nothing is the
-        one you asked for: `max_rows` rows were yielded. What is returned says so
-        either way once it has ended: `.more`, `.notes` and `.meta` (see `JobRows`).
+        one you asked for: `max_rows` rows were yielded, and they are the first rows of
+        the whole answer. `max_rows` counts rows of the result, after any `stats`,
+        `sort` or other stage has run over every event that matches.
+
+        Rows that were made from part of the events that match are never that cut. When
+        the search stopped early (a scan limit, a read the engine cut short), a count is
+        short and a sorted list need not hold the rows that belong at its top, however
+        few rows you asked for. `incomplete_result` is raised then as well, with
+        `partial` true in its details, and it is raised before any such row is yielded:
+        code that takes the first row alone gets the error and not a wrong number.
+        `allow_partial=True` takes such rows as they are and raises nothing for a result
+        that is cut in any way.
+
+        What is returned says what happened once it has ended: `.more`, `.partial`,
+        `.notes` and `.meta` (see `JobRows`).
 
         Raises `ApiError` as well when the job fails, is cancelled, or does not finish
         within `timeout` seconds; a job that is abandoned part-way is cancelled.
         """
         found = JobRows()
         found._rows = self._job_rows(found, text, start, end, max_rows, max_scan, page_size,
-                                     poll, timeout, index)
+                                     poll, timeout, index, allow_partial)
         return found
 
     def _job_rows(self, found: JobRows, text: str, start: Any, end: Any,
                   max_rows: Optional[int], max_scan: Optional[int], page_size: int,
-                  poll: float, timeout: float, index: Any) -> Iterator[Dict[str, Any]]:
+                  poll: float, timeout: float, index: Any, allow_partial: bool = False
+                  ) -> Iterator[Dict[str, Any]]:
         job = self.query.create_job(text, start, end, limit=max_rows, max_scan=max_scan,
                                     index=index)
         job_id = found.job_id = job["job_id"]
@@ -462,6 +600,7 @@ class Client(object):
         try:
             waited = 0.0
             offset = 0
+            stopped = False  # a page said the rows are made from part of the events
             while True:
                 page = self.query.get_job(job_id, offset=offset, limit=page_size)
                 status = page.get("status")
@@ -474,19 +613,36 @@ class Client(object):
                                    {key: value for key, value in error.items()
                                     if key not in ("code", "message")})
                 rows = Rows.from_result(page.get("result") or {})
+                total = page.get("total_rows")
+                if rows.partial:
+                    stopped = True
+                    if not allow_partial:
+                        # Not the cut `max_rows` asks for: the rows themselves are made
+                        # from part of the events, one row or many. None of them is
+                        # handed over, so taking the first row alone cannot miss this.
+                        finished = status == "done"
+                        found.meta = dict(rows.meta)
+                        found.partial = found.more = True
+                        raise incomplete(
+                            "The result of the query job %s" % job_id,
+                            total if isinstance(total, int) and not isinstance(total, bool)
+                            else offset + len(rows), found.notes,
+                            {"job_id": job_id, "yielded": offset})
                 for row in rows:
                     yield row
                 offset += len(rows)
                 if status == "done":
-                    total = page.get("total_rows")
                     if not rows or (isinstance(total, int) and offset >= total):
                         finished = True
                         found.meta = dict(rows.meta)
-                        found.more = bool(page.get("more")) or rows.more
+                        found.partial = stopped
+                        found.more = bool(page.get("more")) or rows.more or stopped
+                        if allow_partial:
+                            return
                         if found.more and not (max_rows is not None and offset >= max_rows):
                             said = " ".join(found.notes)
                             raise ApiError(
-                                0, "incomplete_result",
+                                0, INCOMPLETE,
                                 "The query job %s holds %d row%s and not every row that "
                                 "matches.%s Narrow the time range or the filter, or pass "
                                 "`max_rows` to take the first rows only."

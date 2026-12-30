@@ -68,6 +68,8 @@ MAX_SOURCES = 20
 SOURCES_SECONDS = 300.0
 SOURCES_SCAN = 10000   # events read when the engine cannot count source types itself
 _PATCHABLE = ("retention_days", "description", "confirm")
+#: What a record says about a legal hold. Only `lifecycle.holds` changes these.
+_HOLD_FIELDS = ("legal_hold", "hold", "last_hold")
 RETENTION_SECONDS = 30.0   # how long what the engine holds is remembered between reads
 _NO_STATS = {"events": None, "size_bytes": None, "earliest_at": None, "latest_at": None}
 
@@ -354,22 +356,39 @@ class IndexManager(object):
         elif profile != "full":
             raise bad_request("This search engine has no index profiles; create the index "
                               "with the profile full.", "profile", "unsupported_profile")
-        engine.create_index(name, **options)
-        # The period was chosen here, so from now on the record says what the engine holds.
-        stored = {"name": name, "retention_managed": True}  # type: Dict[str, Any]
-        if days is not None:
-            stored["retention_days"] = days
-        if description:
-            stored["description"] = description
-        # One write of the record, so one event in the audit log (the store writes
-        # `index.create` or `index.update` for it, with the body).
-        if days is not None:
-            from ..lifecycle import retention
-            retention.apply(self.app, name, actor=request.principal, body=stored)
-        elif self.app.store.exists(KIND, name):  # left behind by an index removed elsewhere
-            self.app.store.update(KIND, name, stored, actor=request.principal)
-        else:
-            self.app.store.create(KIND, stored, actor=request.principal)
+        from ..lifecycle import holds, retention
+        # With the gate of the index (`lifecycle.holds`): a legal hold that is asked for
+        # the moment the engine has the index waits until its record is written, so the
+        # record is not written over the hold.
+        with holds.gate(self.app, name):
+            if engine.index_exists(name):       # made while this request waited
+                raise conflict("An index named %s already exists." % name, "index_exists")
+            engine.create_index(name, **options)
+            # The period was chosen here, so from now on the record says what the engine
+            # holds.
+            stored = {"name": name, "retention_managed": True}  # type: Dict[str, Any]
+            if days is not None:
+                stored["retention_days"] = days
+            if description:
+                stored["description"] = description
+            # A record left behind by an index that was removed elsewhere, in the engine
+            # itself. Its legal hold stands: only a release ends a hold, so the index
+            # made now is held as well and its period waits for the release.
+            left = self.app.store.find(KIND, name)
+            if left is not None:
+                for kept in _HOLD_FIELDS:
+                    if kept in left.body:
+                        stored[kept] = left.body[kept]
+            # One write of the record, so one event in the audit log (the store writes
+            # `index.create` or `index.update` for it, with the body).
+            if days is not None or stored.get("legal_hold"):
+                retention.apply(self.app, name, actor=request.principal, body=stored,
+                                base=left.body if left is not None else None)
+            elif left is not None:
+                self.app.store.update(KIND, name, stored, version=left.version,
+                                      actor=request.principal)
+            else:
+                self.app.store.create(KIND, stored, actor=request.principal)
         _audited(request)
         self._invalidate(name)
         return self.describe(request, name)
@@ -391,61 +410,74 @@ class IndexManager(object):
             raise bad_request("Send `retention_days` or `description`.")
         engine_name = self._require(request, name, write=True)
         public = public_name(engine_name)
-        record = self.app.store.find(KIND, engine_name)
-        stored = dict(record.body) if record is not None else {"name": engine_name}
+        if "description" in body and body["description"] is not None \
+                and not isinstance(body["description"], str):
+            raise bad_request("`description` must be text.", "description")
         notes = []  # type: List[str]
         before = None  # type: Optional[int]
         changed = "retention_days" in body
-        if changed:
-            days = _retention(body)
-            known, held = retention.engine_days(self.app, engine_name)
-            managed, _ = retention.target(stored)
-            # What removes events today: the engine's period when it can be read, else
-            # the one saved here.
-            before = held if known and not stored.get("legal_hold") \
-                else stored.get("retention_days") if managed else None
-            if days is not None and (before is None or days < before) \
-                    and body.get("confirm") != public:
-                raise bad_request(
-                    "A retention period of %d days is shorter than the one in force (%s), "
-                    "so the search engine will remove every event older than that. This "
-                    "cannot be undone. Send `confirm` with the name of the index (%s) to "
-                    "go ahead." % (days, "%d days" % before if before else "keep for ever",
-                                   public), "confirm", "confirm_required")
-            if days is None:
-                stored.pop("retention_days", None)
-            else:
-                stored["retention_days"] = days
-            stored["retention_managed"] = True
-        if "description" in body:
-            description = body["description"]
-            if description is not None and not isinstance(description, str):
-                raise bad_request("`description` must be text.", "description")
-            if description:
-                stored["description"] = description
-            else:
-                stored.pop("description", None)
-        # The audit record of this request is the one the store writes for the change
-        # of the record: `index.update` with `changed`, `before` and `after`. So the
-        # record is written once. An index the server has stored nothing about yet gets
-        # its record first (`index.create`, once in its life).
-        if record is None:
-            self.app.store.create(KIND, {"name": engine_name}, actor=request.principal)
+        days = _retention(body) if changed else None
         applied = None
-        if changed:
-            held_now = bool(stored.get("legal_hold"))
-            found = retention.apply(
-                self.app, engine_name, actor=request.principal, body=stored,
-                detail=lambda result: {"retention_in_force": before, "legal_hold": held_now,
-                                       "applied": result["applied"] and not held_now})
-            applied = found["applied"] and not held_now
-            if stored.get("legal_hold"):
-                notes.append(retention.HELD)
-            elif found["note"]:
-                notes.append(found["note"])
-            self.forget_retention(engine_name)
-        else:
-            self.app.store.update(KIND, engine_name, stored, actor=request.principal)
+        from ..lifecycle import holds
+        # With the gate of the index (`lifecycle.holds`), and the record read with it
+        # held: a legal hold that is placed or released at the same moment is waited
+        # for and then seen. What is written back is this change on top of the record
+        # as it is then, so it neither removes a hold nor puts one back.
+        with holds.gate(self.app, engine_name):
+            if self._engine_name(engine_name) is None:
+                raise not_found("index")        # deleted while this request waited
+            record = self.app.store.find(KIND, engine_name)
+            stored = dict(record.body) if record is not None else {"name": engine_name}
+            if changed:
+                known, held = retention.engine_days(self.app, engine_name)
+                managed, _ = retention.target(stored)
+                # What removes events today: the engine's period when it can be read,
+                # else the one saved here.
+                before = held if known and not stored.get("legal_hold") \
+                    else stored.get("retention_days") if managed else None
+                if days is not None and (before is None or days < before) \
+                        and body.get("confirm") != public:
+                    raise bad_request(
+                        "A retention period of %d days is shorter than the one in force "
+                        "(%s), so the search engine will remove every event older than "
+                        "that. This cannot be undone. Send `confirm` with the name of the "
+                        "index (%s) to go ahead."
+                        % (days, "%d days" % before if before else "keep for ever", public),
+                        "confirm", "confirm_required")
+                if days is None:
+                    stored.pop("retention_days", None)
+                else:
+                    stored["retention_days"] = days
+                stored["retention_managed"] = True
+            if "description" in body:
+                if body["description"]:
+                    stored["description"] = body["description"]
+                else:
+                    stored.pop("description", None)
+            # The audit record of this request is the one the store writes for the
+            # change of the record: `index.update` with `changed`, `before` and `after`.
+            # So the record is written once. An index the server has stored nothing
+            # about yet gets its record first (`index.create`, once in its life).
+            if record is None:
+                record = self.app.store.create(KIND, {"name": engine_name},
+                                               actor=request.principal)
+            if changed:
+                held_now = bool(stored.get("legal_hold"))
+                found = retention.apply(
+                    self.app, engine_name, actor=request.principal, body=stored,
+                    base=record.body,
+                    detail=lambda result: {"retention_in_force": before,
+                                           "legal_hold": held_now,
+                                           "applied": result["applied"] and not held_now})
+                applied = found["applied"] and not held_now
+                if stored.get("legal_hold"):
+                    notes.append(retention.HELD)
+                elif found["note"]:
+                    notes.append(found["note"])
+                self.forget_retention(engine_name)
+            else:
+                self.app.store.mutate(KIND, engine_name, _describe(body["description"]),
+                                      actor=request.principal)
         _audited(request)
         view = self.describe(request, engine_name)
         if changed:
@@ -462,20 +494,25 @@ class IndexManager(object):
                            "builtin_index")
         engine_name = self._require(request, name, write=True)
         from ..lifecycle import holds
-        record = self.app.store.find(KIND, engine_name)
-        holds.require_none(record.body if record is not None else None, public,
-                           "it cannot be deleted")
-        try:
-            self.app.engine.delete_index(engine_name, missing_ok=False)
-        except EngineError as err:
-            if err.status == 404:
-                raise not_found("index")
-            raise
-        if record is not None:
-            self.app.store.delete(KIND, engine_name, actor=request.principal)
-            _audited(request)       # the store wrote `index.delete` with the record
-        else:
-            self.app.audit(request, "index.delete", target=public)
+        # With the gate of the index (`lifecycle.holds`), from the look at the hold to
+        # the removal of the record: a legal hold cannot be written in between. One
+        # that is asked for meanwhile waits and finds no index; one that was being
+        # written is waited for here and then refuses this deletion.
+        with holds.gate(self.app, engine_name):
+            record = self.app.store.find(KIND, engine_name)
+            holds.require_none(record.body if record is not None else None, public,
+                               "it cannot be deleted")
+            try:
+                self.app.engine.delete_index(engine_name, missing_ok=False)
+            except EngineError as err:
+                if err.status == 404:
+                    raise not_found("index")
+                raise
+            if record is not None:
+                self.app.store.delete(KIND, engine_name, actor=request.principal)
+                _audited(request)       # the store wrote `index.delete` with the record
+            else:
+                self.app.audit(request, "index.delete", target=public)
         self._invalidate(public)
         return {"deleted": True, "name": public}
 
@@ -487,6 +524,17 @@ class IndexManager(object):
             for key in [k for k in self._sources if k[0] == name]:
                 del self._sources[key]
             self._held.pop(name, None)
+
+
+def _describe(description: Any) -> Any:
+    """For `Store.mutate`: set or remove the description of an index record, and leave
+    every other field as the store has it at that moment."""
+    def change(stored: Dict[str, Any]) -> None:
+        if description:
+            stored["description"] = description
+        else:
+            stored.pop("description", None)
+    return change
 
 
 def _audited(request: Any) -> None:

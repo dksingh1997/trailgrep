@@ -6,9 +6,10 @@
 
 import { h, clear } from "../../lib/dom.js";
 import { formatAge, formatNumber, plural } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { printable } from "../../lib/safe.js";
 import { rangeLabel } from "../../lib/time.js";
-import { button, emptyState, errorPanel, modal, skeleton } from "../../components/index.js";
+import { button, emptyState, errorPanel, listCut, modal, skeleton } from "../../components/index.js";
 import { historyRows } from "./model.js";
 
 const HOW = { export: "exported", job: "run as a job" };
@@ -30,10 +31,11 @@ export function openHistory(ctx, opts) {
   const slot = h("div", { class: "search-history", "aria-live": "polite" }, skeleton({ lines: 4, label: "Loading your query history" }));
   const dialog = modal({ title: "Query history", body: slot, size: "lg", onClose: () => ctx.api.cancel("search-history") });
 
-  async function load() {
+  // The newest queries; when there are older ones, the notice says so and reads on.
+  async function load(from) {
     try {
-      const page = await ctx.api.getQueryHistory({ limit: 100 }, { cancelKey: "search-history" });
-      const rows = historyRows(page && page.items);
+      const read = await everyPage((query) => ctx.api.getQueryHistory(query, { cancelKey: "search-history" }), { limit: 100, pages: 1, from });
+      const rows = historyRows(read.items);
       if (rows.length === 0) {
         clear(slot).appendChild(emptyState({ compact: true, icon: "history", title: "No queries yet", note: "Queries you run are listed here, newest first." }));
         return;
@@ -55,10 +57,11 @@ export function openHistory(ctx, opts) {
         );
         list.appendChild(h("li", { class: "search-history-row" }, pick, h("div", { class: "muted small search-history-facts" }, historyFacts(row))));
       }
-      clear(slot).append(h("p", { class: "muted small" }, "Your own queries, newest first. Choose one to run it again over the same time range."), list);
+      const cut = listCut(read, "query", "queries", { onMore: () => load(read) });
+      clear(slot).append(...[h("p", { class: "muted small" }, "Your own queries, newest first. Choose one to run it again over the same time range."), cut, list].filter(Boolean));
     } catch (err) {
       if (err && err.cancelled) return;
-      clear(slot).appendChild(errorPanel({ what: "Could not load your query history", error: err, onRetry: load, compact: true }));
+      clear(slot).appendChild(errorPanel({ what: "Could not load your query history", error: err, onRetry: () => load(), compact: true }));
     }
   }
 

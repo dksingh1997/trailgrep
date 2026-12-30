@@ -5,6 +5,7 @@
 
 import { h } from "../../lib/dom.js";
 import { formatAge, formatBytes, formatNumber } from "../../lib/format.js";
+import { everyPage } from "../../lib/listing.js";
 import { badge, button, emptyState, kvList, skeleton, table, tabs } from "../../components/index.js";
 import { catalog } from "./catalog.js";
 import { connectionStatus, formatSeconds, storageInfo } from "./model.js";
@@ -83,9 +84,12 @@ function connectedTab(ctx) {
     what: "Could not load connections",
     noun: "connections",
     skeleton: () => skeleton({ kind: "table", rows: 5 }),
-    load: () => ctx.api.listConnections({ limit: 500 }),
+    rows: ["connection", "connections"],
+    load: (from) => everyPage((query) => ctx.api.listConnections(query), { limit: 500, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
+      // Of a list that was not read to its end nothing is said of all connections.
+      const whole = !data || data.complete !== false;
       if (!items.length) {
         return emptyState({
           icon: "plug",
@@ -99,7 +103,7 @@ function connectedTab(ctx) {
       return h(
         "div",
         { class: "stack" },
-        h("p", { class: "muted small", role: "status" }, items.length + " connected" + (bad ? ", " + bad + " need attention" : ", all delivering or paused")),
+        h("p", { class: "muted small", role: "status" }, (whole ? items.length + " connected" : "Of the " + formatNumber(items.length) + " shown") + (bad ? ", " + bad + " need attention" : ", all delivering or paused")),
         connectedTable(items, ctx),
       );
     },
@@ -153,7 +157,9 @@ function storageTab(ctx) {
   return loader({
     what: "Could not load storage accounts",
     noun: "storage accounts",
-    load: () => ctx.api.listStorageAccounts(),
+    rows: ["storage account", "storage accounts"],
+    // The server gives 50 a page unless asked for more: the list is read to its end.
+    load: (from) => everyPage((...query) => ctx.api.listStorageAccounts(...query), { limit: null, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {
@@ -185,7 +191,8 @@ function backfillsTab(ctx) {
   return loader({
     what: "Could not load backfills",
     noun: "backfills",
-    load: () => ctx.api.listBackfills({ limit: 200 }),
+    rows: ["backfill", "backfills"],
+    load: (from) => everyPage((query) => ctx.api.listBackfills(query), { limit: 200, from }),
     draw: (data) => {
       const items = (data && data.items) || [];
       if (!items.length) {

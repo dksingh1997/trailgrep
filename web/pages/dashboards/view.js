@@ -8,6 +8,7 @@
 // may write takes ownership first.
 
 import { h, debounce } from "../../lib/dom.js";
+import { formatNumber } from "../../lib/format.js";
 import { apiRange, rangeLabel } from "../../lib/time.js";
 import { dataOutside, jumpOffer } from "../search/jump.js";
 import { badge, button, confirmByTyping, emptyState, form, input, modal, notice, select, toast, confirmDialog } from "../../components/index.js";
@@ -16,6 +17,18 @@ import { panelCard, panelIsEmpty } from "./panels.js";
 import { ONLY_OWNER, sharingBar, sharingDialog } from "./share.js";
 
 const VAR = "var.";
+
+// What a variable says when its choices are a part of the values: the server listed
+// the first of them (`truncated`, `total_options`), or the query that gives them was
+// stopped by a limit (`partial`). Null for a list that is whole.
+export function variableCutText(v) {
+  if (!v) return null;
+  const listed = (v.options || []).length;
+  const parts = [];
+  if (v.truncated) parts.push("The first " + formatNumber(listed) + (v.total_options ? " of " + formatNumber(v.total_options) : "") + " values are listed.");
+  if (v.partial) parts.push("The query of this list was stopped by a limit, so values may be missing.");
+  return parts.length ? parts.join(" ") : null;
+}
 
 export function variablesFromQuery(query) {
   const out = {};
@@ -83,7 +96,7 @@ export function render(context) {
   // The variables as the run reports them: options for lists, the value in use.
   function drawVars(list) {
     const shown = (list || []).filter((v) => v && v.name);
-    const key = JSON.stringify(shown.map((v) => [v.name, v.type, (v.options || []).length]));
+    const key = JSON.stringify(shown.map((v) => [v.name, v.type, (v.options || []).length, variableCutText(v)]));
     varBar.hidden = shown.length === 0;
     if (key === varsDrawn) return;
     varsDrawn = key;
@@ -93,7 +106,10 @@ export function render(context) {
         const current = vars[v.name] === undefined ? "" : vars[v.name];
         if ((v.options || []).length) {
           const options = (v.all ? [{ value: "__all", label: "All" }] : []).concat(v.options.map((o) => (typeof o === "object" ? { value: String(o.value), label: String(o.label || o.value) } : { value: String(o), label: String(o) })));
-          return select({ label, name: VAR + v.name, value: current || (v.all ? "__all" : options[0].value), options, onChange: (value) => setVar(v.name, value) });
+          const picker = select({ label, name: VAR + v.name, value: current || (v.all ? "__all" : options[0].value), options, onChange: (value) => setVar(v.name, value) });
+          // Choices that are a part of the values say so beside the list.
+          const cut = variableCutText(v);
+          return cut ? h("div", { class: "dashboards-var" }, picker, h("p", { class: "muted small", role: "note", dataset: { cut: "true" } }, cut)) : picker;
         }
         return input({ label, name: VAR + v.name, value: current, placeholder: v.all ? "All" : "", onInput: debounce((value) => setVar(v.name, value.trim()), 400) });
       }),

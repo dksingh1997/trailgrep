@@ -232,6 +232,14 @@ again. Nothing from a refused request is stored, so the sender must keep the eve
 until an answer of 200. The other errors carry no `Retry-After`, because sending the
 same request again would fail the same way.
 
+The other way round holds too: once the events of a request are stored, the answer is
+200. Something that goes wrong after that point, such as the server failing to write
+down when the connection last received events, is written to the server's log and
+made up with the connection's next request. It is not answered as an error, because a
+sender that repeats a request whose events are stored would have them indexed twice.
+The same is true of the Splunk HEC, OpenTelemetry and Elasticsearch-compatible
+endpoints and of the syslog listeners.
+
 ## Limits
 
 | Limit | Value |

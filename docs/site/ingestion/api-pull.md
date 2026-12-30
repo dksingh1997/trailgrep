@@ -146,7 +146,10 @@ Each run of a pull connection does this:
 4. The vendor is not asked again until the saved events are indexed.
 
 Because the position is saved with the events, a crash between two steps repeats work
-instead of losing events.
+instead of losing events. When a saved file is lost before it is indexed, the vendor is
+asked again from the position before that poll, and the events of that poll that are
+already indexed are left out of its answer; see "A landed object that is lost before
+it is indexed" in [Landed objects](landed-objects.md).
 
 The saved files hold the vendor's records unchanged. For that reason a bucket
 connection of the same source type reads files of those records that someone else

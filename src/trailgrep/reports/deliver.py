@@ -94,6 +94,31 @@ def _address(value: str) -> str:
     return parseaddr(value)[1]
 
 
+def _left_out(run: Mapping[str, Any]) -> List[str]:
+    """The lines of a message that say which parts of a run do not hold every row their
+    query returned, and which did not read every matching event: nothing when the run
+    is complete. Read from the run record, so the message and the record agree."""
+    lines = []  # type: List[str]
+    cut = [entry for entry in run.get("cut") or [] if isinstance(entry, Mapping)]
+    if cut:
+        lines.append("Not every row is in this report. These parts keep the rows up to "
+                     "their limit:")
+        lines += ["- %s: %s" % (" ".join(str(entry.get("title") or entry.get("id")).split()),
+                                summary.rows_said(entry.get("kept"), entry.get("of"),
+                                                  entry.get("at_least")))
+                  for entry in cut]
+        lines.append("")
+    partial = [entry for entry in run.get("incomplete") or [] if isinstance(entry, Mapping)]
+    if partial:
+        lines.append("This report is incomplete. These parts do not cover every matching "
+                     "event:")
+        lines += ["- %s: %s" % (" ".join(str(entry.get("title") or entry.get("id")).split()),
+                                " ".join(str(entry.get("message") or "").split()))
+                  for entry in partial]
+        lines.append("")
+    return lines
+
+
 def _email(config: Mapping[str, Any], body: Mapping[str, Any], run: Mapping[str, Any],
            files: Sequence[Mapping[str, Any]], subject: Optional[str], now: float) -> Request:
     total = sum(len(item["data"]) for item in files)
@@ -125,6 +150,7 @@ def _email(config: Mapping[str, Any], body: Mapping[str, Any], run: Mapping[str,
             "Run as: %s" % (run.get("ran_as") or "system"), ""]
     if body.get("description"):
         text[1:1] = [str(body["description"])]
+    text.extend(_left_out(run))
     text.append("Attached: %s" % ", ".join(item["name"] for item in files))
     message.set_content("\n".join(text) + "\n")
     for item in files:

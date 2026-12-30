@@ -137,6 +137,12 @@ as an empty list. `routes`, as a read shows it, can be sent back in place of the
 it is then the whole routing, and a condition taken out of it is removed. The console's
 form shows `min_severity` and `include_tags`; it keeps the other three and says so.
 
+The stored value is the one at the moment the change is written. When two people
+change one sink at the same moment, and one of them saves a filter while the other
+renames the sink without naming any filter, the filter stays, whichever of the two
+servers that share the data directory answered them. The rest of the sink is still
+whatever the later of the two requests sent.
+
 Three kinds of alert never reach a sink: alerts of a rule in `staging` status, alerts that
 the rule's `dedup` setting suppressed, and alerts for a disabled sink.
 
@@ -227,7 +233,9 @@ For three alerts below `critical`, the digest of this sink reads:
 A sink that sends records to a machine, such as the webhook sink, sends the full records
 of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.digest`.
 
-> **Warning** Held alerts are kept in the memory of the Trailgrep process. If the process stops before the window ends, the held alerts are not sent. They stay recorded as detections in Trailgrep.
+A held alert does not depend on the process staying alive. It is written to the metadata
+store before its delivery status becomes `queued`, and a process that starts after a
+restart or a kill goes on with the same window. See [After a restart](#after-a-restart).
 
 ## Rate limits
 
@@ -262,6 +270,81 @@ This sink allows a limited number of messages per minute. These alerts were reco
 
 Alerts that were held back are still recorded as detections. The limit changes what is
 sent, not what is detected.
+
+## After a restart
+
+Alerts that wait to be sent are written to the metadata store. They are not only in the
+memory of the process. That covers three places: the queue between rule evaluation and
+delivery, the open digest of a sink, and the alerts a rate limit held back for its
+summary.
+
+When the process is stopped, restarted or killed (`kill -9`, a crash, a container that is
+replaced), the process that next does the delivery work takes up what waited:
+
+| What waited | What the next process does |
+|---|---|
+| An alert in the queue | Delivers it. A sink that already has a delivery record for the alert is skipped |
+| An open digest | Goes on with the window the digest had. The digest is sent when that window ends, or at once when the window ended while no process ran. Alerts that arrive before then join it |
+| A digest or a summary that was being sent | Sends it again at once, with the same alerts in the same order |
+| Alerts held back by a rate limit | Sends the summary when the minute is over, or at once when it ended while no process ran |
+
+A process that is stopped in the normal way still sends its open digests before it ends.
+What it has no time left for stays in the store for the next start.
+
+Delivery is at least once. The delivery record of a digest or a summary and the removal
+of its alerts from the store are one transaction, so a message that was recorded as sent
+is not sent again. One case can repeat a message: the process is killed after the
+destination accepted the message and before the record was written. The repeat has the
+same content and the same idempotency key as the first message. The webhook, Tines and
+Torq sinks send that key in the `Idempotency-Key` header, so a receiver can drop the
+repeat. A destination that does not look at such a key can get the message twice.
+
+After the restart a destination that fails is handled as before: the retries of
+[Delivery and retries](#delivery-and-retries) run, and a message that still fails gets a
+`failed` delivery record and is not sent later.
+
+Alerts that waited for a sink that was deleted in the meantime are not sent. Each gets a
+delivery record with the status `failed` and the reason `unknown_sink`.
+
+What is written survives the kill of the process. It is a row of the metadata store like
+an alert or a delivery record, and is in every backup of that store.
+
+### Case messages
+
+Trailgrep also tells the sinks when a case is opened, when its status changes and when it
+gets an owner. A case message is routed, retried, held for a digest and recorded like an
+alert. Its delivery records have the rule id `trailgrep.case`.
+
+A case message does not go through the queue of alerts. It is written to the metadata
+store in the same transaction as the change of the case, and it stays there until a
+delivery record is written for every sink. The process that does the background work
+looks every 5 seconds and sends what waits, oldest first. This means:
+
+- A full alert queue does not hold a case message back. A case message never gets a
+  delivery record with the reason `queue_full`, and it is not counted as dropped.
+- A process that is killed loses no case message. The next process sends the message to
+  the sinks that have no delivery record for it. As with an alert, one message can
+  repeat: the message a destination had accepted when the process was killed before the
+  record was written. The repeat has the same idempotency key.
+- Without a kill a case message is sent once. If the store refuses a write after the
+  message went out, the message is not sent again. Only the missing write is tried again.
+- While the metadata store takes no writes, no case message is sent. The messages wait.
+  The server log says why the job `housekeeping.cases` failed, and the messages are sent
+  when the store takes writes again.
+- If a message went out and the store cannot take its delivery record, for example
+  because the database has no room left, the server log names the message and the sink.
+  The message is not sent again while the process runs.
+- With several processes on one data directory, only the process that holds the worker
+  lease sends case messages.
+
+One run of the job sends for at most 60 seconds. Then it ends, and the next run goes on
+with the messages that are left. `TRAILGREP_CASE_EVENTS_RUN_SECONDS` sets that time, from
+1 to 900 seconds. A sink that answers slowly therefore delays case messages, but the job
+never looks stuck.
+
+At most 10,000 case messages wait. If more than that wait, the oldest are removed and the
+server log says how many. If no sink is configured there is nobody to tell, and a case
+message is removed without a delivery record.
 
 ## Resolve notifications
 
@@ -458,8 +541,12 @@ https://events.pagerduty.com/v2/enqueue
 
 - No sink was tested against its live service. The tests check the exact request each sink
   builds, and the delivery engine with a fake transport and a fake clock.
-- Circuit breaker, rate limit, digest and duplicate state are kept in memory, per process.
-  They start empty after a restart and are not shared between several Trailgrep processes.
+- Circuit breaker state, the count of a rate limit and duplicate state are kept in memory,
+  per process. They start empty after a restart and are not shared between several
+  Trailgrep processes. Alerts that wait to be sent are in the metadata store. See
+  [After a restart](#after-a-restart).
+- The functions of `trailgrep.sinks`, called without the server, hold alerts in the memory
+  of the `DeliveryState` they are given. Only the server writes them to its store.
 - A sink connects directly. HTTP proxies are not supported.
 - An alert that fails for a sink after its retries is not retried later by the sink. It
   stays recorded in Trailgrep with its delivery records.

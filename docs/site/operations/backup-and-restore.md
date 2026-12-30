@@ -48,6 +48,14 @@ The backup /srv/backups/trailgrep-backup.tar.gz is complete: written 2026-12-24T
 Both outputs are real. They come from the command run on the data directory of a small
 test server that had one user and one API key; the folder names are replaced.
 
+The check holds the file to everything a restore holds it to: the checksums, SQLite's
+integrity check, the manifest, and the store schema this build can open. A file it
+calls complete is one that `trailgrep restore` takes into an empty data directory. A
+backup written by a newer Trailgrep fails the check with exit status 1, as it fails
+the restore. The index prefix is a matter of where you restore, not of the file: for
+another prefix the check passes and prints a warning that says a restore refuses the
+backup there.
+
 ## The backup command
 
 `trailgrep backup <file>` works on the data directory itself, so run it on the machine
@@ -55,8 +63,25 @@ that holds it, as the user the server runs as. It refuses to work through
 `--api-url`.
 
 - It finds every SQLite database in the data directory, in sub-folders too, by the
-  first bytes of the file and not by its name. A database a later version adds is
-  therefore included without a change to the command.
+  first bytes of the file. A database a later version adds is therefore included
+  without a change to the command.
+- It follows links. A database that was moved to another disk and linked back, and a
+  database in a folder that was, is in the backup under the name it has in the data
+  directory, as the server opens it. A restore writes it as a file of its own. A link
+  that leads back to a folder it is in is not walked again. A link that leads nowhere,
+  as when a disk is not mounted, stops the command: what it led to may have been a
+  database.
+- A file that has the name of a database has to be one. That is a file named
+  `trailgrep.db`, `detect.db`, `reports.db`, `connections.db` or `ingest.db`, and a
+  file whose name ends in `.db`, `.sqlite` or `.sqlite3`, anywhere in the data
+  directory. When such a file does not start as a SQLite database does, or is empty,
+  the command stops, names it and writes nothing: it is a database that is damaged,
+  and a backup without it would still pass its check. The same holds for a file of any
+  name whose first sixteen bytes were overwritten while the rest of a database's
+  header is still there, for a `-wal`, `-shm` or `-journal` file of such a name whose
+  database is gone, and for a folder or a pipe that has such a name. Restore the data
+  directory from the last good backup, or move the file out of the data directory when
+  it is something else.
 - It stops, names the file or the folder and writes nothing when it cannot read one in
   the data directory: such a file may be a database, and a backup without it would
   still pass its check. Make it readable to the user that runs the backup, or move it
@@ -65,14 +90,24 @@ that holds it, as the user the server runs as. It refuses to work through
   each copy is the database as it was at one moment.
 - It runs SQLite's integrity check on each copy. A copy that fails stops the backup
   and nothing is written.
+- It lists the data directory again after the copies and takes a database that
+  appeared meanwhile. After five such passes with new databases each time it stops.
 - It writes the copies and a manifest into one `tar` file, compressed unless the name
-  ends in `.tar`. The file appears under its name only when it is complete, with
-  permissions that let only its owner read it.
+  ends in `.tar`. Then it reads that file back and checks it as
+  `trailgrep restore --check` does, and has it written to the disk. Only then does the
+  file appear under its name, with permissions that let only its owner read it.
 - It refuses to replace a file that exists. Pass `--force` to replace it.
+- With `--force` it still refuses to replace a backup that holds a database the new one
+  would not hold, and names that database. The earlier backup is then the last one
+  that has it. When the database was removed on purpose, move the earlier backup to
+  another name or write the new one to another file.
+
+Whenever the command stops, the file that was under the name before is unchanged.
 
 The manifest (`manifest.json` in the file) records the Trailgrep version, the SQLite
-version, the version of the store schema, and for each database its size, its SHA-256
-checksum and its own schema version. `trailgrep backup <file> --json` prints it.
+version, the version of the store schema, the databases the data directory held
+(`databases_found`), and for each database its size, its SHA-256 checksum and its own
+schema version. `trailgrep backup <file> --json` prints it.
 
 It also records `engine_index_prefix`: what the deployment puts before its index names
 in the engine (`TRAILGREP_ENGINE_INDEX_PREFIX`, by default `trailgrep-`). The events are not
@@ -108,9 +143,10 @@ trailgrep backup --data-dir /srv/trailgrep --every 300 --force /recovery/latest.
 
 The command takes the first snapshot immediately, reopens the archive, checks the
 database checksums and SQLite integrity, and syncs the file before publishing it by
-rename. If verification fails, the last good file stays in place. Failures go to
-standard error. Each attempt is followed by the requested delay. Monitor the age of
-the last successful snapshot and keep historical copies as well.
+rename. If verification fails, or a database of the data directory cannot be copied,
+the last good file stays in place. Failures go to standard error. Each attempt is
+followed by the requested delay. Monitor the age of the last successful snapshot and
+keep historical copies as well.
 
 Recovery is manual. Stop both server processes, check the archive with
 `trailgrep restore /recovery/latest.tar.gz --check` and follow the restore procedure
@@ -153,11 +189,19 @@ It refuses, and changes nothing, when:
 - the data directory is not empty and `--force` was not given;
 - the file is not a Trailgrep backup, or a database in it does not match the checksum or
   the size in the manifest, or fails SQLite's integrity check;
+- the file does not agree with its manifest: the manifest names a database the file
+  lacks, the file holds one the manifest does not name, a database is there twice, or
+  the manifest says the data directory held a database that is not in the file;
+- the file names no database, or holds no `trailgrep.db`;
 - the backup was written by a newer Trailgrep: its store schema is newer than this build
   knows. The version is read from the database in the file, not only from the
   manifest;
 - the backup was made under another index prefix than `TRAILGREP_ENGINE_INDEX_PREFIX`
-  says where you run the command, and `--force` was not given.
+  says where you run the command, and `--force` was not given;
+- another restore is at work in the same data directory;
+- with `--force`: a file or a folder in the data directory cannot be read, or a link in
+  it leads nowhere (it may be or hold a database of the state to replace), or a
+  database to move aside is on another file system, behind a link.
 
 A data directory that is in use answers:
 
@@ -165,9 +209,18 @@ A data directory that is in use answers:
 trailgrep: The data directory /srv/data is not empty (it holds lookup-assets.csv, trailgrep.db, trailgrep.db-shm and more). Restoring would replace a server's state. Restore into an empty folder, or stop the server and pass --force; what is replaced is then kept in a replaced-<time> folder inside the data directory.
 ```
 
-With `--force`, the databases that are replaced are moved, with their `-wal` and
-`-shm` files, into a `replaced-` folder inside the data directory. Other files are
-left where they are:
+With `--force`, every database of the data directory is moved, with its `-wal` and
+`-shm` files, into a `replaced-` folder inside the data directory: the databases the
+backup replaces, and those it does not hold. A database that was first written after
+the backup was made would otherwise stay in use beside the restored ones, and the
+server would start in a state that never existed. The command names each database it
+moved that is not in the backup. A damaged database and a link to one are moved the
+same way. Other files are left where they are.
+
+The folder is a new one every time: `replaced-<time>`, and `replaced-<time>-2` and so
+on when that name is taken, as for a second restore in the same second or a restore
+that is run again after one that failed part way. What an earlier restore set aside is
+never written over:
 
 ```text
 Restored 1 database into /srv/data from a backup written 2026-12-24T07:14:21Z.
@@ -188,8 +241,8 @@ trailgrep: /srv/backups/trailgrep-backup.tar.gz was made by a deployment whose i
 
 With `--force` the databases are restored and the command ends with a warning that the
 prefixes differ. `trailgrep restore <file> --check` prints the same warning without
-writing anything. A backup made before the prefix was recorded is restored without
-this check.
+writing anything, and adds that a restore refuses the backup in that environment. A
+backup made before the prefix was recorded is restored without this check.
 
 A backup from an older Trailgrep is accepted. The server brings its schema up to date
 when it starts; see [Upgrading](upgrading.md).
@@ -251,8 +304,8 @@ backup is the only copy.
 
 1. Stop the server.
 2. Run `trailgrep restore <file>` for the data directory. On a new machine the folder is
-   empty. Where an old state is still there, add `--force`; the old databases and
-   their `-wal` and `-shm` files are moved aside.
+   empty. Where an old state is still there, add `--force`; every old database, also
+   one the backup does not hold, is moved aside with its `-wal` and `-shm` files.
 3. Start the server with the **same** secret key as when the backup was made.
 4. Check `GET /v1/status`: `store.schema_version` is the version you expect and
    `services.missing` is empty.
@@ -428,6 +481,18 @@ page says about that case follows from how ingested files are recorded.
   scheduler, or with the systemd timer in `deploy/systemd`.
 - The backup holds the SQLite databases only. Lookup table files, collected objects and
   the index are not in it, and neither is the secret key.
+- A database behind a link is copied through the link. What else is in a linked folder
+  is counted with the other files, and a linked folder that is very large is walked
+  in full.
+- A damaged database is known by its name, or by what is left of its header. A file
+  whose name does not end as a database file's does, and whose header is destroyed
+  beyond its first sixteen bytes, cannot be told from any other file: it is counted
+  with the other files the command says it did not take. A backup that would replace
+  one that holds it is still refused.
+- A backup that is killed part way leaves a hidden folder beside the backup file, with
+  the copies it had made, readable by its owner only. The earlier backup is untouched.
+  The next backup into that folder removes it once nothing was put into it for a day
+  (`TRAILGREP_BACKUP_LEFTOVER_SECONDS`, from 60 seconds to 30 days).
 - Each database is consistent in itself. Two databases are copied one after the other,
   not at the same instant.
 - A backup is not encrypted. It holds password hashes, hashes of API keys and encrypted

@@ -29,6 +29,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from trailgrep.core import TimeError, UTC, parse_rfc3339
+from trailgrep.query.predicate import rfc3339_micros
 
 NORMALISED_FIELD = "ecs"
 #: At most this many events of one engine request have their lag measured.
@@ -75,6 +76,26 @@ def _epoch(text: Any) -> Optional[float]:
         return parse_rfc3339(text).timestamp()
     except TimeError:
         return None
+
+
+def _newest_time(events: Iterable[Dict[str, Any]]) -> Optional[str]:
+    """The `_time` of the newest of these events, as it is written; None when none of
+    them carries a time.
+
+    Newest is by the instant, read as an engine reads `_time` (`rfc3339_micros`: RFC
+    3339 text, where no zone is UTC; a number is no time of an event). The greatest
+    text is not the newest time: a whole second reads later than its own fractions, a
+    time with an offset reads by its local clock, and a `_time` that is no time at all
+    reads later than a year and would hide every real time of the request."""
+    newest: Optional[int] = None
+    found: Optional[str] = None
+    for event in events:
+        text = event.get("_time")
+        if isinstance(text, str):
+            micros = rfc3339_micros(text)
+            if micros is not None and (newest is None or micros > newest):
+                newest, found = micros, text
+    return found
 
 
 class MeteredEngine(object):
@@ -189,9 +210,7 @@ class MeteredEngine(object):
         indexed = max(0, total - rejected)
         if rejected:
             size = size * indexed // total
-        newest_text = max((event.get("_time") for event in held
-                           if isinstance(event.get("_time"), str)), default=None)
-        newest = _epoch(newest_text)
+        newest = _epoch(_newest_time(held))
         lags: List[float] = []
         times: List[Tuple[Optional[float], Optional[float]]] = []
         if self._clock is not None:

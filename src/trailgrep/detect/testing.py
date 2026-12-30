@@ -7,35 +7,60 @@
 A test feeds `events` to the rule as if they had been ingested and evaluates the rule
 once at `now` over `[now - window, now)` (docs/spec/detections.md, section 1).
 
-- A plain query rule is evaluated in memory: filter, then stages. This is the same
-  computation as `trailgrep.rulepacks.check`, so the two always agree.
+- A plain query rule is evaluated in memory: filter, then stages over the events newest
+  first by their instant. This is the same computation as `trailgrep.rulepacks.check`,
+  so the two always agree.
 - A rule whose query has `let`, a subquery or a set runs through `trailgrep.query.execute`
   against a `FakeEngine` that holds the test's events. A test may add `lookups:
   {table: [rows]}` and an event may say which index it is in with `_index`.
 - A correlation rule's test lists `detections` (`{_time, rule_id, entity}`; the entity
   value may also be given under the rule's entity field or in `group`). Raw events in
   `events` are first run through the member rules found in the same rule set, minute by
-  minute, and what those raise is correlated.
+  minute, and what those raise is correlated. That takes one evaluation of the members
+  for every minute from the oldest event to `now`; a test that would need more of them
+  than `MAX_TEST_TICKS` is not run in part: it fails and says how many it needs.
 """
 
 from __future__ import annotations
 
 import copy
 import dataclasses
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from trailgrep.core.timeutil import epoch_seconds, parse_rfc3339
 from trailgrep.query import ast, compile_predicate, run_stages
+from trailgrep.query.stages import newest_first_key
 
 from .alerting import epoch, group_records, group_text
 from .correlation import correlate
 from .rules import Rule
 
 __all__ = ["run_rule_tests", "run_rule_test", "fire", "needs_engine", "TestReport",
-           "TestResult", "MAX_TEST_EVENTS"]
+           "TestResult", "MAX_TEST_EVENTS", "MAX_TEST_TICKS"]
 
 MAX_TEST_EVENTS = 10000
+#: The most evaluation times at which the member rules of a correlation rule are run
+#: over the raw events of one test: `TRAILGREP_DETECT_TEST_TICKS`, from 1 to 1,000,000.
+#: With members that run every minute the default is 83 hours and 20 minutes between
+#: the oldest event and `now`.
+TEST_TICKS_VARIABLE = "TRAILGREP_DETECT_TEST_TICKS"
+DEFAULT_TEST_TICKS = 5000
+
+
+def _test_ticks() -> int:
+    """`TRAILGREP_DETECT_TEST_TICKS`, read once when the program starts: the default
+    when it is not set or is no whole number, and never outside 1 to 1,000,000."""
+    text = os.environ.get(TEST_TICKS_VARIABLE, "").strip()
+    try:
+        found = int(text) if text else DEFAULT_TEST_TICKS
+    except ValueError:
+        found = DEFAULT_TEST_TICKS
+    return max(1, min(found, 1000000))
+
+
+MAX_TEST_TICKS = _test_ticks()
 _ENGINE_NODES = (ast.Subquery, ast.InSet, ast.ToScalar, ast.TableVar, ast.Var, ast.LookupTable)
 
 
@@ -159,7 +184,9 @@ def _in_memory(rule: Rule, events: Sequence[Dict[str, Any]], now: float,
         stamp = parse_rfc3339(str(when)).timestamp()
         if now - rule.window <= stamp < now and predicate(event):
             kept.append(event)
-    kept.sort(key=lambda item: str(item.get("_time")), reverse=True)
+    # Newest first, as a search hands the events to the stages: by the instant, not by
+    # the text of `_time` (`newest_first_key`). `trailgrep.rulepacks.check` does the same.
+    kept.sort(key=newest_first_key, reverse=True)
     result = run_stages(kept, rule.parsed.stages, lookups, now)
     return result.records(), result.is_table
 
@@ -185,7 +212,9 @@ def fire(rule: Rule, events: Sequence[Dict[str, Any]], now: float,
 def _simulate_members(members: Sequence[Rule], events: Sequence[Dict[str, Any]], now: float,
                       lookups: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Detections the member rules raise for raw events, evaluated on their own schedule
-    from the first event up to `now`."""
+    from the first event up to `now`: every evaluation time, or none. A test that needs
+    more of them than `MAX_TEST_TICKS` raises `ValueError` before anything is evaluated,
+    so that no verdict is made from the oldest part of its events."""
     from trailgrep.engine.fake import FakeEngine
     from .evaluator import Evaluator
     from .store import DetectionStore
@@ -203,11 +232,18 @@ def _simulate_members(members: Sequence[Rule], events: Sequence[Dict[str, Any]],
     evaluator = Evaluator(list(members), store, engine, mode="scheduled", lookups=lookups)
     step = min([rule.every for rule in members] or [60])
     moment = (int(min(times)) // step) * step + step
-    ticks = 0
-    while moment <= now and ticks < 5000:
+    needed = (int(now) - moment) // step + 1 if moment <= now else 0
+    if needed > MAX_TEST_TICKS:
+        raise ValueError(
+            "the events span %s evaluation times of the member rules (every %d seconds "
+            "from the oldest event to `now`), and one test runs at most %s of them (%s). "
+            "The members were not evaluated, so the test has no verdict. Move the oldest "
+            "event closer to `now`, give what the members raise as `detections`, or raise "
+            "the limit." % (format(needed, ","), step, format(MAX_TEST_TICKS, ","),
+                            TEST_TICKS_VARIABLE))
+    while moment <= now:
         evaluator.tick(float(moment))
         moment += step
-        ticks += 1
     problems = ["%s: %s" % (rule_id, info.get("error")) for rule_id, info in
                 sorted(evaluator.errors.items())]
     if problems:
