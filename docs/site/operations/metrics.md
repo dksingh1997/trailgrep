@@ -139,6 +139,9 @@ The server itself:
 | `trailgrep_scheduler_job_lag_seconds` | gauge | `job` | The same, for each job |
 | `trailgrep_scheduler_job_runs_total`, `trailgrep_scheduler_job_failures_total`, `trailgrep_scheduler_job_skipped_total` | counter | `job` | Runs of each job, runs that raised, and times a job came due while its last run was still going |
 | `trailgrep_scheduler_loop_errors_total` | counter | | Errors of the scheduler's own loop, apart from the jobs it runs. The loop goes on after each |
+| `trailgrep_platform_watchdog_running` | gauge | | 1 when the thread of the [platform watchdog](health.md) is alive. Absent without the health service |
+| `trailgrep_platform_watchdog_expected` | gauge | | 1 when this process is meant to run the platform watchdog: it holds the worker lease. 0 in a standby |
+| `trailgrep_platform_watchdog_start_failures_total` | counter | | Starts of the watchdog's thread that the system refused. The server asks again until the watchdog runs |
 | `trailgrep_query_job_workers`, `trailgrep_query_job_workers_missing` | gauge | | Worker threads of [query jobs](../query/saved-and-jobs.md) that are alive, and how many fewer that is than there should be |
 | `trailgrep_query_job_worker_restarts_total`, `trailgrep_query_job_worker_errors_total` | counter | | Worker threads that had ended and were replaced, and query jobs that ended as failed because their worker met an error nobody foresaw |
 | `trailgrep_query_job_store_errors_total` | counter | | Reads and writes of the state of a query job that failed |
@@ -169,6 +172,7 @@ Histograms use the buckets 5 ms, 10 ms, 25 ms, 50 ms, 100 ms, 250 ms, 500 ms, 1 
 |---|---|
 | `trailgrep_engine_up == 0` | Searches, rules and ingest are failing |
 | `trailgrep_scheduler_running == 0` where `trailgrep_scheduler_expected == 1`, or `trailgrep_scheduler_lag_seconds` above a few minutes | Rules are not evaluated and sources are not collected. A standby has both at 0: it is not meant to run the scheduler |
+| `trailgrep_platform_watchdog_running == 0` where `trailgrep_platform_watchdog_expected == 1` | The server does not watch itself: a scheduler that stops is not reported. The server keeps asking for the watchdog's thread |
 | `trailgrep_audit_writer_consecutive_failures > 0` | Actions are going unrecorded |
 | `trailgrep_audit_backlog_events` that keeps growing | Audit events are saved but do not reach the index |
 | `trailgrep_sysindex_request_seconds` above the request limit, or `trailgrep_sysindex_stalls_total` that grows | The engine does not answer the writer of the built-in indexes |

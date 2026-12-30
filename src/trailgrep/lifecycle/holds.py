@@ -32,6 +32,10 @@ the gate of that index held (`gate`), and reads the record again once it has the
   in `service`) looks at the hold and sends;
 - a change of the record (`IndexManager.update`, `IndexManager.create`,
   `retention.apply`) reads it, tells the engine and writes it;
+- whatever makes an index that is missing on its way to something else, a connection
+  or the built-in indexes at the start of the server (`retention.create_index`), reads
+  the record and decides from it which retention period the engine is given: none
+  under hold;
 - the removal of the demo (`demo.content.remove`) deletes the demo's own indexes: it
   takes the gates of all of them (`gates`) before it removes anything, and looks at
   their holds with the gates held.

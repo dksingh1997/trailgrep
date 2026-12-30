@@ -43,6 +43,20 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
     """One level of the key space: `(child prefixes, objects)` directly under `prefix`.
 
     A child prefix ends with `/`. At most a page of objects is returned (1000 for S3).
+    `read_level` also says whether the level holds more than was read.
+    """
+    children, objects, _ = read_level(store, prefix)
+    return children, objects
+
+
+def read_level(store: ObjectStore, prefix: str
+               ) -> Tuple[List[str], List[ObjectInfo], bool]:
+    """`list_level` with a third value: True when the store has more under `prefix`
+    than was read, so that child prefixes and objects may be missing from the answer.
+
+    S3 answers one page of 1000 entries and says when there are more. A folder is
+    read whole. Any other store is read from the start of its listing for
+    `GENERIC_SCAN` keys: a child prefix that sorts after those keys is not seen.
     """
     if isinstance(store, S3Store):
         page = store.client.list_objects_v2(Bucket=store.bucket, Prefix=store.prefix + prefix,
@@ -53,7 +67,7 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
                               etag=str(item.get("ETag", "")).strip('"'),
                               last_modified=item["LastModified"])
                    for item in page.get("Contents") or () if item["Key"][skip:]]
-        return sorted(children), objects
+        return sorted(children), objects, bool(page.get("IsTruncated"))
     if isinstance(store, LocalStore):
         folder_key, _, partial = prefix.rpartition("/")
         folder_key = folder_key + "/" if folder_key else ""
@@ -63,7 +77,7 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
             with os.scandir(folder) as scan:
                 entries = sorted(scan, key=lambda entry: entry.name)
         except (FileNotFoundError, NotADirectoryError):
-            return [], []
+            return [], [], False
         for entry in entries:
             if not entry.name.startswith(partial):
                 continue
@@ -76,16 +90,21 @@ def list_level(store: ObjectStore, prefix: str) -> Tuple[List[str], List[ObjectI
                     key=folder_key + entry.name, size=stat.st_size,
                     etag="%x-%x" % (stat.st_size, stat.st_mtime_ns),
                     last_modified=datetime.fromtimestamp(stat.st_mtime, timezone.utc)))
-        return children, objects
+        return children, objects, False
     # Any other store: read the start of the listing and cut the keys at the next `/`.
+    # One key more than is used is asked for: it says whether the listing goes on.
     children_set, objects = set(), []
-    for info in itertools.islice(store.list(prefix), GENERIC_SCAN):
+    cut = False
+    for number, info in enumerate(itertools.islice(store.list(prefix), GENERIC_SCAN + 1)):
+        if number >= GENERIC_SCAN:
+            cut = True
+            break
         rest = info.key[len(prefix):]
         if "/" in rest:
             children_set.add(prefix + rest.split("/", 1)[0] + "/")
         else:
             objects.append(info)
-    return sorted(children_set), objects
+    return sorted(children_set), objects, cut
 
 
 def suggest_prefix(keys: List[str]) -> str:
@@ -147,6 +166,9 @@ def discover(store: ObjectStore, prefix: str = "") -> Dict[str, Any]:
     Returns `prefixes` (one entry per first-level prefix, each with the `source_types`
     seen under it), `suggestions` (every recognised or guessed source type with the
     prefix to use, best first) and `scanned` (how much was looked at).
+    `scanned.truncated` is true when not everything was looked at: the budget of list
+    calls ran out, the walk stopped at `MAX_DEPTH`, or a level held more than one
+    read of it returns (`read_level`), so a prefix may be missing from the answer.
     """
     patterns = [(re.compile(source.key_regex), source) for source in list_sources()
                 if source.key_regex]
@@ -164,7 +186,8 @@ def discover(store: ObjectStore, prefix: str = "") -> Dict[str, Any]:
             truncated = True
             break
         calls += 1
-        children, objects = list_level(store, current)
+        children, objects, cut = read_level(store, current)
+        truncated = truncated or cut
         if depth == 0:
             for child in children:
                 hits.setdefault(child, {})
@@ -275,4 +298,4 @@ def newest_objects(store: ObjectStore, prefix: str, accept: Callable[[str], bool
     return found[:want]
 
 
-__all__ = ["discover", "list_level", "newest_objects", "suggest_prefix"]
+__all__ = ["discover", "list_level", "newest_objects", "read_level", "suggest_prefix"]

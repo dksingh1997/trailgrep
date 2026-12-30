@@ -45,6 +45,9 @@ principal (rule evaluation, health checks).
 ## 3. Routes
 
 `trailgrep/api/routes/<feature>.py` defines `register(router)`; `load_all` finds it.
+A module that fails to load is skipped and named in the status and at the start. The
+server does not start when no route module is found at all (the folder cannot be
+read) or when `core` or `auth` fails: it would answer 404 to every sign-in.
 
 ```python
 from trailgrep.api import ApiError, Response

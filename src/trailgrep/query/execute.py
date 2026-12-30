@@ -18,7 +18,9 @@ Steps:
    - scan (everything else): read matching events up to `max_scan`, run every stage in memory.
 
 Access control: `restrict` and `allowed_indexes` apply to the main query and to every
-subquery, at every depth. Nothing in a query can widen them.
+subquery, at every depth. Nothing in a query can widen them. `mask` hides fields: it is
+applied to the events as they were read, before a stage or a subquery can move a value
+to a name the mask does not know (`_seen`).
 
 `limit` caps the events returned, for any size of limit: pages are read until that many
 events are found, the range is exhausted or `max_scan` hits were read. A table (the output
@@ -269,8 +271,11 @@ class _Context(object):
     def __init__(self, engine: Any, start: Optional[int], end: Optional[int], max_scan: int,
                  lookups: Optional[Dict[str, Any]], now: Any, restrict: Any,
                  allowed_indexes: Optional[Iterable[str]],
-                 asked_indexes: Optional[Iterable[str]] = None, plan_only: bool = False) -> None:
+                 asked_indexes: Optional[Iterable[str]] = None, plan_only: bool = False,
+                 mask: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
         self.engine = engine
+        #: An event as the caller may see it (`execute`'s `mask`), or None: see `_seen`.
+        self.mask = mask
         #: The index patterns as the user wrote them, when the caller resolved them itself.
         self.asked = None if asked_indexes is None else tuple(asked_indexes)
         #: Decide how the main query would run and stop there (`explain`).
@@ -1343,14 +1348,53 @@ def _events_needed(stages: Tuple[Any, ...], limit: int) -> Optional[int]:
     return None if table else limit + 1
 
 
+#: Stages that read the leaves of the fields they name and nothing else of an event. They
+#: cannot hand on a value that lies below a name: `eval u = user` is null when `user` is an
+#: object, `fields user` an empty column, and a join or a lookup adds the columns of its
+#: table and reads one leaf of the event. `rename` is not one of them: it moves whatever
+#: the name holds, an object with everything in it. A stage that is not listed here,
+#: one newer than this list too, is taken to move values.
+_LEAVES_ONLY = (ast.Stats, ast.Timechart, ast.Top, ast.Sort, ast.Head, ast.Tail, ast.Where,
+                ast.Eval, ast.Dedup, ast.Rex, ast.Fields, ast.Lookup, ast.Join)
+#: How many events are masked between two looks at the deadline of the search.
+_MASK_RUN = 1024
+
+
+def _moves_values(stages: Iterable[Any]) -> bool:
+    """Can one of these stages put a value under another name without naming the field
+    that holds it? See `_LEAVES_ONLY`."""
+    return any(not isinstance(stage, _LEAVES_ONLY) for stage in stages)
+
+
+def _seen(context: _Context, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The events as the caller may see them: each one through `execute`'s `mask`.
+
+    A mask names paths, and a path is where a value lies in the stored event. So the
+    mask is applied here, to the events as they were read, before anything can move a
+    value: a stage that moves the object above a hidden field (`rename user as u`), and
+    the table a subquery hands on with whole events in it (a `join`, a `let`, a set,
+    `toscalar`). Removing hidden fields from the result afterwards, by name, finds
+    nothing under the new name. Without a mask the events are returned as they are."""
+    mask = context.mask
+    if mask is None or not events:
+        return events
+    shown: List[Dict[str, Any]] = []
+    for first in range(0, len(events), _MASK_RUN):
+        searchguard.check()
+        shown.extend(mask(event) for event in events[first:first + _MASK_RUN])
+    return shown
+
+
 def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes: List[str],
                   start: Optional[int], end: Optional[int], limit: int, complete: bool,
                   patterns: Tuple[Any, ...] = (), plan_only: bool = False,
-                  engine_only: bool = False, after: Any = None) -> Result:
+                  engine_only: bool = False, after: Any = None, inner: bool = False) -> Result:
     """Run a filter and its stages on these indexes. With `engine_only`, no event is read:
     when the engine cannot aggregate the first stage, the result has no table, `pushdown`
     is false and the notes say why. `after`: see `execute`; only for a query without
-    stages."""
+    stages. `inner`: this is a subquery, whose result is handed on inside the query; its
+    events are masked here (`_seen`), as nothing masks them later. The events the main
+    query returns are masked by the caller that gave the mask."""
     unshared: List[str] = []  # why a group by `_index` is not one aggregation per index
     key = _index_key(stages[0]) if stages and indexes and not engine_only else None
     if key is not None and len(indexes) > MAX_INDEX_AGGREGATIONS:
@@ -1420,7 +1464,7 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
         want = min(limit, max(int(stages[0].n), 0)) if head_only else limit
         scan = _read_events(context, indexes, compiled.es_query, start, end, verify, want,
                             None if stages else after)
-        result.events = scan.events
+        result.events = _seen(context, scan.events) if inner else scan.events
         if not stages:
             result.cursor = scan.cursor
         meta["matched"] = len(scan.events)
@@ -1468,6 +1512,9 @@ def _run_resolved(context: _Context, node: Any, stages: Tuple[Any, ...], indexes
     # for each row needs that many events, not every event that matches.
     scan = _read_events(context, indexes, compiled.es_query, start, end, verify,
                         _events_needed(stages, limit))
+    if inner or _moves_values(stages):
+        # Before a stage can move a hidden value to a name the mask does not know.
+        scan.events = _seen(context, scan.events)
     table = run_stages(scan.events, stages, context.lookups, context.now)
     result.columns, result.rows, result.events = table.columns, table.rows, table.events
     if result.events is not None:
@@ -1498,13 +1545,14 @@ def _run_query(context: _Context, query: Any, start: Optional[int], end: Optiona
     patterns = context.asked if main and context.asked is not None else tuple(query.indexes or ())
     return _run_resolved(context, node, stages, indexes, start, end, limit, complete,
                          patterns, context.plan_only and main,
-                         after=context.after if main else None)
+                         after=context.after if main else None, inner=not main)
 
 
 def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], limit: int = 100,
             max_scan: int = 200000, lookups: Optional[Dict[str, Any]] = None, now: Any = None,
             restrict: Any = None, allowed_indexes: Optional[Iterable[str]] = None,
-            asked_indexes: Optional[Iterable[str]] = None, after: Any = None) -> Result:
+            asked_indexes: Optional[Iterable[str]] = None, after: Any = None,
+            mask: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> Result:
     """Run a parsed query and return a `Result` with every `meta` field filled.
 
     start, end: the time range in epoch seconds (start inclusive, end exclusive), or None.
@@ -1525,10 +1573,18 @@ def execute(query: Any, engine: Any, start: Optional[int], end: Optional[int], l
         `limit` without losing or repeating an event, also among events that share a
         timestamp. `meta["matched"]` then counts the events of this read only. Only for a
         query without stages; anything else is a QueryError.
+    mask: for a caller who may not see every field (access control): a function that
+        takes an event as it was read and returns it as the caller may see it. It is
+        applied to the events of every subquery, at every depth, and to the events of
+        the main query before a stage that can move a value to another name (`_seen`,
+        `_LEAVES_ONLY`). The events and the table that are returned are NOT masked
+        here: the caller masks its result by name, as it must for the columns the
+        engine aggregated. The filter is answered on the stored events; a caller with
+        a mask refuses a filter that names a hidden field before it comes here.
     """
     began = time.monotonic()
     context = _Context(engine, start, end, max_scan, lookups, now, restrict, allowed_indexes,
-                       asked_indexes)
+                       asked_indexes, mask=mask)
     if after is not None:
         if getattr(query, "stages", None) or _cursor(after) is None:
             raise QueryError("`after` continues a query without stages and takes the "
@@ -1585,7 +1641,9 @@ def _engine_times(result: Result) -> None:
 def explain(query: Any, engine: Any, start: Optional[int], end: Optional[int],
             max_scan: int = 200000, lookups: Optional[Dict[str, Any]] = None, now: Any = None,
             restrict: Any = None, allowed_indexes: Optional[Iterable[str]] = None,
-            asked_indexes: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+            asked_indexes: Optional[Iterable[str]] = None,
+            mask: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None
+            ) -> Dict[str, Any]:
     """How `execute` would run this query with the same arguments, without reading events
     and without aggregating:
 
@@ -1602,9 +1660,10 @@ def explain(query: Any, engine: Any, start: Optional[int], end: Optional[int],
     aggregation itself runs: a list of groups cut at its size limit (then `execute` reads
     rows when there are at most `max_scan` of them) and an engine that refuses the request.
     For a filter with terms on group-by keys that are asked of the groups, the aggregation
-    is run here too: only it shows whether a key holds a list in some event."""
+    is run here too: only it shows whether a key holds a list in some event. `mask` is
+    `execute`'s: the subqueries that are run hand on what that caller may see."""
     context = _Context(engine, start, end, max_scan, lookups, now, restrict, allowed_indexes,
-                       asked_indexes, plan_only=True)
+                       asked_indexes, plan_only=True, mask=mask)
     meta = _run_query(context, query, start, end, 0, 0, {}, False).meta
     return {"plan": meta.get("plan", "events"), "pushdown": bool(meta.get("pushdown")),
             "exact": bool(meta.get("exact")), "indexes": list(meta.get("indexes") or ()),

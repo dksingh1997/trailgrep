@@ -68,6 +68,7 @@ def make_alert(app, **changes):
             "notes": [{"id": "n1", "author": "dana", "text": "Looking at this.",
                        "time": "2026-12-24T09:40:00.000Z"}]}
     body.update(changes)
+    body.setdefault("time", body["created_at"])  # as the product stores an alert
     return app.store.create("alerts", body).id
 
 

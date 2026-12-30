@@ -7,6 +7,7 @@
 import { h, clear } from "../../lib/dom.js";
 import { formatAge, formatNumber, plural } from "../../lib/format.js";
 import { everyPage } from "../../lib/listing.js";
+import { stageNames } from "../../lib/query/tokenize.js";
 import { printable } from "../../lib/safe.js";
 import { rangeLabel } from "../../lib/time.js";
 import { button, emptyState, errorPanel, listCut, modal, skeleton } from "../../components/index.js";
@@ -15,12 +16,15 @@ import { historyRows } from "./model.js";
 const HOW = { export: "exported", job: "run as a job" };
 
 // "Last 24 hours · run 3 times · 435 events · 5 minutes ago"
+// The server remembers how many events the filter matched. Behind a stage (`| where`,
+// `| head 10`, `| stats`) that is not what the query gave, and the line says whose count
+// it is.
 export function historyFacts(row) {
   const out = [];
   if (row.range) out.push(rangeLabel(row.range));
   if (row.runs > 1) out.push("run " + formatNumber(row.runs) + " times");
   if (HOW[row.how]) out.push(HOW[row.how]);
-  if (row.matched !== null) out.push(plural(row.matched, "event", "events"));
+  if (row.matched !== null) out.push((stageNames(row.text || "").length > 0 ? "the filter matched " : "") + plural(row.matched, "event", "events"));
   if (row.ranAt) out.push(formatAge(row.ranAt));
   return out.join(" \u00b7 ");
 }
