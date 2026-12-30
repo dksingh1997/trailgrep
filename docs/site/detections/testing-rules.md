@@ -80,6 +80,11 @@ How a test runs:
   for members that run every minute. A test that needs more is not run in part. It
   fails, and the message says how many evaluation times it needs. Move the oldest
   event closer to `now`, or give what the members raise as `detections`.
+- A rule whose query has a subquery, a `let` or a lookup table is run through the
+  query engine for its tests. One such test evaluates at most 10,000 matching
+  events (`TRAILGREP_DETECT_TEST_EVENTS`, from 1 to 1,000,000). A test whose
+  events match more is not judged on the newest of them: it fails, and the
+  message says so. Give the test fewer events.
 - No server, no search engine and no network are needed.
 
 Write at least two tests for each rule: one that expects an alert and one that expects
