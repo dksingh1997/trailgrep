@@ -44,6 +44,7 @@ from trailgrep.store.records import Record
 from . import rejects as rejected
 from .ingestrules import collect_prefix
 from .manager import token_digest
+from .runtime import Written
 from .receivers import (HEC_HEALTHY, HEC_INVALID_AUTHORIZATION, HEC_INVALID_DATA,
                         HEC_INVALID_TOKEN, HEC_SERVER_BUSY, HEC_SUCCESS, HEC_TOKEN_REQUIRED,
                         MAX_ERRORS_SHOWN, PushRejected, decode_body, hec_invalid, json_line,
@@ -295,10 +296,12 @@ class Receivers(object):
         if not kept:
             rejected.push_refused(svc, connection, receiver, refused)
             return 0
+        store: Any = None
         try:
             # A buffer of its own: when the store refuses the write nothing stays
             # behind, so the sender's retry cannot double the events.
-            buffer = PushBuffer(svc.clients.system_store(), collect_prefix(collect.id),
+            store = Written(svc.clients.system_store())
+            buffer = PushBuffer(store, collect_prefix(collect.id),
                                 source_type, max_bytes=MAX_BYTES, max_age=NEVER,
                                 clock=svc.now)
             keys = [key for key in map(buffer.add_line, kept) if key]
@@ -307,8 +310,13 @@ class Receivers(object):
                 keys.append(last)
             svc.state.add_pending(connection.id, keys)
         except Exception as err:  # noqa: BLE001 - the sender is told to send again
-            svc.app.log("connections: push to %s could not be stored: %s: %s"
-                        % (connection.id, type(err).__name__, err))
+            # None of its buffer files is on the list (`add_pending` takes all or
+            # none), and none is left for a backfill to read as events that came.
+            left = store.remove() if store is not None else []
+            svc.app.log("connections: push to %s could not be stored: %s: %s%s"
+                        % (connection.id, type(err).__name__, err,
+                           ". %d buffer file(s) of it could not be removed and are not "
+                           "indexed: %s" % (len(left), left[0]) if left else ""))
             raise PushRejected(503, "storage_unavailable",
                                "Trailgrep could not store the events just now, so none were "
                                "accepted. Send the request again.", dict(HEC_SERVER_BUSY))
