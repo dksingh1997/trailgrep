@@ -69,11 +69,15 @@
     "approximate": false,
     "exact": true,
     "matched": 20,
+    "more": false,
     "notes": [],
     "partial": false,
     "scanned": 0
    },
    "ms": 22,
+   "needs": null,
+   "notes": [],
+   "partial": false,
    "query": "_type=aws:cloudtrail | timechart span=5m count() by eventSource",
    "range": {
     "end": "2026-12-21T12:00:00Z",
@@ -115,11 +119,15 @@
     "approximate": false,
     "exact": true,
     "matched": 20,
+    "more": false,
     "notes": [],
     "partial": false,
     "scanned": 0
    },
    "ms": 22,
+   "needs": null,
+   "notes": [],
+   "partial": false,
    "query": "_type=aws:cloudtrail ecs.user.name=$user | top 10 ecs.user.name",
    "range": {
     "end": "2026-12-21T12:00:00Z",
@@ -147,11 +155,15 @@
     "approximate": false,
     "exact": true,
     "matched": 20,
+    "more": false,
     "notes": [],
     "partial": false,
     "scanned": 0
    },
    "ms": 22,
+   "needs": null,
+   "notes": [],
+   "partial": false,
    "query": "_type=aws:cloudtrail | count",
    "range": {
     "end": "2026-12-21T12:00:00Z",
@@ -191,11 +203,15 @@
     "approximate": false,
     "exact": true,
     "matched": 20,
+    "more": false,
     "notes": [],
     "partial": false,
     "scanned": 0
    },
    "ms": 22,
+   "needs": null,
+   "notes": [],
+   "partial": false,
    "query": "_type=aws:cloudtrail | stats count() as calls by eventSource",
    "range": {
     "end": "2026-12-21T12:00:00Z",
@@ -262,11 +278,15 @@
     "approximate": false,
     "exact": true,
     "matched": 20,
+    "more": false,
     "notes": [],
     "partial": false,
     "scanned": 20
    },
    "ms": 0,
+   "needs": null,
+   "notes": [],
+   "partial": false,
    "query": "_type=aws:cloudtrail | table _time, ecs.user.name, eventSource | head 5",
    "range": {
     "end": "2026-12-21T12:00:00Z",
@@ -291,7 +311,10 @@
    "label": "user",
    "multi": false,
    "name": "user",
+   "notes": [],
    "options": [],
+   "partial": false,
+   "truncated": false,
    "type": "text",
    "value": {
     "all": true

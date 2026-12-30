@@ -135,6 +135,16 @@ that you can see. The answer is the dashboard with you as `owner`. `visibility`,
 `shared_with_roles` and `editors` stay as they were, so the previous owner keeps access
 only if the sharing still covers them.
 
+Taking ownership, deleting and, for a saved query, saving are decided on the
+dashboard or the query as it is stored at the moment of the write. Two requests that
+arrive together take turns: when two people take ownership at the same moment, the
+second takes it from the first; a query that its owner makes private while someone
+else saves it stays private; and the owner who deletes a dashboard at the moment
+someone else takes it gets a 403 if the other came first. A change of a dashboard
+that was made from a version that is no longer the stored one is refused with 409
+`version_conflict`, also when the request named no `version`: read it again and send
+the change again.
+
 The [audit log](../admin/audit.md) records the request as `dashboard.take_ownership`,
 with the person who took the dashboard and the person who owned it before. These are
 some of the keys of that event, as the store wrote it:

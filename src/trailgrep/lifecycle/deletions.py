@@ -25,8 +25,9 @@ A deletion must remove exactly what its preview counted. Three things make that 
   forms are counted on the engine, the filter within the time range and the delete
   query over all time, alone and together. The three counts must be equal, which holds
   only when both match the same events;
-- the caller must see every event the filter matches: a role with a restriction filter
-  sees a smaller count and is refused.
+- the caller must see the whole index: a role that hides rows or fields of it is refused
+  before anything is counted, for the preview as for the deletion, and a caller who
+  still sees a smaller count than the system is refused as well.
 
 What happens when the engine fails. The events are never shown again on a guess:
 
@@ -199,6 +200,21 @@ def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
 def _system() -> Any:
     from ..auth import Principal
     return Principal.system()
+
+
+def _whole_index(request: Any, public: str) -> None:
+    """Refuse a caller whose data scope hides a part of the index: rows (a restriction
+    filter) or fields (a mask). It is asked before anything is counted, and the answer
+    is the same whatever the filter of the deletion matches. A count made first, as the
+    system, would tell such a caller how many of the events they may not see match a
+    filter they wrote, and a refusal only where the two counts differ would still tell
+    them that such events exist."""
+    from ..server.visibility import Visibility
+    if not Visibility.of(request).every_event(public, whole=True):
+        raise forbidden("Your role shows you only a part of the index %s (a restriction "
+                        "filter or masked fields), so you cannot delete events from it or "
+                        "preview a deletion. Ask someone whose role reads the whole index."
+                        % public, index=public)
 
 
 def _refused(err: BaseException) -> bool:
@@ -608,9 +624,12 @@ class Deletions(object):
         count = visible_count(_system())
         mine = visible_count(request)
         if mine != count:
-            raise forbidden("Your role does not show you every event this filter matches (%d "
-                            "of %d), so you cannot delete them. A restriction filter or a "
-                            "data scope hides the rest." % (mine, count), index=public)
+            # No figures: the two counts apart are the number of events hidden from the
+            # caller that the filter matches. `_whole_index` has refused the callers
+            # this can happen to; this stays as the second fence.
+            raise forbidden("Your role does not show you every event this filter matches, so "
+                            "you cannot delete them. A restriction filter or a data scope "
+                            "hides the rest.", index=public)
         samples = []  # type: List[Dict[str, Any]]
         if count:
             samples = verified(request, format_query(scan), limit=SAMPLE).events or []
@@ -684,6 +703,7 @@ class Deletions(object):
             raise bad_request("This would delete every event of the index. Give a filter, or "
                               "`start` and `end` to delete a time range, or delete the index.",
                               "query")
+        _whole_index(request, public)
         engine_query, engine_text, matched = self._plan(engine_name, parsed, start, end)
         count, samples, scan = self._visible(request, public, parsed, start, end)
         copies = self._copies(scan, start, end, count)

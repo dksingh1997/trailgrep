@@ -223,17 +223,22 @@ answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 very large table takes longer than that. 409 `lookup_table_changed` means that the
 table's record was changed by something that does not take turns, for example a server
 of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. The turns are kept with
+the table again and repeat the request if it is still wanted. Adding rows answers the
+same when a threat feed replaced the table's file while the rows were being added: the
+rows are not written over what the feed put. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there.
+empty and stay there. Whatever writes a table's files, a threat feed too, also holds
+`lookups/.lock` for the moment it switches the table
+(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
 
-One kind of work is not taken up by the holder at once: alert deliveries that a request
-asks for, which today means the alerts opened from a backtest with `notify`. They are
-written to the store and wait in the process that answered. They are sent once that
-process holds the lease. If it stops or is killed first they are not lost: the process
-that next takes the lease, or the holder the next time it starts, sends them. To have
-them sent without that wait, send such a request to the process that holds the lease;
-`process.lease.holder` in the status names it.
+Alert deliveries that a request asks for are sent by the holder as well. Today that
+means the alerts opened from a backtest with `notify`. The process that answered writes
+them to the store, and the holder looks there for alerts that no process is sending,
+every 2 seconds (`TRAILGREP_DETECT_DELIVERY_LOOK_SECONDS`). No process has to be
+restarted, and it does not matter whether the process that answered still runs. At a
+hand-over of the lease two processes can send for a short time; each alert is held by
+one of them, so none is sent by both. The section "With more than one process" of
+[Sinks](../detections/sinks.md) has the details and the settings.
 
 ## A job runs once for each interval
 
@@ -282,6 +287,32 @@ same moment, and it is asked for again in the same way when the system refused i
 While it does not run, `GET /v1/status` answers `degraded` and gives the reason under
 `reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
 retry setting.
+
+## Connections with more than one process
+
+The position of every connection (its cursor, its counters, its error streak, the
+progress of a backfill) is in `connections.db` in the data directory, and every process
+opens that file. The process that holds the lease runs the connections. Any process
+answers requests, and some requests write to the same state: rotating credentials and
+resuming clear the error streak, a pushed request counts what it received, a cancel
+marks a backfill. Each such change is one transaction that changes only its own fields,
+so a request answered by one process does not undo the cursor that the other process
+saved at the same moment, and no event is read from a vendor twice because of it.
+
+Two processes that start at the same moment on a new data directory, on one of an
+earlier release that has to be brought up to date, or on one that a restore brought
+back, both come up with their connections service, and both keep the state of their
+detections in the data directory. They open the same database files, and the one that
+comes second waits for the first, for up to 30 seconds. The same holds for two
+`trailgrep collect` commands that start together.
+
+When a process stops, or loses the lease, it starts no further run. Runs that were
+waiting for a free thread are dropped; the process that runs the connections next does
+them. Runs and backfills that are under way get 20 seconds in all to end, so that the
+lease is given up in time. The environment variable `TRAILGREP_CONNECTIONS_STOP_SECONDS`
+sets that time, from 0 (do not wait) to 600. A run that takes longer is left to end by
+itself and the log says how many there were. Nothing of it is lost: a run that is cut
+off continues from what it saved, as after a crash.
 
 ## What is kept by each process
 

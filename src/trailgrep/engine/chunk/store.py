@@ -63,7 +63,7 @@ from ... import measurements
 from .. import EngineError, engine_index_id
 from . import reference
 from .commit import Commit, name_of, number_of, parts_of, tag_of
-from .receipt import PENDING, VOID
+from .receipt import PENDING, VOID, voided_among, voided_in, voided_lines, voided_name
 from .receipt import name_of as receipt_name
 from .receipt import parts_of as receipt_parts
 from .segment import (SUFFIX, ChunkInfo, Segment, Vanished, original_segment_id, sync_folder,
@@ -78,7 +78,7 @@ __all__ = ["Formats", "IndexFolder", "Survey", "REFERENCE_VARIABLE", "META_FILE"
            "uid_of", "by_record", "by_receipt", "SEAL_VARIABLE", "DEFAULT_SEAL_SECONDS",
            "FOLDER_SEAL_SECONDS", "SEAL_SECONDS", "STALE_SECONDS", "RECEIPTS_VARIABLE",
            "RECEIPTS", "COMMITS", "UNACKED_VARIABLE", "DEFAULT_UNACKED_SECONDS",
-           "UNACKED_SECONDS", "VOID_VARIABLE", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
+           "UNACKED_SECONDS", "VOID_SECONDS", "KEPT_MOST", "UNACKED_AFTER",
            "ADOPT", "DROP", "LISTING_TRIES", "LOOKS", "RECEIPT_WAIT_VARIABLE",
            "DEFAULT_RECEIPT_WAIT_SECONDS", "RECEIPT_WAIT_MOST", "RECEIPT_WAIT_SECONDS",
            "RECEIPT_FIRST_PAUSE", "RECEIPT_LONGEST_PAUSE",
@@ -184,7 +184,7 @@ RECEIPTS: bool = _receipts()
 #: lost: so it is kept much longer than other leftovers, for `repair` to look at.
 UNACKED_VARIABLE = "TRAILGREP_CHUNK_UNACKED_SECONDS"
 DEFAULT_UNACKED_SECONDS = 7 * 86400.0
-#: The longest a segment without a receipt, or a void receipt, is kept: ten years.
+#: The longest a segment without a receipt is kept: ten years.
 KEPT_MOST = 3650 * 86400.0
 #: A segment without a receipt that is younger than this is being written: its receipt
 #: is on its way, and `repair` leaves it alone.
@@ -207,31 +207,15 @@ def _unacked_seconds() -> float:
 
 
 UNACKED_SECONDS: float = _unacked_seconds()
-#: A void receipt is the proof that a publication was cancelled (`receipt.py`). It is
-#: kept this long after it was written, so that the writer of the publication, or
-#: whoever took its work, can still be told what became of it: by default as long as
-#: a segment without a receipt is kept, and never shorter than that. Once it is gone,
-#: nothing that is stored tells a cancelled publication from one that was published,
-#: merged and merged again, so whoever asks then is told that it cannot be told
-#: (`IndexFolder.acknowledged`), and an operator settles it.
-VOID_VARIABLE = "TRAILGREP_CHUNK_VOID_SECONDS"
-
-
-def _void_seconds() -> float:
-    """`TRAILGREP_CHUNK_VOID_SECONDS`, read once when the program starts: from
-    `UNACKED_SECONDS` to ten years; `UNACKED_SECONDS` when it is not set or is no
-    number."""
-    text = os.environ.get(VOID_VARIABLE, "").strip()
-    try:
-        found = float(text) if text else UNACKED_SECONDS
-    except ValueError:
-        found = UNACKED_SECONDS
-    if found != found:
-        found = UNACKED_SECONDS
-    return max(UNACKED_SECONDS, min(found, KEPT_MOST))
-
-
-VOID_SECONDS: float = _void_seconds()
+#: A void receipt is the proof that a publication was cancelled (`receipt.py`), and
+#: the proof is never dropped: the writer of the publication, or whoever took its
+#: work, is told what became of it however late it asks. A void receipt that is this
+#: old, and whose segment is gone, is put away: its name goes into the one record of
+#: the cancelled publications of the index, and the receipt is removed
+#: (`IndexFolder._put_away`). The age changes where the proof is kept and nothing
+#: that anyone is told, so it has no setting of its own: it is the time a segment
+#: without a receipt is kept.
+VOID_SECONDS: float = UNACKED_SECONDS
 #: How long a writer goes on looking for the reservation of a receipt it has just
 #: made, when the folder says the file is not there (`IndexFolder._publish_receipt`).
 #: A shared or a network folder can say so for a moment of a file this process linked
@@ -635,7 +619,9 @@ class Survey(object):
         receipt, or both of its requests failed and the upload arrived, or the receipt
         was lost: which, nothing that is stored says. They are kept for
         `UNACKED_SECONDS` and `repair` can take them in.
-    removed: the ids the commit record says are no longer part of the index.
+    removed: the ids the commit record says are no longer part of the index, and
+        those of the segments of new events that a segment of the index has taken
+        the place of since (`IndexFolder._merged`).
     record: the commit record the look went by; None when the index has none.
     records: the commit records that are stored, whatever index they are for, in the
         order of their numbers: `(number, name)`. `numbers` is their numbers.
@@ -654,11 +640,15 @@ class Survey(object):
     doubted: the look has segments in `unacked` and was read across a commit every
         time it was taken (`IndexFolder._gaps`): one of them may be a segment that is
         published. A search that goes by it says its answer is partial.
+    assumed: with `unread`, in an index that goes by receipts: the segments of new
+        events among `found` that no receipt stands for. The record that is lost may
+        have named them, or they never were part of the index: nothing that is
+        stored says which.
     """
 
     __slots__ = ("found", "strange", "loose", "removed", "record", "records", "uid",
                  "lost", "resized", "unread", "acks", "receipts", "spare", "stray", "voids",
-                 "unacked", "publishing", "doubted")
+                 "unacked", "publishing", "doubted", "assumed")
 
     def __init__(self, found: List[Segment], strange: List[Segment], loose: List[Segment],
                  removed: Any, record: Optional[Commit], records: Sequence[Tuple[int, str]],
@@ -681,6 +671,7 @@ class Survey(object):
         self.publishing: Dict[str, str] = {}
         self.unacked: List[Segment] = []
         self.doubted = False
+        self.assumed: List[Segment] = []
 
     @property
     def numbers(self) -> List[int]:
@@ -818,6 +809,15 @@ class IndexFolder(object):
         self._base: Optional[int] = None
         self._pending: set = set()
         self._owner = "%d-%s" % (os.getpid(), os.urandom(6).hex())
+        #: The newest commit record the holder of the lock knows of: the one its first
+        #: look went by, then the one it wrote last; its number and the index it is
+        #: for. While that is the record its rewrite goes on from (`_base`), a look
+        #: that goes by an older one is behind what this object has read or written
+        #: itself (`_forgotten`).
+        self._own: Optional[Tuple[int, Optional[str]]] = None
+        #: The sizes of the segments in `_pending`, where their writer has them
+        #: without asking for them (a bucket: `IndexBucket.write`).
+        self._written: Dict[str, int] = {}
 
     # -- settings ----------------------------------------------------------------
 
@@ -876,23 +876,40 @@ class IndexFolder(object):
                               % (self.name,))
         return found
 
-    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> None:
-        """Write the settings, with the lock held. `new`: they are the first of an
-        index that is being created. In a folder the lock is all it takes: a file is
-        replaced when the call says so and not later. In a bucket a request can arrive
-        late, and the write is one that is done only on the settings that were read
-        (`IndexBucket.write_meta`)."""
+    def write_meta(self, meta: Dict[str, Any], new: bool = False) -> bool:
+        """Write the settings, with the lock held. In a folder the lock is all it
+        takes to change them: a file is replaced when the call says so and not later.
+        In a bucket a request can arrive late, and the write is one that is done only
+        on the settings that were read (`IndexBucket.write_meta`).
+
+        `new`: they are the first of an index that is being created. Those are linked
+        into place, which a folder does only when no file has the name. False when
+        one has: another creator wrote its settings first, they stay as they are, and
+        nothing was written. The lock keeps two creators apart only where both see
+        it, and the look that found no settings can have been answered wrongly
+        (`asked`); the first settings once replaced whatever was there, and with them
+        the identity of an index that held events."""
         temporary = "%s.%d.%s.tmp" % (self.meta_path, os.getpid(), os.urandom(4).hex())
         try:
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump(meta, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, self.meta_path)
+            if new:
+                try:
+                    os.link(temporary, self.meta_path)     # fails when there are settings
+                except FileExistsError:
+                    if not _linked(temporary, self.meta_path):
+                        return False
+                finally:
+                    _drop(temporary)
+            else:
+                os.replace(temporary, self.meta_path)
             sync_folder(self.path)
         except OSError as err:
             raise EngineError("chunk engine: cannot write the settings of the index %s: %s"
                               % (self.name, err))
+        return True
 
     @contextlib.contextmanager
     def locked(self, wait: bool = True) -> Iterator[bool]:
@@ -950,7 +967,14 @@ class IndexFolder(object):
             try:
                 handle = open(path, "a+")
             except FileNotFoundError:
-                # No folder: the index was deleted, perhaps while this waited.
+                # No folder: the index was deleted, perhaps while this waited. That
+                # is taken from the settings and from nothing else: when they are
+                # there, it was the folder that was answered "not there".
+                if self.exists():
+                    raise EngineError("chunk engine: cannot lock the index %s: its folder "
+                                      "was said not to be there, and its settings are. "
+                                      "Nothing was changed. Run the call again."
+                                      % (self.name,), status=503)
                 raise EngineError("index %r not found" % (self.name,), status=404)
             except OSError as err:
                 raise EngineError("chunk engine: cannot lock the index %s: %s"
@@ -987,17 +1011,11 @@ class IndexFolder(object):
         partial. So the folder is listed again, `LISTING_TRIES` times at most; after
         that the receipt is left out, as one that was never written."""
         for left in range(LISTING_TRIES - 1, -1, -1):
-            try:
-                names = asked(self.path, os.listdir, "cannot list the index %s" % (self.name,))
-            except FileNotFoundError:
-                raise EngineError("index %r not found" % (engine_index_id(self.name),),
-                                  status=404)
-            except OSError as err:
-                raise EngineError("chunk engine: cannot list the index %s: %s"
-                                  % (self.name, err))
+            names = self._names()
             records: List[Tuple[int, str]] = []
             receipts: Dict[str, Tuple[str, int, str, int]] = {}
             stale = False
+            shown = set(names)
             for name in names:
                 number = number_of(name)
                 if number is not None:
@@ -1006,7 +1024,7 @@ class IndexFolder(object):
                 read = receipt_parts(name)
                 if read is not None:
                     try:
-                        length = os.path.getsize(os.path.join(self.path, name))
+                        length = self._receipt_length(name, read[0] + SUFFIX in shown)
                     except FileNotFoundError:
                         if left:
                             stale = True     # a commit took it over: list again
@@ -1018,8 +1036,92 @@ class IndexFolder(object):
                     receipts[name] = read + (length,)
             if not stale:
                 break
-        return (sorted(name for name in names if name.endswith(SUFFIX)), sorted(records),
+        # A name the folder lists twice (it may, when the folder changes while it is
+        # read) is one file: a segment read twice had its events in an answer twice.
+        return (sorted(name for name in shown if name.endswith(SUFFIX)), sorted(set(records)),
                 receipts)
+
+    def _names(self) -> List[str]:
+        """The names in the folder of the index.
+
+        A folder that is not there means that there is no such index, and "no such
+        file" is the answer of one moment (`asked`): the folder is asked
+        `SETTINGS_LOOKS` times, and is there when the folder of the engine lists it.
+
+        A shared folder can also say so of a folder that was removed and made again
+        under its name: the shared folders of Docker Desktop did, for an index that
+        had been deleted and created again, while the settings inside it could be
+        read by their name. A search of the new index failed with "not found". The
+        settings cannot be there without the folder. So when the folder is said not
+        to be there, and its settings answer or a listing shows it, the folder is
+        listed again, after the pauses of `_receipt_looks` and for as long. After
+        that the call fails, and does not say "not found". An index that is not
+        there has no settings either, and is told so without a pause. Another error
+        of the listing is not waited for longer than `asked` does."""
+        said: List[OSError] = []
+
+        def listed(path: str) -> List[str]:
+            try:
+                return os.listdir(path)
+            except OSError as err:
+                said[:] = [err]
+                raise
+
+        looks: Optional[Iterator[bool]] = None
+        while True:
+            failed: Optional[EngineError] = None
+            try:
+                return asked(self.path, listed, "cannot list the index %s" % (self.name,))
+            except FileNotFoundError:
+                # Said every time, and the folder of the engine does not list it.
+                if not self.exists():
+                    raise EngineError("index %r not found" % (engine_index_id(self.name),),
+                                      status=404)
+            except EngineError as err:
+                # Not settled: an error, or "no such file" for a folder that is listed.
+                if not said or not isinstance(said[0], FileNotFoundError):
+                    raise
+                failed = err
+            if looks is None:
+                looks = self._receipt_looks()
+            if not next(looks, False):
+                raise failed or EngineError(
+                    "chunk engine: cannot list the index %s: its folder is said not to be "
+                    "there, and its settings are in it" % (self.name,))
+
+    def _receipt_length(self, name: str, stored: bool = True) -> int:
+        """How long the receipt of this name is, which is what says its state
+        (`receipt.py`): empty, it is published; as long as `PENDING`, reserved; else
+        void. `stored`: whether its segment is among the files that are stored.
+
+        The reservation is the one state that changes, and a shared folder may go on
+        giving the size a file had before its last write (it keeps what `stat`
+        answered). Taken at its word, a receipt that was published a moment ago read
+        as a reservation: its segment was left out of the look as one that is still
+        being written, and a search answered without acknowledged events and called
+        its answer exact. So a size that says "reserved", of a receipt whose segment
+        is stored, is asked again of the file itself, which is opened and read."""
+        path = os.path.join(self.path, name)
+        length = os.path.getsize(path)
+        if stored and length == len(PENDING):
+            with open(path, "rb") as handle:
+                length = len(handle.read(len(PENDING) + 1))
+        return length
+
+    def _receipt_at(self, name: str) -> Optional[int]:
+        """The length of the receipt of this name (`_receipt_length`), asked for by
+        its name and not of a listing; None when there is none."""
+        try:
+            return self._receipt_length(name)
+        except FileNotFoundError:
+            return None
+        except OSError as err:
+            raise EngineError("chunk engine: cannot inspect receipt %s: %s" % (name, err))
+
+    def _has(self, name: str) -> bool:
+        """Whether a file of this name is stored in the index, asked for by its name
+        and not of a listing."""
+        return os.path.exists(os.path.join(self.path, name))
 
     def _listed(self) -> List[str]:
         return self._entries()[0]
@@ -1069,26 +1171,45 @@ class IndexFolder(object):
                                  receipts, gated)
             if found.record is not None:
                 self._record_read = (found.record.number, found.record.index)
-            if (found.lost or found.resized or found.unread) and not go_on:
+            if found.lost or found.resized or found.unread:
                 # Once more before the index is called damaged: the listing may be
                 # from before the record, or the segment from before a newer record
-                # took it away.
+                # took it away. `repair` looks twice as well, and asks the files as
+                # a search does: a writer of new events takes no lock, and a receipt
+                # that was made final while the folder was listed is of a segment
+                # that is in its place by now. Going on without it would give up
+                # events their writer was told are stored.
                 mark = (found.record.number if found.record else 0, found.lost, found.resized)
+                believed = False
                 if suspect == mark:
                     unlisted = self._unlisted(found)
-                    if not unlisted:
+                    if go_on:
+                        # A record that is listed and cannot be read was not left out.
+                        listed = set(name for _, name in found.records)
+                        unlisted = [name for name in unlisted if name not in listed] \
+                            + self._unlisted_proofs(found)
+                    elif not unlisted:
                         raise self._damaged(found)
                     # Twice the same, and the files say otherwise: the folder lists
                     # its names late. That is looked at again for as long as a writer
-                    # looks for its reservation, and is not one of the LOOKS.
-                    if patience is None:
-                        patience = self._receipt_looks()
-                    if not next(patience, False):
-                        raise self._listed_late(unlisted)
-                    left += 1
-                suspect = mark
-                self._look_again()
-                continue
+                    # looks for its reservation, and is not one of the LOOKS. So is,
+                    # for `repair`, a folder that lists no commit record to a process
+                    # that knows none to ask for by its name (`_record_unknown`).
+                    if unlisted or self._record_unknown(found):
+                        if patience is None:
+                            patience = self._receipt_looks()
+                        if next(patience, False):
+                            left += 1
+                        elif unlisted:
+                            raise self._listed_late(unlisted)
+                        else:
+                            believed = True
+                    else:
+                        believed = True       # `repair` goes on with what is lost
+                if not believed:
+                    suspect = mark
+                    self._look_again()
+                    continue
             if found.unacked:
                 gaps = self._gaps(found)
                 if gaps is not None:
@@ -1123,13 +1244,16 @@ class IndexFolder(object):
         still is, so it is the newest, because the records that are stored have no
         gap (`_drop_records`). Then no record spoke for these segments up to that
         question, and no commit had removed their receipts before the first: they
-        had none. Else a commit came in between and the look is taken again. A
-        segment that is no longer stored is no gap either: it was removed, and a
-        record that named it once need not name it now."""
+        had none. Else a commit came in between (`_crossed`) and the look is taken
+        again, also when every segment has a receipt now: one of them may be a
+        receipt the listing left out (`_asked`). A segment that is no longer stored
+        is no gap either: it was removed, and a record that named it once need not
+        name it now."""
         record = found.record
         if record is None:
             return found.unacked
         gaps = []
+        late = False
         for segment in found.unacked:
             try:
                 name = receipt_name(segment.id, segment.size, segment.index_uid)
@@ -1138,16 +1262,27 @@ class IndexFolder(object):
                 continue
             if not os.path.exists(os.path.join(self.path, name)):
                 gaps.append(segment)
-        if not gaps:
+            else:
+                late = True
+        if not gaps and not late:
             return gaps
-        if os.path.exists(os.path.join(self.path, name_of(record.number + 1, record.index))):
-            return None
-        own = ("", tag_of(found.uid))
-        if not any(os.path.exists(os.path.join(self.path, name))
-                   for number, name in found.records
-                   if number == record.number and (parts_of(name) or (0, None))[1] in own):
+        if self._crossed(found):
             return None
         return [segment for segment in gaps if os.path.exists(segment.path)]
+
+    def _crossed(self, found: Survey) -> bool:
+        """Whether a commit was made since a look read its commit record: the record
+        after the one it went by is stored, or that one is not stored any more. The
+        files are asked for by their names. Else the record of the look is still the
+        newest, because the records that are stored have no gap (`_drop_records`)."""
+        record = found.record
+        if record is None:
+            return False
+        if self._has(name_of(record.number + 1, record.index)):
+            return True
+        own = ("", tag_of(found.uid))
+        return not any(self._has(name) for number, name in found.records
+                       if number == record.number and (parts_of(name) or (0, None))[1] in own)
 
     def _stored(self) -> Tuple[List[Segment], Dict[str, int], List[Tuple[int, str]],
                                Dict[str, Tuple[str, int, str, int]]]:
@@ -1170,6 +1305,8 @@ class IndexFolder(object):
             # The first look of the one that holds the lock: what it rewrites is the
             # index as this record has it, and its own record is the next one.
             self._base = found.newest
+            if found.record is not None:
+                self._own = (found.record.number, found.record.index)
         return found
 
     def _sorted(self, every: Sequence[Segment], sizes: Dict[str, int],
@@ -1186,8 +1323,53 @@ class IndexFolder(object):
             unread = True
         found = self._judge(every, sizes, record, records, uid, strict and not unread,
                             receipts, gated)
+        fuller = self._asked(found, receipts) if found.unacked else None
+        if fuller is not None:
+            # A receipt the listing did not show counts like one it showed.
+            found = self._judge(every, sizes, record, records, uid, strict and not unread,
+                                fuller, gated)
         found.unread = unread
         return found
+
+    def _asked(self, found: Survey,
+               receipts: Optional[Dict[str, Tuple[str, int, str, int]]]
+               ) -> Optional[Dict[str, Tuple[str, int, str, int]]]:
+        """The receipts of a listing together with those it did not show: of the
+        segments a look has without a receipt (`Survey.unacked`), the receipts that
+        are there when they are asked for by their names. None when there is none.
+
+        A listing is not the truth about a receipt. A folder that is shared into a
+        virtual machine or mounted over a network can leave a name out, and a store
+        can list an object late. A segment whose receipt was left out looked like one
+        that has none, and what followed went by that: a search answered without its
+        events, which were acknowledged, and called the answer exact; a merge that
+        had read the segment took it out and left its receipt standing; and a sweep
+        removed the segment, once it was an hour old, as one nobody had published.
+        So before a segment is taken to have no receipt, the receipt is asked for by
+        the name it has, and what it says counts as if the listing had shown it:
+        published, reserved or void.
+
+        A published one makes its segment part of the look, so it counts only while
+        the commit record the look went by is still the newest (`_crossed`): after a
+        commit, the segments of that record and this one never were the index
+        together. The segment then stays without a receipt, and the look is taken
+        again where it can be (`_gaps`)."""
+        added: Dict[str, Tuple[str, int, str, int]] = {}
+        for segment in found.unacked:
+            try:
+                name = receipt_name(segment.id, segment.size, segment.index_uid)
+            except ValueError:
+                continue                  # an id no receipt can be named for
+            length = self._receipt_at(name)
+            if length is not None:
+                added[name] = (segment.id, segment.size, tag_of(segment.index_uid), length)
+        if not added:
+            return None
+        if not all(parts[3] for parts in added.values()) and self._crossed(found):
+            return None
+        whole = dict(receipts or {})
+        whole.update(added)
+        return whole
 
     def _judge(self, every: Sequence[Segment], sizes: Dict[str, int],
                record: Optional[Commit], records: Sequence[Tuple[int, str]],
@@ -1201,12 +1383,17 @@ class IndexFolder(object):
         part of it. `gated`: it goes by receipts (`by_receipt`), so that a segment of
         new events is part of it only when a receipt or the record names it. Without
         a record that cannot be told: a segment the record named has no receipt any
-        more, so every segment of new events is taken, which is what `repair` goes on
-        with when it is told to go on without the record."""
+        more, so every segment of new events is taken (`Survey.assumed`), which is
+        what `repair` goes on with when it is told to go on without the record. Not
+        taken is one whose receipt is a reservation, or the proof of a cancellation
+        (`_void_proves`): its writer was not told that the events are stored."""
         strange = [segment for segment in every if segment.index_uid != uid]
         mine = [segment for segment in every if segment.index_uid == uid]
         named: Dict[str, int] = record.segments if record is not None else {}
         removed: Any = record.removed if record is not None else frozenset()
+        # What a merge took in is out of the index like what the record says is
+        # removed, whatever is stored again beside it (`_merged`).
+        removed = removed | self._merged(mine, record, removed)
         own = tag_of(uid)
         acks: Dict[str, int] = {}
         names: Dict[str, str] = {}
@@ -1236,10 +1423,19 @@ class IndexFolder(object):
                      if segment.replaces and segment.id not in named
                      and segment.id not in removed and segment.id not in pending]
         unacked: List[Segment] = []
-        if gated and record is not None:
+        assumed: List[Segment] = []
+        if gated:
             bare = [segment for segment in mine
                     if not segment.replaces and segment.id not in named
                     and segment.id not in removed and segment.id not in acks]
+            if record is None:
+                # Nothing says which of them the lost record named. A reservation and
+                # the proof of a cancellation still say which it did not.
+                assumed = [segment for segment in bare
+                           if segment.id not in voided or not self._void_proves(
+                               segment.id in publishing)]
+                held = set(segment.id for segment in assumed)
+                bare = [segment for segment in bare if segment.id not in held]
             loose += bare
             unacked = [segment for segment in bare if segment.id not in voided]
         if loose:
@@ -1249,6 +1445,7 @@ class IndexFolder(object):
         found.acks, found.receipts = acks, names
         found.spare, found.stray, found.voids = spare, stray, voids
         found.unacked = unacked
+        found.assumed = assumed
         found.publishing = publishing
         found.lost = sorted([key for key in named if key not in sizes]
                             + [key for key in acks if key not in sizes])
@@ -1256,6 +1453,52 @@ class IndexFolder(object):
             [key for key, size in named.items() if key in sizes and sizes[key] != size]
             + [key for key, size in acks.items() if key in sizes and sizes[key] != size])
         return found
+
+    @staticmethod
+    def _merged(mine: Sequence[Segment], record: Optional[Commit], removed: Any) -> Any:
+        """The ids of the segments of new events that are stored although their events
+        are in a segment that took their place: one that names them in `replaces`,
+        or one that holds events first written in them (`Segment.origin_numbers`).
+        With a record, only a segment the record names is asked: an abandoned
+        rewrite proves nothing.
+
+        The index itself never keeps such a segment for long: it goes with the record
+        that takes it out, and its receipt before it. A copy that keeps what the index
+        removed does (a folder copied in two passes, a replica that does not carry
+        deletions, an old object put back), and two commits later the newest record
+        no longer says that the segment is removed. Its receipt then looked like one
+        that stands, and the segment was read beside the merged one, every event of
+        it twice; without a receipt it looked like a segment `repair` can take in.
+        A segment whose events are all gone from the index (deleted, or expired) has
+        no such witness, and nothing else that is stored is one."""
+        named = record.segments if record is not None else None
+        fresh = [segment.id for segment in mine if not segment.replaces
+                 and segment.id not in (named or ()) and segment.id not in removed]
+        if not fresh:
+            return frozenset()
+        rewrites = [segment for segment in mine if segment.replaces
+                    and (named is None or named.get(segment.id) == segment.size)]
+        replaced = set(name for segment in rewrites for name in segment.replaces)
+        merged = set()
+        for key in fresh:
+            try:
+                number = int(key.replace("-", ""), 16)    # as `identify_chunks` has it
+            except ValueError:
+                number = -1
+            if key in replaced or any(number in segment.origin_numbers()
+                                      for segment in rewrites):
+                merged.add(key)
+        return frozenset(merged)
+
+    def _void_proves(self, pending: bool = False) -> bool:
+        """Whether a receipt that is not empty proves by itself, without a commit
+        record, that its segment is no part of the index. A reservation (`pending`)
+        does: it is made final before any record can name the segment. A void one
+        does where only one of "publish" and "cancel" can take the place of a
+        reservation, under the lock on the inode of the receipt. Without that lock a
+        void receipt may have been made beside a receipt that a commit record has
+        since retired (`acknowledged`)."""
+        return pending or fcntl is not None
 
     def _unlisted(self, found: Survey) -> List[str]:
         """The files that say a look which calls segments lost went by a listing that
@@ -1285,6 +1528,34 @@ class IndexFolder(object):
             if os.path.exists(os.path.join(self.path, after)):
                 names.append(after)
         return names
+
+    def _unlisted_proofs(self, found: Survey) -> List[str]:
+        """For `repair`, which goes on where a search stops: the receipts a look did
+        not list that are stored when they are asked for by their names and say that
+        their segment is no part of the index, of the segments the look would take
+        without a receipt (`Survey.assumed`). A reservation or the proof of a
+        cancellation that a listing left out must not make `repair` take the
+        segment in."""
+        names = []
+        listed = set(found.voids) | set(found.publishing.values())
+        for segment in found.assumed:
+            try:
+                name = receipt_name(segment.id, segment.size, segment.index_uid)
+                if name not in listed and os.path.getsize(os.path.join(self.path, name)):
+                    names.append(name)
+            except (OSError, ValueError):
+                pass              # no such receipt, or an id none can be named for
+        return names
+
+    def _record_unknown(self, found: Survey) -> bool:
+        """Whether a look that shows no commit record of the index has no record to
+        ask for by its name either (`_unlisted` asks for the one this process read
+        last): this process has read none. All it can do before it believes the
+        listing is to list again."""
+        if not found.unread or found.record is not None or self._record_read is not None:
+            return False
+        own = ("", tag_of(found.uid))
+        return not any((parts_of(name) or (0, None))[1] in own for _, name in found.records)
 
     def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
         return EngineError(
@@ -1365,6 +1636,7 @@ class IndexFolder(object):
         for, with the commit records and the receipts, from one listing."""
         for _ in range(8):
             names, records, receipts = self._entries()
+            names = self._with_written(names)
             listed = set(names)
             found: List[Segment] = []
             vanished = False
@@ -1390,6 +1662,23 @@ class IndexFolder(object):
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
 
+    def _with_written(self, names: List[str]) -> List[str]:
+        """The names of the segment files a listing gave, with those of the segments
+        this holder of the lock wrote in the place of others and has not committed
+        (`_pending`) where the listing does not show them.
+
+        A listing is not the truth about a file its reader made a moment ago: a
+        folder that is shared or mounted over a network can list a new name late.
+        The look of a rewrite that lacked its own new segment gave a commit record
+        that named neither it nor what it replaced, and the replaced segments were
+        then removed: every event of a merge was gone, and its call had answered.
+        What the holder wrote it knows without a listing, so the segment is opened
+        by its name; when it is not there after all, the look fails (`_every`)."""
+        if not self._pending or not self._mine():
+            return names
+        own = set(segment_id + SUFFIX for segment_id in list(self._pending))
+        return names if own.issubset(names) else sorted(own.union(names))
+
     def read_view(self) -> Survey:
         """The segments and any publication gaps from one listing."""
         return self.survey()
@@ -1398,6 +1687,41 @@ class IndexFolder(object):
         """The segments a search reads: those no other segment replaces and the commit
         record does not say are removed."""
         return self.read_view().live()
+
+    def checked_view(self) -> Tuple[Survey, List[Segment]]:
+        """`read_view` for `verify`, which says of every published event whether it
+        can be read, and the segments of new events the look does not count although
+        their receipt says "published" when it is asked for by its name.
+
+        A look leaves a segment out when the folder lists no receipt for it and the
+        receipt is there by its name (`_gaps`): the segment was published while the
+        folder was listed, and the next look has it. Where the folder leaves the
+        name of the receipt out (`_unlisted`), every look is without the segment,
+        and a count of the index is short by its events. So the look is taken again
+        for as long as a writer looks for its reservation, and what is left then is
+        handed back, to be counted as not verified."""
+        found = self.read_view()
+        patience: Optional[Iterator[bool]] = None
+        while True:
+            held = set(segment.id for segment in found.unacked) | set(found.publishing)
+            late = []
+            for segment in found.loose:
+                if segment.replaces or segment.id in held:
+                    continue
+                try:
+                    name = receipt_name(segment.id, segment.size, segment.index_uid)
+                    if not os.path.getsize(os.path.join(self.path, name)):
+                        late.append(segment)
+                except (OSError, ValueError):
+                    pass          # no receipt, or an id no receipt can be named for
+            if not late:
+                return found, late
+            if patience is None:
+                patience = self._receipt_looks()
+            if not next(patience, False):
+                return found, late
+            self._look_again()
+            found = self.read_view()
 
     def missing_receipt(self, segment: Segment) -> bool:
         """Recheck a publication gap after the search. A writer can finish storing
@@ -1625,11 +1949,23 @@ class IndexFolder(object):
         A void receipt that stands is the proof of a cancellation by itself: only one
         of "publish" and "cancel" can replace a reservation, under the lock on its
         inode. So the answer is no whether the segment is still stored or a sweep has
-        removed it (`sweep` keeps the void receipt for `VOID_SECONDS`). A writer that
-        asked after the segment was removed was otherwise told "it cannot be told"
-        for ever. Without that lock a void receipt may have been made beside a receipt
-        that a commit record has since retired, so the segment must be seen to be
-        part of nothing as well."""
+        removed it. A writer that asked after the segment was removed was otherwise
+        told "it cannot be told" for ever. Without that lock a void receipt may have
+        been made beside a receipt that a commit record has since retired, so the
+        segment must be seen to be part of nothing as well.
+
+        The proof has no age at which it ends. A sweep puts an old void receipt away
+        into the record of the cancelled publications of the index and removes it
+        after that (`_put_away`); so the receipt is asked for first and the record
+        second, and the answer is no from either. Before, the receipt was removed
+        after seven days and nothing was kept in its place: a job that was started
+        again later than that was told "it cannot be told", because a cancelled
+        publication then looked like one that was published, merged twice and
+        emptied. That one is still told so: no record holds its name, and nothing
+        that is stored says what became of it.
+
+        The receipt is asked for by its name as well as in the look: the listing of
+        a shared folder can leave a file out that is there (`survey`)."""
         try:
             name = receipt_name(segment_id, size, uid)
             if fcntl is not None:
@@ -1645,12 +1981,88 @@ class IndexFolder(object):
             return False
         if found.confirms([segment_id]):
             return True
-        if name in found.voids and (
-                fcntl is not None
-                or any(segment.id == segment_id and segment.size == size
-                       for segment in found.loose)):
-            return False
+        if fcntl is None:
+            return False if name in found.voids and any(
+                segment.id == segment_id and segment.size == size
+                for segment in found.loose) else None
+        try:
+            if name in found.voids or self._void(name) or self._voided(name, uid):
+                return False
+        except OSError:
+            pass
         return None
+
+    def _void(self, name: str) -> bool:
+        """Whether the receipt under this name is a void one, asked of the file."""
+        try:
+            with open(os.path.join(self.path, name), "rb") as handle:
+                return handle.read(len(VOID) + 1) == VOID
+        except FileNotFoundError:
+            return False
+
+    def _voided(self, name: str, uid: Optional[str]) -> bool:
+        """Whether the void receipt under this name was put away: whether the record
+        of the cancelled publications of the index with this identity holds the name
+        (`_put_away`). The record is read a block at a time and is not kept."""
+        try:
+            with open(os.path.join(self.path, voided_name(uid)), "rb") as handle:
+                return voided_in(handle.read, name)
+        except FileNotFoundError:
+            return False
+
+    def _put_away(self, looked: Survey, now: float) -> None:
+        """Put the old void receipts of the index away, with the lock held.
+
+        A void receipt is the proof that a publication was cancelled, and whoever
+        asks about that publication must get that answer however late it asks. As a
+        file of its own it is a name in every listing of the index, for good. So a
+        void receipt that is older than `_void_age`, and whose segment is not stored
+        any more, is put away: its name is added to one record, a file of names
+        that is only ever added to (`receipt.voided_name`), the record is made to
+        last, and only then is the receipt removed. The proof is in one of the two
+        places at every moment, and `acknowledged` asks them in that order.
+
+        A receipt whose segment is still stored stays: without it the segment would
+        look like one that lost its receipt (`Survey.unacked`). So does every one
+        when the record cannot be written; the next sweep tries again. A name that
+        is in the record already, because its receipt could not be removed the time
+        before, is not added twice: the record is gone through once for that.
+
+        Where a reservation cannot be replaced under a lock on its inode a void
+        receipt proves nothing without its segment (`acknowledged`), and nothing
+        would read the record: there an old void receipt is removed, as before."""
+        old = []
+        for name in looked.voids:
+            parts = receipt_parts(name)
+            try:
+                written = os.stat(os.path.join(self.path, name)).st_mtime
+            except OSError:
+                continue
+            if parts is not None and now - written > self._void_age() \
+                    and not os.path.lexists(os.path.join(self.path, parts[0] + SUFFIX)):
+                old.append(name)
+        if not old:
+            return
+        if fcntl is not None:
+            try:
+                with open(os.path.join(self.path, voided_name(looked.uid)), "ab+") as record:
+                    record.seek(0)
+                    new = set(old) - voided_among(record, old)
+                    if new:
+                        size = record.seek(0, os.SEEK_END)
+                        if size:
+                            record.seek(size - 1)
+                        record.write(voided_lines(new, record.read(1)))
+                        record.flush()
+                    os.fsync(record.fileno())
+                sync_folder(self.path)
+            except OSError:
+                return
+        for name in old:
+            try:
+                os.unlink(os.path.join(self.path, name))
+            except OSError:
+                pass
 
     def _wrote(self, segment_id: str, replaces: Sequence[str]) -> None:
         """A segment was written. One that replaces others is part of the index for
@@ -1766,7 +2178,7 @@ class IndexFolder(object):
         rewrote the index meanwhile: this holder lost the lock without noticing (a
         lease that ran out), and must not publish a rewrite of an index that is no
         longer as it read it. It raises, and nothing it wrote is part of the index."""
-        found = self.survey() if found is None else found
+        found = self._agreed(removing, found)
         base = self._base if self._base is not None and self._mine() else found.newest
         if found.newest > base:
             raise self._overtaken()
@@ -1785,11 +2197,113 @@ class IndexFolder(object):
         if self._mine():
             self._base = record.number
             self._pending = set()
+            self._own = (record.number, record.index)
         # The record speaks for every segment a receipt stood for: the receipts go,
         # before anything else is removed.
         self._settle(list(found.receipts.values()) + found.spare)
         self._drop_records([name for number, name in found.records if number < record.number])
         return True
+
+    def _agreed(self, removing: Sequence[Segment] = (),
+                found: Optional[Survey] = None) -> Survey:
+        """The look a commit record is written from: `found`, or one taken now, that
+        holds what whoever writes the record knows of the index.
+
+        A record is the look it is written from, without the segments it takes away.
+        A listing can be behind what its reader did a moment ago: a folder that is
+        shared or mounted over a network, and some stores, list a new name late or
+        go on listing what was there before. From a look without the segment a merge
+        had just written came a record that named neither it nor what it replaced,
+        and every event of the merge was gone. From a look that went by the record
+        before the one this holder wrote came a record of the index as it had been:
+        it named a segment a deletion had removed, or, after a second merge of
+        segments that were merged already, held every event twice.
+
+        So the look is compared with what the holder knows (`_forgotten`) and taken
+        again while it lacks something, with the pauses and for the time a writer
+        looks for its reservation (`_receipt_looks`, `RECEIPT_WAIT_SECONDS`). After
+        that this raises, and at once for a look that was handed in, or when what a
+        rewrite read is out of the index already: no record is written, nothing is
+        removed, and the index is as it was."""
+        patience: Optional[Iterator[bool]] = None
+        while True:
+            looked = self.survey() if found is None else found
+            lacks, stale = self._forgotten(looked, removing)
+            if not lacks:
+                return looked
+            if stale:
+                raise EngineError(
+                    "chunk engine: this rewrite of the index %s read segments that are "
+                    "not part of it any more (%s): the listing it read them from was "
+                    "behind. Nothing of this rewrite is part of the index. Run it again: "
+                    "it starts from the index as it is now."
+                    % (self.name, ", ".join(lacks[:UNLISTED_NAMED])), status=409)
+            if patience is None:
+                patience = self._receipt_looks()
+            if found is not None or not next(patience, False):
+                raise EngineError(
+                    "chunk engine: the listing of the index %s does not show what this "
+                    "rewrite knows is stored (%s), %s seconds after it was first looked "
+                    "for. A commit record written from it would leave events out or hold "
+                    "them twice, so none was written and nothing was removed: the index "
+                    "is as it was. Run the operation again; a folder that is shared into "
+                    "a virtual machine or mounted over a network can list its files "
+                    "late, and %s allows more time"
+                    % (self.name, "; ".join(lacks[:UNLISTED_NAMED]), RECEIPT_WAIT_SECONDS,
+                       RECEIPT_WAIT_VARIABLE), status=503)
+            self._look_again()
+
+    def _forgotten(self, looked: Survey,
+                   removing: Sequence[Segment]) -> Tuple[List[str], bool]:
+        """What a look lacks of what the writer of the next commit record knows, in
+        words, and whether it is the writer that is behind and not the look.
+
+        The writer knows three things without a listing. The segments it wrote in the
+        place of others and has not committed (`_pending`) are stored. The commit
+        record its first look went by, or the one it wrote last, is the newest or
+        older than the newest, while its rewrite goes on from that one. And, where it
+        wrote something in the place of others, the segments it takes away were part
+        of the index when it read them, under the lock it still holds, so they still
+        are: when the look says they are out of it, removed by the record or replaced
+        by a segment the record names, they were read from a look that was behind,
+        and what was written from them would be in the index a second time.
+
+        A segment to take away that the look does not show is asked for by its name.
+        One that is stored was left out of the listing: the record would not say that
+        it is removed, and its receipt would stand. One that is not stored is gone.
+        To take away what is out of the index already, with nothing written in its
+        place, changes nothing and lacks nothing: the second of two removals of one
+        segment is that.
+
+        A look that shows a record after the one this rewrite goes on from lacks
+        nothing: somebody else rewrote the index, and `commit` says that."""
+        mine = self._mine()
+        if mine and self._base is not None and looked.newest > self._base:
+            return [], False
+        pending = set(self._pending) if mine else set()
+        seen = set(segment.id for segment in looked.found)
+        lacks = ["the segment %s it wrote" % (key,) for key in sorted(pending - seen)]
+        own = self._own
+        if mine and own is not None and self._base == own[0] and looked.record is not None \
+                and looked.record.index == own[1] and looked.record.number < own[0]:
+            lacks.append("the commit record %d it has read or written" % (own[0],))
+        # Out of the index by something other than what this holder wrote and has not
+        # committed: the record says so, or a segment that is not one of those took it
+        # in or replaces it. `looked.removed` does not say that: in an index without a
+        # record it holds what the holder's own new segment replaces (`_merged`), and
+        # a rewrite that is correct read exactly those.
+        settled = [segment for segment in looked.found if segment.id not in pending]
+        said = looked.record.removed if looked.record is not None else frozenset()
+        gone = said | self._merged(settled, looked.record, said)
+        before = set(name for segment in settled for name in segment.replaces)
+        out = sorted(segment.id for segment in removing
+                     if segment.id in gone or segment.id in before)
+        if out and pending and not lacks:
+            return out, True
+        lacks += ["the segment %s it read" % (segment.id,) for segment in removing
+                  if segment.id not in seen and segment.id not in out
+                  and self._has(segment.id + SUFFIX)]
+        return lacks, False
 
     def _settle(self, names: Sequence[str]) -> None:
         """Remove receipts that have done their work, by their names: a commit record
@@ -1822,7 +2336,7 @@ class IndexFolder(object):
             return                # an id no receipt can be named for
         path = os.path.join(self.path, name)
         try:
-            if os.path.getsize(path):
+            if self._receipt_length(name):      # the file is asked, not its size alone
                 return
             os.unlink(path)
         except FileNotFoundError:
@@ -1831,17 +2345,30 @@ class IndexFolder(object):
             raise EngineError("chunk engine: cannot remove the receipt %s of the index "
                               "%s: %s" % (name, self.name, err))
 
-    def start(self, uid: Optional[str]) -> None:
+    def start(self, uid: Optional[str]) -> Tuple[str, List[str]]:
         """With the lock held, before the settings of a new index are written: write
         its first commit record, which names no segment. From its first moment the
         index has a record, so that one found without a record is known to have lost
-        it. What an index of the name that is gone left of records is removed."""
+        it. Returns the name of that record, and the names of the records that were
+        stored before it, for `started`.
+
+        Those are what an index of the name that is gone left, or the records of
+        another creator that is at work at the same moment: which, the first settings
+        decide (`write_meta`). They were once removed here, and a creator that then
+        found the settings of the other one in place had taken its record away."""
         records = self._records()
         record = Commit((records[-1][0] if records else 0) + 1, uid, {}, (), time.time(),
                         self._owner)
         if not self._publish(record):
             raise self._overtaken()
-        self._drop_records([name for _, name in records])
+        return name_of(record.number, record.index), [name for _, name in records]
+
+    def started(self, record: str, older: Sequence[str], made: bool) -> None:
+        """After `start` and the write of the first settings. `made`: this call wrote
+        them, so the records that were there before it are of nothing and go. Not
+        `made`: another creator's settings are there and its index is the index; the
+        record of this call goes, by its name, and nothing else."""
+        self._drop_records(older if made else [record])
 
     def _records(self) -> List[Tuple[int, str]]:
         """The commit records that are stored now, as `(number, name)`, in order."""
@@ -1948,14 +2475,15 @@ class IndexFolder(object):
 
     def seal(self, force: bool = False) -> bool:
         """With the lock held: name the segments of new events in a commit record,
-        when that is due (`seal_due`). True when a record was written."""
-        found = self.survey()
+        when that is due (`seal_due`). True when a record was written. The look is
+        one that holds what this holder knows of the index (`_agreed`)."""
+        found = self._agreed()
         return self.seal_due(found, force) and self.commit(found=found)
 
     def repair(self, without_record: bool = False,
                unacknowledged: Optional[str] = None,
                prepare: Optional[Callable[[List[Segment]], List[Segment]]] = None
-               ) -> Tuple[List[str], bool, List[Segment]]:
+               ) -> Tuple[List[str], bool, List[Segment], List[Segment]]:
         """With the lock held: go on without the segments the commit record or a
         receipt names and that are not stored, and with the ones whose size is not
         what it says as they are now. Returns the ids of the lost ones. Their events
@@ -1980,11 +2508,27 @@ class IndexFolder(object):
         stay as they are, to be looked at.
 
         Returns `(the ids of the lost segments, whether a record was written, the
-        segments without a receipt that were found)`."""
+        segments without a receipt that were found, the segments of new events that
+        were taken without a receipt because the record is lost)` (`Survey.assumed`)."""
         if unacknowledged not in (None, ADOPT, DROP):
             raise EngineError("chunk engine: what to do with segments that have no receipt "
                               "is %s or %s, not %r" % (ADOPT, DROP, unacknowledged), status=400)
         found = self.survey(go_on=True)
+        patience = self._receipt_looks()
+        while found.doubted and next(patience, False):
+            self._look_again()
+            found = self.survey(go_on=True)
+        if found.doubted:
+            # With the lock held no commit comes between two looks. The folder does
+            # not list its newest commit record, and the segments that record names
+            # look like segments without a receipt (`_gaps`): none is touched.
+            after = name_of(found.record.number + 1, found.record.index)
+            if os.path.exists(os.path.join(self.path, after)):
+                raise self._listed_late([after])
+            raise EngineError(
+                "chunk engine: the folder of the index %s lists a commit record that is "
+                "not stored in it. Nothing was changed. Run the command again when the "
+                "folder lists what it holds" % (self.name,))
         if found.unread and not without_record:
             raise self._recordless(found)
         wrote = False
@@ -2010,7 +2554,7 @@ class IndexFolder(object):
         elif bare and unacknowledged == DROP:
             self._delete(bare)
             self._look_again()
-        return list(found.lost), bool(wrote), bare
+        return list(found.lost), bool(wrote), bare, list(found.assumed)
 
     def _recordless(self, found: Survey) -> EngineError:
         """Why `repair` does not go on by itself when the commit record is gone."""
@@ -2060,10 +2604,17 @@ class IndexFolder(object):
     def _abandoned(self, looked: Survey) -> List[Segment]:
         # Pending markers can become real receipts after listing. A sweep must
         # fence the writer first, then remove data on a later, fresh look.
-        return self._stale([item for item in looked.loose if item.id not in looked.publishing])
+        old = self._stale([item for item in looked.loose if item.id not in looked.publishing])
+        # A segment is nobody's only by the newest commit record. A look that may
+        # have been read across a commit, or that a listing left the newest record
+        # out of, took a segment the record names for one nothing names: such a
+        # look removes none. The records are asked for by their names (`_crossed`).
+        if old and (looked.doubted or self._crossed(looked)):
+            return []
+        return old
 
     def _void_age(self) -> float:
-        """How long a void receipt is kept after it was written (`VOID_SECONDS`)."""
+        """How old a void receipt is when it is put away (`VOID_SECONDS`)."""
         return VOID_SECONDS
 
     def _older(self, segments: Sequence[Segment], seconds: float) -> List[Segment]:
@@ -2123,15 +2674,16 @@ class IndexFolder(object):
                     self._finish_receipt(name, VOID)
             except OSError:
                 pass
+        # A void receipt outlives the segment it kept out: it is what tells the
+        # writer of a cancelled publication to send its events again. An old one is
+        # put away, and its name is kept for as long as the index is.
+        self._put_away(looked, now)
         for name in names:
-            void = name in looked.voids
-            if not void and not name.endswith(".tmp"):
+            if not name.endswith(".tmp"):
                 continue
             path = os.path.join(self.path, name)
             try:
-                # A void receipt outlives the segment it kept out: it is what tells
-                # the writer of a cancelled publication to send its events again.
-                if now - os.stat(path).st_mtime > (self._void_age() if void else STALE_SECONDS):
+                if now - os.stat(path).st_mtime > STALE_SECONDS:
                     os.unlink(path)
             except OSError:
                 pass
