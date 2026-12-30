@@ -109,7 +109,7 @@ With --api-url the entry comes from the server's catalogue and lists the ways to
 Read log files, parse, normalize and index them.
 
 ```text
-trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files]
+trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|slim] [--watch] [--interval SECONDS] [--workers N] [--all-files] [--retry-failed]
 ```
 
 | Argument or option | Meaning |
@@ -122,6 +122,7 @@ trailgrep ingest <path> --source TYPE --index NAME [--profile full|lean|compact|
 | `--interval SECONDS` | With --watch, how often to look for new files (default 10) |
 | `--workers N` | Processes that parse and send files (default 1) |
 | `--all-files` | Ingest every file under the path, also files whose names do not look like this source type |
+| `--retry-failed` | Read again the files that were given up after they failed several times |
 
 Files that were ingested before are skipped, so the command can be run again after new files arrive or after a failure.
 

@@ -115,6 +115,13 @@ that was killed gives nothing back: the files it held are left alone until its c
 is 15 minutes old, and then the next run reads them. `TRAILGREP_INGEST_CLAIM_SECONDS`
 changes that time, from 60 seconds to 7 days.
 
+A file that cannot be opened, because a permission is missing or a mount is away, is
+tried again by every run. A file that fails three times for what it holds is given
+up. From then on every run names it, says that it is not in the index, and ends with
+status 1; with `--json` the result has `given_up` and `given_up_files`. The command
+never says of such a file that it was ingested. A given-up file is read again when
+it changes (another size or modification time), or when you pass `--retry-failed`.
+
 | Argument or option | Meaning |
 |---|---|
 | `<path>` | A file, a folder, or a URL: `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`, `file:///folder` |
@@ -125,6 +132,7 @@ changes that time, from 60 seconds to 7 days.
 | `--interval SECONDS` | With `--watch`, how often to look for new files. Default 10 |
 | `--workers N` | Processes that parse and send files. Default 1 |
 | `--all-files` | Ingest every file under the path, also files whose names do not look like this source type |
+| `--retry-failed` | Read again the files that were given up after they failed several times |
 
 Each source type knows what its file names look like. A CloudTrail ingest reads only
 keys that match the CloudTrail layout, so pointing it at a folder of other files ingests

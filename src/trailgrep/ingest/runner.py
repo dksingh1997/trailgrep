@@ -928,8 +928,13 @@ class IngestRunner(object):
         and when the run ends; one left by a run that died is taken over once it is
         `TRAILGREP_INGEST_CLAIM_SECONDS` old. `watch` claims nothing: it reads what
         its source announces, and an object it left out would be acknowledged.
+    retry_given_up: set it to True and an object that failed `max_attempts` times is
+        read again, as if it had one attempt left.
     on_held: set it to a callable to be told `(key, (holder, since))` for each object
         that was left to another run.
+    on_given_up: set it to a callable to be told `(key, error)` for each object that
+        is not read because it failed `max_attempts` times, and for each one that
+        reaches that number in this run. Such an object is not in the index.
     """
 
     def __init__(self, store: ObjectStore, engine: Any, rules: Iterable[IndexRule],
@@ -948,7 +953,9 @@ class IngestRunner(object):
         self.max_attempts = max_attempts
         self.retry_store_failures = retry_store_failures
         self.claim_files = False
+        self.retry_given_up = False
         self.on_held: Optional[Callable[[str, Tuple[str, float]], Any]] = None
+        self.on_given_up: Optional[Callable[[str, Optional[str]], Any]] = None
         #: Who claims: the host, the process and a part no other runner has, so that
         #: two runners in one process are two claimers.
         self.claimer = "%s:%d:%s" % (
@@ -1056,10 +1063,16 @@ class IngestRunner(object):
         return progress.events
 
     def _wanted(self, seen: Optional[FileRecord], key: str) -> bool:
-        """Whether an object with this record still has to be read."""
+        """Whether an object with this record still has to be read. One that was
+        given up is said to `on_given_up`: it is not read, and it is not ingested."""
         if seen is None or seen.pending is not None or seen.status == PARTIAL:
             return True
-        return seen.status == FAILED and seen.attempts < self.max_attempts
+        if seen.status == FAILED:
+            if seen.attempts < self.max_attempts or self.retry_given_up:
+                return True
+            if self.on_given_up is not None:
+                self.on_given_up(key, seen.error)
+        return False
 
     def _claims(self, name: str) -> Optional[Callable[..., Any]]:
         """The state's `claim`, `release`, `release_all` or `renew`, when this runner
@@ -1161,6 +1174,9 @@ class IngestRunner(object):
         # object after this reads the record under its claim.
         self._let_go(plan, result.key, result.etag)
         self._still_here()
+        if result.status == FAILED and attempts >= self.max_attempts \
+                and self.on_given_up is not None:
+            self.on_given_up(result.key, result.error)
         totals.events += result.new_events
         totals.raw_bytes += result.raw_bytes
         totals.bad_records += result.bad_records
