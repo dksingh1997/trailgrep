@@ -19,9 +19,9 @@ not its receipt:
 
 The rule that is held to here, in a folder and in a bucket: no decision that removes
 a segment or leaves it out of a search is taken from a listing alone. The receipt is
-asked for by its name. One that is stored and says published means the listing was
-short: the look is taken again, and while it stays short the segment stays, and a
-search says that its answer is not whole.
+asked for by its name. One that is stored and says published means that the segment
+is published, whatever the listing shows: the segment stays, and a search answers
+with its events or says that its answer is not whole.
 
 The listing is forced: `os.listdir` of the index folder, or the listing of the
 bucket, leaves the one name out, a set number of times.
