@@ -457,11 +457,18 @@ class PlatformMonitor(object):
         """Run the watchdog on a thread of its own, from now until `stop`. Asking again
         while it runs changes nothing. When the system gives no thread, what it raised
         is raised here; the watchdog is then `wanted` and not `watching`, and `retry`
-        asks again."""
+        asks again.
+
+        It is `wanted` only once the start is over, whichever way it went. A reader
+        that looks while the thread is being started must not find a watchdog that is
+        meant to run and does not: the status of a server that starts would read
+        `degraded` for that moment, with nothing wrong."""
         with self._starting:
-            self.wanted = True
-            if not self.watching:
-                self._begin()
+            try:
+                if not self.watching:
+                    self._begin()
+            finally:
+                self.wanted = True
 
     def retry(self) -> bool:
         """Start the watchdog when it is meant to run and does not: after a start the

@@ -434,6 +434,10 @@ metrics `trailgrep_platform_watchdog_expected`, `trailgrep_platform_watchdog_run
 and `trailgrep_platform_watchdog_start_failures_total` say the same. Giving up the
 lease and stopping the server end the asking.
 
+A server that is starting is not `degraded` for the moment in which the thread is
+being started: the watchdog counts as expected only once its start is over, whichever
+way it went.
+
 `GET /v1/health` reports the four conditions under `platform`. A real answer from the
 server code, with a disk that had 2 GB of 100 GB free; three conditions that were not
 active are left out, and the folder is replaced:
