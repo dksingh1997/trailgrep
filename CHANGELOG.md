@@ -159,7 +159,8 @@ First public version. Everything below is new.
   `trailgrep_search_local_fallback_chunks_total` as zero from its start.
 - The health check of the container image reads its role from the container's
   command: `trailgrep node search` is a reader, `trailgrep node ingest` a writer and
-  any other command the planner. A reader started from the image with the node
+  any other command the planner, or a writer when `TRAILGREP_NODE_METRICS_LISTEN` is
+  set. A reader started from the image with the node
   certificate and key is probed over HTTPS. `healthcheck.py` also takes `planner`,
   `reader` or `writer` as its argument.
 - A standby process on the same host takes over the background work when the primary

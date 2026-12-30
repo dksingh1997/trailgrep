@@ -400,7 +400,8 @@ scrapers must verify the CA and hostname. Check `/readyz` for worker readiness.
 
 The image's own health check passes no role. It reads the role from the command
 the container runs: `trailgrep node search` is a reader and `trailgrep node ingest`
-is a writer. Any other command is the planner. A reader started from the image
+is a writer. Any other command is the planner, or a writer when
+`TRAILGREP_NODE_METRICS_LISTEN` is set. A reader started from the image
 with the node certificate and key is therefore probed over HTTPS.
 `docker-compose.cluster.yml` names the role itself. Do the same when a wrapper
 script hides that command:
