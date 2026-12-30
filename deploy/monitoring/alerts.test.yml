@@ -10,6 +10,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMissingNode"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMissingNode"}) > bool 0'
+        eval_time: 45s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 30s, alertname: TrailgrepMissingNode, exp_alerts: []}
   - name: TrailgrepRoleUnavailable fires
     interval: 15s
     input_series:
@@ -18,6 +23,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}) > bool 0'
+        eval_time: 45s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 30s, alertname: TrailgrepRoleUnavailable, exp_alerts: []}
   - name: TrailgrepInventoryMissing fires
     interval: 15s
     input_series:
@@ -26,6 +36,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepInventoryMissing, exp_alerts: []}
   - name: TrailgrepRepeatedRestarts fires
     interval: 15s
     input_series:
@@ -34,6 +49,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepRepeatedRestarts"}) > bool 0'
+        eval_time: 1m30s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 1m15s, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
   - name: TrailgrepNodeNotReady fires
     interval: 15s
     input_series:
@@ -42,6 +62,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepNodeNotReady"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepNodeNotReady"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepNodeNotReady, exp_alerts: []}
   - name: TrailgrepIncompleteSearch fires
     interval: 15s
     input_series:
@@ -49,6 +74,9 @@ tests:
     promql_expr_test:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIncompleteSearch"}) > bool 0'
         eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIncompleteSearch"}) > bool 0'
+        eval_time: 15s
         exp_samples: [{labels: '{}', value: 1}]
   - name: TrailgrepWorkerStalled fires
     interval: 15s
@@ -58,6 +86,9 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepWorkerStalled"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepWorkerStalled"}) > bool 0'
+        eval_time: 15s
+        exp_samples: [{labels: '{}', value: 1}]
   - name: TrailgrepCheckpointFailures fires
     interval: 15s
     input_series:
@@ -65,6 +96,9 @@ tests:
     promql_expr_test:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCheckpointFailures"}) > bool 0'
         eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCheckpointFailures"}) > bool 0'
+        eval_time: 15s
         exp_samples: [{labels: '{}', value: 1}]
   - name: TrailgrepPublicationStalled fires
     interval: 15s
@@ -75,6 +109,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepPublicationStalled"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepPublicationStalled"}) > bool 0'
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 4m45s, alertname: TrailgrepPublicationStalled, exp_alerts: []}
   - name: TrailgrepOverloadedReader fires
     interval: 15s
     input_series:
@@ -92,6 +131,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepHighCPU"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepHighCPU"}) > bool 0'
+        eval_time: 7m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 6m45s, alertname: TrailgrepHighCPU, exp_alerts: []}
   - name: TrailgrepMemoryPressure fires
     interval: 15s
     input_series:
@@ -101,6 +145,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMemoryPressure"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMemoryPressure"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepMemoryPressure, exp_alerts: []}
   - name: TrailgrepOOM fires
     interval: 15s
     input_series:
@@ -108,6 +157,9 @@ tests:
     promql_expr_test:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOOM"}) > bool 0'
         eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOOM"}) > bool 0'
+        eval_time: 15s
         exp_samples: [{labels: '{}', value: 1}]
   - name: TrailgrepDiskSpace fires
     interval: 15s
@@ -118,6 +170,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepDiskSpace"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepDiskSpace"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepDiskSpace, exp_alerts: []}
   - name: TrailgrepFileDescriptors fires
     interval: 15s
     input_series:
@@ -127,6 +184,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepFileDescriptors"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepFileDescriptors"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 1m45s, alertname: TrailgrepFileDescriptors, exp_alerts: []}
   - name: TrailgrepStorageRetries fires
     interval: 15s
     input_series:
@@ -135,6 +197,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepStorageRetries"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepStorageRetries"}) > bool 0'
+        eval_time: 4m45s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 4m30s, alertname: TrailgrepStorageRetries, exp_alerts: []}
   - name: TrailgrepScrapeIncomplete fires
     interval: 15s
     input_series:
@@ -143,6 +210,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepScrapeIncomplete"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepScrapeIncomplete"}) > bool 0'
+        eval_time: 45s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 30s, alertname: TrailgrepScrapeIncomplete, exp_alerts: []}
   - name: TrailgrepIndexIntegrity fires
     interval: 15s
     input_series:
@@ -151,6 +223,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepIndexIntegrity, exp_alerts: []}
   - name: TrailgrepIntegritySurveyStale fires
     interval: 15s
     input_series:
@@ -159,6 +236,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIntegritySurveyStale"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIntegritySurveyStale"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 1m45s, alertname: TrailgrepIntegritySurveyStale, exp_alerts: []}
   - name: TrailgrepCanaryFailed fires
     interval: 15s
     input_series:
@@ -167,12 +249,20 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryFailed"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryFailed"}) > bool 0'
+        eval_time: 15s
+        exp_samples: [{labels: '{}', value: 1}]
   - name: TrailgrepCanaryMissing fires
     interval: 15s
     promql_expr_test:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryMissing"}) > bool 0'
         eval_time: 8m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanaryMissing"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepCanaryMissing, exp_alerts: []}
   - name: TrailgrepCanarySlow fires
     interval: 15s
     input_series:
@@ -180,6 +270,9 @@ tests:
     promql_expr_test:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanarySlow"}) > bool 0'
         eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepCanarySlow"}) > bool 0'
+        eval_time: 15s
         exp_samples: [{labels: '{}', value: 1}]
   - name: Planner refusals are visible
     interval: 15s
@@ -225,6 +318,7 @@ tests:
       - {series: 'trailgrep_search_outcomes_total{outcome="integrity"}', values: '0+0x40'}
       - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner"}', values: '0+0x40'}
       - {series: 'trailgrep_search_outcomes_total{outcome="rejected"}', values: '0+2x40'}
+      - {series: 'trailgrep_search_local_fallback_chunks_total{job="trailgrep-planner"}', values: '0+0x40'}
       - {series: 'trailgrep_writer_workers_stalled', values: '0+0x40'}
       - {series: 'trailgrep_writer_worker_stalls_total', values: '0+0x40'}
       - {series: 'trailgrep_writer_checkpoint_failures_total', values: '0+0x40'}
@@ -285,6 +379,11 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
         eval_time: 2m
         exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepOverloadedReader, exp_alerts: []}
   - name: Reader execution stuck
     interval: 15s
     input_series:
@@ -400,3 +499,281 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepInventoryMissing"}) > bool 0'
         eval_time: 2m
         exp_samples: [{labels: '{}', value: 1}]
+  - name: TrailgrepPlannerReadsChunks fires
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_local_fallback_chunks_total{job="trailgrep-planner",instance="api"}', values: '0+0x8 12+0x48'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepPlannerReadsChunks"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepPlannerReadsChunks"}'
+        eval_time: 2m15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepPlannerReadsChunks",alertstate="firing",instance="api",job="trailgrep-planner",severity="warning"}', value: 1}
+    alert_rule_test:
+      - {eval_time: 2m, alertname: TrailgrepPlannerReadsChunks, exp_alerts: []}
+      - {eval_time: 12m30s, alertname: TrailgrepPlannerReadsChunks, exp_alerts: []}
+  - name: Every planner down is an unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '0+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepRoleUnavailable",alertstate="firing",job="trailgrep-planner",severity="critical"}', value: 1}
+  - name: Every reader down is an unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '0+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepRoleUnavailable",alertstate="firing",job="trailgrep-reader",severity="critical"}', value: 1}
+  - name: Every writer down is an unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepRoleUnavailable",alertstate="firing",job="trailgrep-writer",severity="critical"}', value: 1}
+  - name: A planner job without a target is an unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 2m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepRoleUnavailable",alertstate="firing",job="trailgrep-planner",severity="critical"}', value: 1}
+  - name: A fleet that runs no ingest nodes has no unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r1"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 8m
+        exp_samples: []
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepRoleUnavailable, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepRoleUnavailable, exp_alerts: []}
+  - name: One reader of three down is a missing node and not an unavailable role
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r0"}', values: '0+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r1"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-reader",instance="r2"}', values: '1+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMissingNode"}) > bool 0'
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'ALERTS{alertname="TrailgrepRoleUnavailable"}'
+        eval_time: 2m
+        exp_samples: []
+  - name: An engine that does not answer is a node that cannot accept work
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_ready', values: '1+0x40'}
+      - {series: 'trailgrep_engine_up', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepNodeNotReady"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepNodeNotReady, exp_alerts: []}
+  - name: Unverified indexes alone fail the integrity rule
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_index_integrity_ok', values: '1+0x40'}
+      - {series: 'trailgrep_index_unverified', values: '2+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepIndexIntegrity"}) > bool 0'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepIndexIntegrity, exp_alerts: []}
+  # A counter that starts above zero never rises in the eyes of increase().
+  - name: A collector error that is there at the first scrape
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_metrics_collector_errors_total{collector="disk"}', values: '_ _ _ _ 1+0x36'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepScrapeIncomplete"}) > bool 0'
+        eval_time: 1m30s
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepScrapeIncomplete"}) > bool 0'
+        eval_time: 5m45s
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 1m15s, alertname: TrailgrepScrapeIncomplete, exp_alerts: []}
+      - {eval_time: 6m, alertname: TrailgrepScrapeIncomplete, exp_alerts: []}
+  - name: Canary result config pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="config"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="config",severity="critical"}', value: 1}
+  - name: Canary result upload pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="upload"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="upload",severity="critical"}', value: 1}
+  - name: Canary result query pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="query"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="query",severity="critical"}', value: 1}
+  - name: Canary result unavailable pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="unavailable"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="unavailable",severity="critical"}', value: 1}
+  - name: Canary result incomplete pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="incomplete"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="incomplete",severity="critical"}', value: 1}
+  - name: Canary result duplicate pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="duplicate"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="duplicate",severity="critical"}', value: 1}
+  - name: Canary result timeout pages
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="timeout"}', values: '1+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryFailed",alertstate="firing",reason="timeout",severity="critical"}', value: 1}
+  - name: A slow search with a failed cleanup warns twice and does not page
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_canary_result{reason="cleanup"}', values: '1+0x8'}
+      - {series: 'trailgrep_canary_time_to_search_seconds', values: '68+0x8'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname=~"TrailgrepCanary(Failed|Cleanup|Slow)"}'
+        eval_time: 15s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepCanaryCleanup",alertstate="firing",reason="cleanup",severity="warning"}', value: 1}
+          - {labels: 'ALERTS{alertname="TrailgrepCanarySlow",alertstate="firing",severity="warning"}', value: 1}
+  - name: One node restart does not warn
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_uptime_seconds', values: '0+15x10 0+15x30'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+  - name: One planner restart does not warn
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_uptime_seconds', values: '0+15x10 0+15x30'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+  - name: One replaced worker does not warn
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_node_worker_restarts_total', values: '0 0 1+0x38'}
+    alert_rule_test:
+      - {eval_time: 30s, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 2m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+  - name: One failed scrape does not warn or page
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api"}', values: '1+0x40'}
+      - {series: 'up{job="trailgrep-writer",instance="w0"}', values: '1 1 0 1+0x37'}
+    alert_rule_test:
+      - {eval_time: 45s, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 2m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepRepeatedRestarts, exp_alerts: []}
+      - {eval_time: 45s, alertname: TrailgrepMissingNode, exp_alerts: []}
+      - {eval_time: 1m30s, alertname: TrailgrepMissingNode, exp_alerts: []}
+      - {eval_time: 45s, alertname: TrailgrepRoleUnavailable, exp_alerts: []}
+      - {eval_time: 1m30s, alertname: TrailgrepRoleUnavailable, exp_alerts: []}
+  - name: One planner refusal does not warn
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner"}', values: '0 0 1+0x38'}
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+      - {eval_time: 3m, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+  - name: Four planner refusals in five minutes do not warn and five do
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner",instance="four"}', values: '0 0 4+0x38'}
+      - {series: 'trailgrep_search_rejected_total{job="trailgrep-planner",instance="five"}', values: '0 0 5+0x38'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}'
+        eval_time: 1m30s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepOverloadedReader",alertstate="firing",instance="five",job="trailgrep-planner",severity="warning"}', value: 1}
+  - name: One pool refusal does not warn
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_pool_rejected_total', values: '0 0 1+0x38'}
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+      - {eval_time: 3m, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepOverloadedReader, exp_alerts: []}
+  - name: Four pool refusals in five minutes do not warn and five do
+    interval: 15s
+    input_series:
+      - {series: 'trailgrep_search_pool_rejected_total{instance="four"}', values: '0 0 4+0x38'}
+      - {series: 'trailgrep_search_pool_rejected_total{instance="five"}', values: '0 0 5+0x38'}
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing",alertname="TrailgrepOverloadedReader"}'
+        eval_time: 1m30s
+        exp_samples:
+          - {labels: 'ALERTS{alertname="TrailgrepOverloadedReader",alertstate="firing",instance="five",severity="warning"}', value: 1}
+  - name: A planner that is down is a missing node and not a stale survey
+    interval: 15s
+    input_series:
+      - {series: 'up{job="trailgrep-planner",instance="api",integrity_survey="enabled"}', values: '0+0x40'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertstate="firing",alertname="TrailgrepMissingNode"}) > bool 0'
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 2m, alertname: TrailgrepIntegritySurveyStale, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrailgrepIntegritySurveyStale, exp_alerts: []}

@@ -77,9 +77,14 @@ def test_fleet_rules_and_dashboard_read_emitted_metric_names(tmp_path, monkeypat
         assert "trailgrep_index_last_check_timestamp_seconds 1000\n" in text
     finally:
         app.close()
+    # The planner alone reads chunks that no reader took, and says zero until it does:
+    # an increase needs a sample before the first such chunk.
+    assert "trailgrep_search_local_fallback_chunks_total 0\n" in text
     for role, stats in (("reader", reader), ("writer", writer)):
         node = telemetry.NodeMetrics(role, lambda: stats, lambda: True)
-        text += node.response("/metrics", "Bearer " + token)[2].decode()
+        page = node.response("/metrics", "Bearer " + token)[2].decode()
+        assert "trailgrep_search_local_fallback_chunks_total" not in page
+        text += page
     assert 'trailgrep_search_outcomes_total{outcome="partial"} 0' in text
     assert 'trailgrep_search_outcomes_total{outcome="integrity"} 0' in text
     assert 'trailgrep_metrics_collector_errors_total{' not in text

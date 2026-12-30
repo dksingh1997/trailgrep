@@ -196,7 +196,11 @@ Use these repository files to configure an independent monitoring host.
    `TrailgrepInventoryMissing` to match the intended inventory. The three-VM
    example expects one planner, three readers and three writers. For default
    Compose with ingestion active, set both replica counts to two in the rule
-   and its summary, then list each replica separately in the scrape targets. Keep the
+   and its summary, then list each replica separately in the scrape targets.
+   A fleet that runs no ingest nodes removes the `trailgrep-writer` job and the
+   writer clause of that rule. `TrailgrepRoleUnavailable` needs no change. It pages
+   when every target of a scraped role is down, and when the planner job has no
+   target. A role without a scrape job is not part of the fleet. Keep the
    `integrity_survey: enabled` label only on planners running the survey job. Merge the
    jobs and rule file reference into an existing installation if appropriate.
 3. Check with `promtool check config prometheus.yml` and
@@ -262,6 +266,16 @@ The wait histogram includes refusals. Check `trailgrep_lock_refusals_total`
 for failed nonblocking acquisitions and busy timeouts. These can include
 normal maintenance that yielded to another worker. Storage errors are tracked
 separately. None of the lock labels contains an index name or a database path.
+
+`TrailgrepPlannerReadsChunks` warns when
+`trailgrep_search_local_fallback_chunks_total` rises. No reader took those chunks,
+so the planner read them itself: every reader was down, at capacity or refused the
+request. The answer is still complete. The planner spends its own memory and CPU
+on work that belongs to the readers. A reader of this release refuses a planner
+of an earlier one, so the warning also shows a planner that was upgraded after
+its readers. See the upgrade order under Limits in
+[Several machines](several-machines.md). The planner
+reports this counter as zero from its start, so the first such chunk is visible.
 
 `trailgrep_search_recovery_seconds` records a successful scan or page batch
 that lost a reader. It starts at the first failure and ends after validating
