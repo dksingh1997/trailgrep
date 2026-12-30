@@ -32,7 +32,7 @@ An optional `minio` profile adds S3-compatible storage for a laptop.
 |---|---|
 | `Dockerfile` | Trailgrep image: `python:3.12-slim-bookworm`, non-root user `10001`, health check on `/healthz` |
 | `Dockerfile.dockerignore` | Keeps the build context to `pyproject.toml`, `README.md`, `src/` and the health check |
-| `healthcheck.py` | The health check: `GET /healthz` on the node's own address, no curl needed. It reads the role from the container's command, or takes `planner`, `reader` or `writer` as its argument |
+| `healthcheck.py` | The health check: `GET /healthz` on the node's own address, no curl needed. It reads the role and the `--listen` address from the container's command, or takes `planner`, `reader` or `writer` as its argument |
 | `docker-compose.yml` | Services `quickwit` and `trailgrep`, optional `minio` |
 | `docker-compose.tls.yml` | Optional override: the Trailgrep server speaks HTTPS itself |
 | `quickwit.yaml` | Quickwit node config, mounted read-only |
@@ -413,6 +413,21 @@ healthcheck:
 
 The roles are `planner`, `reader` and `writer`. A writer is probed on
 `TRAILGREP_NODE_METRICS_LISTEN` and is unhealthy without it.
+
+The check asks the address the process took. For a reader that is `--listen` of
+its command, and `127.0.0.1:8291` without one: a search node does not read
+`TRAILGREP_LISTEN`, which the image sets to the planner's `0.0.0.0:8280`. So a
+reader started from the image alone is probed on its own port:
+
+```bash
+docker run -d -p 8291:8291 -e TRAILGREP_ENGINE=chunk -e TRAILGREP_ENGINE_URL -e TRAILGREP_CLUSTER_KEY trailgrep:local node search --listen 0.0.0.0:8291
+```
+
+A planner is probed on `--listen` of `trailgrep serve` when it has one, else on
+`TRAILGREP_LISTEN`. When the command does not show the address of a reader (a
+wrapper script starts it, or a shell fills the address in), the check asks
+`TRAILGREP_LISTEN`: set it to the reader's address, as `docker-compose.cluster.yml`
+does.
 
 Docker restarts an exited process with `unless-stopped`. A failing health check
 alone only marks it unhealthy. Alert on a sustained failure and use an orchestrator
