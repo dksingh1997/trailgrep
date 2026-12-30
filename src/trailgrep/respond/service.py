@@ -311,6 +311,11 @@ class RespondService(RunsMixin):
                         # read before the save; the next pass reads the saved playbook
                         # and decides again, for the alerts raised after the save.
                         break
+                    if getattr(err, "code", None) == "already_started":
+                        # Another worker's pass, or a person, started it between the
+                        # look above and the write. Once per alert: nothing to do.
+                        self._held.discard(pair)
+                        continue
                     # Held back, for example by the rate limit. It is tried again on the
                     # next tick while the alert is still recent; the log says so once.
                     out["held"] += 1

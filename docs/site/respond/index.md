@@ -229,7 +229,9 @@ runs the playbook once per alert, only for alerts raised after the playbook was 
 saved and within the last hour, so saving a playbook never acts on old alerts. That
 holds for a save made while Trailgrep is working through the alerts as well: it starts
 nothing more for the playbook as it was, and looks again 30 seconds later with the
-saved match and steps.
+saved match and steps. Once per alert also holds when two worker processes look at the
+same moment, as can happen when one takes over from the other: the run is created by
+one of them, and each step of a run is carried out by the process that took it.
 
 Such a run is requested by `system`. Its low-risk steps run at once; its high-risk steps
 still wait for a person to approve them.

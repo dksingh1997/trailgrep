@@ -273,7 +273,11 @@ class RunsMixin(object):
         `version` is for a caller that has decided something on a copy of the playbook
         it read earlier, as the timer does with the match: the run is created only if
         that version is still the stored one, and refused with `playbook_changed`
-        otherwise, so the decision and the run are about one record."""
+        otherwise, so the decision and the run are about one record.
+
+        A run with `trigger="alert"` is created once for a playbook and an alert: when
+        one exists already, of any version and however it was asked for, this one is
+        refused with `already_started`."""
         principal = principal_of(request)
         store = self.app.store
         inputs = self._inputs(inputs)
@@ -312,6 +316,13 @@ class RunsMixin(object):
                 "The playbook was changed since it was read: version %s was read and "
                 "version %s is stored. No run was started." % (version, playbook.version),
                 code="playbook_changed")
+        if trigger == "alert" and alert is not None and store.count("playbook_runs", {
+                "playbook_id": playbook.id, "alert_id": alert["id"]}):
+            # Asked here, inside the write that creates the run: of two timers that
+            # both found no run for this alert (two workers at a hand-over of the
+            # lease), the second one finds the run of the first.
+            raise ApiError.conflict("This playbook already has a run for this alert.",
+                                    code="already_started")
         if not self.engine.switched_on():
             raise _Refused(ApiError.conflict(OFF_MESSAGE, code="respond_disabled"), target,
                            {"reason": "respond_disabled"})
