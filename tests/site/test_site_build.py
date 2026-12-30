@@ -79,6 +79,114 @@ def test_site_refuses_unsafe_workspace_links(tmp_path, url):
         lib.build(tmp_path, write=False, app_url=url)
 
 
+# -- where the site and its source are ----------------------------------------------------
+
+@pytest.mark.parametrize("option, url", [
+    (option, url) for option in ("repo_url", "site_url") for url in (
+        "javascript:bad()", "//example.org/", "https://user:pass@example.org",
+        "http://example.org/", "https://example.org/?token=demo", "https://example.org:bad/",
+        "https://example.org/#token", "https://exa mple.org/", "ftp://example.org/",
+        "https://example.org\\evil")
+] + [
+    # The host of a site has no path, and the source is never read over plain HTTP.
+    ("site_url", "https://example.org/docs"), ("repo_url", "http://127.0.0.1:3000/org/repo"),
+])
+def test_site_refuses_an_unsafe_address_for_itself_and_for_its_source(tmp_path, option, url):
+    with pytest.raises(builder.BuildError, match="Invalid --%s" % option.replace("_", "-")):
+        lib.build(tmp_path, write=False, **{option: url})
+
+
+def test_a_local_preview_may_name_this_machine_as_its_host(tmp_path):
+    hosted = lib.build(tmp_path, write=False, site_url="http://127.0.0.1:8491")
+    canonical = page(hosted, "pricing/").find("link", rel="canonical")
+    assert canonical.attrs["href"] == "http://127.0.0.1:8491/pricing/"
+
+
+def test_the_open_source_page_links_to_the_repository_a_build_was_given(built, tmp_path):
+    _out, result = built
+    # A build that was not told says nothing of a repository: until the review of 30 Dec
+    # every build said that the public repository was not published yet.
+    text = page(result, "open-source/").find("main").text
+    assert "not published" not in text and "when the public repository opens" not in text
+    assert "public repository" not in text
+    assert page(result, "open-source/").find("main").find("a", rel="noopener noreferrer") is None
+    linked = lib.build(tmp_path, write=False, repo_url="https://example.com/org/repo/")
+    main = page(linked, "open-source/").find("main")
+    assert "The source is in the public repository at example.com/org/repo." in main.text
+    assert "To send a change, open a pull request against the repository." in main.text
+    hrefs = [link.attrs["href"] for link in main.find_all("a", rel="noopener noreferrer")]
+    assert hrefs == ["https://example.com/org/repo", "https://example.com/org/repo",
+                     "https://example.com/org/repo/blob/main/CONTRIBUTING.md"]
+    assert "not published" not in main.text
+
+
+def test_the_about_page_says_where_a_question_and_a_vulnerability_go(built, tmp_path):
+    _out, result = built
+    text = page(result, "about/").find("main").text
+    assert "no public contact address" not in text and "repository opens" not in text
+    assert "Until then" not in text
+    linked = lib.build(tmp_path, write=False, repo_url="https://example.com/org/repo")
+    main = page(linked, "about/").find("main")
+    assert "Questions and bug reports go to the issues of the public repository." in main.text
+    assert "Report a suspected vulnerability privately and not as an issue" in main.text
+    hrefs = [link.attrs["href"] for link in main.find_all("a", rel="noopener noreferrer")]
+    assert hrefs == ["https://example.com/org/repo/issues",
+                     "https://example.com/org/repo/blob/main/SECURITY.md"]
+
+
+RELEASE = dict(site_url="https://trailgrep.example", repo_url="https://example.com/org/repo")
+
+
+@pytest.mark.parametrize("changes, missing", [
+    (dict(site_url=""), ["--site-url"]),
+    (dict(repo_url=""), ["--repo-url"]),
+    (dict(site_url="", repo_url=""), ["--site-url", "--repo-url"]),
+    (dict(site_url="http://127.0.0.1:8491"), ["--site-url"]),
+    (dict(relative=True), ["--relative"]),
+    (dict(allow_broken_links=True), ["--allow-broken-links"]),
+])
+def test_a_release_build_refuses_to_be_built_without_its_host_and_its_repository(
+        tmp_path, changes, missing):
+    options = dict(RELEASE, **changes)
+    with pytest.raises(builder.BuildError, match="A release build needs more") as error:
+        lib.build(tmp_path, write=False, release=True, **options)
+    assert [problem.split(" ", 1)[0].rstrip(":") for problem in error.value.problems] == missing
+    # The same build without `--release` is a preview, and is built.
+    lib.build(tmp_path, write=False, **options)
+
+
+def test_a_release_build_has_full_addresses_and_links_to_its_source(tmp_path):
+    result = lib.build(tmp_path, write=False, release=True, **RELEASE)
+    sitemap = result.files["sitemap.xml"].decode("utf-8")
+    assert "<loc>https://trailgrep.example/pricing/</loc>" in sitemap
+    assert "<loc>/" not in sitemap
+    assert "Sitemap: https://trailgrep.example/sitemap.xml" in result.files["robots.txt"].decode("utf-8")
+    for path in result.pages:
+        if path.endswith(".html"):
+            continue
+        canonical = page(result, path).find("link", rel="canonical")
+        assert canonical.attrs["href"] == "https://trailgrep.example/" + path, path
+    assert "example.com/org/repo" in page(result, "open-source/").find("main").text
+    # A host that the address of the site itself names counts as well.
+    again = lib.build(tmp_path, write=False, release=True, base_url="https://trailgrep.example/",
+                      repo_url=RELEASE["repo_url"])
+    assert "<loc>https://trailgrep.example/pricing/</loc>" in again.files["sitemap.xml"].decode("utf-8")
+
+
+def test_the_command_line_passes_a_release_build_on(tmp_path, capsys):
+    import build as command
+
+    assert command.main(["--out", str(tmp_path / "out"), "--docs", lib.FIXTURE_DOCS, "--quiet",
+                         "--release"]) == 1
+    said = capsys.readouterr().err
+    assert "A release build needs more" in said and "--site-url" in said and "--repo-url" in said
+    assert not (tmp_path / "out").exists()
+    assert command.main(["--out", str(tmp_path / "out"), "--docs", lib.FIXTURE_DOCS, "--quiet",
+                         "--release", "--site-url", RELEASE["site_url"], "--repo-url",
+                         RELEASE["repo_url"], "--bench-results", str(tmp_path / "none")]) == 0
+    assert (tmp_path / "out" / "sitemap.xml").read_text().count("https://trailgrep.example/") > 5
+
+
 # -- navigation --------------------------------------------------------------------------
 
 def test_navigation_is_ordered_by_section_then_order(built):

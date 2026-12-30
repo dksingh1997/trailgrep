@@ -12,7 +12,11 @@ does not exist. `--allow-broken-links` turns that into a warning.
 
 A site that is published needs `--site-url https://<its host>`. Without it the pages carry no
 canonical link and no `og:url`, `sitemap.xml` lists paths, which a search engine does not
-accept, and `robots.txt` names no sitemap.
+accept, and `robots.txt` names no sitemap. It also needs `--repo-url https://<the public
+repository>`: the Open source page links to it, and says nothing of a repository without
+it. Build what is published with `--release`, which refuses to build without the two:
+
+    python3 site/build.py --release --site-url https://<its host> --repo-url https://<repository>
 """
 
 import argparse
@@ -44,7 +48,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--app-url", default="",
                         help="link Sign in to your Trailgrep workspace (HTTPS or local loopback)")
     parser.add_argument("--repo-url", default="",
-                        help="repository URL; makes the edit-this-page path a link")
+                        help="HTTPS address of the public repository; the Open source page "
+                             "links to it and the edit-this-page path becomes a link")
+    parser.add_argument("--release", action="store_true",
+                        help="the build that is published: refuse to build without --site-url "
+                             "and --repo-url, with --relative or with --allow-broken-links")
     parser.add_argument("--allow-broken-links", action="store_true",
                         help="report broken internal links but still write the site")
     parser.add_argument("--serve", action="store_true",
@@ -60,7 +68,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     config = builder.Config(out=args.out, base_url=args.base_url, relative=args.relative,
                             docs_dir=args.docs, pages_dir=args.pages, bench_dir=args.bench_results,
                             site_url=args.site_url, repo_url=args.repo_url, app_url=args.app_url,
-                            allow_broken_links=args.allow_broken_links)
+                            allow_broken_links=args.allow_broken_links, release=args.release)
     try:
         result = builder.build(config)
     except builder.BuildError as error:

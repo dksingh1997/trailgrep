@@ -32,7 +32,7 @@ class Config(object):
                  docs_dir: Optional[str] = None, pages_dir: Optional[str] = None,
                  assets_dir: Optional[str] = None, bench_dir: Optional[str] = None,
                  site_url: str = "", repo_url: str = "", allow_broken_links: bool = False,
-                 app_url: str = "") -> None:
+                 app_url: str = "", release: bool = False) -> None:
         self.out = out or os.path.join(HERE, "dist")
         self.base_url = base_url
         self.relative = relative
@@ -43,6 +43,7 @@ class Config(object):
         self.site_url = site_url
         self.repo_url = repo_url
         self.app_url = app_url
+        self.release = release
         self.allow_broken_links = allow_broken_links
 
 
@@ -131,14 +132,61 @@ def _workspace_url(value: str) -> str:
     ])
 
 
+def _public_url(value: str, option: str, host_only: bool) -> str:
+    """An address that is written into every page: where the source is (`--repo-url`)
+    or the host of the site (`--site-url`). HTTPS, without a name and password, a query
+    or a fragment; the host of a site has no path, and may be this machine over HTTP
+    for a local preview. Empty stays empty."""
+    if not value:
+        return ""
+    try:
+        url = urlsplit(value)
+        local = (host_only and url.scheme == "http"
+                 and url.hostname in ("localhost", "127.0.0.1", "::1"))
+        if ((url.scheme == "https" or local) and url.hostname and url.port != 0
+                and url.username is None and not url.query and not url.fragment
+                and "\\" not in value and (not host_only or url.path in ("", "/"))
+                and not any(c.isspace() or ord(c) < 32 for c in value)):
+            return value
+    except ValueError:
+        pass
+    raise BuildError("Invalid %s" % option, [
+        "Use an HTTPS address without credentials, query or fragment%s."
+        % (": the host of the published site, without a path. HTTP is allowed on localhost, "
+           "127.0.0.1 and [::1] for local previews" if host_only else "")])
+
+
+def _release(config: Config, urls: Urls, repo_url: str) -> None:
+    """A build that is to be published says where it is published and where its source
+    is. Without the host, sitemap.xml lists paths only and no page has a canonical link;
+    without the repository, the Open source page cannot link to the source."""
+    missing = []  # type: List[str]
+    if not urls.origin.startswith("https://"):
+        missing.append("--site-url https://your.host: the host name of the published site, for "
+                       "sitemap.xml, robots.txt, canonical links and og:url")
+    if not repo_url:
+        missing.append("--repo-url https://github.com/owner/name: the public repository, for "
+                       "the Open source page and the edit-this-page links")
+    if config.relative:
+        missing.append("--relative writes a site that is opened from disk: leave it out")
+    if config.allow_broken_links:
+        missing.append("--allow-broken-links writes a site with broken links: leave it out")
+    if missing:
+        raise BuildError("A release build needs more", missing)
+
+
 def build(config: Config, write: bool = True) -> Result:
     """Build the site. Raises `BuildError` on broken links (unless allowed) and on
     content errors. With `write=False` nothing touches the disk."""
     result = Result()
     result.out = config.out
-    urls = Urls(config.base_url, config.relative, config.site_url)
+    site_url = _public_url(config.site_url, "--site-url", host_only=True)
+    repo_url = _public_url(config.repo_url, "--repo-url", host_only=False)
+    urls = Urls(config.base_url, config.relative, site_url)
+    if config.release:
+        _release(config, urls, repo_url)
     docs = DocsTree(config.docs_dir).load()
-    ctx = Context(urls, docs, config.repo_url, _workspace_url(config.app_url))
+    ctx = Context(urls, docs, repo_url, _workspace_url(config.app_url))
 
     assets = _assets(config)
     for name, content in assets.items():

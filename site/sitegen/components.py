@@ -36,6 +36,9 @@ class Components(object):
             "measured": self.measured,
             "benchmarks_measured": self.benchmarks_measured,
             "benchmarks": self.benchmarks,
+            "repository": self.repository,
+            "contributing": self.contributing,
+            "contact": self.contact,
         }  # type: Dict[str, Callable[[str, str], str]]
         self._table.update(self.pricing.components())
 
@@ -45,6 +48,39 @@ class Components(object):
             self.errors.append("%s: unknown component {{ %s }}" % (page_name, name))
             return ""
         return function(argument.strip(), current)
+
+    def repository(self, argument: str, current: str) -> str:
+        """Where the source is, for a build that was told (`--repo-url`). A build that
+        was not says nothing: it does not know whether there is a public repository."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p class="muted">The source is in the public repository at '
+                '<a href="%s" rel="noopener noreferrer">%s</a>.</p>'
+                % (esc(repo), esc(repo.split("://", 1)[-1])))
+
+    def contributing(self, argument: str, current: str) -> str:
+        """How to send a change, for a build that knows the repository."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p class="muted">To send a change, open a pull request against '
+                '<a href="%s" rel="noopener noreferrer">the repository</a>. '
+                '<a href="%s/blob/main/CONTRIBUTING.md" rel="noopener noreferrer">'
+                'CONTRIBUTING.md</a> says what a change needs before it is reviewed.</p>'
+                % (esc(repo), esc(repo)))
+
+    def contact(self, argument: str, current: str) -> str:
+        """Where a question, a bug and a vulnerability go, for a build that knows the
+        repository: its issues, and privately as SECURITY.md says."""
+        repo = self.ctx.repo_url
+        if not repo:
+            return ""
+        return ('<p>Questions and bug reports go to the '
+                '<a href="%s/issues" rel="noopener noreferrer">issues of the public repository'
+                '</a>. Report a suspected vulnerability privately and not as an issue: '
+                '<a href="%s/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> '
+                'says how.</p>' % (esc(repo), esc(repo)))
 
     def data(self, name: str) -> Any:
         if name not in self._data:

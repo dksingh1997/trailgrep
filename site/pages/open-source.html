@@ -39,7 +39,7 @@ main_class: page-open-source
 </tbody>
 </table>
 </div>
-<p class="muted">The public repository is not published yet. This page will link to it when it is.</p>
+{{ repository }}
 </div>
 </div>
 </section>
@@ -95,6 +95,6 @@ export TRAILGREP_OBJSTORE_URL=s3://example-logs/trailgrep
 <li class="feature"><span class="feature-key">code</span><h3>Code</h3><p>Python that runs on 3.9 with the standard library and PyYAML. Tests run with <code>python3 -m pytest</code> and need no network.</p></li>
 <li class="feature"><span class="feature-key">docs</span><h3>Documentation</h3><p>Markdown under <code>docs/site/</code>. Every page shows its source path. <code>python3 site/build.py</code> builds the site and fails on a broken link.</p></li>
 </ul>
-<p class="muted">How to send changes will be described here when the public repository opens.</p>
+{{ contributing }}
 </div>
 </section>
