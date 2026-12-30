@@ -25,6 +25,15 @@ raised a second time.
 
 The watchdog is a thread of its own, not a scheduler job: a job cannot report that the
 scheduler has stopped.
+
+Nothing the watchdog asks can stop it. The engine is asked through
+`trailgrep.health.probe` and waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`:
+an engine whose health call does not come back is unreachable, like one that refuses.
+The disk and the audit outbox are waited for no longer than
+`TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check did not finish stays as it
+was, says so (`checked` is false) and does not hold up the others. `status()` never
+waits for a check: it answers from what the last one found, and `checking_since` says
+when a check that is still under way began.
 """
 
 import shutil
@@ -33,6 +42,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from trailgrep.store import timestamp
 
+from . import probe
 from .checks import (FREE_FAIL_BYTES, FREE_FAIL_FRACTION, human_bytes, human_duration)
 
 __all__ = ["PlatformMonitor", "SYSTEM_RULES", "ENGINE", "SCHEDULER", "DISK", "AUDIT",
@@ -107,7 +117,13 @@ class PlatformMonitor(object):
         self.engine_reachable = None  # type: Optional[bool]
         self._engine_failures = 0
         self._adopted = False
+        #: When the check that is under way began; None between checks.
+        self.checking_since = None  # type: Optional[float]
+        #: Held for the whole of a check, so that two never run at once. `status` does
+        #: not take it: it takes `_lock`, which is never held across a call that waits.
+        self._checking = threading.Lock()
         self._lock = threading.Lock()
+        self._probes = {DISK: probe.Probe("platform-disk"), AUDIT: probe.Probe("platform-audit")}
         self._stop = threading.Event()
         self._thread = None  # type: Optional[threading.Thread]
 
@@ -122,16 +138,8 @@ class PlatformMonitor(object):
             pass
         if engine is None:
             return False, "No search engine is configured.", {}
-        error = None
-        try:
-            alive = getattr(engine, "health", None)
-            if callable(alive):
-                if not alive():
-                    error = "it does not answer its health check"
-            else:
-                engine.list_indexes()
-        except Exception as err:  # noqa: BLE001 - whatever went wrong, it is unreachable
-            error = " ".join(str(err).split())[:300] or type(err).__name__
+        # Waited for no longer than the bound: an engine that hangs is unreachable.
+        error = probe.engine_answers(self.app)
         if error is None:
             self._engine_failures = 0
             self.engine_reachable = True
@@ -227,19 +235,32 @@ class PlatformMonitor(object):
         return False, "Audit events are being written.", {}
 
     def evaluate(self, now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
-        """Each condition right now: `{rule_id: {"active", "summary", "facts"}}`. A
-        condition whose check itself fails is reported as it was before."""
+        """Each condition right now: `{rule_id: {"active", "summary", "facts",
+        "checked"}}`. A condition whose check itself fails, or does not finish within
+        `TRAILGREP_HEALTH_CHECK_SECONDS`, is reported as it was before, with `checked`
+        false and the reason as its summary."""
         moment = float(self.app.now() if now is None else now)
         found = {}  # type: Dict[str, Dict[str, Any]]
         for rule_id, check in ((ENGINE, self._engine), (SCHEDULER, self._scheduler),
                                (DISK, self._disk), (AUDIT, self._audit)):
+            checked = True
             try:
-                active, summary, facts = check(moment)
+                if rule_id in self._probes:     # it asks the disk or the database
+                    outcome = self._probes[rule_id].ask(
+                        lambda check=check: check(moment), probe.CHECK_SECONDS)
+                    if not outcome.done:
+                        raise probe.Unfinished(outcome.seconds, "the check")
+                    if outcome.error is not None:
+                        raise outcome.error
+                    active, summary, facts = outcome.value
+                else:
+                    active, summary, facts = check(moment)
             except Exception as err:  # noqa: BLE001 - one check must not stop the others
                 self._log("the %s check failed: %s: %s" % (rule_id, type(err).__name__, err))
-                active = rule_id in self.episodes
+                active, checked = rule_id in self.episodes, False
                 summary, facts = "This check could not run: %s" % err, {}
-            found[rule_id] = {"active": bool(active), "summary": summary, "facts": facts}
+            found[rule_id] = {"active": bool(active), "summary": summary, "facts": facts,
+                              "checked": checked}
         return found
 
     # -- raising and clearing ------------------------------------------------------------
@@ -289,43 +310,56 @@ class PlatformMonitor(object):
         """Raise and clear. Returns what changed:
         `[{"rule_id", "change": "raised"|"cleared", "delivered_to", "detection"}]`."""
         moment = float(self.app.now() if now is None else now)
-        with self._lock:
-            if not self._adopted:
-                self._adopt(moment)
-            found = self.evaluate(moment)
-            changes = []  # type: List[Dict[str, Any]]
-            for rule_id in RULE_IDS:
-                state = found[rule_id]
-                episode = self.episodes.get(rule_id)
-                if state["active"] and episode is None:
-                    made = detection(rule_id, state["summary"], moment, state["facts"])
-                    taken = self._deliver(made, clear=False)
-                    self.episodes[rule_id] = {
-                        "since": moment, "detection_id": made["detection_id"],
-                        "delivered_to": taken, "detection": None if taken else made}
-                    changes.append({"rule_id": rule_id, "change": "raised",
-                                    "delivered_to": taken, "detection": made})
-                    self._log("%s: %s" % (rule_id, state["summary"]))
-                elif state["active"] and not episode.get("delivered_to") \
-                        and episode.get("detection"):
-                    taken = self._deliver(episode["detection"], clear=False)
-                    if taken:
-                        episode.update(delivered_to=taken, detection=None)
-                elif not state["active"] and episode is not None:
-                    made = detection(rule_id, state["summary"], moment, state["facts"],
-                                     resolved=True)
-                    taken = self._deliver(made, clear=True) if episode.get("delivered_to") \
-                        else None
-                    del self.episodes[rule_id]
-                    changes.append({"rule_id": rule_id, "change": "cleared",
-                                    "delivered_to": taken, "detection": made})
-                    self._log("%s cleared: %s" % (rule_id, state["summary"]))
-            self.last = found
-            self.checked_at = moment
-            return changes
+        # `_lock` is taken only to change what `status` reads, never across a call to
+        # the engine, the disk, the store or the detect service: none of them can make
+        # `GET /v1/health` wait.
+        with self._checking:
+            self.checking_since = moment
+            try:
+                if not self._adopted:
+                    self._adopt(moment)
+                found = self.evaluate(moment)
+                changes = []  # type: List[Dict[str, Any]]
+                for rule_id in RULE_IDS:
+                    state = found[rule_id]
+                    episode = self.episodes.get(rule_id)
+                    if state["active"] and episode is None:
+                        made = detection(rule_id, state["summary"], moment, state["facts"])
+                        taken = self._deliver(made, clear=False)
+                        with self._lock:
+                            self.episodes[rule_id] = {
+                                "since": moment, "detection_id": made["detection_id"],
+                                "delivered_to": taken, "detection": None if taken else made}
+                        changes.append({"rule_id": rule_id, "change": "raised",
+                                        "delivered_to": taken, "detection": made})
+                        self._log("%s: %s" % (rule_id, state["summary"]))
+                    elif state["active"] and not episode.get("delivered_to") \
+                            and episode.get("detection"):
+                        taken = self._deliver(episode["detection"], clear=False)
+                        if taken:
+                            with self._lock:
+                                episode.update(delivered_to=taken, detection=None)
+                    elif not state["active"] and episode is not None:
+                        made = detection(rule_id, state["summary"], moment, state["facts"],
+                                         resolved=True)
+                        taken = self._deliver(made, clear=True) \
+                            if episode.get("delivered_to") else None
+                        with self._lock:
+                            del self.episodes[rule_id]
+                        changes.append({"rule_id": rule_id, "change": "cleared",
+                                        "delivered_to": taken, "detection": made})
+                        self._log("%s cleared: %s" % (rule_id, state["summary"]))
+                with self._lock:
+                    self.last = found
+                    self.checked_at = moment
+                return changes
+            finally:
+                self.checking_since = None
 
     def status(self) -> Dict[str, Any]:
-        """What the last check found, for `GET /v1/health`."""
+        """What the last check found, for `GET /v1/health`. It never waits for a check:
+        `checking_since` is when the one under way began (None between checks), and a
+        condition whose own check did not finish has `checked` false."""
         with self._lock:
             items = []
             for rule_id in RULE_IDS:
@@ -337,8 +371,11 @@ class PlatformMonitor(object):
                     "severity": severity, "active": bool(episode),
                     "since": _stamp(episode["since"]) if episode else None,
                     "summary": state.get("summary"),
+                    "checked": bool(state.get("checked", bool(state))),
                     "notified": bool(episode and episode.get("delivered_to"))})
+            under_way = self.checking_since
             return {"checked_at": _stamp(self.checked_at) if self.checked_at else None,
+                    "checking_since": _stamp(under_way) if under_way is not None else None,
                     "active": sum(1 for item in items if item["active"]), "items": items}
 
     # -- the watchdog --------------------------------------------------------------------

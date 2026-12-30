@@ -15,6 +15,12 @@ Each check is a function `(app, now) -> dict` that never raises. The dict has
 A part is `fail` when none of it works (the engine does not answer, the disk is nearly
 full, every source is failing) and `warn` when some of it needs attention. A service
 that is not running gives `unknown`, never an error.
+
+No check waits for ever (`trailgrep.health.probe`). The engine has
+`TRAILGREP_HEALTH_ENGINE_SECONDS` to say that it is there and to list its indexes; one
+that does not is `fail`, like one that refuses. A whole check has
+`TRAILGREP_HEALTH_CHECK_SECONDS`; one that has not finished by then is `unknown` with
+`unfinished` true, and the overall reading is then not `ok`.
 """
 
 import inspect
@@ -24,6 +30,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from trailgrep.core.timeutil import TimeError, parse_time
 from trailgrep.store import timestamp
+
+from . import probe
 
 __all__ = [
     "CHECKS", "LEVELS", "STATUS_WORDS", "check_engine", "check_ingest", "check_rules",
@@ -644,11 +652,21 @@ def check_engine(app: Any, now: float) -> Dict[str, Any]:
     if engine is None:
         return make("engine", name, "unknown", "No search engine is configured.", fix,
                     path=path, reachable=None, indexes=None)
-    try:
+
+    def answers() -> List[str]:
         alive = getattr(engine, "health", None)
         if callable(alive) and not alive():
             raise RuntimeError("it does not answer its health check")
-        names = list(engine.list_indexes())
+        return list(engine.list_indexes())
+
+    try:
+        # Waited for no longer than the bound: an engine that hangs is unusable.
+        names = probe.bounded(app, "check-engine-answers", answers, probe.ENGINE_SECONDS)
+    except probe.NotAsked as err:       # not asked: that says nothing about the engine
+        return make("engine", name, "unknown", "This check could not run: %s" % _words(err),
+                    "The server has no thread to spare for this check. It is made again "
+                    "with the next reading.", path=path, reachable=None, url=url,
+                    provider=provider, indexes=None)
     except Exception as err:  # noqa: BLE001 - whatever went wrong, the engine is unusable
         return make("engine", name, "fail",
                     "The search engine%s cannot be used: %s" % (where, _words(err)), fix,
@@ -909,13 +927,32 @@ _NAMES = {"engine": "Search engine", "ingest": "Ingest", "sources": "Sources",
 
 def run_check(ident: str, check: Callable[[Any, float], Dict[str, Any]], app: Any,
               now: float) -> Dict[str, Any]:
-    """Run one check. A check that raises becomes `unknown` with the error in words."""
-    try:
-        return check(app, now)
-    except Exception as err:  # noqa: BLE001 - the health page must always load
-        log = getattr(app, "log", None)
+    """Run one check, on a thread of its own, and wait for it no longer than
+    `TRAILGREP_HEALTH_CHECK_SECONDS`. A check that raises becomes `unknown` with the
+    error in words. So does one that has not finished: it says for how long it has
+    been running and carries `unfinished`, and while it is out it is not started a
+    second time."""
+    log = getattr(app, "log", None)
+    title = _NAMES.get(ident, ident)
+    outcome = probe.probe(app, "check-%s" % ident).ask(lambda: check(app, now),
+                                                       probe.CHECK_SECONDS)
+    if not outcome.done:
+        waited = probe.words(outcome.seconds)
+        if callable(log):
+            log("health: the %s check has not finished after %s" % (ident, waited))
+        return make(ident, title, "unknown",
+                    "This check has not finished: it has been running for %s, so the "
+                    "state of this part is not known." % waited,
+                    "Something this check asks does not answer: the search engine, the "
+                    "disk of the data directory or a database in it. The other parts "
+                    "and the server log say which.",
+                    "the %s check does not finish" % title.lower(),
+                    path="/settings/health", unfinished=True)
+    if outcome.error is not None:
+        err = outcome.error
         if callable(log):
             log("health: the %s check failed: %s: %s" % (ident, type(err).__name__, err))
-        return make(ident, _NAMES.get(ident, ident), "unknown",
+        return make(ident, title, "unknown",
                     "This check could not run: %s" % _words(err),
                     "The error was written to the server log.", path="/settings/health")
+    return outcome.value

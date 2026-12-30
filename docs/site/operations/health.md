@@ -79,6 +79,15 @@ The overall level is the worst level of the components.
 Alert on `level`. `status` is the word the web app shows. A check that cannot run
 answers `unknown` and never an error, so the health page always loads.
 
+No check waits for ever. Each one runs on a thread of its own and is waited for up to
+`TRAILGREP_HEALTH_CHECK_SECONDS` (30 seconds; from 0.05 to 600). A check that has not
+finished by then answers `unknown` with `unfinished: true` and a summary that says how
+long it has been running: something it asks does not answer, the engine, the disk of
+the data directory or a database in it. The overall level is then `warn`, never `ok`,
+and the reason names the check. While a check is still out it is not started a second
+time, so a call that hangs holds one thread however often health is asked for. The
+variable is read once, when the server starts.
+
 ## The six checks
 
 | Check | Call | Warns when | Fails when |
@@ -112,6 +121,13 @@ together:
 
 `events` and `size_bytes` are null when the engine does not report them, as in this run
 against the test engine.
+
+The engine has `TRAILGREP_HEALTH_ENGINE_SECONDS` (5 seconds; from 0.05 to 120) to answer
+its health call and to list its indexes. An engine that hangs, a network mount that
+stopped answering for one, is `fail` like an engine that refuses: the summary reads
+"cannot be used: it has not answered for 5 seconds". The same bound holds for the
+engine part of `GET /v1/status`, of Home, of the metric `trailgrep_engine_up` and of
+the engine alert below.
 
 ### Ingest
 
@@ -325,6 +341,18 @@ the fault ends.
 A watchdog thread checks every 30 seconds. It is not a scheduler job, so it still runs
 when the scheduler has stopped. One alert is raised for each episode, however long it
 lasts, and a restart of the server during an episode does not raise a second one.
+
+Nothing the watchdog asks can stop it. An engine whose health call has not come back
+after `TRAILGREP_HEALTH_ENGINE_SECONDS` has failed that check, so an engine that hangs
+raises the alert after two checks, like one that refuses. The disk and the audit
+checks are waited for up to `TRAILGREP_HEALTH_CHECK_SECONDS`; a condition whose check
+did not finish stays as it was, has `checked: false` and says so in its `summary`, and
+the other conditions are still checked. The same holds for a check that could not be
+made because the server had no thread to spare for it: that says nothing about the
+engine or the disk, so no alert is raised for it. `GET /v1/health` never waits for the
+watchdog:
+`platform.checking_since` is the time a check that is still under way began, and null
+between checks.
 
 `GET /v1/health` reports the four conditions under `platform`. A real answer from the
 server code, with a disk that had 2 GB of 100 GB free; three conditions that were not

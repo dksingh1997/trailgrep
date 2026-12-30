@@ -144,8 +144,15 @@ class HealthService(object):
     def _summarise(found: Mapping[str, Dict[str, Any]], now: float) -> Dict[str, Any]:
         order = [ident for ident, _ in CHECKS]
         level = worst([found[ident]["level"] for ident in order])
+        # A check that did not finish is not known, and it is trouble: something it
+        # asks does not answer. It is named with the failing parts and the whole is
+        # never `ok` beside it.
+        unfinished = [found[ident] for ident in order if found[ident].get("unfinished")]
+        if unfinished and level in ("ok", "unknown"):
+            level = "warn"
         troubled = [found[ident] for ident in order if found[ident]["level"] == "fail"] + \
-                   [found[ident] for ident in order if found[ident]["level"] == "warn"]
+                   [found[ident] for ident in order if found[ident]["level"] == "warn"] + \
+                   unfinished
         unknown = [ident for ident in order if found[ident]["level"] == "unknown"]
         if troubled:
             summary = _sentence(", ".join(str(item.get("headline") or item["summary"])

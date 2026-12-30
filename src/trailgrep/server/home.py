@@ -319,9 +319,11 @@ def _has_events(app: Any) -> bool:
     if app.store.usage(group_by=())[0].get("events_ingested"):
         return True
     try:
+        from trailgrep.health import probe
         reserved = set(SYSTEM_INDEXES.values())
-        return any(name not in reserved for name in app.engine.list_indexes())
-    except Exception:  # noqa: BLE001 - an engine that is down has shown no events
+        return any(name not in reserved for name in probe.bounded(
+            app, "home-engine-indexes", app.engine.list_indexes, probe.ENGINE_SECONDS))
+    except Exception:  # noqa: BLE001 - an engine that is down or hangs has shown none
         return False
 
 
@@ -471,22 +473,31 @@ def engine_state(app: Any) -> Dict[str, Any]:
     (`TRAILGREP_ENGINE_INDEX_PREFIX`): the value the engine client itself uses, so two
     deployments that share an engine can be told apart from their status.
     `provider` is which engine it is (`chunk`, `quickwit`): what the engine client
-    says of itself, else the `engine` setting."""
+    says of itself, else the `engine` setting.
+
+    The engine is waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`
+    (`trailgrep.health.probe`): one that hangs is `down`, with how long it has not
+    answered, and the status and Home answer."""
     from trailgrep.engine import INDEX_PREFIX
+    from trailgrep.health import probe
     state = {"status": "ok", "url": app.config.get("engine_url"),
              "provider": getattr(app.engine, "name", None) or app.config.get("engine"),
              "index_prefix": INDEX_PREFIX, "version": None,
              "indexes": None, "error": None}  # type: Dict[str, Any]
-    try:
+
+    def answers() -> Tuple[Any, int]:
         alive = getattr(app.engine, "health", None)
         if callable(alive) and not alive():
             raise RuntimeError("it does not answer its health check")
         version = getattr(app.engine, "version", None)
-        if callable(version):
-            state["version"] = version()
+        found = version() if callable(version) else None
         reserved = set(SYSTEM_INDEXES.values())
-        state["indexes"] = len([name for name in app.engine.list_indexes()
-                                if name not in reserved])
+        return found, len([name for name in app.engine.list_indexes()
+                           if name not in reserved])
+
+    try:
+        state["version"], state["indexes"] = probe.bounded(
+            app, "status-engine", answers, probe.ENGINE_SECONDS)
     except Exception as err:  # noqa: BLE001
         state["status"] = "down"
         state["error"] = "The search engine at %s cannot be used: %s" % (

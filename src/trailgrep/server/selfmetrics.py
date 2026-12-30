@@ -62,14 +62,13 @@ def _engine_up(app: Any) -> Optional[int]:
     engine = getattr(app, "engine", None)
     if engine is None:
         return None
+    # Waited for no longer than `TRAILGREP_HEALTH_ENGINE_SECONDS`: an engine that
+    # hangs is not up, and the page answers.
+    from trailgrep.health.probe import NotAsked, engine_answers
     try:
-        alive = getattr(engine, "health", None)
-        if callable(alive):
-            return 1 if alive() else 0
-        engine.list_indexes()
-        return 1
-    except Exception:  # noqa: BLE001 - not answering is the reading
-        return 0
+        return 0 if engine_answers(app) else 1
+    except NotAsked:            # no thread for the call: there is no reading
+        return None
 
 
 def sysindex_samples(app: Any) -> List[Sample]:
