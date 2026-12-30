@@ -13,6 +13,7 @@ import { errorPanel } from "./components/states.js";
 import { closeOverlays } from "./components/overlay.js";
 import { toast } from "./components/feedback.js";
 import { forgetHistory } from "./lib/searchhistory.js";
+import { REFRESH_MS } from "./lib/limits.js";
 
 const appRoot = document.getElementById("app");
 let shell = null;
@@ -176,8 +177,28 @@ async function loadMe() {
   return me;
 }
 
+// The health mark of the shell is read again once a minute. The timer belongs to this
+// page and to the session on it: it is started when someone is signed in, and stopped
+// when the session ends (a sign-out here, a request that was told the session is over,
+// whoever else clears `me`) and when the page is put away. A page that is gone, or one
+// that nobody is signed in on, has no timer and asks for nothing.
+let healthTimer = null;
+
+function startHealthTimer() {
+  if (healthTimer === null) healthTimer = setInterval(refreshHealth, REFRESH_MS);
+}
+
+function stopHealthTimer() {
+  if (healthTimer === null) return;
+  clearInterval(healthTimer);
+  healthTimer = null;
+}
+
 async function refreshHealth() {
-  if (!store.get("me")) return;
+  if (!store.get("me")) {
+    stopHealthTimer();
+    return;
+  }
   // GET /v1/health needs health:read; a role without it has no health mark to show.
   if (!can("health:read")) {
     store.set("health", null);
@@ -225,6 +246,7 @@ function switchMockRole(role) {
 async function signedIn(nextHash) {
   await loadMe();
   refreshHealth();
+  startHealthTimer();
   if (nextHash && nextHash.startsWith("#/")) window.location.hash = nextHash;
   else router.navigate("/");
 }
@@ -272,9 +294,21 @@ async function boot() {
       return;
     }
   }
+  // A session ends in several places; the timer goes with it wherever it ends.
+  store.subscribe("me", (me) => {
+    if (!me) stopHealthTimer();
+  });
+  // A page that is put away asks no more. One that the browser brings back from its
+  // back/forward cache reads the health at once and from then on.
+  window.addEventListener("pagehide", stopHealthTimer);
+  window.addEventListener("pageshow", (event) => {
+    if (!event || !event.persisted || !store.get("me")) return;
+    refreshHealth();
+    startHealthTimer();
+  });
   router.start();
   refreshHealth();
-  setInterval(refreshHealth, 60000);
+  if (store.get("me")) startHealthTimer();
 }
 
 boot();

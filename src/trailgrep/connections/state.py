@@ -391,15 +391,26 @@ class RuntimeState(object):
                 (connection_id, int(limit))).fetchall()
         return [row[0] for row in rows]
 
-    def pending_etags(self, connection_id: str, limit: int = 500) -> Dict[str, str]:
+    def pending_etags(self, connection_id: str, limit: int = 500,
+                      keys: Any = None) -> Dict[str, str]:
         """What the store called each of the oldest `limit` buffer objects still to
         index when it was last looked at: key to etag, for those that were looked at
-        (`note_pending`). The file state is kept by etag, so this is what tells of an
-        object that is not in the store any more whether it was indexed."""
+        (`note_pending`). With `keys`, the same for exactly those objects. The file
+        state is kept by etag, so this is what tells of an object that is not in the
+        store any more whether it was indexed."""
         with self._lock:
-            rows = self._db.execute(
-                "SELECT key, etag FROM pending_objects WHERE id = ? ORDER BY seq LIMIT ?",
-                (connection_id, int(limit))).fetchall()
+            if keys is None:
+                rows = self._db.execute(
+                    "SELECT key, etag FROM pending_objects WHERE id = ? ORDER BY seq LIMIT ?",
+                    (connection_id, int(limit))).fetchall()
+            else:
+                names = [str(key) for key in keys if key]
+                rows = []
+                for start in range(0, len(names), 500):
+                    part = names[start:start + 500]
+                    rows.extend(self._db.execute(
+                        "SELECT key, etag FROM pending_objects WHERE id = ? AND key IN (%s)"
+                        % (",".join("?" * len(part)),), [connection_id] + part).fetchall())
         return {row[0]: row[1] for row in rows if row[1]}
 
     def note_pending(self, connection_id: str, etags: Mapping[str, str]) -> None:

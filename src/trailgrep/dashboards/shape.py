@@ -12,7 +12,7 @@ One shape per chart type:
 | `bar` | `categories`, `series` (`[{"name", "values"}]`), `stacked`; over time: `x`, `time: true` |
 | `line`, `area` | `x` (bucket starts), `series`, `span_seconds`, `stacked` |
 | `pie` | `slices` (`[{"name", "value"}]`), `total` |
-| `heatmap` | `x`, `y`, `cells` (`[[x index, y index, value]]`), `min`, `max` |
+| `heatmap` | `x`, `y`, `cells` (`[[x index, y index, value]]`), `fill`, `min`, `max` |
 | `map-table` | `rows` (`[{"code", "value", "share"}]`), `total`, `max` |
 
 `series[i].values` lines up with `x` or `categories`. A time chart gets every bucket of
@@ -50,6 +50,22 @@ read the same, or a grouping field that a later stage took away) are put togethe
 the aggregate allows: counts and sums are added, and of maxima and minima the largest
 and the smallest is kept. Any other aggregate has no value for several rows together:
 the result is then shown as a table, with a `note`.
+
+Values are added to each other only when they add up to something. That is so for a
+count and for a sum, also when a later stage renames it, multiplies it by a number
+(`eval gb = round(bytes / 1073741824, 1)`) or adds two of them (`eval all = in + out`),
+and for nothing else: the average of two groups is not the sum of their averages.
+
+- `additive` on a chart with series (`bar`, `line`, `area`) says which it is. Whoever
+  draws the chart stacks the series, adds some of them into one, or prints their total
+  only when it is true. `stacked` is never true without it; a panel that asked for a
+  stack of several series and does not get one is told so in a `note`.
+- A pie and a map table show the parts of a whole. A value that is not a count or a sum
+  has no whole, and neither has a result with a value below zero: both are shown as a
+  table, with a `note`. Their `total` and every `share` are made from every row of the
+  result, also from the rows beyond `TRAILGREP_DASHBOARD_CHART_ROWS`.
+- `fill` on a heat map is what a cell that is not in `cells` holds: 0 where no event
+  means a count of none, and null where it means that there is no value.
 """
 
 import collections
@@ -155,6 +171,24 @@ def _rows_word(count: int, one: str, many: str) -> str:
         "%d rows of the result %s" % (count, many)
 
 
+def _constant(expr: Any) -> bool:
+    """A number that is the same for every row: one the query writes (`1024`, `-1`), or
+    one it names with `let` (`$unit`, `toscalar(...)`)."""
+    if isinstance(expr, ast.Unary) and expr.op == "-":
+        return _constant(expr.operand)
+    if isinstance(expr, (ast.Var, ast.ToScalar)):
+        return True
+    return isinstance(expr, ast.Lit) and _number(expr.value)
+
+
+def _zero(expr: Any) -> bool:
+    return isinstance(expr, ast.Lit) and _number(expr.value) and expr.value == 0
+
+
+#: Functions that give a count or a sum in whole steps: what they give still adds up.
+_ROUNDING = ("round", "floor", "ceil")
+
+
 class _Table(object):
     """A result as columns and rows, with what the query says about them."""
 
@@ -179,7 +213,13 @@ class _Table(object):
         self.truncated = self.total > MAX_ROWS
         if self.truncated:
             self.rows = self.every[:MAX_ROWS]
+        #: Column -> the aggregate whose values it holds. A column that a later stage
+        #: computes is here only when it is made of counts and sums so that it adds up
+        #: as they do (`_adds_up`; it is a `sum` then): of anything else nobody knows
+        #: what its values are, and they are not added, stacked or made into shares.
         self.funcs = {}  # type: Dict[str, str]
+        #: The columns the query makes as numbers: trusted when the result has no rows.
+        self.numbers = set()  # type: set
         self.by = []  # type: List[str]
         self.span = None  # type: Optional[int]
         for stage in (parsed.stages if parsed is not None else ()):
@@ -187,14 +227,78 @@ class _Table(object):
                 self.span = int(stage.span_seconds)
                 self.by = [stage.by] if stage.by else []
                 self.funcs = {agg.alias: agg.func for agg in stage.aggs}
+                self.numbers = set(self.funcs)
             elif isinstance(stage, ast.Stats):
                 self.span = None
                 self.by = list(stage.by)
                 self.funcs = {agg.alias: agg.func for agg in stage.aggs}
+                self.numbers = set(self.funcs)
             elif isinstance(stage, ast.Top):
                 self.span = None
                 self.by = list(stage.fields)
                 self.funcs = {"count": "count"}
+                self.numbers = set(self.funcs)
+            elif isinstance(stage, ast.Rename):
+                for old, new in stage.pairs:
+                    self._renamed(old, new)
+            elif isinstance(stage, ast.Eval):
+                self._computed(stage.name, stage.expr)
+            elif isinstance(stage, ast.Lookup):
+                # The columns a lookup is told to bring hold what the table holds, also
+                # where an aggregate had that name. A lookup that names none, and a
+                # join, bring every column of a table that the query does not show:
+                # which ones is not known here, and an aggregate keeps its name.
+                for name in (stage.output or ()):
+                    self.funcs.pop(name, None)
+
+    def _renamed(self, old: str, new: str) -> None:
+        """A later stage calls the column `old` `new`: it is the same grouping field or
+        the same aggregate under another name."""
+        self.by = [new if name == old else name for name in self.by]
+        func = self.funcs.pop(old, None)
+        self.funcs.pop(new, None)       # what was called `new` before is gone
+        if func is not None:
+            self.funcs[new] = func
+        if old in self.numbers:
+            self.numbers.discard(old)
+            self.numbers.add(new)
+
+    def _adds_up(self, expr: Any) -> bool:
+        """True when what `expr` computes adds up as a count or a sum does: one of them
+        or its negative, one times a number or divided by one that is the same for
+        every row, two of them added or subtracted, and any of these rounded or with a
+        0 where there is no value (`coalesce(bytes, 0)`). Nothing else that a query
+        computes is known to: not a count with a number added to it, not two columns
+        multiplied, not an average of anything."""
+        if isinstance(expr, ast.Col):
+            return self.additive(expr.name)
+        if isinstance(expr, ast.Unary) and expr.op == "-":
+            return self._adds_up(expr.operand)
+        if isinstance(expr, ast.Call) and expr.name in _ROUNDING and expr.args:
+            return self._adds_up(expr.args[0])
+        if isinstance(expr, ast.Call) and expr.name == "coalesce":
+            parts = [arg for arg in expr.args if not _zero(arg)]
+            return bool(parts) and all(self._adds_up(arg) for arg in parts)
+        if isinstance(expr, ast.Binary):
+            if expr.op in ("+", "-"):
+                return self._adds_up(expr.left) and self._adds_up(expr.right)
+            if expr.op == "*":
+                return (_constant(expr.right) and self._adds_up(expr.left)) or \
+                    (_constant(expr.left) and self._adds_up(expr.right))
+            if expr.op == "/":
+                return _constant(expr.right) and self._adds_up(expr.left)
+        return False
+
+    def _computed(self, name: str, expr: Any) -> None:
+        """A later stage computes the column `name`. It adds up only when it is made of
+        counts and sums in a way that does (`_adds_up`); any other expression makes
+        values that nobody knows how to put together, also when it writes over an
+        aggregate of the same name."""
+        if self._adds_up(expr):
+            self.funcs[name] = "sum"
+            self.numbers.add(name)
+        else:
+            self.funcs.pop(name, None)
 
     @staticmethod
     def _from_events(events: Sequence[Dict[str, Any]],
@@ -239,7 +343,7 @@ class _Table(object):
             if values and all(_number(value) for value in values):
                 found.append(name)
         if not self.rows:   # no rows: trust the query for which columns are numbers
-            found = [name for name in self.columns if name in self.funcs]
+            found = [name for name in self.columns if name in self.numbers]
         return found
 
     def values_columns(self) -> List[str]:
@@ -300,8 +404,8 @@ class _Table(object):
 
 
 class _Marks(object):
-    """Which marks of a chart (a bar of a series, a point of a line, a cell, a country)
-    hold the value of a row already, so that no row is drawn over another.
+    """Which marks of a chart (a bar of a series, a point of a line, a cell) hold the
+    value of a row already, so that no row is drawn over another.
 
     A second row for a mark is put together with the first as the aggregate allows
     (`_ACROSS`): two counts or two sums are added, because together the two rows are
@@ -537,6 +641,25 @@ def _pick_series(names: List[str], totals: Mapping[str, float], limit: int) -> L
     return sorted(names, key=lambda name: (-totals.get(name, 0.0), name))[:limit]
 
 
+def _stacking(out: Dict[str, Any], table: _Table, values: Sequence[str],
+              default: bool) -> Dict[str, Any]:
+    """Say on a chart with series whether their values may be added to each other
+    (`additive`) and whether they are drawn stacked (`stacked`).
+
+    A stack is a sum: its height is the values of the series added up. Only counts and
+    sums add up to something, so only they are stacked, whatever the panel asks for. A
+    panel that asked and is not stacked is told why, when it has series to stack: one
+    series alone is drawn the same either way."""
+    odd = [name for name in values if not table.additive(name)]
+    asked = table.options.get("stacked")
+    out["additive"] = not odd
+    out["stacked"] = bool(default if asked is None else asked) and not odd
+    if asked and odd and len(out["series"]) > 1:
+        _say(out, "The series are not stacked: `%s` is not a count or a sum, so its "
+                  "values cannot be added up." % odd[0])
+    return out
+
+
 def _over_time(kind: str, table: _Table, start: Optional[int],
                end: Optional[int]) -> Dict[str, Any]:
     labels, places = _axis(table, start, end)
@@ -601,11 +724,10 @@ def _over_time(kind: str, table: _Table, start: Optional[int],
         else:
             truncated = True
     out = {"kind": kind, "x": labels, "series": out_series, "span_seconds": table.span,
-           "stacked": bool(table.options.get("stacked", kind == "area")),
            "truncated": truncated}  # type: Dict[str, Any]
     if kind == "bar":
         out["time"] = True
-    return _untimed(out, untimed)
+    return _untimed(_stacking(out, table, values, kind == "area"), untimed)
 
 
 def _categories(kind: str, table: _Table) -> Dict[str, Any]:
@@ -651,11 +773,40 @@ def _categories(kind: str, table: _Table) -> Dict[str, Any]:
             order, truncated = order[:keep], True
     out = {"kind": kind, "categories": categories, "x_label": names[0],
            "series": [{"name": name, "values": series[name]} for name in order],
-           "stacked": bool(table.options.get("stacked", bool(rest))),
            "truncated": truncated}  # type: Dict[str, Any]
     if kind in ("line", "area"):
         out["x"] = categories
         out["span_seconds"] = None
+    return _stacking(out, table, values, bool(rest))
+
+
+def _parts(table: _Table, chart: str, name: str) -> Optional[Dict[str, Any]]:
+    """None when the column `name` holds the parts of a whole, which is what a pie and
+    a map table show. Else the result as a table that says why it is not drawn as one.
+
+    Parts add up to their whole. A count and a sum do; an average, a maximum or a
+    distinct count of each group adds up to nothing, so a share of their "total" would
+    be a number about nothing. A value below zero is no part of anything either."""
+    if not table.additive(name):
+        return _as_table(
+            table, "%s shows the parts of a whole, and `%s` is not a count or a sum: its "
+                   "values do not add up to a whole. The result is shown as a table. A "
+                   "bar chart compares values like these." % (chart, name))
+    place = table.columns.index(name)
+    if any(_number(row[place]) and row[place] < 0 for row in table.every):
+        return _as_table(
+            table, "%s shows the parts of a whole, and `%s` has a value below zero, which "
+                   "is no part of one. The result is shown as a table." % (chart, name))
+    return None
+
+
+def _unnumbered(out: Dict[str, Any], count: int, name: str) -> Dict[str, Any]:
+    """Say on a pie or a map table that `count` rows have no number to show."""
+    if count:
+        out["truncated"] = True
+        _say(out, "%s." % _rows_word(
+            count, "has no number in `%s` and is not shown" % name,
+            "have no number in `%s` and are not shown" % name))
     return out
 
 
@@ -665,27 +816,30 @@ def _pie(table: _Table) -> Dict[str, Any]:
     if not values or not names:
         return _as_table(table, "A pie chart needs a column of names and a column of "
                                 "numbers; this result is shown as a table.")
+    refused = _parts(table, "A pie chart", values[0])
+    if refused is not None:
+        return refused
     value_at = table.columns.index(values[0])
     places = [table.columns.index(name) for name in names]
+    # Every row of the result, also beyond the rows a chart draws: the total is a
+    # number, and the slices that have no room of their own are added into one. A part
+    # of zero is a part: it is a slice, so that no row goes missing without a word.
     slices = []
-    for row in table.rows:
-        value = row[value_at]
-        if not _number(value) or value <= 0:
-            continue
-        slices.append({"name": " / ".join(_label(row[place]) for place in places),
-                       "value": value})
+    blank = 0
+    for row in table.every:
+        if _number(row[value_at]):
+            slices.append({"name": _name(row, places), "value": row[value_at]})
+        else:
+            blank += 1
     slices.sort(key=lambda item: (-item["value"], item["name"]))
     limit = _limit(table.options, DEFAULT_SLICES, 50)
-    truncated = table.truncated
     if len(slices) > limit:
         rest = slices[limit - 1:]
         slices = slices[:limit - 1]
-        if table.additive(values[0]):
-            slices.append({"name": OTHER_LABEL, "value": sum(item["value"] for item in rest)})
-        else:
-            truncated = True
-    return {"kind": "pie", "slices": slices, "label": values[0],
-            "total": sum(item["value"] for item in slices), "truncated": truncated}
+        slices.append({"name": OTHER_LABEL, "value": sum(item["value"] for item in rest)})
+    return _unnumbered({"kind": "pie", "slices": slices, "label": values[0],
+                        "total": sum(item["value"] for item in slices),
+                        "truncated": False}, blank, values[0])
 
 
 def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[str, Any]:
@@ -746,8 +900,11 @@ def _heatmap(table: _Table, start: Optional[int], end: Optional[int]) -> Dict[st
         return _as_table(table, NO_TIMES)
     cells = sorted([column, line, value] for (column, line), value in held.items())
     numbers = [cell[2] for cell in cells]
+    # `fill`: what a cell without a row holds. No events is a count of 0; of an average
+    # or a maximum it is no value at all, and a 0 drawn there would be an invented one.
     return _untimed({
         "kind": "heatmap", "x": x_labels, "y": y_labels, "cells": cells,
+        "fill": table.fill(values[0]),
         "label": values[0], "min": min(numbers) if numbers else None,
         "max": max(numbers) if numbers else None, "time": has_time,
         "span_seconds": table.span if has_time else None,
@@ -766,20 +923,24 @@ def _map_table(table: _Table) -> Dict[str, Any]:
     if not values or code is None:
         return _as_table(table, "A map table needs a column of country codes and a column "
                                 "of numbers; this result is shown as a table.")
+    refused = _parts(table, "A map table", values[0])
+    if refused is not None:
+        return refused
     code_at, value_at = table.columns.index(code), table.columns.index(values[0])
     # A row without a country code counts like any other: it is the events whose
     # country is not known, and the total and every share are made with it. Its key is
     # the empty text, which no code is. Rows of one country (`de` and `DE`, or a second
-    # `by` field) are one row of the table: `_Marks` adds them, or says that it cannot.
+    # `by` field) are one row of the table: counts and sums, they are added. Every row
+    # of the result is read, also beyond the rows a chart draws: the total and the
+    # shares are numbers, and a number is made from all of it.
     sums = {}  # type: Dict[str, Any]
-    marks = _Marks(table, "country")
-    for row in table.rows:
+    blank = 0
+    for row in table.every:
         if not _number(row[value_at]):
+            blank += 1
             continue
         key = "" if row[code_at] is None else str(row[code_at]).strip().upper()
-        sums[key] = marks.put(key, values[0], sums.get(key), row[value_at])
-    if marks.clash:
-        return marks.table()
+        sums[key] = sums.get(key, 0) + row[value_at]
     total = sum(sums.values())
     rows = []
     for key, value in sorted(sums.items(), key=lambda pair: (-pair[1], pair[0])):
@@ -789,10 +950,10 @@ def _map_table(table: _Table) -> Dict[str, Any]:
             row["name"] = UNKNOWN_LABEL
         rows.append(row)
     limit = _limit(table.options, 50, 300)
-    return {"kind": "map-table", "rows": rows[:limit], "label": values[0],
-            "code_column": code, "total": total,
-            "max": rows[0]["value"] if rows else None,
-            "truncated": table.truncated or len(rows) > limit}
+    return _unnumbered({"kind": "map-table", "rows": rows[:limit], "label": values[0],
+                        "code_column": code, "total": total,
+                        "max": rows[0]["value"] if rows else None,
+                        "truncated": len(rows) > limit}, blank, values[0])
 
 
 def shape(chart: str, result: Any, parsed: Optional[ast.Query] = None,

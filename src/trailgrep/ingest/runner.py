@@ -55,7 +55,11 @@ requests of its own. Delivery rules:
   `IngestRunner.bind`. When the index was deleted and created again since, the
   records on file do not count for it and every object is read again: an object
   recorded `done` for the index that is gone would otherwise be left out of the new
-  one for good.
+  one for good. An index that is a copy of the one the records were written for,
+  made and compared by `engine.move` (`Engine.index_origins`), starts with those
+  records as they were when it was copied, and has its own from then on: nothing
+  the copy holds is sent to it again, and nothing that only one of the two holds is
+  taken to be in the other.
 - A backfill with worker processes ends when its workers were told to, also when one
   of them does not: a worker that has not ended `WORKER_EXIT_SECONDS` after it was
   asked to is terminated, and one that is still there
@@ -161,8 +165,28 @@ RESOLVE_SECONDS: float = _resolve_seconds()
 #: of a rule are true of (`IngestRunner.bind`). No object has an empty key, so no
 #: listing and no notification leads to it.
 BINDING_KEY = ""
+#: The rule id of the records that say what an index is a copy of, for an engine that
+#: has no place to keep it (`note_origins`). Each has the index as its key. No rule
+#: has an empty id.
+ORIGINS_RULE = ""
 
 OnEvent = Callable[[Dict[str, Any]], Any]
+
+
+def note_origins(state: FileState, index_uid: str, origins: List[Dict[str, Any]]) -> None:
+    """Keep in the state what the index `index_uid` is a copy of (`Engine.index_origins`),
+    for an engine that could not be told: `trailgrep engine move` does, and
+    `noted_origins` gives it back to the ingest command that works on that state."""
+    state.put(FileRecord(rule_id=ORIGINS_RULE, key=str(index_uid), etag="", status=DONE,
+                         pending={"origins": list(origins)}))
+
+
+def noted_origins(state: FileState, index_uid: Optional[str]) -> List[Dict[str, Any]]:
+    """What `note_origins` kept for the index; empty when it kept nothing."""
+    found = state.get(ORIGINS_RULE, str(index_uid), "") if index_uid is not None else None
+    kept = found.pending.get("origins") if found is not None \
+        and isinstance(found.pending, dict) else None
+    return list(kept) if isinstance(kept, list) else []
 
 
 class RunAborted(RuntimeError):
@@ -1008,7 +1032,8 @@ class IngestRunner(object):
         #: has tied to an index. Any other rule keeps them under its own id.
         self._kept_under: Dict[str, str] = {}
 
-    def bind(self, rule_id: str, index_uid: Optional[str], created: bool = False) -> bool:
+    def bind(self, rule_id: str, index_uid: Optional[str], created: bool = False,
+             origins: Optional[Iterable[Dict[str, Any]]] = None) -> bool:
         """Tie what is recorded about the objects of a rule to the index as it is now.
 
         index_uid: what the engine says the index is (`Engine.index_uid`): another
@@ -1016,6 +1041,9 @@ class IngestRunner(object):
         created: the index did not exist and the caller is about to create it. Call
             this before it does: should the caller die in between, the records on
             file are already known not to count.
+        origins: what the engine says the index is a copy of, nearest first
+            (`Engine.index_origins`): `[{"uid", "at"}]`. None or empty for an index
+            that was not copied.
 
         The records of a rule are true of the index they were written for. They are
         kept as they are for as long as the index is that one. For a new index (it
@@ -1028,6 +1056,15 @@ class IngestRunner(object):
         it. An engine that cannot tell one creation of a name from another is
         trusted for as long as an index of that name exists; so are the records of a
         rule that was never bound, when its index exists.
+
+        An index that is a copy of one the rule was bound to does not start over. It
+        gets the records of that index that were written up to the moment it was
+        copied (`at`): the objects they are about are in the copy. From then on the
+        two have records of their own, so an object that was sent to one of them
+        after the copy is still read for the other. When the engine says later that
+        the copy holds more of that index than before (the move was run again, and
+        `at` is later), it gets the records up to then that it has none of. A state
+        that cannot hand records on (`inherit`) leaves the copy to start over.
 
         Returns True when the index is new to the rule and records that were written
         for another index were set aside. Raises what the state raises when the
@@ -1043,6 +1080,8 @@ class IngestRunner(object):
             if isinstance(seen, dict) else {}
         if recorded is not None:
             seen[str(recorded)] = generation
+        copies = known.get("copies") if known else None   # index text -> {"of", "at"}
+        copies = dict(copies) if isinstance(copies, dict) else {}
         other = created or (recorded is not None and index_uid is not None
                             and str(recorded) != str(index_uid))
         back = other and not created and str(index_uid) in seen
@@ -1050,15 +1089,62 @@ class IngestRunner(object):
             generation = seen[str(index_uid)]
         elif other:
             generation = max([generation] + list(seen.values())) + 1
+        inherited = None  # type: Optional[int]
         if index_uid is not None:
             seen[str(index_uid)] = generation
-        if known is None or other or (recorded is None and index_uid is not None):
-            self.state.put(FileRecord(
-                rule_id=rule_id, key=BINDING_KEY, etag="", status=DONE,
-                pending={"index_uid": index_uid, "generation": generation,
-                         "indexes": seen}))
-        self._kept_under[rule_id] = "%s@%d" % (rule_id, generation) if generation else rule_id
-        return other and known is not None and not back
+            if not created:
+                inherited = self._inherit(rule_id, str(index_uid), origins, seen, copies)
+        if known is None or other or inherited is not None \
+                or (recorded is None and index_uid is not None):
+            pending = {"index_uid": index_uid, "generation": generation,
+                       "indexes": seen}  # type: Dict[str, Any]
+            if copies:
+                pending["copies"] = copies
+            self.state.put(FileRecord(rule_id=rule_id, key=BINDING_KEY, etag="",
+                                      status=DONE, pending=pending))
+        self._kept_under[rule_id] = self._under(rule_id, generation)
+        return other and known is not None and not back and not inherited
+
+    @staticmethod
+    def _under(rule_id: str, generation: int) -> str:
+        """The id the records of one index of a rule are kept under."""
+        return "%s@%d" % (rule_id, generation) if generation else rule_id
+
+    def _inherit(self, rule_id: str, uid: str, origins: Optional[Iterable[Dict[str, Any]]],
+                 seen: Dict[str, int], copies: Dict[str, Any]) -> Optional[int]:
+        """Give the records of the index `uid` what its origin had written down when
+        it was copied; see `bind`. Returns how many records it got, or None when
+        there was nothing to do: the index is no copy of one the rule has records
+        for, it got them before, or the state cannot hand them on.
+
+        The origin is the nearest one in `origins` that the rule was bound to. What
+        lies between is a chain of copies, and the index holds of that origin what
+        the earliest link of the chain took. `copies` remembers for each index what
+        it got and up to when, and is changed here; the caller writes it down after
+        the records are there, so a call that was interrupted is made again."""
+        link = None  # type: Optional[Tuple[str, float]]
+        at = None  # type: Optional[float]
+        for entry in origins or ():
+            parent = entry.get("uid") if isinstance(entry, dict) else None
+            moment = entry.get("at") if isinstance(entry, dict) else None
+            if not isinstance(parent, str) or isinstance(moment, bool) \
+                    or not isinstance(moment, (int, float)):
+                break               # not what an engine answers: what follows is not known
+            at = float(moment) if at is None else min(at, float(moment))
+            if parent != uid and parent in seen and seen[parent] != seen[uid]:
+                link = (parent, at)
+                break
+        inherit = getattr(self.state, "inherit", None)
+        if link is None or not callable(inherit):
+            return None
+        had = copies.get(uid)
+        if isinstance(had, dict) and had.get("of") == link[0] \
+                and isinstance(had.get("at"), (int, float)) and had["at"] >= link[1]:
+            return None
+        count = int(inherit(self._under(rule_id, seen[uid]),
+                            self._under(rule_id, seen[link[0]]), link[1]) or 0)
+        copies[uid] = {"of": link[0], "at": link[1]}
+        return count
 
     def _kept(self, plan: CompiledRule) -> str:
         """The id the file records of a rule are kept under: see `bind`."""

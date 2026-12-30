@@ -354,7 +354,9 @@ accepted. See [Replay and exactly-once](replay.md).
 
 A single object that cannot be read does not fail the backfill. It is counted in
 `progress.objects_failed` and tried again by the next backfill, up to three attempts in
-total.
+total. A read that failed because the store did not hand the object out (an I/O error,
+a 5xx answer, access denied, bytes that stop coming) is none of the three: the object
+is tried again by every backfill until the store answers.
 
 ### A server that stops
 

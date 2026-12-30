@@ -400,7 +400,13 @@ class Shortage(object):
 
 
 def flushed_by_the_thread(service, monkeypatch):
-    """An event that is set once the flusher thread itself has stored a line."""
+    """An event that is set once the flusher thread itself has stored a line.
+
+    Put it in before the service starts. The thread asks for `flush` anew each time
+    it stores, so a flush it has begun is not watched by a watcher that comes later:
+    put in between the start of such a flush and the moment it reads the buffer, the
+    watcher never sees the line that flush stores, and waits for a line that is no
+    longer there."""
     seen = threading.Event()
     real = service.listeners.flush
 
@@ -426,6 +432,7 @@ def with_flusher(app, api, layer, monkeypatch):
 def test_the_tick_stores_while_the_flusher_cannot_be_started_and_starts_it_again(
         app, api, layer, clock, monkeypatch):
     service, listener = with_flusher(app, api, layer, monkeypatch)
+    seen = flushed_by_the_thread(service, monkeypatch)
     short = Shortage(monkeypatch)
     try:
         service.start()                                  # does not raise
@@ -449,7 +456,7 @@ def test_the_tick_stores_while_the_flusher_cannot_be_started_and_starts_it_again
         assert service.flushing and service.flusher_not_started == 2
         assert any(line.endswith("syslog lines was started") for line in app.logs)
 
-        seen = flushed_by_the_thread(service, monkeypatch)
+        assert not seen.is_set()                         # every line so far: the tick
         live.datagram(LINE, "192.0.2.10")
         assert seen.wait(30)                             # now the thread stores
         assert service.tick(clock.advance(5))["stored"] == 0
@@ -481,6 +488,7 @@ def test_a_stop_after_the_flusher_could_not_be_started_stores_what_was_buffered(
 def test_a_flusher_that_ended_is_replaced_at_the_next_tick(app, api, layer, clock,
                                                            monkeypatch):
     service, listener = with_flusher(app, api, layer, monkeypatch)
+    seen = flushed_by_the_thread(service, monkeypatch)
     try:
         service.start()
         first = service._flusher
@@ -496,11 +504,40 @@ def test_a_flusher_that_ended_is_replaced_at_the_next_tick(app, api, layer, cloc
         assert service.flusher_restarts == 1
         assert any("had ended; another one was started" in line for line in app.logs)
 
-        seen = flushed_by_the_thread(service, monkeypatch)
+        assert not seen.is_set()                         # the line so far: the tick
         live.datagram(LINE, "192.0.2.10")
         assert seen.wait(30)                             # and by the new thread from then on
         assert live.counters.view()["stored"] == 2
     finally:
+        service.stop()
+
+
+def test_a_line_that_a_flush_under_way_stores_is_seen_by_the_watcher(
+        app, api, layer, clock, monkeypatch):
+    """The interleaving that made the two tests above fail now and then, forced: the
+    thread is inside a flush and has not read the buffer when the line arrives. A
+    watcher that was put in at that moment waited for that line for ever."""
+    service, listener = with_flusher(app, api, layer, monkeypatch)
+    seen = flushed_by_the_thread(service, monkeypatch)
+    entered, go = threading.Event(), threading.Event()
+    real = service.listeners.running
+
+    def held():
+        if threading.current_thread().name == "trailgrep-intake-flush" and not go.is_set():
+            entered.set()
+            go.wait(30)
+        return real()
+
+    try:
+        service.start()
+        live = running(service, listener["id"])
+        monkeypatch.setattr(service.listeners, "running", held)
+        assert entered.wait(30)                          # inside `flush`, before it reads
+        live.datagram(LINE, "192.0.2.10")
+        go.set()
+        assert seen.wait(30) and live.counters.view()["stored"] == 1
+    finally:
+        go.set()
         service.stop()
 
 

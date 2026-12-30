@@ -5,7 +5,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from .. import output
-from ..context import Context
+from ..context import LIST_CAP, Context
 from ..errors import CliError, UsageError
 from ..parser import group, leaf
 from . import feeds
@@ -124,9 +124,12 @@ def lookup_put(ctx: Context) -> None:
 
 
 def lookup_list(ctx: Context) -> None:
-    items = list(ctx.client().lookups.iter(limit=1000))
+    items = list(ctx.client().lookups.iter(limit=LIST_CAP + 1))
     ctx.emit_list(items, LOOKUP_COLUMNS,
-                  "No lookup table yet. Add one with: trailgrep lookup put <name> <file.csv>")
+                  "No lookup table yet. Add one with: trailgrep lookup put <name> <file.csv>",
+                  cap=LIST_CAP,
+                  more="These are the first %d lookup tables; there are more. GET "
+                       "/v1/lookup-tables lists them all, page by page." % LIST_CAP)
 
 
 def lookup_rm(ctx: Context) -> None:
