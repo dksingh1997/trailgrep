@@ -297,6 +297,28 @@ def test_both_stores_page_by_position_with_a_tag_and_with_a_test(store):
         assert isinstance(caught.value, (AlertError, ValidationError)), wrong
 
 
+def test_both_stores_count_the_alerts_of_every_rule_over_everything(store):
+    """`alert_counts`: per rule, the alerts since `start`, the newest of them, and how
+    many were judged and closed. Counted over every alert, not over a page of them."""
+    for number in range(40):
+        store.add_alerted(_detection(number, rule_id="rule.a" if number < 30 else "rule.b"))
+    alerts = store.all_alerts()
+    for alert in alerts[:4]:                              # the four newest are of rule.b
+        store.update_alert(alert["id"], {"status": "closed", "verdict": "false_positive"},
+                           "ana", T0 + 100)
+    store.update_alert(alerts[5]["id"], {"verdict": "true_positive"}, "ana", T0 + 100)
+    store.update_alert(alerts[20]["id"], {"status": "closed"}, "ana", T0 + 100)
+    counts = store.alert_counts()
+    assert counts == {
+        "rule.a": {"alerts": 30, "last_fired_at": iso(T0 + 29), "judged": 0,
+                   "false_positive": 0, "closed": 1, "closed_false_positive": 0},
+        "rule.b": {"alerts": 10, "last_fired_at": iso(T0 + 39), "judged": 5,
+                   "false_positive": 4, "closed": 4, "closed_false_positive": 4}}
+    assert store.alert_counts(start=T0 + 30) == {"rule.b": counts["rule.b"]}
+    assert store.alert_counts(start=T0 + 25)["rule.a"]["alerts"] == 5
+    assert store.alert_counts(start=T0 + 40) == {}
+
+
 def test_two_processes_on_one_data_directory_page_the_same_list(tmp_path):
     """Two stores on one database file stand for two processes: one reads the open
     alerts with a tag page by page while the other acknowledges what was read and
@@ -322,6 +344,8 @@ def test_two_processes_on_one_data_directory_page_the_same_list(tmp_path):
                 reader.list_alerts(status="open", tag=TAG, limit=2, cursor=cursor)[0]
         assert seen == list(reversed(ids))
         assert reader.count_alerts(status="open", tag=TAG) == late - 100
+        assert reader.alert_counts() == writer.alert_counts()
+        assert reader.alert_counts()[KEY_RULE]["alerts"] == 7 + late - 100
     finally:
         reader.store.close()
         writer.store.close()

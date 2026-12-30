@@ -85,7 +85,6 @@ DEFAULT_LAG_SECONDS = 30
 DEFAULT_CATCH_UP_SECONDS = 86400
 #: Seconds of catch-up work in one tick; the rest goes on at the next tick.
 DEFAULT_CATCH_UP_BUDGET_SECONDS = 20.0
-ALERT_SCAN = 5000
 #: Days of history checked against a threat-intelligence feed that has new indicators.
 DEFAULT_THREAT_HUNT_DAYS = 30
 #: Alerts one such check opens at most, when the setting lets it open any.
@@ -560,44 +559,28 @@ class DetectService(object):
                 "note": STREAM_NOTE if stream else None}
 
     def alert_stats(self, now: Optional[float] = None, days: int = 7) -> Dict[str, Dict[str, Any]]:
-        """Per rule: alerts in the last `days`, when it last fired, false-positive share."""
+        """Per rule: alerts in the last `days`, when it last fired, false-positive share.
+        The store counts them over every alert of those days (`alert_counts`), so a
+        rule's figures do not depend on how many alerts other rules opened since."""
         now = self.now() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
-        alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000)
-        seen = 0
-        while True:
-            page, cursor = alerts
-            for alert in page:
-                seen += 1
-                row = out.setdefault(str(alert.get("rule_id")), {
-                    "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = alert.get("time") or alert.get("created_at")
-                if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
-                    row["last_fired_at"] = fired
-                if alert.get("resolution"):
-                    row["judged"] += 1
-                    row["false_positive"] += alert["resolution"] == "false_positive"
-                if alert.get("status") == "closed":
-                    row["closed"] = row.get("closed", 0) + 1
-                    row["closed_false_positive"] = row.get("closed_false_positive", 0) + (
-                        alert.get("resolution") == "false_positive")
-            if cursor is None or seen >= ALERT_SCAN:
-                break
-            alerts = self.detections.list_alerts(start=now - days * 86400, limit=1000,
-                                                 cursor=cursor)
+        since = now - days * 86400
+        for rule_id, found in self.detections.alert_counts(start=since).items():
+            row = out[rule_id] = {
+                "hits_7d": found["alerts"], "last_fired_at": found["last_fired_at"],
+                "judged": found["judged"], "false_positive": found["false_positive"]}
+            if found["closed"]:
+                row["closed"] = found["closed"]
+                row["closed_false_positive"] = found["closed_false_positive"]
         # A staging rule raises no alerts; what it would have raised is what counts.
         staging = [rule.id for rule in self.rules() if rule.status == "staging"]
         if staging:
-            for found in self.detections.list_detections(
-                    rule_ids=staging, start=now - days * 86400, time_field="_time",
-                    suppressed=False, limit=1000):
-                if found.get("status") != "staging":
-                    continue
-                row = out.setdefault(str(found.get("rule_id")), {
+            for rule_id, found in self.detections.detection_counts(
+                    staging, start=since, status="staging").items():
+                row = out.setdefault(rule_id, {
                     "hits_7d": 0, "last_fired_at": None, "judged": 0, "false_positive": 0})
-                row["hits_7d"] += 1
-                fired = found.get("_time")
+                row["hits_7d"] += found["detections"]
+                fired = found["last_fired_at"]
                 if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
                     row["last_fired_at"] = fired
         for row in out.values():

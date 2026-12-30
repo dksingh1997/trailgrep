@@ -335,6 +335,47 @@ class DetectionStore(object):
             return len(found)
         return sum(1 for alert in found if keep(alert) is not None)
 
+    def alert_counts(self, start: Optional[float] = None, end: Optional[float] = None
+                     ) -> Dict[str, Dict[str, Any]]:
+        """Per rule, over every alert opened in `[start, end)`: `{rule id: {"alerts",
+        "last_fired_at", "judged", "false_positive", "closed", "closed_false_positive"}}`.
+        `judged` counts the alerts with a verdict. Nothing is sampled and nothing stops
+        at a number of alerts: the figures beside a rule are made of these."""
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for alert in self.all_alerts(start=start, end=end):
+            row = out.setdefault(str(alert.get("rule_id")), _no_alerts())
+            row["alerts"] += 1
+            fired = alert.get("time") or alert.get("created_at")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+            wrong = alert.get("resolution") == "false_positive"
+            if alert.get("resolution"):
+                row["judged"] += 1
+                row["false_positive"] += wrong
+            if alert.get("status") == "closed":
+                row["closed"] += 1
+                row["closed_false_positive"] += wrong
+        return out
+
+    def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
+                         status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """Per rule of `rule_ids`, over every detection recorded since `start` that was
+        not suppressed: `{rule id: {"detections", "last_fired_at"}}`. `status` keeps
+        those raised while the rule had that status. A staging rule opens no alert; this
+        is what it would have opened."""
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for found in self.list_detections(rule_ids=rule_ids, start=start, time_field="_time",
+                                          suppressed=False):
+            if status is not None and found.get("status") != status:
+                continue
+            row = out.setdefault(str(found.get("rule_id")),
+                                 {"detections": 0, "last_fired_at": None})
+            row["detections"] += 1
+            fired = found.get("_time")
+            if fired and (row["last_fired_at"] is None or fired > row["last_fired_at"]):
+                row["last_fired_at"] = fired
+        return out
+
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """Apply a triage change. None when there is no such alert; `AlertError` for a
@@ -377,6 +418,11 @@ def _position(cursor: Optional[str], size: int) -> int:
             or not cursor[1:].isdigit() or not cursor.isascii() or int(cursor[1:]) > size:
         raise AlertError("The cursor is not valid; start again without it.", "cursor")
     return int(cursor[1:])
+
+
+def _no_alerts() -> Dict[str, Any]:
+    return {"alerts": 0, "last_fired_at": None, "judged": 0, "false_positive": 0,
+            "closed": 0, "closed_false_positive": 0}
 
 
 class StoreDetectionStore(DetectionStore):
@@ -546,6 +592,38 @@ class StoreDetectionStore(DetectionStore):
             cursor = page.next_cursor
             if cursor is None:
                 return count
+
+    def alert_counts(self, start: Optional[float] = None, end: Optional[float] = None
+                     ) -> Dict[str, Dict[str, Any]]:
+        """See `DetectionStore.alert_counts`: one grouped count in the database."""
+        found = self.store.count_by(
+            "alerts", "rule_id", self._alert_filters(None, None, None, None, start, end),
+            latest="time", tallies={
+                "judged": {"resolution": {"exists": True}},
+                "false_positive": {"resolution": "false_positive"},
+                "closed": {"status": "closed"},
+                "closed_false_positive": {"status": "closed",
+                                          "resolution": "false_positive"}})
+        out = {}  # type: Dict[str, Dict[str, Any]]
+        for rule_id, row in found.items():
+            out[str(rule_id)] = {
+                "alerts": row["count"], "last_fired_at": row["latest"],
+                "judged": row["judged"], "false_positive": row["false_positive"],
+                "closed": row["closed"],
+                "closed_false_positive": row["closed_false_positive"]}
+        return out
+
+    def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
+                         status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """See `DetectionStore.detection_counts`: one grouped count in the database."""
+        filters: Dict[str, Any] = {"rule_id": list(rule_ids), "suppressed": False}
+        if start is not None:
+            filters["_time"] = {"gte": iso(start)}
+        if status is not None:
+            filters["status"] = status
+        found = self.store.count_by("detections", "rule_id", filters, latest="_time")
+        return dict((str(rule_id), {"detections": row["count"], "last_fired_at": row["latest"]})
+                    for rule_id, row in found.items())
 
     def update_alert(self, alert_id: str, changes: Dict[str, Any], actor: Any = None,
                      now: Optional[float] = None) -> Optional[Dict[str, Any]]:
