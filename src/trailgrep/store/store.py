@@ -40,7 +40,7 @@ from .records import (Page, Record, actor_dict, decode_cursor, encode_cursor,
 from .schema import body_expr, create_kind_table, current_version, migrate
 from .secrets import (SecretBox, SecretPolicy, decode_plain, del_path, encode_plain,
                       find_paths, get_path, is_encrypted, is_marker, is_reference, marker,
-                      path_text, set_path)
+                      old_keys, path_text, set_path)
 from .usage import UsageMixin
 
 MAX_LIMIT = 1000
@@ -75,9 +75,7 @@ class Store(AuditMixin, UsageMixin):
         self.clock = clock or time.time
         self.busy_timeout = busy_timeout
         if secret_key is not None:
-            old = [part.strip() for part in
-                   (self.env.get("TRAILGREP_SECRET_KEY_OLD") or "").split(",") if part.strip()]
-            self.box = SecretBox(secret_key, old)
+            self.box = SecretBox(secret_key, old_keys(self.env.get("TRAILGREP_SECRET_KEY_OLD")))
         else:
             self.box = SecretBox.from_env(self.env)
         self.policy = secret_policy or SecretPolicy.from_env(self.env)
