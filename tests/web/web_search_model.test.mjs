@@ -269,6 +269,35 @@ test("a dashboard panel takes its chart type from the result's shape", () => {
   assert.equal(panel("eventName=x", { events: [] }).y, 0, "the first panel starts at the top");
 });
 
+test("the rows of an exported file are counted as the server counts them", () => {
+  assert.equal(m.exportRows("", "csv"), 0);
+  assert.equal(m.exportRows("_time,eventName\r\n", "csv"), 0, "a header alone is no row");
+  assert.equal(m.exportRows("_time,eventName\r\n2026-12-24T11:41:48Z,AssumeRole\r\n2026-12-24T11:41:49Z,GetObject\r\n", "csv"), 2);
+  assert.equal(m.exportRows("a,b\n1,2\n3,4", "csv"), 2, "a last record without a line end counts");
+  // A quoted cell may hold line breaks and doubled quotes; it is still one record.
+  assert.equal(m.exportRows('a,b\r\n"line one\r\nline two, ""quoted""\r\n",2\r\n3,4\r\n', "csv"), 2);
+  assert.equal(m.exportRows('{"a":1}\n{"a":"x\\ny"}\n{"a":3}\n', "jsonl"), 3);
+  assert.equal(m.exportRows('{"a":"say \\"hi\\""}\n\n  \n{"a":2}', "jsonl"), 2, "quotes do not matter in JSON lines, and blank lines are no rows");
+  assert.equal(m.exportRows(null, "jsonl"), 0);
+});
+
+test("what an export says once it arrived: whole, cut, or as full as an export gets", () => {
+  const whole = { cut: false, message: "Export downloaded" };
+  assert.deepEqual(m.exportVerdict("false", null, "100000", 12), whole);
+  assert.deepEqual(m.exportVerdict("unknown", "The file holds at most 100000 events.", "100000", 99999), whole, "under the cap an unknown file is whole");
+  assert.deepEqual(m.exportVerdict(null, null, null, 5), whole, "a server that says nothing is taken at its file");
+  assert.deepEqual(m.exportVerdict("true", "Only the first 100000 rows are in the file; narrow the time range.", "100000", 100000), {
+    cut: true,
+    message: "Export downloaded, but the file does not hold every matching row. Only the first 100000 rows are in the file; narrow the time range.",
+  });
+  assert.deepEqual(m.exportVerdict("true", null, null, 3), { cut: true, message: "Export downloaded, but the file does not hold every matching row. Narrow the time range or add a filter." });
+  const full = m.exportVerdict("unknown", "If it has that many, more may match.", "100000", 100000);
+  assert.deepEqual(full, { cut: true, message: "Export downloaded with 100000 rows, the most an export holds, so more rows may match. If it has that many, more may match." });
+  // Without a cap to hold the rows against, "unknown" cannot be turned into "whole".
+  assert.equal(m.exportVerdict("unknown", null, null, 3).cut, true);
+  assert.equal(m.exportVerdict("unknown", null, "many", 3).cut, true);
+});
+
 test("the rule draft and the export file name", () => {
   assert.deepEqual(m.ruleDraftQuery("a=b", { start: "-7d", end: "now" }), { query: "a=b", start: "-7d", end: "now", from: "search" });
   assert.equal(m.exportFileName("csv", Date.UTC(2026, 11, 24, 12, 0, 5)), "trailgrep-search-20261224T120005Z.csv");

@@ -387,6 +387,48 @@ export function ruleDraftQuery(text, range) {
   return { query: queryText(text), start: range.start, end: range.end, from: "search" };
 }
 
+// How many rows an exported file holds: the lines of a JSON lines file, the records
+// of a CSV file after its header (a quoted cell may hold line breaks of its own).
+export function exportRows(text, format) {
+  const body = String(text || "");
+  const csv = format !== "jsonl";
+  let records = 0;
+  let quoted = false;
+  let open = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const code = body.charCodeAt(i);
+    if (csv && code === 34) quoted = !quoted; // a doubled quote inside a cell flips twice
+    if (code === 10 && !quoted) {
+      if (open) records += 1;
+      open = false;
+    } else if (code !== 13 && code !== 32 && code !== 9) {
+      open = true;
+    }
+  }
+  if (open) records += 1;
+  return csv ? Math.max(0, records - 1) : records;
+}
+
+// What to say once an export has arrived whole as a download. The server says before
+// the first row whether the file holds every match: `more` is its X-Trailgrep-More
+// header ("true", "false" or "unknown"), `note` X-Trailgrep-Note, `cap`
+// X-Trailgrep-Row-Cap, and `rows` is what the file holds. "unknown" means the file is
+// whole exactly when it holds fewer rows than the cap. A server that says nothing
+// (the header is missing) is taken at its file.
+export function exportVerdict(more, note, cap, rows) {
+  const advice = note || "Narrow the time range or add a filter.";
+  if (more === "true") {
+    return { cut: true, message: "Export downloaded, but the file does not hold every matching row. " + advice };
+  }
+  if (more === "unknown") {
+    const most = Number(cap);
+    if (!(Number.isFinite(most) && most > 0 && rows < most)) {
+      return { cut: true, message: "Export downloaded with " + rows + " rows, the most an export holds, so more rows may match. " + advice };
+    }
+  }
+  return { cut: false, message: "Export downloaded" };
+}
+
 export function exportFileName(format, nowMs) {
   const stamp = toIso(nowMs === undefined ? Date.now() : nowMs).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   return "trailgrep-search-" + stamp + (format === "jsonl" ? ".jsonl" : ".csv");
