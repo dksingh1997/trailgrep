@@ -378,9 +378,18 @@ looks every 5 seconds and sends what waits, oldest first. This means:
   when the store takes writes again.
 - If a message went out and the store cannot take its delivery record, for example
   because the database has no room left, the server log names the message and the sink.
-  The message is not sent again while the process runs.
+  The message is not sent again while the process runs. If the store also refused to
+  take the message off the list of waiting messages, and the process is restarted before
+  the store takes writes again, nothing in the store says that the message went out. The
+  next process then sends it again, with the same idempotency key.
 - With several processes on one data directory, only the process that holds the worker
-  lease sends case messages.
+  lease sends case messages. A process looks in the metadata store whether it still
+  holds the lease each time it begins to send a message. A process that lost the lease
+  without noticing, for example because it was suspended, and a process that is being
+  stopped therefore begin no further message. One message can go out twice at a
+  hand-over of the lease: the message that the old holder was sending at that moment.
+  The new holder cannot know whether it arrived and sends it to the sinks that have no
+  delivery record for it. Both copies carry the same idempotency key.
 
 One run of the job sends for at most 60 seconds. Then it ends, and the next run goes on
 with the messages that are left. `TRAILGREP_CASE_EVENTS_RUN_SECONDS` sets that time, from

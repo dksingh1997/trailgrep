@@ -210,8 +210,10 @@ Most work that a request starts is saved in the store and done by the holder. A
 backfill started through a standby is saved as pending, and the holder starts it the
 next time it looks, within 10 seconds. A case notification waits in the store until
 the holder sends it, and stays there until its delivery is recorded (see "Case
-messages" in [Alert destinations](../detections/sinks.md)). A test message to a
-destination is sent at once, by the process that answered.
+messages" in [Alert destinations](../detections/sinks.md)). A process begins to send a
+case notification only while the store names it as the holder of the lease, so at a
+hand-over only the one notification that was being sent at that moment can go out
+twice. A test message to a destination is sent at once, by the process that answered.
 
 Changes that two processes make to the same thing at the same moment take turns. For a
 lookup table that is every change: an upload, added rows, a change of its options, a

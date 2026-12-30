@@ -39,9 +39,23 @@ takes no event with it. What holds:
   not be written down.
 
 One run goes on for at most `RUN_SECONDS` (`TRAILGREP_CASE_EVENTS_RUN_SECONDS`) and
-`batch * rounds` events; what is left waits for the next run, a few seconds later. A
-run ends between two events when the process may no longer do the background work
-(another one took the worker lease), so that two processes do not send the same event.
+`batch * rounds` events; what is left waits for the next run, a few seconds later.
+
+**One process sends.** Several processes can share a data directory, and the one that
+holds the worker lease does the background work. A run ends between two events when the
+process may no longer do it. What a process knows of the lease is what it found when it
+last renewed it, though: one that was suspended for longer than the lease's timeout
+wakes up as the holder it was, and one that stops takes no part in the lease any more
+while a run of its job may still be inside a slow send. So a run that starts in a
+process that takes part in the lease asks the store. The note that a delivery begins
+and a look at the lease are one transaction (`_handle`): a process that the store does
+not name as the holder begins no event, and its run ends. No other process can take the
+lease between the look and the note.
+
+One event stays open at a hand-over: the one whose send was under way when the lease
+moved. The old holder cannot take its request back, and the new one cannot know whether
+it arrived, so it sends the event to the sinks that have no delivery record for it, as
+after a kill. That destination can get the message twice, with one idempotency key.
 
 Without the `detect` service the events wait (at most
 `trailgrep.store.outbox.MAX_ROWS`; what the outbox removes beyond that is logged), and
@@ -317,6 +331,31 @@ def _may_run(app: Any) -> bool:
     return bool(may()) if callable(may) else True
 
 
+class _Lost(Exception):
+    """The store does not name this process as the holder of the worker lease: its run
+    ends, and the event waits for the process that holds it."""
+
+
+def _leased(app: Any) -> Optional[Any]:
+    """The coordinator of a process that takes part in the worker lease now: it was
+    started and is not stopped. None for a process that takes no part, as a tool or a
+    test that works on a data directory without starting a server, and for an app
+    whose coordinator has no lease in the store to look at."""
+    coordinator = getattr(app, "coordinator", None)
+    if not getattr(coordinator, "active", False) \
+            or not callable(getattr(getattr(coordinator, "lease", None), "read", None)):
+        return None
+    return coordinator
+
+
+def _holds(coordinator: Any) -> bool:
+    """Whether the store says that this process holds the worker lease. What the
+    process believes (`_may_run`) is some seconds old; this is read now. Raises when
+    the store cannot say: an event is not sent on a guess."""
+    found = coordinator.lease.read()
+    return found is not None and found.get("holder") == coordinator.holder
+
+
 def _handled(store: Any, message: Dict[str, Any]) -> Tuple[Set[str], Set[str]]:
     """The sinks (ids, names) that have a delivery record for this event: the ones it
     reached in a run that did not finish. A store that cannot say raises: sent to every
@@ -354,12 +393,16 @@ def _send(app: Any, deliverer: Any, message: Dict[str, Any], again: bool) -> boo
 
 
 def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, Any],
-            base: Optional[str]) -> bool:
+            base: Optional[str], leased: Any = None) -> bool:
     """Send one waiting event and acknowledge it. True when it was sent; False when
     there was nothing to send (it left the outbox since it was taken, or no message can
     be made of it). Raises when the store fails; the event then waits for the next
     run. An event is counted (`_Work.sent`, `_Work.failed`) once: when its send has
-    ended, or when it has left the outbox for one no message can be made of."""
+    ended, or when it has left the outbox for one no message can be made of.
+
+    leased: the coordinator of the process, when the run started while it took part
+    in the worker lease (`_leased`). The delivery then begins only when the store names
+    this process as the holder, and `_Lost` is raised when it does not."""
     seq = row["seq"]
     sent = work.unacked == seq              # by the run before this one
     unreadable = False
@@ -373,7 +416,13 @@ def _handle(app: Any, deliverer: Any, box: Outbox, work: _Work, row: Dict[str, A
             app.log("a case event was dropped: %s: %s" % (type(err).__name__, err))
             unreadable = True
         else:
-            if not box.begin(seq):
+            # One transaction, so one hold of the store's write lock: no process takes
+            # the lease between the look at it and the note that the delivery began.
+            with box.store.transaction():
+                if leased is not None and not _holds(leased):
+                    raise _Lost()
+                begun = box.begin(seq)
+            if not begun:
                 return False
             reached = _send(app, deliverer, message, row["started"] is not None)
             work.unacked, sent = seq, True
@@ -404,13 +453,19 @@ def drain(app: Any, batch: int = BATCH, rounds: int = ROUNDS) -> int:
         base = _base_url(app)
         until = _clock() + RUN_SECONDS
         moved = 0
+        # A run that starts under the worker lease stays under it, also when the
+        # process stops taking part in the lease while the run is inside a send.
+        leased = _leased(app)
         for _ in range(rounds):
             waiting = box.take(messages.TOPIC, batch)
             for row in waiting:
                 if not _may_run(app) or (moved and _clock() >= until):
                     return moved
-                if _handle(app, deliverer, box, work, row, base):
-                    moved += 1
+                try:
+                    if _handle(app, deliverer, box, work, row, base, leased):
+                        moved += 1
+                except _Lost:
+                    return moved
             if len(waiting) < max(1, int(batch)):
                 break
         return moved
