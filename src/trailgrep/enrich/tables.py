@@ -108,6 +108,14 @@ WRITER_SILENT_MOST = 30 * 86400.0
 #: other processes only.
 _GUARDS: Dict[str, threading.Lock] = {}
 _GUARDS_LOCK = threading.Lock()
+#: The copies of the uploads that the writers of this process are working on: the path
+#: of each and the process that made it. Whoever cleans a folder leaves these alone
+#: without asking the file system. The lock on such a copy tells the writers of other
+#: processes apart. Between the threads of one process it cannot be relied on: on some
+#: file systems a lock is of the process, so a second thread is granted it and gives
+#: the writer's own lock up when it closes the file; on some systems there are none.
+_UPLOADS: Dict[str, int] = {}
+_UPLOADS_LOCK = threading.Lock()
 
 Row = Dict[str, str]
 
@@ -146,6 +154,18 @@ def _guard(root: str) -> threading.Lock:
     # process on one directory share the lock.
     with _GUARDS_LOCK:
         return _GUARDS.setdefault(os.path.realpath(root), threading.Lock())
+
+
+def _upload_key(path: str) -> str:
+    """One name for a copy of an upload, however its folder was spelled."""
+    return os.path.realpath(path)
+
+
+def _upload_of_this_process(path: str) -> bool:
+    """Whether a writer of this process is working on the copy of an upload at `path`.
+    A copy that a process inherited from the one it was forked from is not its own."""
+    with _UPLOADS_LOCK:
+        return _UPLOADS.get(_upload_key(path)) == os.getpid()
 
 
 def _cannot_lock(name: str, where: str, err: OSError) -> OSError:
@@ -582,11 +602,15 @@ class LookupTableStore(object):
     def _abandoned(path: str, cutoff: Optional[float]) -> bool:
         """Whether an upload's temporary file was left behind by a writer that died.
 
-        A writer keeps its temporary file open and locked until its `put` ends, so a
-        file that can be locked has no writer. With `cutoff`, only a file last written
-        before that time is tried at all (a writer of the code before this lock existed
-        holds none): `WRITER_SILENT_SECONDS` ago, for a writer that cleans up. Where
-        files cannot be locked, the time is all there is."""
+        The file of a writer of this process is never one: it is known by its path and
+        is not opened here. A writer of another process keeps its temporary file open
+        and locked until its `put` ends, so a file that can be locked has no writer.
+        With `cutoff`, only a file last written before that time is tried at all (a
+        writer of the code before this lock existed holds none): `WRITER_SILENT_SECONDS`
+        ago, for a writer that cleans up. Where files cannot be locked, the time is all
+        there is between processes."""
+        if _upload_of_this_process(path):
+            return False
         if cutoff is not None and os.path.getmtime(path) >= cutoff:
             return False
         if fcntl is None:  # pragma: no cover
@@ -703,6 +727,9 @@ class LookupTableStore(object):
                     os.remove(temp)
                 except FileNotFoundError:
                     pass
+                finally:
+                    with _UPLOADS_LOCK:
+                        _UPLOADS.pop(_upload_key(temp), None)
         with self._lock:
             self._cache.pop(name, None)
         return TableInfo(**meta)
@@ -711,24 +738,34 @@ class LookupTableStore(object):
         """A new temporary file for an upload in the table's folder, open for writing.
 
         The folder and the file are made under the store's lock, so a `delete` cannot
-        take the folder away between the two. The writer keeps the file open and locked
-        until its `put` ends: that tells a slow writer from a dead one (`_abandoned`),
-        and neither a `delete` nor another writer's clean-up removes the file of a
-        writer that is alive.
+        take the folder away between the two. The file is noted as one of this process
+        (`_UPLOADS`) until the `put` ends, and the writer keeps it open and locked until
+        then: that tells a slow writer from a dead one (`_abandoned`), and neither a
+        `delete` nor another writer's clean-up removes the file of a writer that is
+        alive, in this process or in another one.
         """
         temp = os.path.join(folder, "tmp-%d-%s" % (os.getpid(), os.urandom(6).hex()))
         with self._writing(name):
             os.makedirs(folder, exist_ok=True)
-            out = open(temp, "wb")
-            if fcntl is not None:
-                try:
-                    # Nobody else can hold it: the file is new, and whoever looks at
-                    # the uploads of others holds the store's lock, as this does.
-                    fcntl.flock(out.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError as err:
-                    out.close()
-                    os.remove(temp)
-                    raise _cannot_lock(name, "the copy of the upload in %s" % (folder,), err)
+            key = _upload_key(temp)
+            with _UPLOADS_LOCK:
+                _UPLOADS[key] = os.getpid()
+            try:
+                out = open(temp, "wb")
+                if fcntl is not None:
+                    try:
+                        # Nobody else can hold it: the file is new, and whoever looks at
+                        # the uploads of others holds the store's lock, as this does.
+                        fcntl.flock(out.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError as err:
+                        out.close()
+                        os.remove(temp)
+                        raise _cannot_lock(name, "the copy of the upload in %s" % (folder,),
+                                           err)
+            except BaseException:
+                with _UPLOADS_LOCK:
+                    _UPLOADS.pop(key, None)
+                raise
         return temp, out
 
     def _copy_in(self, name: str, file: Any, out: Any) -> Tuple[int, str, bytes, bytes]:

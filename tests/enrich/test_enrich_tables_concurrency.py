@@ -614,6 +614,102 @@ def test_the_upload_of_a_slow_writer_is_not_cleaned_away(store, other):
     assert uploads(store) == []
 
 
+def looking_two_hours_old(store):
+    """Make the copy of the one upload that is under way look two hours old, and put a
+    copy that a dead writer left beside it. Returns the name of the first."""
+    (mine,) = [entry for entry in uploads(store) if not entry.startswith("tmp-1-")]
+    path = os.path.join(folder_of(store), mine)
+    old = os.stat(path).st_mtime - 7200
+    os.utime(path, (old, old))
+    left_behind(store, {"tmp-1-dead": 7200})
+    return mine
+
+
+def test_the_upload_of_a_slow_writer_is_not_cleaned_away_by_another_process(store):
+    """The same when the folder is cleaned by a writer in another process. All it knows
+    of this writer is the lock on the copy: it takes away what a dead writer left, and
+    leaves the copy of the one that is alive."""
+    store.put("t", content(1), now=NOW)
+
+    def a_put_in_another_process_cleans_up():
+        mine = looking_two_hours_old(store)
+        beside_in_a_process(store.root, "put", 2).finish()
+        assert uploads(store) == [mine]
+
+    info = store.put("t", Upload(content(3), a_put_in_another_process_cleans_up), now=NOW)
+    assert info.version == version(content(3)) and values(store.rows("t")) == ["3"]
+    assert check_whole(store)["previous_version"] == version(content(2))
+    assert uploads(store) == []
+
+
+def test_a_delete_in_another_process_leaves_an_upload_that_is_under_way_alone(store):
+    store.put("t", content(1), key_type="ci", description="one")
+
+    def the_table_is_deleted_by_another_process():
+        mine = looking_two_hours_old(store)
+        beside_in_a_process(store.root, "delete").finish()
+        assert files_of(store) == [mine]
+
+    info = store.put("t", Upload(content(2), the_table_is_deleted_by_another_process))
+    assert (info.version, info.key_type, info.description) == (version(content(2)), "exact", "")
+    assert "previous_version" not in check_whole(store)
+    assert files_of(store) == ["data-%s.csv" % version(content(2)), "meta.json"]
+
+
+@pytest.mark.parametrize("locks", ["of the process", "none"])
+def test_the_writers_of_one_process_know_each_other_without_a_lock(store, tmp_path,
+                                                                    monkeypatch, locks):
+    """On some file systems a lock belongs to the process and not to the open file: a
+    second thread that asks for it is granted it, and gives the lock of the first up
+    when it closes the file. On some systems there are no locks. Neither tells a
+    writer that the copy of an upload belongs to another thread of its own process.
+    It knows that without a lock and does not open the copy, however the folder is
+    spelled: a clean-up and a delete beside an upload that is under way leave it
+    alone, and still take away what a dead writer left."""
+    if locks == "none":
+        monkeypatch.setattr(tables, "fcntl", None, raising=False)
+    else:
+        monkeypatch.setattr(fcntl, "flock", lambda handle, operation: None)
+    opened = []
+
+    def spy(path, mode="r", *args, **kwargs):
+        if "+" in mode and os.path.basename(os.fspath(path)).startswith("tmp-"):
+            opened.append(os.path.basename(os.fspath(path)))
+        return open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(tables, "open", spy, raising=False)
+    os.symlink(store.root, str(tmp_path / "by another name"))
+    other = LookupTableStore(str(tmp_path / "by another name"))
+    store.put("t", content(1))
+
+    def a_clean_up_and_a_delete():
+        mine = looking_two_hours_old(store)
+        other.put("t", content(2))
+        assert uploads(store) == [mine]
+        left_behind(store, {"tmp-1-dead": 7200})
+        assert other.delete("t") is True
+        assert files_of(store) == [mine]
+
+    info = store.put("t", Upload(content(3), a_clean_up_and_a_delete))
+    assert info.version == version(content(3)) and values(other.rows("t")) == ["3"]
+    assert "previous_version" not in check_whole(store) and uploads(store) == []
+    # Only what the dead writer left was asked about, where there is something to ask.
+    assert opened == ([] if locks == "none" else ["tmp-1-dead", "tmp-1-dead"])
+    assert tables._UPLOADS == {}
+
+
+def test_a_copy_that_a_process_inherited_is_not_its_own(store, monkeypatch):
+    """A process that was forked while its parent was writing knows the parent's copy
+    by name. It is the parent's: the child asks about it as about any other."""
+    store.put("t", content(1))
+    left_behind(store, {"tmp-1-inherited": 0})
+    path = os.path.join(folder_of(store), "tmp-1-inherited")
+    monkeypatch.setitem(tables._UPLOADS, os.path.realpath(path), os.getpid() + 1)
+    assert store._abandoned(path, None) is True
+    monkeypatch.setitem(tables._UPLOADS, os.path.realpath(path), os.getpid())
+    assert store._abandoned(path, None) is False
+
+
 def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
     store.put("t", content(1))
     folder = folder_of(store)

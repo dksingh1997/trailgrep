@@ -121,7 +121,9 @@ uploaded and a `meta.json` that describes it. Beside the folders there is one em
 Because a store is only files, the directory can be a local disk, a network mount or a
 folder that you sync from object storage. Programs that write to the same directory
 must be able to lock a file in it. On a mount that has no file locks, a write is refused
-with a message that says so; reading needs no lock.
+with a message that says so; reading needs no lock. On a system that has no file locks at
+all, such as Windows, writers take turns only inside one program. Let only one program
+at a time write to the directory there.
 
 ## Manage tables
 
@@ -196,7 +198,8 @@ time.
   that upload finishes, the table exists again with the new content.
 - The copy of an upload that a writer left behind when it died is removed by the next
   writer of that table. A writer that is alive holds a lock on its copy, so it is
-  never taken for dead, however slow it is. A copy that nobody holds a lock on is
+  never taken for dead, however slow it is. Writers inside one program know each
+  other's copies without that lock. A copy that nobody holds a lock on is
   removed when it was last written more than `TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS`
   ago. The default is 3600 seconds. You can set it from 60 to 2592000, which is 30
   days. A program reads the setting once, when it starts. The time decides only for a
