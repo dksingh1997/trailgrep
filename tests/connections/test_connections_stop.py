@@ -147,9 +147,11 @@ def test_stop_comes_back_as_soon_as_the_runs_under_way_have_ended(svc):
 
 def test_a_tick_that_is_under_way_when_the_service_stops_runs_nothing_more(svc):
     """`stop` arrives while a tick walks the connections: the tick neither hands the
-    rest to the threads nor runs them itself."""
+    rest to the threads nor runs them itself, and it starts no backfill."""
     runs = Runs(svc)
     runs.gate.set()
+    waiting = svc.store.create("backfills", {
+        "index_rule_id": svc.store.list_all("index_rules")[0].id, "status": "pending"}).id
     svc.start()
     real = svc.store.list_all
 
@@ -166,6 +168,8 @@ def test_a_tick_that_is_under_way_when_the_service_stops_runs_nothing_more(svc):
         svc.store.list_all = real
     assert (done["ran"], done["skipped"]) == (0, CONNECTIONS)
     assert runs.begun == []
+    assert done["backfills"] == 0 and svc._backfill_threads == {}
+    assert svc.store.get("backfills", waiting).body["status"] == "pending"
 
 
 def test_a_service_that_was_stopped_starts_and_runs_again(svc, monkeypatch):

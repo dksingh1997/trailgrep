@@ -285,18 +285,24 @@ class ConnectionsService(object):
             rule_id = manager.get_record(self, connection_id).body.get("index_rule_id")
         return backfills.start(self, rule_id, actor, body, connection_id)
 
-    def _run_backfills(self) -> int:
+    def _run_backfills(self, threaded: Optional[bool] = None) -> int:
         """Run (or, on a started service, start) the pending backfills. Returns how
-        many were run or started."""
+        many were run or started.
+
+        threaded: what the tick decided when it began. A service that was stopped
+        since then starts no backfill, and the tick does not run one itself."""
+        threaded = self.threaded if threaded is None else threaded
         pending = [record.id for record in
                    self.store.list_all("backfills", {"status": "pending"})]
         count = 0
         for backfill_id in pending:
-            if not self.threaded:
+            if not threaded:
                 if backfills.run(self, backfill_id) is not None:
                     count += 1
                 continue
             with self._lock:
+                if self._stopping.is_set():
+                    break
                 alive = {key: thread for key, thread in self._backfill_threads.items()
                          if thread.is_alive()}
                 self._backfill_threads = alive
@@ -419,7 +425,7 @@ class ConnectionsService(object):
                 skipped += 1
         for gone in [key for key in list(self.worker._lives) if key not in seen]:
             self.worker.forget(gone)
-        ran_backfills = self._run_backfills()
+        ran_backfills = self._run_backfills(threaded)
         changes = 0
         if now >= self._next_monitor:
             self._next_monitor = now + MONITOR_SECONDS
