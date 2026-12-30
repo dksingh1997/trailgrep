@@ -145,7 +145,9 @@ class Held(object):
     took events away or let them all through, so it is not how many events the query
     returns. `recount` asks the same query for its count (`... | count`); `of` is that
     number, and `total` holds it for a single number to print. A count that cannot be
-    had, or that did not read every event, leaves `of` a lower bound (`at_least`)."""
+    had, or that did not read every event, leaves `of` a lower bound (`at_least`). A
+    count that is the events that were kept says that the query returns no more: `meta`
+    then says so too (`more`), so that nothing built from it is marked as a part."""
 
     def __init__(self, result: Any, limit: int, staged: bool = False,
                  recount: Optional[Callable[[], Any]] = None):
@@ -179,7 +181,9 @@ class Held(object):
                         self.total = matched
                     elif whole and matched == kept_rows == returned:
                         # The query returns as many events as are kept (`head 100` under
-                        # a limit of 100): nothing was left out.
+                        # a limit of 100): nothing was left out. What is shaped from this
+                        # reads `meta`, which spoke of the filter's matches.
+                        self.meta = dict(meta, more=False, truncated=False)
                         return
                 returned = max(returned, matched if counted else max(matched, kept_rows + 1))
                 at_least = not counted

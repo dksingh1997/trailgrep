@@ -112,6 +112,42 @@ def test_through_the_engine_a_number_behind_a_stage_is_the_count_of_the_query(qu
     assert [(part["kept"], part["of"]) for part in run["cut"]] == [(3, returned)]
 
 
+@pytest.mark.parametrize("kind", ["stat", "table"])
+def test_a_query_that_says_more_and_counts_what_was_kept_is_whole_and_unmarked(kind):
+    """An engine may say that more match of a query whose stages let through exactly
+    the events that were kept. Asked for its count, the query gives that number: the
+    part is whole, the run is no failure, and no format is told of rows left out."""
+    app, service, _, _ = make()
+    plain, asked = app.query, []
+
+    def query(req, text, **options):
+        asked.append(text)
+        found = plain(req, text, **options)
+        if not text.endswith("| count"):
+            found.meta["more"] = True                   # as an engine that cannot tell
+        return found
+
+    app.query = query
+    record = service.create(report([{"title": "N", "kind": kind, "query": "* | head 8",
+                                     "limit": 8}], format="json"))
+    run = service.run_now(caller(app), record.id)
+    assert asked == ["* | head 8", "* | head 8 | count"]
+    assert run["status"] == "succeeded" and run["complete"] is True
+    assert run["cut"] == [] and run["incomplete"] == []
+    block = json.loads(next(iter(kept_files(service, run).values())))["sections"][0][
+        "blocks"][0]
+    assert block["cut"] is None and block["incomplete"] is None
+    assert "at_least" not in block["data"] and not block["data"].get("truncated")
+    assert block["meta"]["more"] is False
+    if kind == "stat":
+        assert block["data"]["value"] == 8
+    else:
+        assert block["data"]["total_rows"] == 8 and len(block["data"]["rows"]) == 8
+    found = service.runner.document(caller(app), record.body, NOW)
+    assert summary.headline(found["sections"][0]) == ("N: 8" if kind == "stat"
+                                                      else "N: 8 rows")
+
+
 @pytest.mark.parametrize("limit", [8, 100])
 def test_a_number_over_every_event_of_a_query_with_a_stage_is_whole(limit):
     app, service, _, _ = make()
