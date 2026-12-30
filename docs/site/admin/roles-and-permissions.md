@@ -475,9 +475,21 @@ between the server processes that share a data directory.
 | `DELETE /v1/roles/{id}` and a sign-in through a single sign-on connection that maps to that role | Either the sign-in gives the role and the deletion answers 409 `role_in_use`, or the role is deleted and the sign-in goes on without it |
 | `DELETE /v1/roles/{id}` and a change that makes a role mapping name that role (a single sign-on connection, the setting `scim`) or a SCIM request that gives a user a value for it | Either the mapping or the value is stored and the deletion answers 409 `role_in_use`, or the role is deleted first. Then the mapping or the value names a role that does not exist, which gives nothing |
 | A request that changes several things of one user, and one of them is refused | Nothing of the request is made. A refusal by the grant ceiling is in the audit log with what was asked and why |
+| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key to change a user, a role, a key or a service account is already on its way | The request on its way is answered 401 and changes nothing: nobody turns their own account on again. Each of these requests asks again who its caller is when its turn comes |
+| An administrator takes away the role that lets a person manage users, and a request of that person to change a user, a role or a service account is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
 
 A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
 send it again.
+
+The only administrator cannot be deleted, turned off or stripped of the `admin` role
+through `/v1/service-accounts/{id}` either: an install whose owner has only the admin
+API key has a service account as its only administrator, and these requests answer
+409 `last_admin` as they do under `/v1/users/{id}`. The last person who can sign in
+cannot be deleted or disabled, whatever their role: first-run setup would open again.
+
+`PATCH /v1/users/{id}` takes the `version` that `GET /v1/users/{id}` gave. A change
+that carries an older version answers 409 `version_conflict` and changes nothing, so a
+page that was open for a while does not give back a role someone else took away.
 
 ## Checking access in code
 
