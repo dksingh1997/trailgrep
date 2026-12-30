@@ -15,7 +15,7 @@ from . import awslink, cloudlink, cloudstorage
 from .checks import (Check, all_ok, check, pull_checks, pull_failure, storage_checks,
                      storage_failure, stream_checks)
 from .discover import discover as discover_store
-from .discover import keys_pattern, newest_objects, sniff
+from .discover import keys_pattern, newest_note, newest_objects, read_newest, sniff
 from .catalog import storage_fields
 from .drafts import Draft, no_placeholders, read_account, read_draft
 from .errors import ConnectionsError, bad, failed_checks
@@ -134,6 +134,10 @@ def preview(svc: Any, body: Any) -> Dict[str, Any]:
     Where the events come from, in this order: `samples` in the body; the newest files
     under the prefix (S3); what the connection already collected (`connection_id`); one
     read from the vendor (pull).
+
+    When files were looked for, `scanned` says how far that went. With
+    `scanned.truncated` the files shown need not be the newest, and no file shown does
+    not mean that none is there: a warning says which of the two (`read_newest`).
     """
     draft = read_draft(svc.store, body)
     limit = _limit(body)
@@ -142,6 +146,7 @@ def preview(svc: Any, body: Any) -> Dict[str, Any]:
     origin = "samples"
     store: Any = None
     infos: List[Any] = []
+    scanned: Optional[Dict[str, Any]] = None
     if samples is not None:
         if draft.method != "s3":
             samples = _as_posted(samples)
@@ -167,7 +172,7 @@ def preview(svc: Any, body: Any) -> Dict[str, Any]:
         _need_folder(account)
         try:
             store = svc.clients.object_store(account)
-            infos = newest_objects(store, draft.prefix, plan.matches, want=MAX_FILES)
+            infos, scanned = read_newest(store, draft.prefix, plan.matches, want=MAX_FILES)
         except ConnectionsError:
             raise
         except Exception as err:  # noqa: BLE001
@@ -177,7 +182,7 @@ def preview(svc: Any, body: Any) -> Dict[str, Any]:
         collected = _collected(svc, draft, plan)
         if collected is not None:
             origin = "collected"
-            store, infos = collected
+            store, infos, scanned = collected
         elif draft.method == "pull":
             origin = "vendor"
             from .checks import sample_events
@@ -201,27 +206,35 @@ def preview(svc: Any, body: Any) -> Dict[str, Any]:
                       % (draft.method,), field="samples")
 
     found = preview_objects(store, infos, plan, limit)
+    cut = bool(scanned and scanned["truncated"])
     if not infos and not found["warnings"]:
-        skipped = _skipped_by_pattern(store, draft, plan) if origin == "files" else None
+        skipped = _skipped_by_pattern(store, draft, plan, cut) if origin == "files" else None
         if skipped is not None:
             found["warnings"].append(skipped["message"])
             found["suggestion"] = skipped["suggestion"]
-        else:
+        elif not cut:
             found["warnings"].append(
                 "No file under this prefix matches this source type yet. Check the prefix "
                 "with Discover, or paste events into `samples`."
                 if origin == "files" else
                 "The vendor returned no events for the sample window, which is normal for "
                 "a quiet account. Paste events into `samples` to see how they will parse.")
+    if scanned is not None:
+        found["scanned"] = scanned
+        note = newest_note(scanned, len(infos), origin == "collected")
+        if note:
+            found["warnings"].append(note)
     found.update(source_type=draft.source_type, method=draft.method, origin=origin,
                  index=draft.index, format=plan.format, compression=plan.compression,
                  transforms=plan.rule.steps or [{"type": "normalize"}])
     return found
 
 
-def _skipped_by_pattern(store: Any, draft: Draft, plan: Any) -> Optional[Dict[str, Any]]:
+def _skipped_by_pattern(store: Any, draft: Draft, plan: Any,
+                        cut: bool = False) -> Optional[Dict[str, Any]]:
     """Files lie under the prefix but the key pattern lets none through: say so, and say
-    which pattern would. None when the prefix is simply empty."""
+    which pattern would. None when the prefix is simply empty. `cut`: not everything
+    under the prefix was listed, so this is said of the files that were."""
     if store is None or plan.key_pattern is None:
         return None
     try:
@@ -239,8 +252,8 @@ def _skipped_by_pattern(store: Any, draft: Draft, plan: Any) -> Optional[Dict[st
                           evidence=looks_like[0].evidence)
     same = bool(looks_like) and looks_like[0].source_type == draft.source_type
     message = ("Files are stored under this prefix (for example %s), but their names do "
-               "not match the layout %s normally has, so none would be read. "
-               % (keys[0], draft.source.title))
+               "not match the layout %s normally has, so %s would be read. "
+               % (keys[0], draft.source.title, "none of these" if cut else "none"))
     if same:
         message += ("Their content does look like %s. Set `key_regex` to %s to read every "
                     "such file under the prefix." % (draft.source.title, pattern))
@@ -264,8 +277,9 @@ def _collected(svc: Any, draft: Draft, plan: Any) -> Any:
     if not rule_id:
         return None
     store = svc.clients.system_store()
-    infos = newest_objects(store, collect_prefix(rule_id), plan.matches, want=MAX_FILES)
-    return (store, infos) if infos else None
+    infos, scanned = read_newest(store, collect_prefix(rule_id), plan.matches,
+                                 want=MAX_FILES)
+    return (store, infos, scanned) if infos else None
 
 
 def link(svc: Any, body: Any) -> Dict[str, Any]:

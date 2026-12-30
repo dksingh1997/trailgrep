@@ -362,6 +362,17 @@ parsed fields, the normalized fields, the chosen time and any warnings:
 Change `format`, `compression`, `key_regex` or `transforms` in the draft and call
 preview again to see the effect before anything is saved.
 
+When the preview reads files, it finds the newest ones by walking the prefix, newest
+folder first, with at most 30 list calls, and the answer has `scanned` with `list_calls`
+and `truncated`. `truncated` is `true` when the walk did not see everything on its way:
+a folder holds more than one read of it returns (the same limits as in discovery), the
+list calls ran out, or the folders go deeper than 16 levels. The files shown are then
+the newest of what was seen, and a warning says that newer ones may exist. When no file
+is shown, the warning says that files that match may still exist where Trailgrep did
+not look: use a longer prefix, such as one year or one month, or paste events into
+`samples`. A preview of `samples`, or of events read from a vendor, looks for no files
+and has no `scanned`.
+
 `POST /v1/connections/estimate` with the same draft says how many objects a backfill
 would read, how much that is, how long it takes and what it costs at list price. See
 [Backfill](backfill.md).
