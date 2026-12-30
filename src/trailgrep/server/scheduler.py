@@ -30,6 +30,7 @@ scheduler is; the platform monitor raises an alert when it stalls.
 
 import os
 import threading
+from time import monotonic
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from trailgrep.core.diagnostics import failure_trace
@@ -38,7 +39,7 @@ from . import context
 
 __all__ = ["Scheduler", "Job", "drain_audit", "drain_usage", "drain_cases",
            "SESSION_PURGE_SECONDS", "DRAIN_SECONDS", "START_RETRY_SECONDS",
-           "START_RETRY_VARIABLE"]
+           "START_RETRY_VARIABLE", "STOP_SECONDS", "STOP_VARIABLE"]
 
 SESSION_PURGE_SECONDS = 300.0
 DRAIN_SECONDS = 5.0
@@ -68,6 +69,28 @@ def _start_retry_seconds() -> float:
 
 
 START_RETRY_SECONDS = _start_retry_seconds()  # type: float
+
+#: How long `Scheduler.stop` waits for the loop and the jobs that are running, all of
+#: them together. `TRAILGREP_SCHEDULER_STOP_SECONDS`, up to ten minutes. `0`: no waiting.
+STOP_VARIABLE = "TRAILGREP_SCHEDULER_STOP_SECONDS"
+DEFAULT_STOP_SECONDS = 5.0
+STOP_SECONDS_MOST = 600.0
+
+
+def _stop_seconds() -> float:
+    """`TRAILGREP_SCHEDULER_STOP_SECONDS`, read once when the program starts: the
+    default when it is not set or is no number, and never outside its range."""
+    text = os.environ.get(STOP_VARIABLE, "").strip()
+    try:
+        found = float(text) if text else DEFAULT_STOP_SECONDS
+    except ValueError:
+        found = DEFAULT_STOP_SECONDS
+    if found != found:  # "nan"
+        found = DEFAULT_STOP_SECONDS
+    return max(0.0, min(found, STOP_SECONDS_MOST))
+
+
+STOP_SECONDS = _stop_seconds()  # type: float
 
 
 class Job(object):
@@ -347,20 +370,28 @@ class Scheduler(object):
         if self.running:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._main, name="trailgrep-scheduler",
-                                        daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._main, name="trailgrep-scheduler", daemon=True)
+        # Kept once it runs. A thread the system would not start ("can't start new
+        # thread") is not one to wait for in `stop`, and the next `start` makes another.
+        thread.start()
+        self._thread = thread
 
-    def stop(self, timeout: float = 5.0) -> None:
-        """Stop starting jobs and wait briefly for the ones that are running."""
+    def stop(self, timeout: Optional[float] = None) -> None:
+        """Stop starting jobs and wait briefly for the ones that are running:
+        `timeout` seconds for the loop and all the jobs together (`STOP_SECONDS` when
+        none is given), not that long for each of them. A job that is still running
+        then is left to end by itself; its thread ends with the process."""
         self.expected = False
         self._stop.set()
+        seconds = STOP_SECONDS if timeout is None else max(0.0, float(timeout))
+        until = monotonic() + seconds
         thread, self._thread = self._thread, None
         if thread is not None:
-            thread.join(timeout)
-        for worker in self._workers:
-            worker.join(timeout)
-        self._workers = []
+            thread.join(max(0.0, until - monotonic()))
+        # Read after the loop was waited for: a pass it was in may have started one more.
+        workers, self._workers = self._workers, []
+        for worker in workers:
+            worker.join(max(0.0, until - monotonic()))
 
 
 # --------------------------------------------------------------------------- housekeeping

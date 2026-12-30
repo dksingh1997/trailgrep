@@ -126,6 +126,11 @@ two rules see to that.
 **A stop is clean.** `systemctl stop`, `docker stop` and a deleted pod send SIGTERM.
 The server treats it like Ctrl-C: it closes its listening socket, stops the services,
 writes what is waiting and gives the lease up. The next process finds the lease free.
+Background jobs that are in the middle of something are waited for: five seconds for
+all of them together, not five for each (`TRAILGREP_SCHEDULER_STOP_SECONDS`). The
+searches of [query jobs](../query/saved-and-jobs.md) are told to stop and are waited
+for two seconds together (`TRAILGREP_QUERY_JOB_STOP_SECONDS`). What has not ended by
+then ends with the process.
 
 **A killed holder is recognised.** A process that was killed (`kill -9`, the kernel's
 out-of-memory killer) leaves its row behind. A process that starts in the same place
@@ -236,6 +241,12 @@ Two things follow:
 
 `GET /v1/status` shows for each job, under `scheduler.jobs`, how often this process
 found the interval already taken (`already_run`).
+
+Each run of a job gets a thread of its own. When the system has no thread to give, the
+job did not run: it is counted as failed, the log says that it could not be started,
+and it is tried again soon and not a whole interval later. The environment variable
+`TRAILGREP_SCHEDULER_START_RETRY_SECONDS` bounds that wait: 5 seconds, from 0.1 to
+3600. A job with a shorter interval waits its interval.
 
 ## What is kept by each process
 
