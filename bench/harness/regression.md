@@ -222,6 +222,85 @@ paced clients' request rate as the maximum warm throughput.
 The [three-VM procedure](three-vm-validation.md) covers testing against
 external object storage, TLS, the eight-hour soak and provider cleanup.
 
+## Repeat a round short of memory, disk or bandwidth
+
+The same fleet can run short of memory, of disk space or of bandwidth to the
+store. These rounds are additional tests and cannot substitute for the two
+required plans. A run without the flags below starts the same containers
+and writes the same `plan.json` as before.
+
+Whole-run limits are flags of `run`. `--writer-memory` (4g),
+`--reader-memory` (6g), `--writer-cpus` (2) and `--reader-cpus` (4) set
+what a node gets. `--store-latency-ms` and `--store-mb-per-second` (both 0)
+make the S3 stand-in answer late and pass the bytes of each request
+slowly. `--writer-tmp-size` and `--reader-cache-size` (unset) mount a
+tmpfs of that size at the writer's `/tmp` and at the reader's cache
+folder. Limits other than the defaults are written to `plan.json`, covered
+by `capture.json` and repeated in the report summary.
+
+`--plan shortage` adds four drills between a kill, a pause and a
+disconnect, while the files go in and again when they are in:
+
+| Drill | What happens | Recorded proof |
+| --- | --- | --- |
+| `throttle` | The store serves at a given rate and latency for `hold` seconds | A timed write of the drill, and the requests the store slowed |
+| `store_full` | Every PUT answers 507 `XMinioStorageFull`; GET, HEAD, LIST and DELETE work | A refused write, a read that worked and a write accepted afterwards |
+| `fill_disk` | A file fills the node's tmpfs until ENOSPC and is deleted after `hold` seconds | The ENOSPC, the bytes written and the file still that size at the end |
+| `squeeze` | `docker update --memory` to a tight value, then the original limit | The limit Docker and the kernel report, and whether the node was OOM-killed |
+
+A drill without valid proof fails the run with its reason. An OOM kill
+during `squeeze` is recorded as a note. Every other rule of the judge is
+unchanged: each event exactly once, no count above the truth, no failed
+search and no writer error. A product failure under a shortage therefore
+fails the round.
+
+The plan is refused before any container starts when a disk it fills has
+no size, when that size is not below the node's memory, or when a squeeze
+is not below the node's limit. `--only` selects kinds, so a round can be
+short of one thing:
+
+```bash
+short=(--monitor --plan shortage)
+# memory
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-memory" --tag "$id-short-memory" \
+  --only squeeze,kill,pause,disconnect --writer-memory 1536m --reader-memory 2g
+# bandwidth
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-network" --tag "$id-short-network" \
+  --only throttle,kill,pause,disconnect \
+  --store-mb-per-second 8 --store-latency-ms 40
+# disk
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-disk" --tag "$id-short-disk" \
+  --only fill_disk,store_full,kill,pause,disconnect \
+  --writer-tmp-size 1g --reader-cache-size 1g
+# everything
+python3 -m bench.harness.fleet_drills run "${common[@]}" "${short[@]}" \
+  --out "$run/short-all" --tag "$id-short-all" \
+  --writer-memory 2g --reader-memory 3g \
+  --store-mb-per-second 8 --store-latency-ms 40 \
+  --writer-tmp-size 512m --reader-cache-size 512m
+```
+
+Keep these constraints in mind when choosing values:
+
+- A tmpfs is memory of its container. What a node keeps there counts
+  against its limit, also during a `squeeze`, and a restarted node gets an
+  empty one.
+- The store paces each request separately and answers a PUT only after the
+  whole body has passed. The largest object must pass within
+  `TRAILGREP_BUCKET_REQUEST_SECONDS` (60 by default), which needs about
+  4 MB/s for a 170 MiB merged segment.
+- A writer stops taking work while `/tmp` has less than 128 MiB plus one
+  batch per worker free, so a writer disk below about 512 MiB stalls it.
+- The reader cache budget stays 2 GiB. On a smaller disk the cache is full
+  once warm and later parts are fetched from the store each time.
+- Only the links to the store are shaped. The image has no `tc`.
+
+`--plan shortage-smoke` is the same set of drills with short holds for a
+few files, two writers and three readers.
+
 ## Validate the soak separately
 
 ```sh
