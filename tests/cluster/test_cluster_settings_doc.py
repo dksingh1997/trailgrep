@@ -800,14 +800,16 @@ def test_no_such_file_is_asked_again_as_the_document_says(monkeypatch):
         store.asked("index.json", gone, "the settings cannot be read", lambda path: False)
     assert (len(asked), slept) == (store.SETTINGS_LOOKS, [])
     # "No such file" for settings a listing shows settles nothing: it is asked again
-    # after the pause, and then the call fails without "not found".
+    # after the pause, once more than the setting says (the file may have been put in
+    # its place between the last question and its listing), and then the call fails
+    # without "not found".
     del asked[:]
     with pytest.raises(EngineError) as failed:
         store.asked("index.json", gone, "the settings cannot be read", lambda path: True)
-    assert len(asked) == store.SETTINGS_LOOKS
-    assert slept == [store.SETTINGS_PAUSE] * (store.SETTINGS_LOOKS - 1)
+    assert len(asked) == store.SETTINGS_LOOKS + 1
+    assert slept == [store.SETTINGS_PAUSE] * store.SETTINGS_LOOKS
     assert failed.value.status is None
-    assert "asked %d times" % store.SETTINGS_LOOKS in str(failed.value)
+    assert "asked %d times" % (store.SETTINGS_LOOKS + 1) in str(failed.value)
     assert "nothing was changed" in str(failed.value)
     # An answer that comes is the answer, whatever was said before it.
     del asked[:]
