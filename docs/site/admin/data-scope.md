@@ -324,7 +324,7 @@ of stored alerts and cases goes through it. Each part of the scope has one rule:
 | Part | Rule for an alert |
 |---|---|
 | Indexes | The alert is shown only when the caller may read **every** index its events came from |
-| Restriction filter | The alert is shown only when **every** sample event it keeps passes the caller's filter for the index it came from |
+| Restriction filter | The alert is shown only when **every** event it was made from passes the caller's filter for the index it came from: the sample events it keeps, and the events it only counted. See "Alerts and the rows a filter hides" below |
 | Masked fields | Masked fields are removed from the sample events, with the normalized values computed from them. Text that the rule made from events (the title, the summary fields, the group values, the runbook link) is shown only when none of the fields it was made from is masked |
 | Masked fields, text made from an `ecs.*` field | A group value or a summary field made from one normalized field is shown only when a sample event the caller sees carries that exact value in that field. A title or a runbook link made from normalized fields is withheld |
 
@@ -368,12 +368,57 @@ limited scope is answered from that record:
 Withheld sample events are reported as `sample_events` in `redacted`. An administrator,
 and anyone whose scope is not limited, sees every alert as stored.
 
+The right-hand column is about the sample events only. A caller with a restriction
+filter must pass it and one more test: the alert has to show that the events it only
+counted pass the filter too. The next section, "Alerts and the rows a filter hides",
+says how.
+
 The title, the summary fields and the group values follow the same record. Text made
 from `actor.arn` after `rename userIdentity as actor` counts as made from
 `userIdentity`, however many stages moved it. A rule that joins the whole events of a
 subquery (`join type=left {{ eventName=CreateAccessKey }} on eventName prefix got`) can
 carry any field into its text under a name of its own, so all the text such a rule
 made is withheld from a caller with masks.
+
+### Alerts and the rows a filter hides
+
+An event that does not pass a restriction filter does not exist for the holder. An
+alert keeps five sample events at most, and its count, its title and its summary fields
+are made from every event of its group. Judging the samples alone would show a holder
+of `team=a` an alert that says "10 keys were made" when four of the ten are rows of
+another team: the five newest happened to be their own.
+
+So each alert records what can be said about every event it was made from, and a
+caller with a restriction filter is shown the alert only when one of three things
+holds, for each index the alert names:
+
+| What the alert shows | Example |
+|---|---|
+| It is made from its sample events alone, and each of them passes the filter. This holds for a rule that returns events when the group has five events or fewer. For a rule with `stats` it holds when the rule's stages, run again over the sample events alone, give the same rows: the same count, the same values in every column | The rule `eventName=CreateAccessKey \| stats count() as n by user`, three matching events of one user, all in team a: three samples make the row `n` = 3 again. With six events the five samples make `n` = 5, not 6, and the alert is not shown |
+| Each part of the caller's filter is a part of the rule's own filter, word for word. Parts are what is joined by `and` | The caller's filter is `team=a`. The rule is `team=a eventName=CreateAccessKey \| stats count() as n by user` |
+| A part of the caller's filter asks for the value the alert is grouped by: `field=value`, and the alert's group value for that field is that value. The field must be a `by` field of a `stats` that follows the filter directly, or a field of the event that no stage of the rule wrote, renamed or dropped | The caller's filter is `recipientAccountId=111122223333`. The rule ends in `\| stats count() as n by recipientAccountId, user` and is grouped by both: the alert of that account is shown, the alerts of other accounts are not |
+
+The second and third can be mixed: with the filter `team=a recipientAccountId=111122223333`
+one part may come from the rule's filter and the other from the group. A filter with
+`or` is shown the alert when one side holds.
+
+Any other alert is not shown to a caller with a restriction filter, whatever its
+sample events are. That covers:
+
+- a rule with a threshold over many events that neither filters on nor is grouped by
+  what the caller's filter reads;
+- a part of the caller's filter that is not `field=value`: a `NOT`, a comparison, a
+  wildcard, a bare word, a network. (An event can hold several values in one field, so
+  a group value does not answer a `NOT`.) Such a part counts only when the rule's
+  filter holds it word for word;
+- a rule that reads rows through another query (a subquery, a `let`, a join): the
+  alert depends on events that its own filter never saw;
+- a first-seen rule, unless the second or third row holds: it fires on what no earlier
+  event held, and those events are not among its samples;
+- a correlation rule.
+
+To give a team its alerts, write the rule so that the alert can show it: group the rule
+by the field the team's filter reads, or put the team's filter into the rule.
 
 | Where | What a caller with a limited scope gets |
 |---|---|
@@ -429,6 +474,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | The caller has a restriction filter and the alert kept no sample event | Not shown |
 | A restriction filter no longer parses | Searches are refused with the code `restriction_invalid`; alerts from that index are not shown |
 | The filter cannot judge a sample event | The alert is not shown |
+| The alert does not show that every event it was made from passes the caller's restriction filter, or does not say what it was made from | The alert is not shown |
 | Trailgrep does not know which fields a piece of alert text was made from | The text is withheld from a caller with masks |
 | The alert does not say how its sample events were made, or its rule put columns from other rows into them (a join, a `let`) | The sample events are withheld from a caller with masks. The alert is not shown to a caller with a restriction filter |
 | The rule's query changed a field that the caller's restriction filter reads | The alert is not shown |
@@ -637,7 +683,10 @@ masked fields. With three different restriction filters, the alerts shown to the
 contractor were exactly the alerts whose sample events pass the filter: 21 of 21, 13 of
 13 and 4 of 4. No alert was shown or hidden wrongly, and no masked value appeared in
 any alert detail. This is one test on one data set. It is not a guarantee, and the
-code has not had an outside security review.
+code has not had an outside security review. The test was run when an alert was judged
+on its sample events alone. The rule is stricter now (see "Alerts and the rows a filter
+hides"), so some of those alerts would no longer be shown. The test has not been
+repeated since.
 
 ## What a data scope does not limit
 
@@ -698,10 +747,18 @@ code and its tests; the calls were not made for this page.
   text made from an `ecs.*` field, or from an object that a masked field can lie
   below. A caller with a restriction filter does not see it. New alerts carry the
   record. Old ones are not rewritten.
-- For a caller with a restriction filter, an alert is judged on the few sample events
-  it keeps. The count of an alert, and the title and summary fields of a rule with
-  `stats`, are computed over every event of the group, also over events the filter
-  hides that are not among the samples.
+- A caller with a restriction filter is shown an alert only when the alert shows that
+  every event it was made from passes the filter. An alert that is not made from its
+  sample events alone shows that only through its rule's filter or its group values,
+  so a rule that was not written with the filter in mind raises alerts that such a
+  caller does not see. Nothing tells them that an alert was left out.
+- An alert that is left out can still be missed. A caller who knows a rule and counts
+  their own events can work out that an alert should be there; when it is not, rows
+  they cannot see were counted with theirs. Hiding an alert does not hide that. What
+  they learn is that such rows exist in that group and window, not what they hold.
+- An alert made before Trailgrep recorded what its events passed and held is not shown
+  to a caller with a restriction filter. New alerts carry the record. Old ones are not
+  rewritten.
 - There is no explicit deny. To take access away, remove or replace the role that
   grants it. Adding a role never narrows a scope.
 - The access-control code has not had an outside security review.

@@ -309,7 +309,7 @@ and playbook routes, Home, the MCP tools, the AI analyst and compliance evidence
 | Part | Rule for an alert |
 |---|---|
 | Indexes | Shown only when the caller may read every index its events came from (`provenance.indexes` and the `_index` of each sample) |
-| Restriction filter | Shown only when every sample event passes the caller's filter for its index |
+| Restriction filter | Shown only when every event the alert was made from passes the caller's filter for its index: each sample event is judged, and the alert has to show the same for the events it only counted (`provenance.events`, below) |
 | Masked fields | Masked fields are removed from the sample events, with the normalised values computed from them (7.3). The title, summary fields, group values and runbook link are shown only when none of the event fields they were made from is masked. A withheld title becomes the rule's name |
 | Masked fields, text made from `ecs.*` | An alert keeps a few sample events, not the events its text came from, so text made from a normalised field cannot be traced. For a caller with masks, a group value or a summary field made from exactly one normalised field is shown only when a sample event the caller sees carries that value in that field; a title, a runbook link or any text made from several fields of which one is normalised is withheld |
 
@@ -325,6 +325,21 @@ with a filter is not shown the alert when the query changed a field the filter r
 When it cannot be said, or the alert has no such record and was not made at ingest,
 the samples are withheld from a caller with masks and the alert is not shown to a
 caller with a filter.
+
+A count and a text are made from every event of a group, and an alert keeps five. So an
+alert also records what holds for every event it was made from (`provenance.events`,
+written by `trailgrep.detect.alerting.events_made`): `all`, true when the alert is
+made from its samples alone (for a rule that returns events, every record of the group
+is a sample and the count is their number; for a table, the rule's stages run over the
+samples alone give the rows of the group again, so a count is never taken on trust);
+`where`, the and-ed parts of the rule's filter, each as a text
+that is the same wherever the same part is written; `same`, the group fields whose
+group value is the field's own value in each of those events. A caller with a
+restriction filter is shown the alert when `all` is true, or when each and-ed part of
+their filter is one of `where` or is `field=value` with `field` in `same` and the
+alert's group value equal to `value` (an `or` needs one side). A rule that reads rows
+through another query, a correlation rule and an alert without the record show
+nothing, and are not shown to such a caller. A first-seen rule never says `all`.
 
 An alert that lost something carries `redacted` (a list of `sample_events`, `title`,
 `fields`, `group`, `runbook_url`) and `redacted_note`. An alert outside the scope is

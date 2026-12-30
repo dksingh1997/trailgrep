@@ -29,16 +29,26 @@ returns events, a name that is not a column is a field of the event as well.
 its stages change in them? A record made from events (the sample events of an alert) is
 judged later by rules about the stored event, a hidden path or a filter on a field, and
 those rules mean nothing for a part of the event that the query wrote.
+
+`event_facts` answers a third: what holds for every event that a record of this query was
+made from? A record keeps a few of its events, and a count or a text made from all of
+them. A reader whose role hides rows may have the record only when none of those events
+is a hidden row, and the events the record did not keep can no longer be asked. Two
+things can still be said of them from the query alone: the parts of its filter that each
+of them passed (`filter_parts`, `part_text`), and the group fields whose value in the
+record is the value that field holds in each of them (`equal_to` reads a filter part
+that asks for exactly that).
 """
 
 import dataclasses
+import json
 import re
-from typing import Any, Dict, FrozenSet, Iterable, Iterator, List
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from . import ast
 
 __all__ = ["walk", "referenced_fields", "column_sources", "Sources", "sample_changes",
-           "ANY_FIELD"]
+           "ANY_FIELD", "event_facts", "filter_parts", "part_text", "equal_to"]
 
 #: In an answer: any field of an event. As a field glob it reaches every hidden field.
 ANY_FIELD = "**"
@@ -309,3 +319,139 @@ def sample_changes(query: Any) -> Any:
                    if isinstance(name, str) and name)
     return {"changed": names,
             "made": {name: sorted(fields) for name, fields in sorted(sources.columns.items())}}
+
+
+# --------------------------------------------------------------------------- every event
+
+
+def _stored_name(name: Any) -> bool:
+    """A name that is one field of the stored event: no glob, and not a built-in field
+    (`_time` is compared with the moment of the search, `_index` is not in the event)."""
+    return isinstance(name, str) and bool(name) and "*" not in name \
+        and not name.startswith("_") and "`" not in name
+
+
+def filter_parts(node: Any) -> List[Any]:
+    """The parts of a filter that are and-ed together, however they are bracketed: an
+    event passes the filter when it passes each of them. `*` has none."""
+    if isinstance(node, ast.And):
+        return [part for child in node.children for part in filter_parts(child)]
+    if node is None or isinstance(node, ast.MatchAll):
+        return []
+    return [node]
+
+
+def _shape(node: Any) -> Any:
+    if isinstance(node, ast.Term):
+        if not _stored_name(node.field) or not isinstance(node.value, ast.Value):
+            return None                 # free text, a glob, a built-in field, a variable
+        return ["term", node.field, node.op, node.value.text, bool(node.value.quoted)]
+    if isinstance(node, ast.Exists):
+        return ["exists", node.field] if _stored_name(node.field) else None
+    if isinstance(node, ast.InValues):
+        if not _stored_name(node.field):
+            return None
+        return ["in", node.field, sorted(set(str(value) for value in node.values))]
+    if isinstance(node, ast.Not):
+        inner = _shape(node.child)
+        return None if inner is None else ["not", inner]
+    if isinstance(node, (ast.And, ast.Or)):
+        inner = [_shape(child) for child in node.children]
+        if not inner or any(item is None for item in inner):
+            return None
+        return ["and" if isinstance(node, ast.And) else "or",
+                sorted(json.dumps(item, sort_keys=True) for item in inner)]
+    return None                         # a table, a subquery, anything newer than this
+
+
+def part_text(node: Any) -> Optional[str]:
+    """One part of a filter as a text that is the same wherever the same part is written,
+    or None for a part that cannot be compared that way: free text, a field glob, a
+    built-in field, a table, a subquery or a variable. An event passes a part with a
+    text whenever it is asked, now or later, by whoever asks: the part reads only what
+    the stored event holds."""
+    shape = _shape(node)
+    return None if shape is None else json.dumps(shape, sort_keys=True)
+
+
+_WHOLE_NUMBER = re.compile(r"-?[0-9]{1,15}(?:\.[0-9]{1,15})?\Z")
+_NOT_TEXT = frozenset(["True", "False", "None", "nan", "inf", "-inf", "infinity", "-infinity"])
+
+
+def equal_to(node: Any) -> Optional[Tuple[str, str]]:
+    """`(field, text)` when a filter part says "this stored field equals this text" and
+    nothing else, in a way that holds for every value whose text is `text`: a word or a
+    plain number, with no wildcard and no network. Else None.
+
+    It is read with a record that names a group value: the value of a field as text. A
+    text can come from more than one kind of value (`"7"` from the number and from the
+    string), and the part has to be true of each. So a text that only some kinds of
+    value pass (`True`, `nan`, a list or an object written out) is not taken."""
+    if not isinstance(node, ast.Term) or node.op != "=" or not _stored_name(node.field) \
+            or not isinstance(node.value, ast.Value):
+        return None
+    text = node.value.text
+    if not text or text in _NOT_TEXT or text.lower() in _NOT_TEXT or text[0] in "{[(":
+        return None
+    if not node.value.quoted and ("*" in text or "?" in text):
+        return None
+    from .predicate import parse_number, term_network
+    if term_network(node.value) is not None:
+        return None
+    if parse_number(text) is not None and not _WHOLE_NUMBER.match(text):
+        return None                     # `1e3`, `0x10`: one number, several spellings
+    return node.field, text
+
+
+def _nested(query: Any) -> bool:
+    """True when the query reads rows through another query: a subquery, a `let`, a
+    join. What it returns then depends on events its own filter never saw."""
+    if getattr(query, "lets", ()):
+        return True
+    return any(isinstance(node, (ast.Subquery, ast.TableVar, ast.Var, ast.ToScalar, ast.Join))
+               or (isinstance(node, ast.Query) and node is not query)
+               for node in walk(query))
+
+
+def event_facts(query: Any, group_by: Sequence[str] = (), is_table: bool = False
+                ) -> Dict[str, Any]:
+    """What holds for every event that a record made by this query was made from: the
+    events of one group of its result, the kept ones and the ones only counted.
+
+    where     `part_text` of each and-ed part of the query's filter that has one. Each
+              of those events passed each of these parts.
+    same      the names of `group_by` whose group value is the value of that very field
+              in each of those events: a `by` field of a `stats` that comes straight
+              after the filter (only `where` between them, and only stages that keep
+              rows as they are after it), or, for a query that returns events, a field
+              that no stage wrote, renamed or dropped.
+
+    `{}` when nothing can be said: the query was not parsed, or it reads rows through
+    another query (a subquery, a `let`, a join), whose events its filter never saw."""
+    if not isinstance(query, ast.Query) or _nested(query):
+        return {}
+    where = sorted(set(text for text in (part_text(part) for part in filter_parts(query.filter))
+                       if text is not None))
+    names = [str(name) for name in group_by if _stored_name(name)]
+    stages = tuple(query.stages or ())
+    same = []  # type: List[str]
+    if is_table:
+        place = 0
+        while place < len(stages) and isinstance(stages[place], ast.Where):
+            place += 1
+        first = stages[place] if place < len(stages) else None
+        if isinstance(first, ast.Stats) and all(
+                isinstance(stage, (ast.Where, ast.Sort, ast.Head, ast.Tail))
+                for stage in stages[place + 1:]):
+            same = [name for name in names if name in first.by]
+    else:
+        changes = sample_changes(query)
+        if changes is None:
+            same = names
+        elif changes:
+            touched = list(changes["changed"]) + list(changes["made"])
+            if not any("*" in other for other in touched):
+                same = [name for name in names
+                        if not any(name == other or name.startswith(other + ".")
+                                   or other.startswith(name + ".") for other in touched)]
+    return {"where": where, "same": sorted(set(same))}

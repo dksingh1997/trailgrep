@@ -7,9 +7,17 @@ data scope has three parts, and each has one rule here:
 - **Indexes.** An alert is shown only when the caller may read every index its events
   came from. An alert that does not say where its events came from is not shown to a
   caller whose scope is limited.
-- **Restriction filter.** An alert is shown only when every sample event it keeps passes
-  the filter of the caller's roles for the index it came from. An alert with no sample
-  event cannot be checked, and is not shown to a caller with a filter.
+- **Restriction filter.** An alert is shown only when every event it was made from
+  passes the filter of the caller's roles for the index it came from: a row the filter
+  hides does not exist for the caller, and a count or a title made from it would say
+  that it does. Every sample event the alert keeps is judged by the filter. The events
+  it only counted are no longer there to be asked, so the alert has to show that they
+  pass too (`provenance.events`, written by `trailgrep.detect.alerting.events_made`):
+  it is made from its samples alone; or each part of the caller's filter is a part of
+  the rule's own filter, word for word; or a part asks for the value that the alert is
+  grouped by (`account=7` and an alert for the group `account` = 7). An alert that
+  shows none of these, or that kept no sample event, is not shown to a caller with a
+  filter.
 - **Masked fields.** Masked fields are removed from the sample events, together with the
   normalised (`ecs.*`) values that were computed from them (`trailgrep.server.derived`). Text
   the rule made from events (the title, the summary fields, the group values, the runbook
@@ -182,17 +190,68 @@ def _made_sample(entry: "_Entry", sample: Dict[str, Any], changed: List[str],
     return shown
 
 
-class _Entry(object):
-    """The caller's scope for one index: the scope object, the compiled filter and the
-    fields the filter reads (None when it reads any field: a bare word, a field glob)."""
+def _proven(node: Any, where: Any, held: Dict[str, Any]) -> bool:
+    """True when every event that passed the filter parts `where` (their `part_text`)
+    and holds the values `held` (field -> text) passes the filter `node`: the node is
+    one of those parts, or it asks for one of those values, or it is an `and` of nodes
+    that are proven, or an `or` with one that is."""
+    from trailgrep.query import ast
+    from trailgrep.query.provenance import equal_to, part_text
+    text = part_text(node)
+    if text is not None and text in where:
+        return True
+    asked = equal_to(node)
+    if asked is not None:
+        value = held.get(asked[0])
+        if isinstance(value, str) and value and value == asked[1]:
+            return True
+    if isinstance(node, ast.And):
+        return bool(node.children) and all(_proven(child, where, held)
+                                           for child in node.children)
+    if isinstance(node, ast.Or):
+        return any(_proven(child, where, held) for child in node.children)
+    return False
 
-    __slots__ = ("scope", "passes", "reads")
+
+class _Entry(object):
+    """The caller's scope for one index: the scope object, the compiled filter, the
+    fields the filter reads (None when it reads any field: a bare word, a field glob)
+    and the filter as it was parsed."""
+
+    __slots__ = ("scope", "passes", "reads", "filter")
 
     def __init__(self, scope: Any, passes: Optional[Callable[[Dict[str, Any]], bool]],
-                 reads: Optional[List[str]] = None):
+                 reads: Optional[List[str]] = None, node: Any = None):
         self.scope = scope
         self.passes = passes
         self.reads = reads
+        self.filter = node
+
+    def covers(self, group: Any, facts: Any) -> bool:
+        """True when every event an alert was made from passes the filter, as far as the
+        alert shows it. `facts` is its `provenance.events`, `group` its group values.
+
+        The samples it kept are judged one by one elsewhere. This is about the events
+        it only counted: they pass when it is made from its samples alone (`all`), or
+        when the filter follows from what every one of its events passed (`where`: parts
+        of the rule's own filter) and holds (`same`: group fields whose group value is
+        the field's own value). An alert that does not say is not covered."""
+        if self.passes is None:
+            return True
+        if not isinstance(facts, dict):
+            return False                # made before this was recorded
+        if facts.get("all") is True:
+            return True
+        where, same = facts.get("where"), facts.get("same")
+        if self.filter is None or not isinstance(where, list) or not isinstance(same, list):
+            return False
+        group = group if isinstance(group, dict) else {}
+        try:
+            return _proven(self.filter, set(part for part in where if isinstance(part, str)),
+                           dict((name, group.get(name)) for name in same
+                                if isinstance(name, str)))
+        except Exception:  # noqa: BLE001 - a filter that cannot be compared proves nothing
+            return False
 
     def judges(self, changed: List[str]) -> bool:
         """True when the filter says the same of an event whose paths `changed` a query
@@ -309,11 +368,12 @@ class Visibility(object):
         return entry
 
     def _compiled(self, text: Optional[str]) -> Any:
-        """`(the filter as a test of one event, the fields it reads)` for a restriction
-        filter; `(None, None)` for no filter. The fields are None when the filter reads
-        any field of an event: it holds a bare word or a field glob."""
+        """`(the filter as a test of one event, the fields it reads, the filter as it
+        was parsed)` for a restriction filter; `(None, None, None)` for no filter. The
+        fields are None when the filter reads any field of an event: it holds a bare
+        word or a field glob."""
         if not text:
-            return None, None
+            return None, None, None
         from trailgrep.query import ast, compile_predicate
         from trailgrep.query.provenance import referenced_fields, walk
         parse = self._parse
@@ -324,13 +384,13 @@ class Visibility(object):
         if parsed.stages or parsed.indexes or getattr(parsed, "lets", ()):
             raise ValueError("a restriction filter is a filter, not a whole query")
         if isinstance(parsed.filter, ast.MatchAll):
-            return None, None
+            return None, None, None
         reads = [str(name).replace("`", "") for name in referenced_fields(parsed.filter)]
         if any("*" in name for name in reads) or any(
                 isinstance(node, ast.Term) and node.field is None
                 for node in walk(parsed.filter)):
             reads = None                    # type: ignore[assignment]
-        return compile_predicate(parsed.filter), reads
+        return compile_predicate(parsed.filter), reads, parsed.filter
 
     def reads(self, index: str) -> bool:
         """True when the caller may read this index at all."""
@@ -397,6 +457,12 @@ class Visibility(object):
         # samples are stored events, and if not, what the rule's query did to them.
         made = _samples_made(alert, origin)
         if filtered and made is _UNKNOWN:
+            return None
+        # The count and the text of an alert are made from every event of its group,
+        # also from those it did not keep. A filter hides rows, so it has to hold for
+        # each of them, not for the kept ones alone.
+        if filtered and not all(entry.covers(alert.get("group"), origin.get("events"))
+                                for entry in entries):
             return None
         # `_index` on a sample says which index's filter and masks are its own, when the
         # query did not write it (`eval _index = "lab"`). Else every index the alert

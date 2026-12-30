@@ -9,7 +9,8 @@ reads what `user.email` held; `eval a.b = x | rename a as c` leaves the value ma
 import pytest
 
 from trailgrep.query import parse
-from trailgrep.query.provenance import ANY_FIELD, column_sources, sample_changes
+from trailgrep.query.provenance import (ANY_FIELD, column_sources, equal_to, event_facts,
+                                        filter_parts, part_text, sample_changes)
 
 BASE = "eventName=CreateAccessKey"
 
@@ -151,3 +152,96 @@ def test_a_subquery_in_the_filter_chooses_rows_and_changes_no_event():
     assert sample_changes(parse("x in {{ * | fields x }}")) is None
     assert sample_changes(parse("x in {{ * | fields x }} | eval y=1")) == {
         "changed": ["y"], "made": {"y": []}}
+
+
+# --------------------------------------------------------------------------- event_facts
+
+
+def parts(text):
+    return filter_parts(parse(text).filter)
+
+
+def test_the_parts_of_a_filter_are_what_is_joined_by_and():
+    assert parts("*") == [] and len(parts("a=1")) == 1
+    assert len(parts("a=1 (b=2 and (c=3 d=4)) (e=5 or f=6) NOT g=7")) == 6
+    assert [part_text(part) for part in parts("a=1 and b=2")] == [part_text(part)
+                                                                 for part in parts("(a=1) b=2")]
+
+
+@pytest.mark.parametrize("left, right, same", [
+    ("team=a", "team=a", True),
+    ("team=a", 'team="a"', False),          # a quoted value takes `*` as a character
+    ("team=a", "team:a", False),
+    ("team=a", "team=A", False),
+    ("a=1 or b=2", "b=2 or a=1", True),
+    ("NOT (a=1 b=2)", "NOT (b=2 a=1)", True),
+    ("a in (x, y)", "a in (y, x)", True),
+    ("a=*", "a=*", True),
+    ("a>5", "a>=5", False),
+])
+def test_a_part_has_the_same_text_wherever_it_is_written(left, right, same):
+    first, second = part_text(parse(left).filter), part_text(parse(right).filter)
+    assert first is not None and second is not None
+    assert (first == second) is same
+
+
+@pytest.mark.parametrize("text", [
+    "hello", '"two words"', "te*m=a", "**.team=a", "_time>2026-12-20T09:00:00Z", "_type=x",
+    "a=1 or hello", "NOT hello", "a in {{ * | fields a }}", 'a in lookuptable("t")',
+])
+def test_a_part_that_reads_more_than_one_stored_field_has_no_text(text):
+    assert [part_text(part) for part in parts(text)] == [None]
+
+
+@pytest.mark.parametrize("text, found", [
+    ("team=a", ("team", "a")), ('team="a b"', ("team", "a b")), ('team="a*"', ("team", "a*")),
+    ("user.name=bob", ("user.name", "bob")), ("n=7", ("n", "7")), ("n=0012", ("n", "0012")),
+    ("n=1.50", ("n", "1.50")), ("ip=10.1.2.3", ("ip", "10.1.2.3")),
+    ("team=a*", None), ("team=?", None), ("team:a", None), ("team>a", None), ("team!=a", None),
+    ("ip=10.0.0.0/8", None), ("n=1e3", None), ("n=1234567890123456", None),
+    ("team=True", None), ("team=False", None), ("n=nan", None), ("n=NaN", None),
+    ("n=inf", None), ("team=true", ("team", "true")), ("team=false", ("team", "false")),
+    ('team="[a]"', None), ('team="{a}"', None), ("te*m=a", None), ("_type=x", None),
+    ("team=a or team=b", None), ("hello", None), ("team=*", None),
+])
+def test_a_part_that_asks_for_one_value(text, found):
+    assert equal_to(parse(text).filter) == found
+
+
+@pytest.mark.parametrize("stages, table, same", [
+    ("", False, ["team", "user.name"]),
+    (" | where n > 1 | sort team | head 3", False, ["team", "user.name"]),
+    (" | eval x=1", False, ["team", "user.name"]),
+    (" | eval team=lower(team)", False, ["user.name"]),
+    (" | rename user as u", False, ["team"]),
+    (" | eval user.name.first=1", False, ["team"]),
+    (" | fields - team", False, ["user.name"]),
+    (" | lookup t team", False, []),
+    (" | stats count() as n by team, user.name", True, ["team", "user.name"]),
+    (" | where x=1 | stats count() by team | where count > 2 | sort team | head 1", True,
+     ["team"]),
+    (" | stats dc(x) as n by team", True, ["team"]),
+    (" | stats count(x) as n by team", True, ["team"]),
+    (" | stats values(team) as team, count() as n by user.name", True, ["user.name"]),
+    (" | eval team=1 | stats count() as n by team", True, []),
+    (" | dedup team | stats count() as n by team", True, []),
+    (" | stats count() as n by team | eval n=1", True, []),
+    (" | stats count() as n by team | rename team as t", True, []),
+    (" | stats count() as n by team | stats sum(n) as n by team", True, []),
+    (" | timechart span=1h count() by team", True, []),
+    (" | top team", True, []),
+    (" | fields team, user.name", True, []),
+])
+def test_what_holds_for_every_event_behind_a_record(stages, table, same):
+    found = event_facts(parse("eventName=x" + stages), ["team", "user.name", "_time"], table)
+    assert found == {"where": [part_text(parse("eventName=x").filter)], "same": same}
+
+
+@pytest.mark.parametrize("text", [
+    "a in {{ * | fields a }}", "let t = {{ * | fields a }}; a in $t",
+    "* | join {{ * | fields a }} on a", "* | where a = toscalar({{ * | stats count() }})",
+])
+def test_nothing_holds_when_rows_come_through_another_query(text):
+    assert event_facts(parse(text), ["a"], False) == {}
+    assert event_facts(None, ["a"]) == {} and event_facts("a=1", ["a"]) == {}
+

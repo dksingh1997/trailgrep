@@ -8,6 +8,7 @@ the same detections.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import re
@@ -16,13 +17,13 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from trailgrep.core.timeutil import TimeError, parse_rfc3339
 from trailgrep.query.predicate import path_leaves
-from trailgrep.query.provenance import column_sources, sample_changes
+from trailgrep.query.provenance import column_sources, event_facts, sample_changes
 
 from .rules import NEW_VALUE_COLUMNS, Rule, format_span
 
 __all__ = ["Detection", "group_key", "group_records", "build_detection", "detection_id",
            "dedup_key", "render_template", "iso", "epoch", "sample_order", "MAX_SAMPLES",
-           "template_names", "provenance"]
+           "template_names", "provenance", "events_made"]
 
 MAX_SAMPLES = 5
 _PLACEHOLDER = re.compile(r"\{\{\s*(.*?)\s*\}\}")
@@ -270,6 +271,64 @@ def _samples_made(rule: Rule, returned: bool) -> Dict[str, Any]:
     return dict(changes, stored=False)
 
 
+def _remade(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, Any]],
+            samples: Sequence[Dict[str, Any]], moment: float) -> bool:
+    """True when the rule's stages, run over the sample events alone, give the rows
+    `records` of this group again. The rows, and the count and the text made from them,
+    then say nothing that the samples do not: ten events never come back from five."""
+    from trailgrep.query.stages import run_stages
+    try:
+        made = run_stages(copy.deepcopy(list(samples)), rule.parsed.stages, None, moment)
+        again = [rows for name, rows in group_records(made.records(), rule.group_by)
+                 if tuple(name) == tuple(key)]
+        return len(again) == 1 and _rows_text(again[0]) == _rows_text(records)
+    except Exception:  # noqa: BLE001 - rows that cannot be made again prove nothing
+        return False
+
+
+def _rows_text(rows: Iterable[Dict[str, Any]]) -> str:
+    return json.dumps(list(rows), sort_keys=True, default=str)
+
+
+def events_made(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, Any]],
+                samples: Sequence[Dict[str, Any]], total: int, is_table: bool,
+                moment: float) -> Dict[str, Any]:
+    """What a detection can say about every event it was made from, the ones it kept as
+    samples and the ones it only counted: the `events` entry of `provenance`. A reader
+    whose role hides rows is shown the detection only when none of those events is a
+    hidden row (`trailgrep.server.visibility`).
+
+    all     True when the detection is made from its samples alone. For an event rule:
+            every record of the group is one of the samples and the count is their
+            number. For a table rule: the rule's stages, run over the samples alone at
+            `moment`, give the rows of the group again (`_remade`); a count that the
+            samples do not add up to is not taken on trust. Never for a first-seen
+            rule: it fires on what no earlier event held, and those events are not
+            kept.
+    where, same
+            what holds for each of those events (`trailgrep.query.provenance.event_facts`):
+            the parts of the rule's filter each of them passed, and the group fields
+            whose group value is the field's own value in each of them.
+
+    `{"all": False}` alone when nothing can be said: a correlation rule, a rule that
+    reads rows through another query, a rule without a parsed query."""
+    if getattr(rule, "is_correlation", False):
+        return {"all": False}
+    facts = event_facts(getattr(rule, "parsed", None), rule.group_by, is_table)
+    if not facts:
+        return {"all": False}
+    whole = False
+    if getattr(rule, "is_new_value", False) or not samples or not records:
+        pass
+    elif not is_table:
+        whole = int(total) == len(samples) and all(
+            any(record is sample or record == sample for sample in samples)
+            for record in records)
+    else:
+        whole = _remade(rule, key, records, samples, moment)
+    return dict(facts, all=bool(whole))
+
+
 def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
                indexes: Sequence[str] = (), returned: bool = False) -> Dict[str, Any]:
     """Where a detection of this rule comes from, kept on the detection so that it can be
@@ -289,6 +348,8 @@ def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
               made from (`trailgrep.query.provenance.sample_changes`).
               `{"stored": False}`: they are not stored events and it cannot be said
               what they hold (a join, a lookup of every column, a correlation rule).
+    events    what holds for every event the detection was made from: `events_made`,
+              added by `build_detection`, which knows the rows and the count.
 
     `returned`: the samples are the events the rule's own query returned (a rule that
     returns events and is run as a search), not events read from the index beside it.
@@ -411,6 +472,8 @@ def build_detection(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, 
     # The events of a table are read from the index beside it; the events a query
     # returns are its own result, changed by whatever stages it has.
     origin = provenance(rule, samples, indexes, returned=not is_table)
+    origin["events"] = events_made(rule, key, records, samples, total, is_table,
+                                   window_end)
     fields = []
     field_sources = []
     made = iter(origin.pop("fields"))

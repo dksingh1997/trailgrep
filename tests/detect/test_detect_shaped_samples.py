@@ -563,7 +563,7 @@ def test_the_view_of_a_hand_made_alert():
               "actor": {"arn": arn("carol")}, "eventName": "CreateAccessKey"}
     alert = {"id": "alr_1", "rule_name": "r", "title": "r", "group": {}, "samples": [sample],
              "provenance": {"indexes": ["prod"], "title": [], "runbook": [], "fields": [],
-                            "group": {}}}
+                            "group": {}, "events": {"all": True}}}
 
     def view(**scope):
         return Visibility(DataScope([Grant("r", ["*"], scope.get("filter"),
