@@ -1828,9 +1828,12 @@ class IndexBucket(IndexFolder):
         for info in self.bucket.list(self.prefix):
             name = info.key[skip:]
             if name in shown:
-                # A key that is listed twice is one object, and is taken once.
+                # A key that is listed twice is one object, and is taken once: with
+                # the later of two times, so that nothing is removed sooner for it.
                 if shown[name] != int(info.size):
                     twice.append(name)
+                elif name in modified:
+                    modified[name] = max(modified[name], _modified(info))
                 continue
             shown[name] = int(info.size)
             if name == META_FILE:

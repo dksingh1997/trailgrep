@@ -41,6 +41,7 @@ answers each step, so that nothing depends on how fast either process is.
 """
 
 import dataclasses
+import datetime
 import multiprocessing
 import os
 import pathlib
@@ -339,6 +340,40 @@ def test_a_key_that_stays_listed_with_two_sizes_ends_the_call(tmp_path, monkeypa
     monkeypatch.undo()
     assert names_of(writer) == before
     whole(tmp_path, "bucket", 12)
+
+
+def test_a_key_that_is_listed_twice_with_two_times_is_as_old_as_the_later(
+        tmp_path, monkeypatch):
+    """One size and two times is one object. What goes by its age does not go sooner
+    for the earlier time: a segment without a receipt, which is kept for a time so
+    that `repair` can take it in, is still there after a sweep."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    monkeypatch.setattr(store, "UNACKED_SECONDS", 3600.0)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 2)
+    os.unlink(os.path.join(files_of(writer), receipts_of(writer)[-1]))      # a receipt is lost
+    sweeper = open_at(tmp_path, "bucket", "sweeper")
+    folder = sweeper._folder("t")
+    real, prefix, doubled = sweeper.bucket.list, folder.prefix, []
+
+    def objects(asked_for, delimiter=None):
+        listed = []
+        for info in real(asked_for, delimiter):
+            if asked_for == prefix and info.key.endswith(SUFFIX):
+                doubled.append(info.key)
+                listed.append(dataclasses.replace(
+                    info, last_modified=info.last_modified - datetime.timedelta(hours=2)))
+            listed.append(info)
+        return listed
+
+    monkeypatch.setattr(sweeper.bucket, "list", objects)
+    before = segments_of(writer)
+    with folder.locked():
+        assert len(folder.survey().unacked) == 1
+        folder.sweep()
+    monkeypatch.undo()
+    assert doubled and segments_of(writer) == before
 
 
 @pytest.mark.parametrize("merge", [False, True], ids=["ingest", "ingest and merge"])
