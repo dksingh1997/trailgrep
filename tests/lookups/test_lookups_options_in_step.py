@@ -1,7 +1,8 @@
 """The options of a lookup table are kept in two places: its record, which the API
 shows and queries use, and the metadata in its folder, which ingest-time enrichment
 uses. A change of the options writes the folder first and the record after it, with the
-gate of the table held.
+gate of the table held. So does a change of the content. These tests are about a change
+that is cut off between the two, and about two processes that make changes at once.
 
 The second process in these tests is a real one, with its own connection to the store
 and its own service or file layer. Nothing is timed: the first process stops at an
@@ -265,7 +266,7 @@ def test_two_servers_that_change_the_options_of_one_table_both_have_their_change
     assert service.reconcile() == 0 and service.info("t")["version"] == 1
 
 
-# -- a change that is cut off between the folder and the record ----------------------------
+# -- a change of options that is cut off between the folder and the record -----------------
 
 
 def test_a_change_of_options_that_is_refused_leaves_none_of_its_options_in_the_folder(
@@ -339,6 +340,61 @@ def test_the_record_follows_options_that_a_writer_of_the_file_layer_changed(serv
     assert (after["version"], after["previous_version"]) == (2, 1)
     assert after["content_version"] == before["content_version"]
     assert service.rollback("t")["content_version"] == version(content(1))
+
+
+# -- a change of the content that is cut off between the folder and the record -------------
+
+
+def before_the_record_is_written(service, step):
+    """Run `step()` once, when a change has switched the files of the table and has not
+    written the record yet."""
+    real, done = service._save, []
+
+    def save(name, record, body, actor):
+        if not done:
+            done.append(True)
+            step()
+        return real(name, record, body, actor)
+
+    service._save = save
+    return done
+
+
+CONTENT_CHANGES = {
+    "append": (lambda service: service.append("t", b"key,value\nextra,9\n"),
+               lambda: content(2) + b"extra,9\n"),
+    "put": (lambda service: service.put("t", content(7)), lambda: content(7)),
+    "rollback": (lambda service: service.rollback("t"), lambda: content(1)),
+}
+
+
+@pytest.mark.parametrize("change", sorted(CONTENT_CHANGES))
+def test_content_whose_record_was_refused_is_seen_by_whoever_reads_the_table_again(
+        served, change):
+    """Another process, which takes no gate, writes the record after this one has
+    switched the files of the table. The change is refused, and the folder holds its
+    content all the same. The record follows the folder at once, and not a minute
+    later: the caller is told to read the table again, and what it then reads must be
+    the table as it is, or it adds its rows a second time."""
+    data_dir, service = served
+    service.put("t", content(2))
+    request, expected = CONTENT_CHANGES[change]
+
+    def the_record_is_written_by_another_process():
+        assert ended(other_process(data_dir, "a writer that takes no gate")) == {
+            "patched": True}
+
+    done = before_the_record_is_written(service, the_record_is_written_by_another_process)
+    with pytest.raises(LookupsError) as refused:
+        request(service)
+    assert (refused.value.status, refused.value.code) == (409, "lookup_table_changed")
+    assert done == [True]
+    assert in_the_folder(service)["version"] == version(expected())
+    seen = service.info("t")
+    assert (seen["content_version"], seen["rows"]) == (
+        version(expected()), len(expected().splitlines()) - 1)
+    in_step(service)
+    assert service.reconcile() == 0
 
 
 def test_when_the_folder_cannot_be_put_back_the_refusal_stays_and_the_reason_is_logged(

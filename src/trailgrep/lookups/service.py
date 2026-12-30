@@ -473,6 +473,25 @@ class LookupService(object):
         self.cache.discard(name, keep=body.get("content_version"))
         return self._public(saved)
 
+    def _save_written(self, name: str, record: Any, body: Dict[str, Any],
+                      actor: Any) -> Dict[str, Any]:
+        """`_save` for a change that has switched the table's files already. When the
+        record is refused, the folder holds the new content all the same, and the
+        record would follow it at the next tick. It follows it now: whoever reads the
+        table again, as the refusal says, sees that the content is in it and does not
+        send it a second time."""
+        try:
+            return self._save(name, record, body, actor)
+        except LookupsError:
+            try:
+                self.reconcile(only=name)
+            except Exception as err:  # noqa: BLE001 - the refusal is what the caller gets
+                if self.log is not None:
+                    self.log("lookups: the record of %s could not follow its files after "
+                             "a change that was refused: %s: %s"
+                             % (name, type(err).__name__, err))
+            raise
+
     def _write(self, name: str, payload: Any, kind: str, key_column: Optional[str],
                key_type: Optional[str], description: Optional[str],
                replaces: Any = ANY) -> Any:
@@ -531,9 +550,9 @@ class LookupService(object):
             if key_type is None and old:
                 key_type = old.get("key_type")
             info = self._write(name, payload, kind, key_column, key_type, description)
-            return self._save(name, record,
-                              self._body(name, info, checksum, old, actor, description, refresh),
-                              actor)
+            return self._save_written(
+                name, record,
+                self._body(name, info, checksum, old, actor, description, refresh), actor)
 
     def _sync_file_meta(self, name: str, body: Mapping) -> None:
         """Keep the key column, key type and description in the table's `meta.json` equal
@@ -677,7 +696,7 @@ class LookupService(object):
             formats.check_size(len(payload), self.max_bytes)
             info = self._write(name, payload, old["format"], old.get("key_column"),
                                old.get("key_type"), None, replaces=found.version)
-            saved = self._save(name, record, self._body(
+            saved = self._save_written(name, record, self._body(
                 name, info, hashlib.sha256(payload).hexdigest(), old, actor, None, _KEEP), actor)
             saved["appended"] = len(rows)
             return saved
@@ -725,7 +744,7 @@ class LookupService(object):
                 if source is not None:
                     source.close()
             body = self._body(name, info, info.checksum, record.body, actor, None, _KEEP)
-            saved = self._save(name, record, body, actor)
+            saved = self._save_written(name, record, body, actor)
             saved["rolled_back_from"] = record.body.get("version")
             return saved
 
