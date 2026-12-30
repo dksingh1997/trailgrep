@@ -170,20 +170,46 @@ def _names(app: Any) -> Dict[str, str]:
 
 
 def _is_admin(app: Any, record: Any) -> bool:
-    return record.body.get("active") is not False and "admin" in \
-        app.access.user_role_names(record.body, record.id)
+    """True when the account holds the `admin` role and somebody can act as it. Who
+    counts is one rule, `FirstRun.can_act_as`, which first-run setup asks too: a
+    disabled account, a service account without a key that works and a person with no
+    password and no single sign-on link are administrators for nobody."""
+    return app.auth.firstrun.is_administrator(record.id)
 
 
 def _keep_an_admin(app: Any, record: Any, what: str) -> None:
-    """Refuse a change that would leave the workspace with no administrator."""
+    """Refuse a change that would leave the workspace with no administrator, or with
+    no administrator who is a person: a service account with the role does not stand in
+    for the last person who holds it. The one exception is a server that runs with
+    `TRAILGREP_ADMIN_API_KEY`: the holder of that key is the owner, and setup, which
+    then asks for the key, is the way to the next person. Call it inside the
+    transaction of the change."""
     if not _is_admin(app, record):
         return
-    others = [user for user in app.store.list_all("users")
-              if user.id != record.id and _is_admin(app, user)]
-    if not others:
+    first = app.auth.firstrun
+    left = first.administrators(without=record.id)
+    person = record.body.get("type") != "service"
+    if not left or (person and not first.needs_bootstrap_key()
+                    and all(user.body.get("type") == "service" for user in left)):
         raise ApiError.conflict(
             "%s is the only administrator, so you cannot %s. Give another user the admin "
             "role first." % (record.body.get("username"), what), "last_admin")
+
+
+def _revoke_but_keep_an_admin(app: Any, record: Any, actor: Any) -> None:
+    """Revoke an API key, unless it is the last key that works of a service account that
+    is the only administrator: the role would stay and nobody could use it. The look and
+    the revocation are one transaction, so two such requests take turns."""
+    with app.store.transaction():
+        owner = record.body.get("user_id")
+        first = app.auth.firstrun
+        if first.is_administrator(owner) \
+                and not first.administrators(without_key=record.id):
+            raise ApiError.conflict(
+                "This is the last API key of the only administrator, so you cannot revoke "
+                "it. Give another user the admin role first, or create another key for "
+                "this account.", "last_admin")
+        app.auth.keys.revoke(record.id, actor)
 
 
 def _users_shown(app: Any, request: Request, records: Any) -> List[Dict[str, Any]]:
@@ -464,7 +490,7 @@ def revoke_key(app: Any, request: Request) -> Any:
     if not request.access.allowed("keys:manage", record.body.get("user_id")):
         raise ApiError.forbidden("Your role does not allow revoking this API key.",
                                  needs=["keys:manage"])
-    app.auth.keys.revoke(record.id, request.principal)
+    _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 
@@ -558,7 +584,7 @@ def revoke_service_account_key(app: Any, request: Request) -> Any:
     """Revoke one API key of a service account. It stops working at once. A key of
     another account answers 404 here."""
     record = app.auth.service_accounts.key(request.params["id"], request.params["key_id"])
-    app.auth.keys.revoke(record.id, request.principal)
+    _revoke_but_keep_an_admin(app, record, request.principal)
     return _deleted(record.id)
 
 

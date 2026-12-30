@@ -8,7 +8,17 @@
 Setup is required while no person can sign in: there is no active human account with a
 password, and no single sign-on connection that could admit someone. The service account
 made for `TRAILGREP_ADMIN_API_KEY` and accounts without a password (the demo's users) do not
-count, so an install whose owner has only an API key still shows its setup page.
+count, so an install whose owner has only an API key still shows its setup page. That
+page asks for the key. Without the variable, a workspace that still has an administrator
+(a service account with the `admin` role and a key that works) is not a new install:
+setup stays closed, and the holder of that key creates the people.
+
+One rule says who counts, `FirstRun.can_act_as`: an account counts when somebody can act
+as it. A disabled account does not; a service account without a key that works does not;
+a person with no password and no single sign-on link does not. The setup check here and
+the check that keeps a last administrator (`FirstRun.administrators`, used by the API)
+both ask this rule, so an account that keeps the `admin` role and that nobody can use
+(the account of a bootstrap key that was revoked) is "another administrator" for neither.
 
 Who may run setup, and so become the first administrator:
 
@@ -27,7 +37,9 @@ told to trust it (`trust_proxy`). Put an install behind a proxy only with
 
 import hmac
 import ipaddress
-from typing import Any, Dict, Iterator, Mapping, Optional
+from typing import Any, Dict, Iterator, List, Mapping, Optional
+
+from trailgrep.store.records import parse_timestamp
 
 from .apikeys import is_key_shaped, key_hash
 from .errors import Forbidden
@@ -126,42 +138,97 @@ class FirstRun(object):
 
     # -- is anyone able to sign in ---------------------------------------------------
 
-    def _humans(self) -> Iterator[Mapping[str, Any]]:
-        """The bodies of the active human accounts, read a page at a time so that the
-        first match ends the read."""
+    def _humans(self) -> Iterator[Any]:
+        """The active human accounts, private fields included, read a page at a time so
+        that the first match ends the read."""
         cursor = None
         while True:
             page = self.store.list("users", None, limit=200, cursor=cursor, private=True)
             for record in page.items:
                 body = record.body
                 if body.get("type") != "service" and body.get("active") is not False:
-                    yield body
+                    yield record
             cursor = page.next_cursor
             if not cursor:
                 return
 
-    def _sso_admits(self) -> bool:
-        """True when a single sign-on connection could let someone in: one that creates
-        accounts on first sign-in, or one with an account it can match."""
+    def _connections(self) -> Dict[str, bool]:
+        """What the enabled single sign-on connections can do: is there one (`any`),
+        does one create accounts on first sign-in (`jit`), does one match local
+        accounts (`link_local`)."""
         found = [record.body for record in self.store.list_all("sso_connections")
                  if record.body.get("enabled") is not False]
-        if not found:
+        return {"any": bool(found),
+                "jit": any(body.get("jit") is not False for body in found),
+                "link_local": any(body.get("link_local_users") is True for body in found)}
+
+    def can_act_as(self, record: Any, connections: Optional[Mapping[str, bool]] = None,
+                   without_key: Optional[str] = None) -> bool:
+        """True when somebody can act as this account. `record` is a user read with
+        `private=True` (the password hash is a private field).
+
+        - A disabled account: nobody.
+        - A service account: whoever holds one of its API keys that has not expired.
+          `without_key` leaves one key out, to ask what holds once it is revoked.
+        - A person: whoever knows the password, or signs in through an enabled single
+          sign-on connection that this account is linked to or would be matched by.
+          A person's API keys do not count: they end when the person cannot sign in to
+          make another one, and first-run setup does not count them either.
+        """
+        body = record.body
+        if body.get("active") is False:
             return False
-        if any(body.get("jit") is not False for body in found):
+        if body.get("type") == "service":
+            now = self.store.now()
+            for key in self.store.list_all("api_keys", {"user_id": record.id}):
+                expires = key.body.get("expires_at")
+                if key.id != without_key and (expires is None
+                                              or parse_timestamp(expires) > now):
+                    return True
+            return False
+        if body.get("password_hash"):
             return True
-        link_local = any(body.get("link_local_users") is True for body in found)
-        for body in self._humans():
-            if (body.get("sso") or {}).get("subject") or link_local \
-                    or body.get("source", "local") != "local":
-                return True
-        return False
+        found = self._connections() if connections is None else connections
+        return bool(found["any"] and ((body.get("sso") or {}).get("subject")
+                                      or found["link_local"]
+                                      or body.get("source", "local") != "local"))
+
+    def administrators(self, without: Optional[str] = None,
+                       without_key: Optional[str] = None) -> List[Any]:
+        """The accounts that hold the `admin` role and that somebody can act as: who
+        can administer the workspace now. `without` leaves one account out and
+        `without_key` one API key, to ask who is left after a change. Call it inside
+        the transaction of that change."""
+        connections = self._connections()
+        return [record for record in self.store.list_all("users", private=True)
+                if record.id != without and self._administers(record, connections,
+                                                               without_key)]
+
+    def is_administrator(self, user_id: Any, without_key: Optional[str] = None) -> bool:
+        """True when this account holds the `admin` role and somebody can act as it."""
+        record = self.store.find("users", user_id, private=True) \
+            if isinstance(user_id, str) and user_id else None
+        return record is not None and self._administers(record, self._connections(),
+                                                        without_key)
+
+    def _administers(self, record: Any, connections: Mapping[str, bool],
+                     without_key: Optional[str]) -> bool:
+        return "admin" in self.auth.access.user_role_names(record.body, record.id) \
+            and self.can_act_as(record, connections, without_key)
 
     def required(self) -> bool:
         """True while no person can sign in, so the first administrator is still to be
         created."""
-        if self._sso_admits():
+        connections = self._connections()
+        if connections["jit"]:
+            return False  # a connection that creates accounts on first sign-in
+        if any(self.can_act_as(record, connections) for record in self._humans()):
             return False
-        return not any(body.get("password_hash") for body in self._humans())
+        # Nobody can sign in. With the admin key configured its holder is the owner, and
+        # setup asks for that key. Without it, a workspace that still has an
+        # administrator (a service account with a key that works) is not a new install:
+        # the first caller on the machine must not become its administrator.
+        return self.needs_bootstrap_key() or not self.administrators()
 
     # -- who may run it ----------------------------------------------------------------
 

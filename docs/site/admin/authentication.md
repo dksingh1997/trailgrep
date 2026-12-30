@@ -96,6 +96,12 @@ install.
 > With `trust_proxy` on, Trailgrep takes the caller's address from the proxy and refuses a
 > remote caller; see [Configuration](../operations/configuration.md).
 
+Setup stays closed while the workspace has an administrator. If nobody can sign in and
+a service account with the `admin` role still has an API key that works, and the server
+runs without `TRAILGREP_ADMIN_API_KEY`, the setup page is not shown: use that key to
+create a user with a password. See
+[The last administrator](roles-and-permissions.md#the-last-administrator).
+
 ### Create the first administrator
 
 In the web app, open the server's URL. The setup page asks for a user name, a password
