@@ -886,7 +886,7 @@ class IndexFolder(object):
                 read = receipt_parts(name)
                 if read is not None:
                     try:
-                        length = os.path.getsize(os.path.join(self.path, name))
+                        length = self._receipt_length(name, read[0] + SUFFIX in shown)
                     except FileNotFoundError:
                         if left:
                             stale = True     # a commit took it over: list again
@@ -902,6 +902,40 @@ class IndexFolder(object):
         # read) is one file: a segment read twice had its events in an answer twice.
         return (sorted(name for name in shown if name.endswith(SUFFIX)), sorted(set(records)),
                 receipts)
+
+    def _receipt_length(self, name: str, stored: bool = True) -> int:
+        """How long the receipt of this name is, which is what says its state
+        (`receipt.py`): empty, it is published; as long as `PENDING`, reserved; else
+        void. `stored`: whether its segment is among the files that are stored.
+
+        The reservation is the one state that changes, and a shared folder may go on
+        giving the size a file had before its last write (it keeps what `stat`
+        answered). Taken at its word, a receipt that was published a moment ago read
+        as a reservation: its segment was left out of the look as one that is still
+        being written, and a search answered without acknowledged events and called
+        its answer exact. So a size that says "reserved", of a receipt whose segment
+        is stored, is asked again of the file itself, which is opened and read."""
+        path = os.path.join(self.path, name)
+        length = os.path.getsize(path)
+        if stored and length == len(PENDING):
+            with open(path, "rb") as handle:
+                length = len(handle.read(len(PENDING) + 1))
+        return length
+
+    def _receipt_at(self, name: str) -> Optional[int]:
+        """The length of the receipt of this name (`_receipt_length`), asked for by
+        its name and not of a listing; None when there is none."""
+        try:
+            return self._receipt_length(name)
+        except FileNotFoundError:
+            return None
+        except OSError as err:
+            raise EngineError("chunk engine: cannot inspect receipt %s: %s" % (name, err))
+
+    def _has(self, name: str) -> bool:
+        """Whether a file of this name is stored in the index, asked for by its name
+        and not of a listing."""
+        return os.path.exists(os.path.join(self.path, name))
 
     def _listed(self) -> List[str]:
         return self._entries()[0]
@@ -1007,13 +1041,16 @@ class IndexFolder(object):
         still is, so it is the newest, because the records that are stored have no
         gap (`_drop_records`). Then no record spoke for these segments up to that
         question, and no commit had removed their receipts before the first: they
-        had none. Else a commit came in between and the look is taken again. A
-        segment that is no longer stored is no gap either: it was removed, and a
-        record that named it once need not name it now."""
+        had none. Else a commit came in between (`_crossed`) and the look is taken
+        again, also when every segment has a receipt now: one of them may be a
+        receipt the listing left out (`_asked`). A segment that is no longer stored
+        is no gap either: it was removed, and a record that named it once need not
+        name it now."""
         record = found.record
         if record is None:
             return found.unacked
         gaps = []
+        late = False
         for segment in found.unacked:
             try:
                 name = receipt_name(segment.id, segment.size, segment.index_uid)
@@ -1022,16 +1059,27 @@ class IndexFolder(object):
                 continue
             if not os.path.exists(os.path.join(self.path, name)):
                 gaps.append(segment)
-        if not gaps:
+            else:
+                late = True
+        if not gaps and not late:
             return gaps
-        if os.path.exists(os.path.join(self.path, name_of(record.number + 1, record.index))):
-            return None
-        own = ("", tag_of(found.uid))
-        if not any(os.path.exists(os.path.join(self.path, name))
-                   for number, name in found.records
-                   if number == record.number and (parts_of(name) or (0, None))[1] in own):
+        if self._crossed(found):
             return None
         return [segment for segment in gaps if os.path.exists(segment.path)]
+
+    def _crossed(self, found: Survey) -> bool:
+        """Whether a commit was made since a look read its commit record: the record
+        after the one it went by is stored, or that one is not stored any more. The
+        files are asked for by their names. Else the record of the look is still the
+        newest, because the records that are stored have no gap (`_drop_records`)."""
+        record = found.record
+        if record is None:
+            return False
+        if self._has(name_of(record.number + 1, record.index)):
+            return True
+        own = ("", tag_of(found.uid))
+        return not any(self._has(name) for number, name in found.records
+                       if number == record.number and (parts_of(name) or (0, None))[1] in own)
 
     def _stored(self) -> Tuple[List[Segment], Dict[str, int], List[Tuple[int, str]],
                                Dict[str, Tuple[str, int, str, int]]]:
@@ -1070,8 +1118,53 @@ class IndexFolder(object):
             unread = True
         found = self._judge(every, sizes, record, records, uid, strict and not unread,
                             receipts, gated)
+        fuller = self._asked(found, receipts) if found.unacked else None
+        if fuller is not None:
+            # A receipt the listing did not show counts like one it showed.
+            found = self._judge(every, sizes, record, records, uid, strict and not unread,
+                                fuller, gated)
         found.unread = unread
         return found
+
+    def _asked(self, found: Survey,
+               receipts: Optional[Dict[str, Tuple[str, int, str, int]]]
+               ) -> Optional[Dict[str, Tuple[str, int, str, int]]]:
+        """The receipts of a listing together with those it did not show: of the
+        segments a look has without a receipt (`Survey.unacked`), the receipts that
+        are there when they are asked for by their names. None when there is none.
+
+        A listing is not the truth about a receipt. A folder that is shared into a
+        virtual machine or mounted over a network can leave a name out, and a store
+        can list an object late. A segment whose receipt was left out looked like one
+        that has none, and what followed went by that: a search answered without its
+        events, which were acknowledged, and called the answer exact; a merge that
+        had read the segment took it out and left its receipt standing; and a sweep
+        removed the segment, once it was an hour old, as one nobody had published.
+        So before a segment is taken to have no receipt, the receipt is asked for by
+        the name it has, and what it says counts as if the listing had shown it:
+        published, reserved or void.
+
+        A published one makes its segment part of the look, so it counts only while
+        the commit record the look went by is still the newest (`_crossed`): after a
+        commit, the segments of that record and this one never were the index
+        together. The segment then stays without a receipt, and the look is taken
+        again where it can be (`_gaps`)."""
+        added: Dict[str, Tuple[str, int, str, int]] = {}
+        for segment in found.unacked:
+            try:
+                name = receipt_name(segment.id, segment.size, segment.index_uid)
+            except ValueError:
+                continue                  # an id no receipt can be named for
+            length = self._receipt_at(name)
+            if length is not None:
+                added[name] = (segment.id, segment.size, tag_of(segment.index_uid), length)
+        if not added:
+            return None
+        if not all(parts[3] for parts in added.values()) and self._crossed(found):
+            return None
+        whole = dict(receipts or {})
+        whole.update(added)
+        return whole
 
     def _judge(self, every: Sequence[Segment], sizes: Dict[str, int],
                record: Optional[Commit], records: Sequence[Tuple[int, str]],
@@ -1645,7 +1738,7 @@ class IndexFolder(object):
             return                # an id no receipt can be named for
         path = os.path.join(self.path, name)
         try:
-            if os.path.getsize(path):
+            if self._receipt_length(name):      # the file is asked, not its size alone
                 return
             os.unlink(path)
         except FileNotFoundError:

@@ -223,3 +223,171 @@ def test_an_index_without_events_is_empty_under_any_listing(tmp_path, monkeypatc
     assert ids(writer) == []
     monkeypatch.undo()
     assert ids(open_at(tmp_path, kind, "reader")) == []
+
+
+# -- a receipt that is given as it was before ----------------------------------------
+
+
+def test_a_receipt_whose_size_is_given_as_it_was_before_is_read_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "folder", "writer")
+    writer.create_index("t")
+    fill(writer, 1)
+    receipt, = receipts_of(writer)
+    assert os.path.getsize(os.path.join(files_of(writer), receipt)) == 0
+    reader = open_at(tmp_path, "folder", "reader")       # another machine on the folder
+    real, asked = os.stat, []
+
+    def earlier(path, *args, **kwargs):
+        # What `stat` said while the receipt was still its writer's reservation.
+        found = real(path, *args, **kwargs)
+        if not isinstance(path, (str, os.PathLike)) \
+                or os.path.basename(os.fspath(path)) != receipt:
+            return found
+        asked.append(path)
+        return os.stat_result((found.st_mode, found.st_ino, found.st_dev, found.st_nlink,
+                               found.st_uid, found.st_gid, len(store.PENDING),
+                               found.st_atime, found.st_mtime, found.st_ctime))
+
+    monkeypatch.setattr(os, "stat", earlier)
+    assert count(reader) == (3, True)
+    assert ids(reader) == [0, 1, 2]
+    assert asked
+
+
+def test_a_receipt_a_bucket_lists_as_it_was_before_is_asked_for(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, "bucket", "writer")
+    writer.create_index("t")
+    fill(writer, 1)
+    reader = open_at(tmp_path, "bucket", "reader")       # another machine on the bucket
+    real, lagged = reader.bucket.list, []
+
+    def earlier(prefix, delimiter=None):
+        # Every listing shows the receipt as its writer's reservation, which it was.
+        found = []
+        for info in real(prefix, delimiter):
+            if info.key.rsplit("/", 1)[-1].startswith(RECEIPT):
+                assert info.size == 0                # it is published
+                lagged.append(info.key)
+                info = dataclasses.replace(info, size=len(store.PENDING))
+            found.append(info)
+        return found
+
+    monkeypatch.setattr(reader.bucket, "list", earlier)
+    assert count(reader) == (3, True)
+    assert ids(reader) == [0, 1, 2]
+    assert lagged
+
+
+def test_a_reservation_that_stands_keeps_its_segment_out_of_an_exact_answer(
+        tmp_path, monkeypatch, kind):
+    """One step earlier: the receipt is the reservation it reads as. The segment is
+    in its place, and its events are not acknowledged yet."""
+    writer = open_at(tmp_path, kind, "writer")
+    reader = open_at(tmp_path, kind, "reader")
+    writer.create_index("t")
+    fill(writer, 1)
+    folder = writer._folder("t")
+    acknowledge, seen = folder._acknowledge, []
+
+    def publish(*args, **kwargs):
+        seen.append((count(reader), len(segments_of(writer))))
+        return acknowledge(*args, **kwargs)
+
+    monkeypatch.setattr(folder, "_acknowledge", publish)
+    fill(writer, 1, start=3)
+    assert seen == [((3, True), 2)]
+    assert count(reader) == (6, True)
+
+
+# -- a receipt that is not listed -------------------------------------------------------
+
+
+def test_a_search_asks_for_a_receipt_its_listing_leaves_out(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 1)
+    assert len(receipts_of(writer)) == 1
+    reader = open_at(tmp_path, kind, "reader")
+    asked = lists(monkeypatch, reader, without_receipts)
+    assert count(reader) == (3, True)
+    assert ids(reader) == [0, 1, 2]
+    assert asked
+
+
+def test_a_deletion_reaches_a_segment_whose_receipt_is_not_listed(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 1)
+    other = open_at(tmp_path, kind, "other")
+    lists(monkeypatch, other, without_receipts)
+    assert isinstance(other.delete_matching("t", '_id:"e1"'), dict)
+    monkeypatch.undo()
+    reader = open_at(tmp_path, kind, "reader")
+    assert ids(reader) == [0, 2]
+    assert count(reader) == (2, True)
+
+
+def test_an_ingest_whose_merge_does_not_list_the_receipts_leaves_the_index_whole(
+        tmp_path, monkeypatch, kind):
+    """The listing that leaves the receipts out is the first of the call, then the
+    second, and so on to the last. A receipt that outlived its segment made every
+    look after it call the index damaged."""
+    step, hits = 1, 0
+    while True:
+        root = tmp_path / ("step%d" % step)
+        writer = open_at(root, kind, "writer", grace_seconds=0)
+        writer.create_index("t")
+        stored = fill(writer, 7)                 # the eighth batch sets off a merge
+        missed = []
+
+        def unlisted(names, number):
+            if number != step:
+                return names
+            missed.extend(name for name in names if name.startswith(RECEIPT))
+            return without_receipts(names, number)
+
+        with monkeypatch.context() as patch:
+            asked = lists(patch, writer, unlisted)
+            assert writer.ingest("t", [event(stored + number) for number in range(3)]) == {
+                "ingested": 3, "rejected": 0}
+        if len(asked) < step:
+            break
+        if missed:
+            hits += 1
+            whole(root, kind, 24)
+        step += 1
+    assert hits > 1
+
+
+@pytest.mark.parametrize("by", ["sweep", "compact", "retention"])
+def test_a_sweep_keeps_a_published_segment_whose_receipt_is_not_listed(
+        tmp_path, monkeypatch, kind, by):
+    """A segment of new events without a receipt is what a writer left that was
+    stopped, and is removed once it is old. One whose receipt the listing leaves out
+    looked the same."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", NEVER_SEALED)
+    writer = open_at(tmp_path, kind, "writer")
+    writer.create_index("t")
+    fill(writer, 1)
+    segment, = segments_of(writer)
+    receipt, = receipts_of(writer)
+    path = os.path.join(files_of(writer), segment)
+    then = time.time() - 8 * 86400               # older than any leftover is kept
+    os.utime(path, (then, then))
+    other = open_at(tmp_path, kind, "other")
+    lists(monkeypatch, other, lambda names, number: [name for name in names if name != receipt])
+    if by == "sweep":
+        folder = other._folder("t")
+        with folder.locked():
+            folder.sweep()
+    elif by == "compact":
+        other.compact("t")
+    else:
+        other.apply_retention("t")               # the call that comes regularly
+    monkeypatch.undo()
+    assert os.path.exists(path)
+    whole(tmp_path, kind, 3)

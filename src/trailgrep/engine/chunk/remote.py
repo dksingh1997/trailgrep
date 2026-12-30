@@ -1856,6 +1856,24 @@ class IndexBucket(IndexFolder):
                     return self._listing(recheck=False)
                 raise EngineError("chunk engine: the listing of %s omits its settings"
                                   % self.name, status=503)
+        for name, parts in sorted(receipts.items()):
+            if parts[3] != len(PENDING) or parts[0] + SUFFIX not in sizes:
+                continue
+            # A reservation is the one state of a receipt that changes, and a listing
+            # can show an object as it was a moment before. A receipt that reads as a
+            # reservation keeps its segment out of the look: taken at its word, one
+            # that was published by now left acknowledged events out of an answer
+            # that was called exact. So where the segment is stored, the receipt
+            # itself is asked.
+            try:
+                length = len(self.bucket.get(self.prefix + name))
+            except FileNotFoundError:
+                # A commit took it over: the listing is older than its record.
+                if recheck:
+                    self._forget()
+                    return self._listing(recheck=False)
+                continue
+            receipts[name] = parts[:3] + (length,)
         footers.sort(reverse=True)
         commits.sort()
         self._footers = [(name, size, written) for written, name, size in footers]
@@ -2384,6 +2402,17 @@ class IndexBucket(IndexFolder):
             return self._looked(found)
         raise EngineError("chunk engine: the segments of the index %s keep changing"
                           % (self.name,))
+
+    def _receipt_at(self, name: str) -> Optional[int]:
+        """`IndexFolder._receipt_at`: the receipt is asked for by its key."""
+        try:
+            return len(self.bucket.get(self.prefix + name))
+        except FileNotFoundError:
+            return None
+
+    def _has(self, name: str) -> bool:
+        """`IndexFolder._has`: the object is asked for by its key."""
+        return self.bucket.exists(self.prefix + name)
 
     def read_view(self) -> Survey:
         # Reopening just the listed commit is not enough: it can be retired
