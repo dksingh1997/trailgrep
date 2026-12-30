@@ -108,6 +108,10 @@ class _RuleSeen(object):
         self.removed: set = set()
         self.pruned_at = 0.0
         self.dirty = False
+        #: What the last `judge` remembered and returned as new, with the entry that
+        #: stood there before (None for none): taken back when the detection of the
+        #: combination could not be recorded (`SeenSet.take_back`).
+        self.pending: Dict[str, Optional[_Entry]] = {}
 
     def put(self, key: str, entry: _Entry) -> None:
         self.entries[key] = entry
@@ -166,6 +170,32 @@ class SeenSet(object):
             self._state.drop_seen(rule.id)
         self._rules[rule.id] = found
         return found
+
+    def settle(self, rule: Rule) -> None:
+        """A new window of the rule is evaluated: what the one before it judged new
+        stays remembered."""
+        self.of(rule).pending = {}
+
+    def take_back(self, rule: Rule, values: Optional[Sequence[str]] = None) -> None:
+        """Forget again what the last `judge` of the rule remembered and returned as
+        new: the combination with these `values` (its group key), or every one.
+
+        A combination counts as seen only once its detection is recorded. When the
+        record failed, or the evaluation failed before anything was recorded, the
+        window is evaluated again, and it must find the combination new again: the
+        alert would otherwise never be opened. What `judge` found new and raised
+        nothing for (too little history) stays remembered: that was decided for good.
+        """
+        seen = self.of(rule)
+        keys = list(seen.pending) if values is None else [_hash(tuple(values))]
+        for key in keys:
+            if key not in seen.pending:
+                continue
+            before = seen.pending.pop(key)
+            if before is None:
+                seen.drop(key)
+            else:
+                seen.put(key, before)
 
     def forget(self, rule_id: str) -> None:
         self._rules.pop(rule_id, None)
@@ -271,7 +301,8 @@ class SeenSet(object):
     def judge(self, rule: Rule, rows: Sequence[Dict[str, Any]], slot: float
               ) -> List[Dict[str, Any]]:
         """The rows whose combination is new, each with `new_value`, `known_before`,
-        `known_count` and `history_since` added. Every row is remembered.
+        `known_count` and `history_since` added. Every row is remembered. The caller
+        takes a returned row back (`take_back`) when its detection is not recorded.
 
         rows: one per combination seen in the window that ends at `slot`, with the
         rule's `group_by` columns and, when the query gave them, `first_seen` and
@@ -316,6 +347,7 @@ class SeenSet(object):
             if not learned:
                 seen.quiet += 1
                 continue
+            seen.pending[key] = entry           # what stood there before, if anything
             peers.sort(key=lambda peer: -peer.last)
             known = [_shown(peer.shown[names:]) for peer in peers[:MAX_KNOWN]]
             out.append(dict(row, new_value=_shown(values[names:]), known_before=known,
