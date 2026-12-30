@@ -217,6 +217,11 @@ triaged like anything else:
   should not page anyone.
 - Only active rules open alerts. Staging and paused rules are reported and counted
   under `alerts_not_opened`.
+- A hunt runs on the rules as they were when it started, and a long one runs for a
+  while. Before it opens an alert it reads the rule again: a rule that was paused, sent
+  back to staging or deleted in the meantime opens no alert and sends nothing, although
+  its line still says what it would have raised. If that happens after some of its
+  alerts were opened, those stay and the rest are counted under `alerts_not_opened`.
 - At most 1,000 alerts are opened by one hunt, and at most 200 for one rule. What is
   over is counted under `alerts_not_opened`; narrow the selection and run again.
 - [Maintenance windows](tuning-and-exceptions.md) apply: what falls

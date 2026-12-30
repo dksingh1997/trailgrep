@@ -617,8 +617,13 @@ def status(app: Any, request: Any) -> Dict[str, Any]:
     jobs = app.scheduler.status()
     skipped = sorted(name for name, state in app.route_report.items() if state != "ok")
     planned = [module.split(".")[1] for module in SERVICE_MODULES]
+    stalled = getattr(app.scheduler, "expected", False) and not app.scheduler.running
+    if stalled:
+        reasons["scheduler"] = ("The scheduler is meant to run in this process and does "
+                                "not: no scheduled job runs. The server keeps trying to "
+                                "start it.")
     overall = "down" if engine["status"] != "ok" else \
-        "degraded" if skipped or any(job["last_error"] for job in jobs) else "ok"
+        "degraded" if skipped or stalled or any(job["last_error"] for job in jobs) else "ok"
     return {
         "status": overall, "version": VERSION, "time": timestamp(app.now()),
         "uptime_seconds": int(max(0, app.now() - app.started_at)),
