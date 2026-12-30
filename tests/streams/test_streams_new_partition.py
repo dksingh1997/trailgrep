@@ -89,6 +89,60 @@ def test_the_first_start_with_latest_still_begins_every_partition_at_its_end(
     assert (offset_of(svc, made, 0), offset_of(svc, made, 1)) == ("3", "3")
 
 
+def test_a_partition_without_a_leader_at_the_first_read_begins_where_it_ended_then(
+        app, api, svc, clock):
+    """Under `latest` a partition the topic has at the first read begins at its end.
+    One that had no leader then could not be asked for its end, and got the end it had
+    when it was first read, which can be much later: everything written to it in
+    between was skipped, and nothing said so."""
+    cluster = kafka(svc, partitions=2, leaders={0: 1, 1: 1})
+    before = int(clock.now * 1000) - 60000
+    produce(cluster, [0, 1])
+    produce(cluster, [50, 51], partition=1, base_timestamp=before)
+    cluster.topics[TOPIC][1]["leader"] = -1          # its broker is away
+    made = connect(api, start="latest")
+    run(svc, clock)
+    assert offset_of(svc, made, 0) == "2" and offset_of(svc, made, 1) is None
+    # It gets a leader, and producers write to it before it is read for the first time.
+    cluster.topics[TOPIC][1]["leader"] = 1
+    produce(cluster, [52, 53], partition=1, base_timestamp=int(clock.now * 1000) + 1000)
+    produce(cluster, [2])
+    run(svc, clock, 3)
+    # What was there at the first read is not read (`latest`); what came after it is.
+    assert indexed(app, made) == [2, 52, 53]
+    assert offset_of(svc, made, 1) == "4"
+    assert health_of(api, made)["status"] == "healthy"
+
+
+def test_such_a_partition_with_nothing_new_begins_at_its_end(app, api, svc, clock):
+    cluster = kafka(svc, partitions=2, leaders={0: 1, 1: 1})
+    produce(cluster, [50, 51], partition=1, base_timestamp=int(clock.now * 1000) - 60000)
+    cluster.topics[TOPIC][1]["leader"] = -1
+    made = connect(api, start="latest")
+    run(svc, clock)
+    cluster.topics[TOPIC][1]["leader"] = 1
+    run(svc, clock, 2)
+    assert indexed(app, made) == [] and offset_of(svc, made, 1) == "2"
+    produce(cluster, [52], partition=1)
+    run(svc, clock, 2)
+    assert indexed(app, made) == [52]
+
+
+def test_such_a_partition_is_found_by_the_server_after_a_restart_too(app, api, svc, clock):
+    """The time of the first read is saved with the partitions the topic had then, so
+    a reader that is built later knows it."""
+    cluster = kafka(svc, partitions=2, leaders={0: 1, 1: 1})
+    produce(cluster, [50, 51], partition=1, base_timestamp=int(clock.now * 1000) - 60000)
+    cluster.topics[TOPIC][1]["leader"] = -1
+    made = connect(api, start="latest")
+    run(svc, clock)
+    again = restarted(app, svc, cluster, clock)
+    cluster.topics[TOPIC][1]["leader"] = 1
+    produce(cluster, [52], partition=1, base_timestamp=int(clock.now * 1000) + 1000)
+    run(again, clock, 3)
+    assert indexed(app, made) == [52]
+
+
 def test_a_reader_that_ran_before_this_was_built_reads_a_new_partition_from_its_start(
         app, api, svc, clock):
     """A connection that an earlier version started has saved offsets and no note of

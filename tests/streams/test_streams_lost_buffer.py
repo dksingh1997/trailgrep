@@ -14,6 +14,7 @@ loss is a failed run, a file that failed, and a warning of the connection's heal
 """
 
 import gzip
+import os
 
 import pytest
 from streams_flows import *  # noqa: F401,F403 - the fixtures and helpers of this folder
@@ -283,6 +284,138 @@ def test_the_brokers_are_away_while_the_file_is_read_again(app, api, svc, clock,
     cluster.down.clear()
     run(svc, clock, 3)
     assert indexed(app, made) == list(range(6)) and waiting(svc, made) == []
+
+
+def spoil(store, key, tail=False):
+    """What a disk does that loses bytes without saying so: the file is as long as it
+    was and as old as it was, so the store calls it what it called it (the same
+    etag), and it is not the buffer file that was written. Filled with nothing, as
+    after a power cut; or, with `tail`, only its second half, which cannot be read."""
+    path = store._path(key)
+    before = os.stat(path)
+    with open(path, "r+b") as handle:
+        if tail:
+            handle.seek(before.st_size // 2)
+            handle.write(b"\xff" * (before.st_size - before.st_size // 2))
+        else:
+            handle.write(b"\0" * before.st_size)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert [info.etag for info in store.list(key)] == [
+        "%x-%x" % (before.st_size, before.st_mtime_ns)]
+
+
+def test_a_file_a_disk_filled_with_nothing_is_read_again_from_the_stream(
+        app, api, svc, clock, engine):
+    """The store calls the file what it called it when it was written, so nothing looks
+    into it before it is indexed; and the engine takes a file of nothing to its end
+    without an error. It was counted as indexed, with none of its events in the index,
+    and nothing said so."""
+    cluster = kafka(svc)
+    made = connect(api)
+    key, = buffered(svc, clock, engine, cluster, made, range(5))
+    spoil(store_of(svc), key)
+    run(svc, clock)
+    assert indexed(app, made) == [] and waiting(svc, made) == [key], "it is not given up"
+    assert key in said(api, made) and "read again from the stream" in said(api, made)
+    run(svc, clock, 2)
+    assert indexed(app, made) == [0, 1, 2, 3, 4] and waiting(svc, made) == []
+    assert failed_files(svc, made) == 0 and said(api, made) == ""
+    assert written_down(svc, made) == []
+    run(svc, clock, 2)
+    assert indexed(app, made) == [0, 1, 2, 3, 4], "and it is indexed once"
+
+
+def test_such_a_file_of_which_a_part_was_indexed_goes_on_where_it_stopped(
+        app, api, svc, clock, engine, monkeypatch):
+    cluster = kafka(svc)
+    made = connect(api)
+    key, = buffered(svc, clock, engine, cluster, made, range(4))
+    svc.worker.live(made["id"]).runner.batch_events = 1
+    left = accept(engine, monkeypatch, 2)
+    run(svc, clock)                       # two of its events are indexed, then no more
+    assert indexed(app, made) == [0, 1]
+    spoil(store_of(svc), key)
+    left[0] = 1000
+    run(svc, clock, 3)
+    assert indexed(app, made) == [0, 1, 2, 3], "none of them twice, none of them missing"
+    assert waiting(svc, made) == [] and failed_files(svc, made) == 0
+
+
+def test_such_a_file_is_found_again_by_the_server_after_a_restart(
+        app, api, svc, clock, engine):
+    """The server stops after the run that found the file out, before its events came
+    again: the next one must not take the engine's word that the file is at its end."""
+    cluster = kafka(svc)
+    made = connect(api)
+    key, = buffered(svc, clock, engine, cluster, made, range(5))
+    spoil(store_of(svc), key)
+    run(svc, clock)
+    assert waiting(svc, made) == [key]
+    again = restarted(app, svc, cluster, clock)
+    run(again, clock, 4)
+    assert indexed(app, made) == [0, 1, 2, 3, 4] and waiting(again, made) == []
+    assert failed_files(again, made) == 0
+
+
+class NoWayBack(object):
+    """A reader that keeps its positions and offers no way back: no `rewind`, and no
+    marks on what it reads."""
+
+    def __init__(self, state, waiting):
+        self.state, self.waiting = state, waiting
+
+    def poll(self):
+        batches, self.waiting[:] = list(self.waiting), []
+        return batches
+
+    def commit(self, positions):
+        self.state.put_many(positions)
+
+    def close(self):
+        pass
+
+
+def test_such_a_file_of_a_stream_that_cannot_go_back_is_a_loss_that_is_said(
+        app, api, svc, clock, engine):
+    """Where the events cannot be read again the file is not counted as indexed
+    either: it is a file that failed, and the health says how many events are missing."""
+    kafka(svc)                            # what the connection is checked against
+    arriving = [StreamBatch([{"n": 0}, {"n": 1}, {"n": 2}], {"p": "3"})]
+    svc.clients.stream_factory = lambda config, state: NoWayBack(state, arriving)
+    made = connect(api)
+    engine.down = True
+    run(svc, clock)
+    engine.down = False
+    key, = waiting(svc, made)
+    spoil(store_of(svc), key)
+    run(svc, clock)
+    assert waiting(svc, made) == [] and indexed(app, made) == []
+    assert "does not hold what was written" in said(api, made) and key in said(api, made)
+    assert "3 events are not indexed" in said(api, made)
+    assert failed_files(svc, made) == 1
+    found = health_of(api, made)
+    assert found["status"] != "healthy" and "3 events are not indexed" in found["reason"]
+
+
+def test_a_file_that_is_tried_and_cannot_be_read_is_read_again_however_long_the_list(
+        app, api, svc, clock, engine, monkeypatch):
+    """A file that is in the store under the etag it was written with and cannot be
+    read to its end is tried like any file, and then put back on the list to be read
+    again from the stream. It is put back at the end of the list, which can be past
+    what one run looks at: what is written down about the file has to stay all the
+    same, or the file is given up after all."""
+    monkeypatch.setattr(running, "PENDING_PER_RUN", 1)
+    cluster = kafka(svc)
+    made = connect(api)
+    keys = buffered(svc, clock, engine, cluster, made, range(3), range(3, 6), range(6, 9))
+    spoil(store_of(svc), keys[0], tail=True)
+    for _ in range(16):
+        run(svc, clock)
+        if not waiting(svc, made):
+            break
+    assert indexed(app, made) == list(range(9)) and waiting(svc, made) == []
+    assert any("read again from the stream" in line and keys[0] in line for line in app.logs)
+    assert written_down(svc, made) == []
 
 
 def test_more_files_are_gone_than_are_read_again_at_a_time(

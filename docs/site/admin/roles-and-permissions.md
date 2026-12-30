@@ -420,12 +420,26 @@ not stand in for the last person. The one exception is a server that is started 
 `TRAILGREP_ADMIN_API_KEY`: the holder of that key may remove the last person, and the
 setup page, which then asks for the key, creates the next one.
 
+The rule does not depend on how the change arrives:
+
+| How the last administrator would go | What happens |
+|---|---|
+| `DELETE /v1/users/{id}`, `PATCH /v1/users/{id}` with `active: false` or without the `admin` role, the same through `/v1/service-accounts/{id}`, or the last API key of a service account is revoked | 409 `last_admin` |
+| The identity provider deactivates or deletes them through SCIM, or takes away the role value or the group that makes them an administrator | 409. See [SCIM](scim.md#the-last-administrator) |
+| The role mapping of SCIM no longer gives them the role (`PUT` or `DELETE /v1/settings/scim`) | 409 `last_admin` |
+| The single sign-on connection they sign in through is turned off, deleted or pointed at another issuer | 409 `last_admin` |
+| They sign in through single sign-on and the provider no longer gives the role | The sign-in goes through and the role stays. See [Single sign-on](sso.md#the-last-administrator) |
+
+Roles given by hand and roles that a mapping gives count together. Someone who holds
+`admin` through single sign-on, a SCIM value or a group is still an administrator when
+the roles they were given directly change, so that change is not refused.
+
 An account counts as an administrator while it holds the `admin` role and somebody can
 act as it:
 
 | Account | Counts while |
 |---|---|
-| A person | The account is not disabled, and it has a password or can sign in through an enabled single sign-on connection |
+| A person | The account is not disabled, and it has a password or can sign in through an enabled single sign-on connection. An account that is linked to a provider needs an enabled connection to that provider |
 | A service account | The account is not disabled and has an API key that has not expired |
 
 An account that keeps the role and that nobody can use does not count. The account that
@@ -440,6 +454,7 @@ had a person (its owner has only an API key), the administrator is a service acc
 use its key to create a user with a password (`POST /v1/users`); the setup page does
 not open for the first caller on the machine. A server that is started with
 `TRAILGREP_ADMIN_API_KEY` asks for that key on the setup page, as before.
+
 ## Deleting a role
 
 `DELETE /v1/roles/{id}` deletes a custom role that nothing gives any more. While
@@ -504,16 +519,23 @@ between the server processes that share a data directory.
 | Sent at the same moment | What you get |
 |---|---|
 | Two requests that would each remove an administrator (`DELETE /v1/users/{id}`, or `PATCH` with `active: false` or without the `admin` role), and only those two administrators exist | One answers 200. The other answers 409 `last_admin`. The workspace always keeps an administrator, and first-run setup does not open again |
+| The same two administrators go in two different ways at once: one through the API and one through SCIM, a change of the SCIM role mapping or of a single sign-on connection, or a sign-in that no longer gives the role | One change is made. The other answers 409, and a sign-in goes through and keeps the role. It does not matter which server process each request reaches |
 | An administrator takes a permission out of a role, and a holder of the role sends the role as it was | The holder's request is compared with the role as it is when it is written. After the administrator's change it gives more than it stores, so the ceiling applies: 403 `grant_exceeds_own_rights` |
 | `DELETE /v1/roles/{id}` and a request that gives that role to a user, a new user or a service account | Either the role is given and the deletion answers 409 `role_in_use`, or the role is deleted and the other request answers 400 because the role does not exist. Nobody keeps the name of a role that is gone |
 | `DELETE /v1/roles/{id}` and a sign-in through a single sign-on connection that maps to that role | Either the sign-in gives the role and the deletion answers 409 `role_in_use`, or the role is deleted and the sign-in goes on without it |
 | `DELETE /v1/roles/{id}` and a change that makes a role mapping name that role (a single sign-on connection, the setting `scim`) or a SCIM request that gives a user a value for it | Either the mapping or the value is stored and the deletion answers 409 `role_in_use`, or the role is deleted first. Then the mapping or the value names a role that does not exist, which gives nothing |
 | A request that changes several things of one user, and one of them is refused | Nothing of the request is made. A refusal by the grant ceiling is in the audit log with what was asked and why |
-| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key to change a user, a role, a key or a service account is already on its way | The request on its way is answered 401 and changes nothing: nobody turns their own account on again. Each of these requests asks again who its caller is when its turn comes |
-| An administrator takes away the role that lets a person manage users, and a request of that person to change a user, a role or a service account is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
+| An administrator disables a person or turns a service account off, deletes them, ends their session or revokes their key, and a request of that person or key is already on its way to change a user, a role, an API key, a service account, a setting, a single sign-on connection or a SCIM token, to end a session or to reset someone's second sign-in step | The request on its way is answered 401 and changes nothing: nobody turns their own account on again, and a session that was ended leaves no API key behind. Every request of the administration API that changes something asks again who its caller is when its turn comes |
+| An administrator takes away the role that gave a person or a service account the permission for such a request (`users:manage`, `keys:manage`, `settings:write`), and the request is already on its way | The request on its way is answered 403 and changes nothing, and the refusal is in the audit log |
+| A request for an API key (`POST /v1/api-keys`, `POST /v1/service-accounts/{id}/keys`) and a change of what the key depends on: the roles of its owner, a role that is deleted, what its maker may hand out, or `self_service_keys`, `keys_for_other_people`, `require_mfa` and `api_key_max_days` in the setting `auth` | The key is made on what is stored at the moment it is written. If the change comes first, the key follows it: it is refused, or it carries only the roles its owner holds then and lives no longer than is allowed then. If the key comes first, the change finds it |
 
 A request that waits for its turn for too long answers 503 `busy`. It changed nothing;
 send it again.
+
+A new password is hashed before its request takes its turn. Hashing is slow on
+purpose, and a request that creates a user or sets a password does not make sign-ins
+and other changes wait for it. What the request is allowed to do is still decided when
+its turn comes, on what is stored then.
 
 The only administrator cannot be deleted, turned off or stripped of the `admin` role
 through `/v1/service-accounts/{id}` either: an install whose owner has only the admin

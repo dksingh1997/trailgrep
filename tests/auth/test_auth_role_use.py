@@ -186,26 +186,36 @@ def test_a_role_a_service_account_holds_is_not_deleted_and_does_not_come_back(ap
     assert "rules:write" in race.permissions(Client(app, key=fresh.json_body()["key"]))
 
 
-def test_a_key_made_while_its_role_is_deleted_gets_nothing_from_the_name(app, admin, member,
-                                                                        night, monkeypatch):
-    """Ann asks for a key that carries her roles. Between the moment her roles are
-    read and the moment the key is stored, an administrator takes `night-shift` from
-    her and deletes it: the key is stored with the name of a role that is gone."""
+def test_a_key_made_while_its_role_is_deleted_gets_nothing_from_the_name(
+        app, admin, member, night, other, monkeypatch):
+    """Ann asks for a key that carries her roles. Her roles are read and the key is
+    stored in one transaction, so an administrator who takes `night-shift` from her
+    and deletes it has their turn before the key or after it, never between her roles
+    being read and the key being stored: no key is stored with the name of a role
+    that is gone."""
     ann = member("ann@example.com", "analyst", night)
+    elsewhere = race.on(other, admin)
     answers = {}
 
     def gap():
-        answers["taken"] = admin.patch("/v1/users/%s" % ann.user_id, {"roles": ["analyst"]})
-        answers["deleted"] = delete(admin)
+        answers["taken"] = elsewhere.patch("/v1/users/%s" % ann.user_id,
+                                           {"roles": ["analyst"]})
+        answers["deleted"] = delete(elsewhere)
 
     state = race.inside(monkeypatch, app.auth.keys, "_expiry", gap)
     made = ann.post("/v1/api-keys", {"name": "mine"})
 
     assert state["ran"] and made.status == 201, made.data()
-    assert answers["taken"].status == 200 and answers["deleted"].status == 200
+    assert (answers["taken"].status, answers["deleted"].status) == (503, 503), (
+        "between the roles of the owner being read and the key being stored, another "
+        "server process took the role away (%d) and deleted it (%d)"
+        % (answers["taken"].status, answers["deleted"].status))
     caller = Client(app, key=made.json_body()["key"])
+    # Their turn comes after the key: the deletion finds the name on it and takes it off.
+    assert admin.patch("/v1/users/%s" % ann.user_id, {"roles": ["analyst"]}).status == 200
+    assert carrying(app) == ["key mine"]
+    assert delete(admin).status == 200 and carrying(app) == []
     assert admin.post("/v1/roles", NEW).status == 201
-    assert carrying(app) == []
     assert admin.patch("/v1/users/%s" % ann.user_id,
                        {"roles": ["analyst", night]}).status == 200
     assert "rules:write" in race.permissions(ann)

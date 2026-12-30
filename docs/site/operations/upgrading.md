@@ -26,7 +26,7 @@ The parts that matter, from a real answer of the server code:
 {
   "status": "ok",
   "version": "0.1.0",
-  "store": {"schema_version": 6, "audit_backlog": 25, "secret_key_set": true},
+  "store": {"schema_version": 7, "audit_backlog": 25, "secret_key_set": true},
   "services": {"running": ["agent", "cases", "connections", "dashboards", "detect", "entities", "health", "lookups", "mcp", "queryapi", "reports", "sysindex"], "missing": ["respond"]},
   "routes": {"skipped": []}
 }
@@ -71,16 +71,22 @@ applies every newer one, each in its own transaction together with its version r
 migration that fails leaves the database exactly as it was, and the server does not
 start.
 
-A migration takes no time you would notice, with one exception: version 6 builds an
+A migration takes no time you would notice, with two exceptions. Version 6 builds an
 index over the audit events that still wait to be indexed. With a million of them
 waiting, that start took two seconds longer.
+
+Version 7 gives a `time` to every alert that was stored without one: the `created_at`
+the alert itself says, or else the moment its record was written. A list of alerts for
+a period reads that field, so such an alert was in no period before. Nothing else in
+the alert changes. With 100,000 alerts to repair, that start took two to three seconds
+longer; with none, a tenth of a second.
 
 **It refuses a database from the future.** An older build does not open a database
 that a newer build has migrated. This was tried on a scratch database with a version
 row one higher than the build knows:
 
 ```text
-MigrationError database schema is version 7 but this build of Trailgrep only knows version 6; upgrade Trailgrep instead of opening this database with an older build
+MigrationError database schema is version 8 but this build of Trailgrep only knows version 7; upgrade Trailgrep instead of opening this database with an older build
 ```
 
 That is why going back needs the backup.
@@ -145,6 +151,15 @@ installed:
 - **Built-in dashboards.** An installed copy stays as it is. Install again with
   `{"replace": true}` to take the shipped version, which overwrites your changes to
   that copy. See [Dashboards](../dashboards/index.md).
+
+- **Threat feeds with a placeholder.** A `${NAME}` in a feed now reads only the
+  variables that a secret reference may read: by default the names that start with
+  `TRAILGREP_SECRET_`. A saved feed that names another variable, such as `${FEED_KEY}`,
+  stops being fetched after the upgrade: its `status` is `failed`, `last_error` names
+  the placeholder, and its lookup table stays as the last fetch left it. Add the name
+  to the allowed names of secret references ([Secrets](../admin/secrets.md)) and
+  restart, or rename the variable and change the feed. See
+  [Threat feeds](../ingestion/threat-feeds.md).
 
 ## Go back
 

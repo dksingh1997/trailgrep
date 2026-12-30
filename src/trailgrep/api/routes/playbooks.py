@@ -8,7 +8,9 @@
     GET    /v1/playbooks/templates            the playbooks that ship as starting points
     GET    /v1/playbooks/settings             the off switch and the approval expiry
     PUT    /v1/playbooks/settings             {"enabled": false, "reason": "..."} and/or
-                                              {"approval_expiry_hours": 72} (1 to 720)
+                                              {"approval_expiry_hours": 72} (1 to 720);
+                                              "version" refuses a change of settings that
+                                              someone else changed since they were read
     GET    /v1/playbooks/{id}                 one playbook; secrets are shown as markers
     PUT    /v1/playbooks/{id}                 replace
     PATCH  /v1/playbooks/{id}                 change only the keys sent
@@ -175,13 +177,20 @@ def list_templates(app: Any, request: Any) -> Any:
 
 
 def get_settings(app: Any, request: Any) -> Any:
+    """The off switch and the approval expiry, with the `version` of these settings to
+    send back with a change: 0 while nothing was ever changed."""
     _only_query(request)
     return app.service("respond").settings()
 
 
 def put_settings(app: Any, request: Any) -> Any:
     """Switch all response actions off or on (`enabled`, with an optional `reason`), or
-    change how long a run may wait for approval (`approval_expiry_hours`, 1 to 720)."""
+    change how long a run may wait for approval (`approval_expiry_hours`, 1 to 720).
+    A key that is not sent keeps the value that is stored when the change is written,
+    so two changes of different keys at the same moment both hold. With `version` (the
+    one `GET` gave, 0 while nothing was ever changed) the change is made only while
+    the settings are still at that version; otherwise the answer is 409
+    `version_conflict` and nothing is stored."""
     _only_query(request)
     # The service names an unknown key and lists the settings there are.
     return app.service("respond").configure(request, request.json_object())

@@ -1055,7 +1055,8 @@ def test_a_new_index_has_a_record_before_it_has_settings(place, monkeypatch):
     assert json.loads(settings_path(place).read_text())["commits"] == 2
     assert ids(place.open()) == []
     # A creation that got as far as the record and no further leaves a record of an
-    # index that never was; the next creation numbers its own after it and removes it.
+    # index that never was; the next creation gives its own record that number, under
+    # its own name, and removes the one that was left (`IndexFolder.start`).
     engine.delete_index("t")
     settings_path(place).parent.mkdir(parents=True, exist_ok=True)
     (settings_path(place).parent / commit.name_of(7)).write_bytes(
@@ -1064,7 +1065,7 @@ def test_a_new_index_has_a_record_before_it_has_settings(place, monkeypatch):
     engine.create_index("t")
     (record,) = place.records()
     assert record.index == engine.index_uid("t")
-    assert record.number == (1 if place.kind == "bucket" else 8), \
+    assert record.number == (1 if place.kind == "bucket" else 7), \
         "a bucket is cleared of what a deleted index left before the name is used again"
     engine.ingest("t", [event(1)])
     assert ids(place.open()) == ["1"]

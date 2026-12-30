@@ -606,7 +606,7 @@ Backup written to trailgrep-backup.tar.gz (13.9 KB).
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
   reports.db                      36.9 KB  sha256 9d0fb87308e62158
-Store schema version 6, Trailgrep 0.1.0.
+Store schema version 7, Trailgrep 0.1.0.
 Not in the backup: the secret key. Without TRAILGREP_SECRET_KEY the saved credentials in this backup cannot be read.
 ```
 
@@ -626,7 +626,7 @@ trailgrep restore --check trailgrep-backup.tar.gz
 ```
 
 ```text
-The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 6.
+The backup trailgrep-backup.tar.gz is complete: written 2026-12-24T07:58:12Z by Trailgrep 0.1.0, store schema version 7.
   connections.db                  57.3 KB  sha256 7d052c74ed41c614
   detect.db                       53.2 KB  sha256 2a6b352b3925bc87
   trailgrep.db                      606.2 KB  sha256 242f656c51143856
@@ -668,7 +668,15 @@ trailgrep engine verify --index main --deep --json
 ```
 
 The command returns status 1 if an index fails validation or any receipt is
-unresolved. Without `--index` it also returns status 1 when segments are stored
+unresolved. It also does when what is stored of an index can be read as two
+different indexes: the row says `Can be read in two ways. Run engine repair to see
+why.`, and `"undecided"` in the JSON form holds the sentences that
+`trailgrep engine repair` prints for it. And it does when a segment holds events
+that a deletion had taken out of the index, which a copy that keeps removed files
+can store again: the row says `Holds events that were deleted. Make the deletion
+again.`, and `"deleted_events"` in the JSON form names the segment, the number of
+events and the filter of the deletion. `trailgrep engine repair` prints the same
+and removes nothing. Without `--index` it also returns status 1 when segments are stored
 under the name of an index that has no settings (`index.json`): no index is listed
 for them and nothing reads them, which is what a copy that came without the
 settings looks like. The row of such an index says `SettingsMissing`. An engine
@@ -710,6 +718,26 @@ They say which code reads chunks and which writes them:
 `native (the library written in Rust)`, `Python`, or `Python (the reference format)`.
 With `--json` they are `chunk_reader` and `chunk_writer`: `native`, `python` or
 `reference`. [The chunk engine](../operations/chunk-engine.md) says how to choose.
+
+`engine show` waits for the engine no longer than `doctor` does. An engine that says it
+is there and then does not list its indexes fails the command with
+`could not list its indexes` and `the listing has not answered for 5 seconds`.
+
+When the built-in engine reads through search nodes, the row `search nodes` says how
+many of them answer, and a row `search node` follows for each one: its worker count,
+`at capacity`, `does not answer`, or `no host has this name`. The nodes are asked side
+by side and have 4.5 seconds together. A node that has not said what it is by then is
+listed as `does not answer`, also when it took the connection and is still sending its
+answer; the command does not wait for it and ends. At most 64 nodes are asked at once.
+A node that was not reached in the 4.5 seconds, because that many others were silent,
+is listed as `was not asked`: nothing is known of it.
+
+When the look at the nodes as a whole takes longer than a health check may take (30
+seconds unless the check bound of [Health](../operations/health.md) is set), the row
+says `could not be asked: no answer within 30 seconds` and the command goes on with
+the indexes. A name that is slow to look up can cause this. With `--json` the nodes
+are in `search_nodes`. When they could not be asked that key is absent and
+`search_nodes_error` says why.
 
 The address of a service with no engine named is refused, because the engine that is
 used then keeps a folder:
@@ -764,9 +792,13 @@ first table: it is not copied again, and its events are read on both engines and
 compared before it is called verified. An index
 that is on the new engine with other contents is left alone and reported, until
 `--force` deletes it there and copies it whole. That includes an index with the same
-number of events on every day and other events. The exit status is 1 when an index did
-not verify. [Move to another search engine](../operations/move-engines.md) has the
-whole procedure, what is checked and how to go back.
+number of events on every day and other events. An index of an engine in use that
+changed while it was copied (something still wrote to it, or deleted from it) is not
+verified either: the command names the days and how many events each held then and
+holds now. The exit status is 1 when an index did not verify.
+[Move to another search engine](../operations/move-engines.md) has the whole
+procedure, what is checked, what to do when the engine in use changed, and how to go
+back.
 
 > **Note** This output is from a run on one laptop, from the built-in engine in a
 > folder to a stand-in that answered for Quickwit at `http://search.example.com:7280`.
@@ -863,8 +895,7 @@ main   0              0                wrote its commit record again
 main: kept in the index 2 segments of new events (12 events) that have no receipt. The lost record may have named them. If it did not, their writer was not told that they are stored, and events that were sent again are there twice
 ```
 
-That can bring back events that were deleted, and it can have the events of a merge
-that never completed in the index twice. A segment of new events whose receipt is a
+That can bring back events that were deleted. A segment of new events whose receipt is a
 reservation or the proof of a cancellation is left out. One with no receipt at all
 is kept in the index, because the lost record may have named it: the line under the
 table counts those, and `"assumed"` in the JSON form lists each with its events and
@@ -890,6 +921,12 @@ INDEX  LOST SEGMENTS  WITHOUT RECEIPT  RESULT
 main   0              1                wrote its commit record again
 main: took in 1 segment of new events (6 events) that had no receipt
 ```
+
+The command also stops, changes nothing and ends with status 1 when what is stored
+can be read as two different indexes: two stored segments hold the same events and
+nothing says which of them counts, or a stored segment says that the commit record
+is not the newest the index had. The message names the segments and what you can
+choose. [The chunk engine](../operations/chunk-engine.md) shows both messages.
 
 The exit status is 1 when an index could not be repaired, and 2 without `--index`, for
 an index that does not exist, for an engine other than the built-in one, and with

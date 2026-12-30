@@ -27,13 +27,19 @@ RESOLUTIONS = ("true_positive", "false_positive", "benign", "duplicate")
 _ALERT_CHANGES = ("status", "assignee", "note", "resolution", "verdict", "case_id")
 _COPIED = ("rule_id", "rule_name", "severity", "title", "group", "dedup_key", "count", "tags",
            "fields", "samples", "window_start", "window_end", "mode", "runbook", "event_time",
-           "provenance", "origin", "opened_at", "opened_by", "backtest_id")
+           "provenance", "origin", "opened_at", "opened_by", "backtest_id", "partial")
+#: What an evaluation that counted more of a window writes into the detection that an
+#: earlier one made from a part of it, and into its alert (`recount_detection`).
+_RECOUNTED = ("count", "title", "fields", "samples", "event_time", "mode")
 MAX_NOTE_CHARS = 10000
 #: `keep(alert)` of `list_alerts` and `count_alerts`: the alert as it is to be shown, or
 #: None to leave it out.
 Keep = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
 #: Alerts read at once while a page is filled alert by alert (`keep`).
 _KEEP_READ = 1000
+#: What the metadata store is asked for the detections that are not suppressed: a
+#: detection that does not say is not (`Detection.suppressed`), and None stands for those.
+_NOT_SUPPRESSED = (False, None)
 
 
 class AlertError(ValueError):
@@ -62,19 +68,78 @@ def _actor_name(actor: Any) -> str:
     return "unknown"
 
 
-def alert_from_detection(detection: Dict[str, Any]) -> Dict[str, Any]:
-    """The alert opened for a detection. It carries a copy of what triage needs."""
+def raised_at(detection: Dict[str, Any], now: Optional[float] = None) -> Optional[str]:
+    """When a detection was raised, as the text an alert keeps as its `time`: the
+    detection's `_time`. For a detection that does not say, the end of the window it
+    was found in, or the time of its newest event; and with none of these `now`, the
+    moment the alert is opened (None without one)."""
+    for name in ("_time", "window_end", "event_time"):
+        value = detection.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return iso(now) if now is not None else None
+
+
+def alert_from_detection(detection: Dict[str, Any],
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """The alert opened for a detection. It carries a copy of what triage needs.
+
+    This is the one place the body of an alert is made, whoever opens it (a rule's
+    evaluation, a check of past data that keeps its alerts, the server about itself,
+    the demo). Every alert gets a `time` here (`raised_at`): the lists and the counts
+    that ask for a period ask the database for a range of it, and an alert without it
+    would be in none of their answers. `now` is the moment the alert is opened.
+    """
+    raised = raised_at(detection, now)
     alert: Dict[str, Any] = {"detection_id": detection.get("detection_id"), "status": "open",
                              "assignee": None, "notes": [], "resolution": None, "case_id": None,
-                             "created_at": detection.get("_time"),
-                             "updated_at": detection.get("_time"),
-                             "time": detection.get("_time"),
+                             "created_at": raised,
+                             "updated_at": raised,
+                             "time": raised,
                              "acknowledged_at": None, "closed_at": None,
                              "resolved_at": None, "reopened_count": 0}
     for key in _COPIED:
         if key in detection:
             alert[key] = copy.deepcopy(detection[key])
     return alert
+
+
+def _counts_more(stored: Dict[str, Any], detection: Dict[str, Any]) -> bool:
+    """Whether `detection`, the same group and window as the recorded `stored`, is to
+    be written over its count. Only a record that was made from a part of its window
+    (`partial`) is: by a detection of the whole window, or of a larger part."""
+    if stored.get("partial") is not True:
+        return False
+    if detection.get("partial") is not True:
+        return True
+    try:
+        return int(detection.get("count") or 0) > int(stored.get("count") or 0)
+    except (TypeError, ValueError):
+        return False
+
+
+def _recount(body: Dict[str, Any], detection: Dict[str, Any], alert: bool = False) -> None:
+    """Write what `detection` counted into `body`, a recorded detection or its alert, in
+    place. The mark of a part (`partial`) goes when `detection` does not carry it. Where
+    the record came from (`provenance.origin`) stays. An alert says when it was changed."""
+    for key in _RECOUNTED:
+        if key in detection:
+            body[key] = copy.deepcopy(detection[key])
+    made = detection.get("provenance")
+    if isinstance(made, dict):
+        before = body.get("provenance")
+        origin = before.get("origin") if isinstance(before, dict) else None
+        body["provenance"] = copy.deepcopy(made)
+        if origin is not None:
+            body["provenance"]["origin"] = origin
+    if detection.get("partial") is True:
+        body["partial"] = True
+    else:
+        body.pop("partial", None)
+    if alert:
+        moment = detection.get("_time")
+        if isinstance(moment, str) and moment > str(body.get("updated_at") or ""):
+            body["updated_at"] = moment
 
 
 def apply_alert_changes(alert: Dict[str, Any], changes: Dict[str, Any], actor: Any = None,
@@ -198,6 +263,26 @@ class DetectionStore(object):
             self._detections[identity] = copy.deepcopy(dict(detection))
             return True
 
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """Write the count of a detection that is recorded already. Something is written
+        only when the record was made from a part of its window (`partial`) and
+        `detection`, the same group and window evaluated again, counted the whole
+        window or a larger part of it: then the count, the title, the summary fields,
+        the sample events and the time of the newest event are written into the record
+        and into its alert, and `partial` is taken away when `detection` does not carry
+        it. What people did to the alert (status, assignee, notes) stays. A record
+        made from a whole window is never changed. True when something was written."""
+        with self._lock:
+            identity = detection["detection_id"]
+            stored = self._detections.get(identity)
+            if stored is None or not _counts_more(stored, detection):
+                return False
+            _recount(stored, detection)
+            for alert in self._alerts.values():
+                if alert.get("detection_id") == identity:
+                    _recount(alert, detection, alert=True)
+            return True
+
     def has_detection(self, detection_id: str) -> bool:
         with self._lock:
             return detection_id in self._detections
@@ -251,7 +336,9 @@ class DetectionStore(object):
     # -- alerts ------------------------------------------------------------------
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        """Open the alert for a detection and return it."""
+        """Open the alert for a detection and return it. Its `time` is what the detection
+        says (`raised_at`); this store has no clock to give one to a detection that
+        says nothing."""
         alert = alert_from_detection(detection)
         with self._lock:
             alert["id"] = "alr_" + str(detection.get("detection_id") or len(self._alerts))[2:]
@@ -475,6 +562,24 @@ class StoreDetectionStore(DetectionStore):
             return False
         return True
 
+    def recount_detection(self, detection: Dict[str, Any]) -> bool:
+        """See `DetectionStore.recount_detection`. The detection and its alert are
+        written in one transaction of the metadata store: both say the new count, or
+        neither does."""
+        identity = detection["detection_id"]
+        with self.store.transaction():
+            found = self.store.find("detections", identity)
+            if found is None or not _counts_more(found.body, detection):
+                return False
+            self.store.mutate("detections", identity,
+                              lambda body: _recount(body, detection))
+            page = self.store.list("alerts", {"rule_id": found.body.get("rule_id"),
+                                              "detection_id": identity}, limit=1)
+            for record in page.items:
+                self.store.mutate("alerts", record.id,
+                                  lambda body: _recount(body, detection, alert=True))
+            return True
+
     def has_detection(self, detection_id: str) -> bool:
         return self.store.exists("detections", detection_id)
 
@@ -493,7 +598,7 @@ class StoreDetectionStore(DetectionStore):
         elif rule_ids is not None:
             filters["rule_id"] = list(rule_ids)
         if suppressed is not None:
-            filters["suppressed"] = bool(suppressed)
+            filters["suppressed"] = True if suppressed else list(_NOT_SUPPRESSED)
         if start is not None or end is not None:
             span: Dict[str, Any] = {}
             if start is not None:
@@ -510,7 +615,7 @@ class StoreDetectionStore(DetectionStore):
     def fired_times(self, rule_id: str, dedup_key: str,
                     status: Optional[str] = None) -> List[float]:
         filters: Dict[str, Any] = {"rule_id": rule_id, "dedup_key": dedup_key,
-                                   "suppressed": False}
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if status is not None:
             filters["status"] = status
         page = self.store.list("detections", filters, limit=200, order="desc")
@@ -526,7 +631,9 @@ class StoreDetectionStore(DetectionStore):
         return alert
 
     def open_alert(self, detection: Dict[str, Any]) -> Dict[str, Any]:
-        body = alert_from_detection(detection)
+        """The one place a record of an alert is created. It always has a `time`: a
+        detection that says nothing of when it was raised is an alert of this moment."""
+        body = alert_from_detection(detection, self.store.now())
         return self._alert(self.store.create("alerts", body))
 
     def add_alerted(self, detection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -647,7 +754,8 @@ class StoreDetectionStore(DetectionStore):
     def detection_counts(self, rule_ids: Sequence[str], start: Optional[float] = None,
                          status: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         """See `DetectionStore.detection_counts`: one grouped count in the database."""
-        filters: Dict[str, Any] = {"rule_id": list(rule_ids), "suppressed": False}
+        filters: Dict[str, Any] = {"rule_id": list(rule_ids),
+                                   "suppressed": list(_NOT_SUPPRESSED)}
         if start is not None:
             filters["_time"] = {"gte": iso(start)}
         if status is not None:

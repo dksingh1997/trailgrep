@@ -180,6 +180,15 @@ the refused start. `TRAILGREP_DETECT_DELIVERY_START_RETRY_SECONDS` sets that tim
 `delivery.worker_start_failures`. [Metrics](../operations/metrics.md) has the same three
 as `trailgrep_alert_delivery_worker_*`.
 
+An error in one delivery does not end that thread. Whatever a transport raises is a
+failed delivery of that alert to that sink, with the reason `internal_error`, and it is
+not retried. The alert goes on to its other sinks, and the alerts behind it are sent.
+That holds for an error that is not an ordinary one too, such as a plugin that tries to
+end the process. When something else fails on the way, such as a delivery record that
+cannot be written, the alert is taken once more for the sinks that have no record of it.
+If that fails as well, the alert gets a `failed` record with `internal_error`. The
+server log names each such error.
+
 Some sinks read more than the status. Slack reports errors inside a `200` response, Amazon
 SNS reports throttling inside a `400`, GitHub reports rate limits with a `403`, and SMTP
 reply codes have their own meaning. The page of each sink says what is retried.
@@ -192,6 +201,8 @@ every alert.
 - After `breaker_threshold` failed deliveries in a row, the circuit opens.
 - While it is open, alerts for that sink are not attempted. Each gets a delivery record
   with the status `circuit_open`. They are not queued for later.
+- A [resolve notification](#resolve-notifications) is the exception. It waits for the
+  sink and is sent when the circuit closes.
 - After `breaker_cooldown_seconds` one delivery is let through with a single attempt. If
   it succeeds the circuit closes. If it fails the circuit opens again for the same time.
 - A `400`, `413` or `422` response does not count. It means one message was refused, not
@@ -228,7 +239,7 @@ digest_bypass_severity: critical
 - A window that holds one alert sends that alert as it is.
 - A digest that reaches `digest_max` alerts is sent at once.
 - Alerts at or above `digest_bypass_severity` are sent at once and on their own.
-- Resolve notifications are never held.
+- Resolve notifications never join a digest.
 
 For three alerts below `critical`, the digest of this sink reads:
 
@@ -242,6 +253,19 @@ For three alerts below `critical`, the digest of this sink reads:
 
 A sink that sends records to a machine, such as the webhook sink, sends the full records
 of the grouped alerts under `detections` and sets `trailgrep.event` to `alert.digest`.
+
+The digest has a delivery record of its own. That record names no alert, because the
+digest stands for several. Each alert keeps its own records:
+
+- An alert that is held gets the status `queued`. An alert that fills a digest gets it
+  before the record of that digest is written.
+- When the digest arrives, the alerts get no further record. The record of the digest
+  says `delivered`.
+- When the digest is not delivered after its retries, it is not sent later. Every alert
+  in it gets a delivery record with the status `failed` and the reason `digest_failed`,
+  with the error of the digest. So no alert stays `queued` for a digest that never
+  arrived. These records count as failed deliveries of the sink on the health page.
+- A window that held one alert is recorded on that alert, as `delivered` or `failed`.
 
 A held alert does not depend on the process staying alive. It is written to the metadata
 store before its delivery status becomes `queued`, and a process that starts after a
@@ -260,6 +284,9 @@ expected.
 - When the minute is over the sink sends one summary that says how many alerts were held
   back and lists them. The count is exact. The list names at most 200 alerts.
 - The summary counts as the first message of the next minute.
+- A [resolve notification](#resolve-notifications) that arrives when the limit is used
+  up is not an alert that was held back, and the summary does not count or list it. It
+  waits for the sink and is sent when the limit has room again.
 
 ```yaml
 name: secops-slack-limited
@@ -283,12 +310,17 @@ This sink allows a limited number of messages per minute. These alerts were reco
 Alerts that were held back are still recorded as detections. The limit changes what is
 sent, not what is detected.
 
+When the summary is not delivered after its retries, it is not sent later. Every alert
+that was held back for it gets a delivery record with the status `failed` and the reason
+`summary_failed`, with the error of the summary. The server writes that record for
+every held alert, also for the ones the summary had no room to name.
+
 ## After a restart
 
 Alerts that wait to be sent are written to the metadata store. They are not only in the
-memory of the process. That covers three places: the queue between rule evaluation and
-delivery, the open digest of a sink, and the alerts a rate limit held back for its
-summary.
+memory of the process. That covers four places: the queue between rule evaluation and
+delivery, the open digest of a sink, the alerts a rate limit held back for its summary,
+and the resolve notifications that wait for a sink.
 
 An alert and its place in that queue are written in one transaction. A process that is
 killed while it opens an alert leaves the alert with its delivery waiting, or it leaves
@@ -303,6 +335,7 @@ replaced), the process that next does the delivery work takes up what waited:
 | An open digest | Goes on with the window the digest had. The digest is sent when that window ends, or at once when the window ended while no process ran. Alerts that arrive before then join it |
 | A digest or a summary that was being sent | Sends it again at once, with the same alerts in the same order |
 | Alerts held back by a rate limit | Sends the summary when the minute is over, or at once when it ended while no process ran |
+| A resolve notification that waited for a sink | Offers it to the sink again and sends it when the sink can take it |
 
 A sink holds an alert once. A process can be killed after it put an alert into a digest
 and before it wrote the delivery record that says so. The next process delivers that
@@ -310,8 +343,16 @@ alert again, finds it in the digest and leaves it there: the digest names the al
 once. The same holds for an alert that a rate limit held back, and for
 [case messages](#case-messages).
 
-A process that is stopped in the normal way still sends its open digests before it ends.
-What it has no time left for stays in the store for the next start.
+A process that is stopped in the normal way still sends what is queued, its open
+digests and the summaries of its rate limits before it ends, for at most 5 seconds. What
+it has no time left for stays in the store for the next start.
+
+That includes the alert that is being sent when the time is over. Say a destination is
+down and the alert waits for its next attempt. The wait ends, no further attempt is made,
+and no further sink is begun. The alert stays in the store, and the next process sends it
+to every sink that has no delivery record for it. An attempt that is under way at that
+moment is not broken off. When the destination accepts it after all, the delivery record
+says so and that sink is not sent the alert again.
 
 Delivery is at least once. The delivery record of a digest or a summary and the removal
 of its alerts from the store are one transaction, so a message that was recorded as sent
@@ -326,10 +367,14 @@ After the restart a destination that fails is handled as before: the retries of
 `failed` delivery record and is not sent later.
 
 Alerts that waited for a sink that was deleted in the meantime are not sent. Each gets a
-delivery record with the status `failed` and the reason `unknown_sink`. That holds for a
-sink that is deleted while the server runs as well: the process that does the delivery
-work writes those records when it next looks at what is due, a few seconds later, and
-whichever process deleted the sink.
+delivery record with the status `failed` and the reason `unknown_sink`. That holds for
+the alerts in the open digest of the sink and for the alerts its rate limit held back
+for a summary, also when that digest or summary was being sent when its process was
+killed. It holds for a sink that is deleted while the server runs as well: the process
+that does the delivery work writes those records when it next looks at what is due, a
+few seconds later, and whichever process deleted the sink. The records and the removal
+of the held alerts are one transaction. When the records cannot be written, the alerts
+stay held and are recorded at the next look.
 
 What is written survives the kill of the process. It is a row of the metadata store like
 an alert or a delivery record, and is in every backup of that store.
@@ -339,6 +384,9 @@ an alert or a delivery record, and is in every backup of that store.
 Trailgrep also tells the sinks when a case is opened, when its status changes and when it
 gets an owner. A case message is routed, retried, held for a digest and recorded like an
 alert. Its delivery records have the rule id `trailgrep.case`.
+
+The cases of the [demo data](../getting-started/demo-data.md) are the exception. Loading
+the demo sends no case message. A change you make to one of its cases afterwards does.
 
 A merge of two cases sends one message. It is about the case that was merged in:
 "Case resolved", with the resolution "Merged into" and the title and id of the case that
@@ -357,6 +405,11 @@ store in the same transaction as the change of the case, and it stays there unti
 delivery record is written for every sink. The process that does the background work
 looks every 5 seconds and sends what waits, oldest first. This means:
 
+- A change of a case whose message cannot be written is not made. If the store cannot
+  take the message, for example because the database has no room left, the request that
+  opens the case, changes its status or its owner, or merges it fails with an error. The
+  case stays as it was, and the server log names the case and the reason. No change of a
+  case goes untold without anyone noticing.
 - A full alert queue does not hold a case message back. A case message never gets a
   delivery record with the reason `queue_full`, and it is not counted as dropped.
 - A process that is killed loses no case message. The next process sends the message to
@@ -370,9 +423,18 @@ looks every 5 seconds and sends what waits, oldest first. This means:
   when the store takes writes again.
 - If a message went out and the store cannot take its delivery record, for example
   because the database has no room left, the server log names the message and the sink.
-  The message is not sent again while the process runs.
+  The message is not sent again while the process runs. If the store also refused to
+  take the message off the list of waiting messages, and the process is restarted before
+  the store takes writes again, nothing in the store says that the message went out. The
+  next process then sends it again, with the same idempotency key.
 - With several processes on one data directory, only the process that holds the worker
-  lease sends case messages.
+  lease sends case messages. A process looks in the metadata store whether it still
+  holds the lease each time it begins to send a message. A process that lost the lease
+  without noticing, for example because it was suspended, and a process that is being
+  stopped therefore begin no further message. One message can go out twice at a
+  hand-over of the lease: the message that the old holder was sending at that moment.
+  The new holder cannot know whether it arrived and sends it to the sinks that have no
+  delivery record for it. Both copies carry the same idempotency key.
 
 One run of the job sends for at most 60 seconds. Then it ends, and the next run goes on
 with the messages that are left. `TRAILGREP_CASE_EVENTS_RUN_SECONDS` sets that time, from
@@ -410,6 +472,12 @@ If the oldest message has waited longer than 15 minutes, `late` is `true` under
 `case_events`, and the health check of the alert destinations warns and says how many
 messages wait and for how long. `TRAILGREP_CASE_EVENTS_LATE_SECONDS` sets that time, from
 30 to 86400 seconds. See [Health and self-monitoring](../operations/health.md).
+
+A server that works does not warn. Messages are sent every 5 seconds, so a message that
+waits between two runs is far from late. A server that starts with messages left from
+before it stopped sends them in its first run, and they are not late before that run has
+ended. A process that sends nothing itself, because another process does the background
+work, allows about one minute after its own start before it calls an old message late.
 
 ## With more than one process
 
@@ -466,10 +534,64 @@ record per sink with `action` set to `resolve`. A sink whose routing does not ta
 alert skips the notification with the same reason as the alert. A notification that
 waited when the server stopped or was killed is sent after the next start.
 
+The [demo data](../getting-started/demo-data.md) is the one exception. Its alerts are
+two weeks of history that no sink was sent, and the ones it closes while it is loaded
+are closed without a notification.
+
+The close and its notification are written to the metadata store together. A server that
+is killed while an alert is being closed leaves the alert closed with its notification
+waiting, or leaves the alert as it was. It never leaves a closed alert that no sink will
+be told about.
+
+A notification that waits is kept apart from the alerts that wait. During an upgrade a
+server of an earlier version can share the data directory for a while. It does not know
+such an entry and does not send it as an alert. A server of the new version sends the
+notification once the older server has stopped.
+
 A destination is told once for one alert. Closing an alert that is closed sends nothing.
+When two requests close the same alert at the same moment, one notification is queued.
 When an alert is reopened and closed again, a sink that was told the first time is not
 told again, and a sink whose notification failed the first time is tried again. Reopening
 an alert sends nothing.
+
+### When a sink cannot take the notification
+
+A sink cannot take a notification while its [rate limit](#rate-limits) is used up for
+the minute, or while its [circuit](#circuit-breaker) is open. The notification is not
+dropped then. It waits for that sink:
+
+- Its delivery record says `queued`, with the reason `rate_limit` or `circuit_open`.
+- Trailgrep offers it to the sink again every few seconds. It is sent when the limit has
+  room again, or when the circuit lets a message through and the destination accepts it.
+  The delivery log of the alert then gets a second record with the outcome.
+- It is written to the metadata store, so a restart or a kill does not lose it. See
+  [After a restart](#after-a-restart).
+- A sink holds the notification of one alert once.
+
+New alerts go first. While an alert storm uses up the limit of a sink minute after
+minute, the alerts of each new minute take what the limit allows, and a notification
+that waits is sent in the first minute that leaves room. It can wait as long as the
+storm lasts.
+
+A notification that waits is given up in three cases. Each gets a delivery record:
+
+| What happened | Status | Reason |
+|---|---|---|
+| The sink was deleted | `failed` | `unknown_sink` |
+| The alert was reopened | `skipped` | `alert_reopened` |
+| The sink could not take it for 24 hours | `failed` | `hold_expired` |
+
+The second case also holds for a notification that still waits in the queue: when its
+alert is reopened before it is sent, it is not sent.
+
+One environment variable sets the 24 hours. It is read once, when the process starts.
+
+| Variable | Default | Range | Meaning |
+|---|---|---|---|
+| `TRAILGREP_DETECT_RESOLVE_HOLD_SECONDS` | `86400` | `60` to `2592000` | How long a resolve notification waits for a sink that cannot take it |
+
+A value outside the range is replaced by the nearest end of the range. A value that is
+not a number is replaced by the default.
 
 ## Test alerts
 
@@ -535,7 +657,7 @@ a `reason`:
 | Status | Reasons |
 |---|---|
 | `skipped` | `sink_disabled`, `staging_rule`, `suppressed`, `below_min_severity`, `no_included_tag`, `excluded_tag`, `rule_not_included`, `rule_excluded`, `resolve_not_supported` |
-| `queued` | `digest` |
+| `queued` | `digest`. For a resolve notification that waits for the sink: `rate_limit`, `circuit_open` |
 | `rate_limited` | `rate_limit` |
 | `circuit_open` | `circuit_open` |
 | `duplicate` | `already_delivered` |
@@ -544,6 +666,23 @@ a `reason`:
 A failed delivery that was attempted has one of these reasons: `http_<status>`,
 `transport_error` (nothing came back), `transport_refused` (retrying cannot help),
 `url_not_allowed`, `retry_after_too_long` or `internal_error`.
+
+An alert that was held for a digest, or held back for a rate-limit summary, was not
+attempted on its own. When that message is not delivered, the alert gets a record with
+the status `failed` and the reason `digest_failed` or `summary_failed`. See
+[Digests](#digests) and [Rate limits](#rate-limits).
+
+The reason `shutdown` says that the program stopped before the alert was delivered, and
+that no further attempt was made. The server keeps a waiting alert in its store, and the
+next process sends it. So the server writes `shutdown` in one case only: a rate limit
+held the alert back, and the store could not write that down.
+
+A program that uses these functions without the server's store has no such place. There
+the record with `shutdown` is the last word on that alert for that sink, with the
+attempts that were made. It is written for an alert in the queue, for the alert that is
+being sent, for every alert held for a digest, and for every alert a rate limit held back
+for a summary that did not go out. A rate limit remembers the first 200 alerts it holds
+back by name. It counts the others, and the log says how many of them have no record.
 
 ## Security
 
@@ -653,6 +792,16 @@ https://events.pagerduty.com/v2/enqueue
 | `check_alert_templates(alert)` | Find template mistakes in a rule's `alert` block. |
 
 `deliver` waits between retries, so call it from a worker and not from rule evaluation.
+A worker that can be stopped passes `halt=` to `deliver` and `flush_due`: a function that
+returns true once the worker's time is over. After that no further attempt is made and
+no further message is begun. A delivery that was waiting for its next attempt ends with
+the status `failed`, the reason `shutdown` and the attempts it made.
+
+A worker whose thread must not end passes `guard=True` as well. Then everything a
+transport, a template or a sink type raises is a failed delivery, also a `SystemExit`.
+Without `guard` only an `Exception` is, and anything else is raised to the caller, as an
+interrupt of the caller should be. A digest or a summary that was on its way at that
+moment is kept, and the next `flush_due` sends it as it was.
 
 ## Limits
 

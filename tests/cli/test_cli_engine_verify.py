@@ -178,3 +178,105 @@ def test_repair_does_not_count_a_merged_segment_that_is_stored_again(tmp_path):
     assert "took in" not in done
     report = cli.ok("engine", "verify", "--index", "main", "--deep", "--json").json()
     assert report["ok"] and report["indexes"][0]["events"] == 22
+
+
+def test_verify_and_repair_say_that_a_copy_holds_an_older_commit_record(tmp_path, monkeypatch):
+    """A copy with an older commit record and the merged segment of a newer one, and
+    not the newer record. Read by the record it has, the index is 12 events of 20:
+    `verify` printed ok for the 12, `repair` printed that nothing was lost, and an
+    hour later the merged segment was removed as one nobody had committed."""
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.02)    # the record is behind
+    cli, engine, root = chunk_cli(tmp_path)
+    folder = folder_of(root, "main")
+    engine.compact("main")              # a commit record names the first segment
+    kept = {}
+    for name in os.listdir(folder):
+        if name.startswith("commit.") or name.endswith(".tgs"):
+            with open(os.path.join(folder, name), "rb") as handle:
+                kept[name] = handle.read()
+    assert len(kept) == 2
+    for tag in ("b", "c"):
+        engine.ingest("main", events(tag, 4))
+        engine.compact("main")
+    (merged,) = [name for name in os.listdir(folder) if name.endswith(".tgs")]
+    assert cli.ok("engine", "verify", "--json").json()["indexes"][0]["events"] == 20
+    lose_the_record(root)
+    for name, data in kept.items():
+        with open(os.path.join(folder, name), "wb") as out:
+            out.write(data)
+    stored = sorted(os.listdir(folder))
+
+    shown = cli.run("engine", "verify", "--deep")
+    assert shown.code == 1 and "FAILED" in shown.out
+    assert "Can be read in two ways. Run engine repair to see why." in shown.out
+    answer = cli.run("engine", "verify", "--deep", "--json")
+    assert answer.code == 1
+    (row,) = answer.json()["indexes"]
+    assert (row["ok"], row["events"], row["unresolved"]) == (False, 12, 1)
+    assert merged[:-len(".tgs")] in row["undecided"][0]
+
+    for options in ((), ("--unacknowledged", "adopt"), ("--unacknowledged", "drop")):
+        told = cli.run("engine", "repair", "--index", "main", *options)
+        said = told.out + told.err
+        assert told.code == 1 and "nothing was lost" not in said
+        # In full, not cut as a cell of the table is: what was found, and the choices.
+        assert merged[:-len(".tgs")] + " (20 events" in said
+        assert "Nothing was changed" in said and "--without-record" in said
+        assert sorted(os.listdir(folder)) == stored
+
+    # One of the choices: go on by what the segments say.
+    lose_the_record(root)
+    cli.ok("engine", "repair", "--index", "main", "--without-record")
+    report = cli.ok("engine", "verify", "--deep", "--json").json()
+    assert report["ok"] and report["indexes"][0]["events"] == 20
+    assert "undecided" not in report["indexes"][0]
+
+
+def test_verify_and_repair_name_deleted_events_that_a_copy_stores_again(tmp_path, monkeypatch):
+    """A segment all of whose events were deleted, stored again with its receipt by
+    a copy that keeps what the index removed: the events were searched again,
+    `verify --deep` printed ok and `repair` that nothing was lost."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", 60)      # a receipt until a record names it
+    monkeypatch.setattr(store, "UNACKED_AFTER", 0.0)    # no two minutes between the two
+    cli, engine, root = chunk_cli(tmp_path)
+    folder = folder_of(root, "main")
+    before = set(os.listdir(folder))
+    engine.ingest("main", events("secret", 4))
+    kept = {}
+    for name in set(os.listdir(folder)) - before:
+        with open(os.path.join(folder, name), "rb") as handle:
+            kept[name] = handle.read()
+    (segment,) = [name for name in kept if name.endswith(".tgs")]
+    assert len(kept) == 2, "the segment and its receipt"
+    while int(time.time() * 1000) <= int(segment[:13], 16) + 1:
+        pass                                # a deletion is stamped in milliseconds
+    engine.delete_matching("main", 'tag:"secret"')
+    for tag in ("b", "c"):                  # two records later none says what was removed
+        engine.ingest("main", events(tag, 4))
+        engine.compact("main")
+    assert not set(kept) & set(os.listdir(folder))
+    for name, data in kept.items():
+        with open(os.path.join(folder, name), "wb") as out:
+            out.write(data)
+
+    shown = cli.run("engine", "verify", "--index", "main")
+    assert shown.code == 1 and "FAILED" in shown.out
+    assert "Holds events that were deleted. Make the deletion again." in shown.out
+    (row,) = cli.run("engine", "verify", "--index", "main", "--deep", "--json").json()["indexes"]
+    assert (row["ok"], row["unresolved"]) == (False, 1)
+    assert [(item["segment"], item["events"], item["query"])
+            for item in row["deleted_events"]] == [(segment[:-len(".tgs")], 4, 'tag:"secret"')]
+
+    told = cli.ok("engine", "repair", "--index", "main")
+    assert "main: 1 segment of the index holds 4 events that match a deletion made after " \
+        "the segment was written (tag:\"secret\")" in told.out
+    assert "Make the deletion again to remove them" in told.out
+    (row,) = cli.ok("engine", "repair", "--index", "main", "--json").json()["indexes"]
+    assert [item["events"] for item in row["deleted_events"]] == [4]
+    assert set(kept) <= set(os.listdir(folder)), "repair removes nothing of it"
+
+    engine.delete_matching("main", 'tag:"secret"')
+    report = cli.ok("engine", "verify", "--index", "main", "--deep", "--json").json()
+    assert report["ok"] and report["indexes"][0]["events"] == 20
+    assert "deleted_events" not in report["indexes"][0]
+    assert "holds" not in cli.ok("engine", "repair", "--index", "main").out

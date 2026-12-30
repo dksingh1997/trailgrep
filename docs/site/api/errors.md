@@ -166,6 +166,7 @@ A key that is not a field. The message offers the likely spelling:
 | `version_conflict` | You sent a `version` that is no longer current | Read the record again, apply your change, send it again |
 | `conflict` | Something is in the way: a backfill is already running for the rule, an alert is in another case | The message and the extra keys name it |
 | `index_exists` | An index with this name exists | |
+| `secret_unread` | A threat feed cannot be deleted now, because a feed saved after it has a stored secret this server cannot read, and the delete would lose it | Delete the feed the message names first, or make its secret readable |
 | `builtin_index` | A built-in index cannot be deleted | |
 | `tests_failed` | A rule cannot be made active because its inline tests fail | Fix the rule or its tests. See [Staging and promotion](../detections/staging-and-promotion.md) |
 | `rule_changed` | A rule was changed by another request while this one was promoting it; it was not promoted | Read the rule again and repeat the request if it is still wanted. See [Staging and promotion](../detections/staging-and-promotion.md) |

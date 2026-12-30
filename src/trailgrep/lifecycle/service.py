@@ -140,7 +140,11 @@ class Lifecycle(object):
         for item in self.deletions.items():
             if item.get("state") == "pending" and item.get("note") \
                     and (item.get("stuck") or "still in the index" in item["note"]):
+                # `index`: the item names an index and says how many of its events are
+                # left, so the health service shows it to a caller who reads that index
+                # whole and to nobody else.
                 items.append({"kind": "deletion_stuck", "severity": "warning",
+                              "index": item.get("index"),
                               "title": "A deletion in %s is not finishing" % item.get("index"),
                               "detail": item["note"], "count": 1,
                               "since": item.get("created_at"),

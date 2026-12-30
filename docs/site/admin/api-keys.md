@@ -71,8 +71,8 @@ The roles on a key are a ceiling, checked against the owner on every request:
 - If the owner gains a role later, the key does **not** gain it.
 - If the owner is disabled or deleted, the key stops working and is deleted. A key
   that was being created at that moment is not created: the request is answered 400 for
-  a disabled owner and 404 for a deleted one, and nothing comes back when the owner is
-  enabled again.
+  a disabled owner and 404 for a deleted one (401 when the owner sent it themselves),
+  and nothing comes back when the owner is enabled again.
 - If a role is deleted, its name is taken off the key. A role that is created later
   with the same name is not on the key, also when the owner is given that role.
 
@@ -219,6 +219,13 @@ administrator has looked through the keys and acknowledged it. See
   the audit log as `access.denied`. A key for a service account is always allowed.
 - When `require_mfa` is on, creating a key needs a session that passed the second
   step. See [Two-step sign-in](mfa.md).
+
+All of these rules are asked at the moment the key is written, not when the request
+arrived. A request for a key that waited while an administrator ended the session it
+came from, disabled its sender, took a role from the owner or changed one of the
+settings above is decided on what is stored after that change: it is answered 401 or
+403 and leaves no key, or the key carries only what the owner holds then. See
+[Two changes at the same moment](roles-and-permissions.md#two-changes-at-the-same-moment).
 
 ### Who made a key
 

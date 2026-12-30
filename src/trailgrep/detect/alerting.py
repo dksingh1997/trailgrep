@@ -15,16 +15,25 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from trailgrep.core.timeutil import TimeError, parse_rfc3339
+from trailgrep.query import ast
 from trailgrep.query.predicate import path_leaves
-from trailgrep.query.provenance import column_sources, sample_changes
+from trailgrep.query.provenance import column_sources, sample_changes, walk
 
 from .rules import NEW_VALUE_COLUMNS, Rule, format_span
 
 __all__ = ["Detection", "group_key", "group_records", "build_detection", "detection_id",
            "dedup_key", "render_template", "iso", "epoch", "sample_order", "MAX_SAMPLES",
-           "template_names", "provenance"]
+           "template_names", "provenance", "named_indexes", "inner_indexes",
+           "INDEXES_READ", "INDEXES_RULE", "EVERY_INDEX"]
 
 MAX_SAMPLES = 5
+#: How the indexes of a detection were found (`provenance.indexes_from`). `read`: what
+#: was read says where its events came from, and `provenance.indexes` is that. `rule`:
+#: it does not, so they are every index the rule names.
+INDEXES_READ = "read"
+INDEXES_RULE = "rule"
+#: What a query that names no index reads: every index.
+EVERY_INDEX = "*"
 _PLACEHOLDER = re.compile(r"\{\{\s*(.*?)\s*\}\}")
 _GETTERS: Dict[str, Callable[[Dict[str, Any]], List[Any]]] = {}
 
@@ -270,12 +279,81 @@ def _samples_made(rule: Rule, returned: bool) -> Dict[str, Any]:
     return dict(changes, stored=False)
 
 
+def named_indexes(rule: Any, rules: Any = None, _inside: Tuple[str, ...] = ()) -> List[str]:
+    """Every index a rule names, as it names them: the `_index` patterns of its query
+    and of every query inside it (a subquery, a `let`), and `*` for a query that names
+    none, because that one reads every index. A correlation rule reads no events: it
+    names what its member rules name (`rules`: the rules by id).
+
+    This is what a detection is held to when what was read does not say where its events
+    came from, so it never errs towards fewer: a rule whose query did not parse, a
+    member that is not among `rules` and a correlation rule without `rules` name `*`."""
+    found: List[str] = []
+
+    def add(name: Any) -> None:
+        if isinstance(name, str) and name and name not in found:
+            found.append(name)
+
+    if getattr(rule, "is_correlation", False):
+        members = list(dict.fromkeys(getattr(rule, "members", None) or ()))
+        if not members or rules is None:
+            add(EVERY_INDEX)
+        for member in members if rules is not None else ():
+            other = rules.get(member) if member not in _inside else None
+            if other is None:
+                add(EVERY_INDEX)        # not known here, or a rule that is its own member
+                continue
+            for name in named_indexes(other, rules, _inside + (member,)):
+                add(name)
+        return found
+    parsed = getattr(rule, "parsed", None)
+    if parsed is None:
+        add(EVERY_INDEX)
+    for name in _query_indexes(parsed, own=True):
+        add(name)
+    return found
+
+
+def _query_indexes(parsed: Any, own: bool) -> List[str]:
+    """The index patterns of every query inside a parsed query, and with `own` of the
+    query itself: `*` for each one that names none."""
+    found: List[str] = []
+    for node in walk(parsed) if parsed is not None else ():
+        if not isinstance(node, ast.Query) or (node is parsed and not own):
+            continue
+        names = [name for name in node.indexes or () if isinstance(name, str) and name]
+        for name in names or [EVERY_INDEX]:
+            if name not in found:
+                found.append(name)
+    return found
+
+
+def inner_indexes(rule: Any) -> List[str]:
+    """What the queries inside a rule's query name (a subquery, a `let`), as
+    `named_indexes` gives it: the result of a search lists the indexes of the query
+    itself (`meta["indexes"]`) and not these. Empty for a query without one."""
+    return _query_indexes(getattr(rule, "parsed", None), own=False)
+
+
 def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
-               indexes: Sequence[str] = (), returned: bool = False) -> Dict[str, Any]:
+               indexes: Optional[Sequence[str]] = (), returned: bool = False,
+               named: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Where a detection of this rule comes from, kept on the detection so that it can be
     judged later against a reader's data scope (see `trailgrep.server.visibility`):
 
-    indexes   the indexes its events were read from; empty when that is not known
+    indexes   every index its events came from. An alert is shown only to a reader of
+              all of them, so the list is never made from the sample events: they are
+              the five newest events of the group, and say nothing of the others.
+              `indexes` is what the read says (the indexes a search went over, the
+              index of every event that was counted). Where the read does not say it
+              (nothing is given), the list is `named`: every index the rule names, the
+              names the caller resolved or else the patterns as the rule writes them
+              (`named_indexes`). The index of each sample is in the list either way.
+    indexes_from
+              `read` or `rule`: which of the two the list is (`INDEXES_READ`,
+              `INDEXES_RULE`). A detection without it was made before this was
+              recorded; the detect service gives such records the indexes of their
+              rule when it starts.
     title, runbook, fields[n], group[name]
               the event fields that text was made from. A column of the rule's result
               table stands for the fields it was computed from.
@@ -320,13 +398,20 @@ def provenance(rule: Rule, samples: Sequence[Dict[str, Any]] = (),
 
     seen = [str(sample["_index"]) for sample in samples
             if isinstance(sample, dict) and isinstance(sample.get("_index"), str)]
-    seen.extend(str(name) for name in indexes or ())
-    if not seen:
-        named = [str(name) for name in getattr(getattr(rule, "parsed", None), "indexes", ())]
-        if named and not any("*" in name for name in named):
-            seen = named              # the rule reads these indexes and no others
+    said = [str(name) for name in indexes or () if isinstance(name, str) and name]
+    if said:
+        how = INDEXES_READ
+        seen.extend(said)
+    else:
+        # What was read does not say where the events came from. The samples are a few
+        # of them, so their indexes are a part of the answer at most: the detection
+        # names every index its rule names, and is shown to nobody who reads fewer.
+        how = INDEXES_RULE
+        seen.extend(str(name) for name in
+                    (named if named else named_indexes(rule)) if isinstance(name, str))
     alert = rule.alert or {}
     return {"indexes": sorted(set(seen)),
+            "indexes_from": how,
             "title": made_from(alert.get("title")),
             "runbook": made_from(alert.get("runbook")),
             "fields": [sorted(set(made_from(item.get("label")) + made_from(item.get("value"))))
@@ -388,14 +473,19 @@ def build_detection(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, 
                     samples: Sequence[Dict[str, Any]], window_end: float, now: float,
                     mode: str, is_table: bool, count: Optional[int] = None,
                     window: Optional[float] = None,
-                    indexes: Sequence[str] = ()) -> Detection:
+                    indexes: Optional[Sequence[str]] = (),
+                    named: Optional[Sequence[str]] = None) -> Detection:
     """One detection for one group of result records.
 
     `records` are the rows or events of the group, first match first; `samples` the
     newest matching events, newest first (at most five are kept). `window_end` is the
     evaluation time the window belongs to; `now` is when the detection is made.
-    `indexes` names the indexes the events came from when the samples do not say so
-    themselves (`_index`).
+
+    `indexes` is every index the events came from, as what was read says it. This is
+    the one place where an outcome becomes a detection, and so the one place where its
+    indexes are written: whatever made the outcome and gives nothing here gets a
+    detection that names every index of its rule (`named`, see `provenance`), never
+    one that names the indexes of its samples alone.
     """
     span = float(window if window is not None else rule.window)
     window_start = float(window_end) - span
@@ -410,7 +500,7 @@ def build_detection(rule: Rule, key: Sequence[str], records: Sequence[Dict[str, 
     title = render_template(alert.get("title"), scope).strip() if alert.get("title") else ""
     # The events of a table are read from the index beside it; the events a query
     # returns are its own result, changed by whatever stages it has.
-    origin = provenance(rule, samples, indexes, returned=not is_table)
+    origin = provenance(rule, samples, indexes, returned=not is_table, named=named)
     fields = []
     field_sources = []
     made = iter(origin.pop("fields"))

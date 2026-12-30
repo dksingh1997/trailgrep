@@ -423,8 +423,8 @@ every matching event out. The events are never shown again on a guess:
 - `attempts` counts the requests in a row that the engine did not confirm, and `note`
   has the last reason.
 - After 5 such requests the deletion has `stuck: true`. It stays hidden, the health
-  answer and Home list it as `deletion_stuck`, and the request is sent again once an
-  hour.
+  answer and Home list it as `deletion_stuck` for a caller who reads the whole index,
+  and the request is sent again once an hour.
 
 The built-in engine does not confirm a deletion in three cases, and its message says
 which: the index is damaged, another writer rewrote the index while the deletion ran,
@@ -499,6 +499,7 @@ The server code answered 200, the same body `GET /v1/usage/budget` returns:
     "budget_sink_id": null,
     "connection_caps": []
   },
+  "version": 1,
   "month": "2026-12",
   "month_to_date_gb": 412.0,
   "projected_gb": 543.3,
@@ -524,6 +525,18 @@ The server code answered 200, the same body `GET /v1/usage/budget` returns:
 | `connection_caps` | `[]` | `[{"connection_id": "...", "daily_gb": 20}]`: a daily ceiling for single connections |
 
 `PUT` replaces the whole budget: a field that is left out goes back to its default.
+
+Because of that, a change is made from a budget you read: read it, change one part and
+send every part back. Send the `version` of the answer you read along with it. The
+budget is then replaced only while it is still at that version. If someone else saved
+it in between, the answer is 409 `version_conflict` with `expected` and `actual`, the
+same answer [the other settings give](../api/idempotency.md#concurrent-changes), and
+nothing is stored, announced or paused: read the budget again and make the change on
+what is there now. `version` is 0 while no budget was ever saved, so `"version": 0`
+sets the first budget only if nobody else did. Without `version` the budget replaces
+whatever is there. The Usage page and `trailgrep usage budget set` and `clear` send
+the version they read; when it is no longer the current one they say that someone
+else changed the budget and save nothing.
 
 In the answer, `month_to_date_gb` comes from the usage counters the
 [usage page](../operations/usage-and-cost.md) reads. `projected_gb` is the month to
@@ -583,7 +596,8 @@ nothing.
 
 | Request | Permission |
 |---|---|
-| `GET /v1/indexes`, `GET /v1/indexes/{name}/deletions` | `indexes:read` |
+| `GET /v1/indexes` | `indexes:read` |
+| `GET /v1/indexes/{name}/deletions` | `indexes:read`, and the caller must be able to read the whole index |
 | `PATCH /v1/indexes/{name}` (retention) | `settings:write` |
 | `POST` and `DELETE /v1/indexes/{name}/legal-hold` | `indexes:hold` |
 | `POST /v1/indexes/{name}/deletions` with `dry_run` | `settings:write` or `events:delete`, and the caller must be able to read the whole index |
@@ -606,6 +620,13 @@ The preview is refused for that caller in the same way. Both are refused before
 anything is counted, and the answer is the same whatever the filter matches: a count,
 or a refusal only where hidden events match, would tell the caller that those events
 exist.
+
+The list of an index's deletions follows the same rule, because a deletion keeps its
+filter and how many events of the whole index it matched:
+`GET /v1/indexes/{name}/deletions` answers 403 for a caller whose roles hide rows or
+fields of the index, whether or not anything was deleted. A deletion that does not
+finish (`deletion_stuck`) is listed in the health answer and on Home only for a
+caller who reads the whole index it was made in.
 
 The same caller sees the index in `GET /v1/indexes` with figures of their own. Under a
 restriction filter `events`, `earliest_at` and `latest_at` are counted by searches run

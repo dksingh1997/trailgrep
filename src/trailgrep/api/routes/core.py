@@ -186,7 +186,19 @@ def metrics(app: Any, request: Request) -> Any:
     """Requests by route and status, latency, ingest, queries, alerts, sink deliveries,
     scheduler lag and engine reachability, in the Prometheus text format. A monitoring
     system may send the metrics token (`TRAILGREP_METRICS_TOKEN`) as a bearer token instead
-    of signing in."""
+    of signing in.
+
+    The page is one for the whole server: it counts every alert, every event that was
+    ingested or read by a query and every audit event, whatever index they are of. So
+    a caller who signed in reads it only when their data scope hides nothing; one whose
+    roles show them a part of the data is refused, as for a figure of a whole index."""
+    from trailgrep.server.visibility import Visibility
+    if not Visibility.of(request).unrestricted:
+        raise ApiError.forbidden(
+            "The metrics page counts the alerts and the events of the whole server, and "
+            "your role shows you a part of the data, so the page is not shown to you. "
+            "Ask someone whose role reads all of it, or let the monitoring system read "
+            "the page with the metrics token.", reason="data_scope")
     registry = getattr(app, "metrics", None)
     if registry is None:
         raise ApiError.unavailable("This server keeps no metrics.", "service_unavailable")

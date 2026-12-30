@@ -24,6 +24,7 @@ own `Authorization` header.
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import sys
@@ -39,10 +40,18 @@ from .http import NAME_SOURCES, encode_header_value
 from .jsonrpc import dumps
 from .server import META_VERSION
 
-__all__ = ["StdioServer", "HttpBridge", "InProcess", "HttpProxy", "main", "DEFAULT_API_URL"]
+__all__ = ["StdioServer", "HttpBridge", "InProcess", "HttpProxy", "http_listener", "main",
+           "DEFAULT_API_URL"]
 
 DEFAULT_API_URL = "http://127.0.0.1:8280"
 TIMEOUT_SECONDS = 120.0
+#: More names (`host` or `host:port`, comma-separated) under which `--http` may be called.
+ALLOWED_HOSTS_VARIABLE = "TRAILGREP_MCP_ALLOWED_HOSTS"
+#: `true` lets `--http` listen on an address that other machines can reach.
+FROM_ANYWHERE_VARIABLE = "TRAILGREP_MCP_HTTP_FROM_ANYWHERE"
+_TRUE = ("1", "true", "yes", "on")
+#: The names under which a caller on this machine reaches a local port.
+_LOCAL_NAMES = ("127.0.0.1", "localhost", "[::1]")
 Post = Callable[[str, bytes, Dict[str, str], float], Tuple[int, Dict[str, str], bytes]]
 
 
@@ -256,38 +265,83 @@ class HttpBridge(object):
         return reply
 
 
+def _named(netloc: Any, default_port: int) -> str:
+    """A `Host` value or the host part of a URL as `host:port`, lower case, with the port
+    written out. It is compared as text with the names the bridge answers to, so anything
+    else in it (a second value, a user name, a path) makes it another name."""
+    text = netloc.strip().lower() if isinstance(netloc, str) else ""
+    if text and ":" not in text.rpartition("]")[2]:
+        text += ":%d" % default_port
+    return text
+
+
 class HttpProxy(object):
     """`trailgrep mcp --http`: answers one local HTTP request by forwarding it to the API
     server. The client's own `Authorization` header is passed on; without one, the key
-    this process was started with is used."""
+    this process was started with is used.
+
+    That key is lent to whoever is answered, so only a request that was sent to the
+    bridge itself is: its `Host`, and the host of an absolute request target, must be
+    `127.0.0.1`, `localhost`, `[::1]`, `listen_host` or one of `allowed_hosts`, with
+    `listen_port`. A page in a browser whose name was pointed at this machine (DNS
+    rebinding) sends its own name there. `Origin`, which a browser adds, must name one
+    of the same hosts. Until `listen_port` is known nothing is answered."""
 
     _FORWARD = ("authorization", "content-type", "accept", "mcp-protocol-version",
                 "mcp-method", "mcp-name")
 
     def __init__(self, api_url: str, api_key: Optional[str] = None,
                  post: Optional[Post] = None, timeout: float = TIMEOUT_SECONDS,
-                 listen_host: str = "127.0.0.1"):
+                 listen_host: str = "127.0.0.1", listen_port: Optional[int] = None,
+                 allowed_hosts: Any = ()):
         self.url = _endpoint(api_url)
         self.api_key = api_key
         self.post = post or _urllib_post
         self.timeout = timeout
         self.listen_host = listen_host
+        self.listen_port = listen_port
+        self.allowed_hosts = [str(name) for name in allowed_hosts if str(name).strip()]
+
+    def names(self) -> List[str]:
+        """Every `host:port` the bridge answers to. None while it has no port."""
+        if not self.listen_port:
+            return []
+        host = self.listen_host.strip()
+        if ":" in host and not host.startswith("["):
+            host = "[%s]" % host                # an IPv6 address, as `Host` writes it
+        return [_named(name, self.listen_port)
+                for name in _LOCAL_NAMES + (host,) + tuple(self.allowed_hosts)]
+
+    def _host_ok(self, headers: Dict[str, str], target: str) -> bool:
+        names = self.names()
+        if _named(headers.get("host"), 80) not in names:
+            return False
+        if target.startswith("/") or target == "*":
+            return True
+        # An absolute target takes the place of `Host` (RFC 9112, section 3.2.2).
+        scheme, _, rest = target.partition("://")
+        host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        return scheme.lower() == "http" and _named(host, 80) in names
 
     def _origin_ok(self, headers: Dict[str, str]) -> bool:
         origin = headers.get("origin")
         if not origin:
-            return True
-        try:
-            parts = urllib.parse.urlsplit(origin.strip().lower())
-        except ValueError:
-            return False
-        return parts.netloc == (headers.get("host") or "").strip().lower() \
-            and parts.scheme in ("http", "https")
+            return True                         # not a browser
+        scheme, _, rest = origin.strip().lower().partition("://")
+        port = {"http": 80, "https": 443}.get(scheme)
+        return port is not None and _named(rest.rstrip("/"), port) in self.names()
 
-    def respond(self, method: str, headers: Dict[str, str], body: bytes
+    def respond(self, method: str, headers: Dict[str, str], body: bytes, target: str = "/"
                 ) -> Tuple[int, List[Tuple[str, str]], bytes]:
-        """`(status, headers, body)` for one request. Header names are lower-case."""
+        """`(status, headers, body)` for one request. Header names are lower-case, and a
+        header that was sent twice holds both values, joined by a comma. `target` is the
+        request target as it was sent."""
         json_type = [("Content-Type", "application/json")]
+        if not self._host_ok(headers, target):
+            return 403, json_type, dumps(jsonrpc.error(
+                None, 403, "Forbidden: the Host header does not name this bridge. Call it at "
+                "the address it listens on, or list the name in %s"
+                % ALLOWED_HOSTS_VARIABLE)).encode()
         if not self._origin_ok(headers):
             return 403, json_type, dumps(jsonrpc.error(
                 None, 403, "Forbidden: this Origin may not call the MCP endpoint")).encode()
@@ -307,18 +361,37 @@ class HttpProxy(object):
         return status, (json_type if reply else []), reply
 
 
-def serve_http(listen: str, proxy: HttpProxy) -> None:  # pragma: no cover - needs a socket
-    """Serve `proxy` on `HOST:PORT` until interrupted."""
+def _is_loopback(address: str) -> bool:
+    """Whether a bound address takes callers from this machine only."""
+    try:
+        found = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    return bool((getattr(found, "ipv4_mapped", None) or found).is_loopback)
+
+
+def http_listener(listen: str, proxy: HttpProxy, from_anywhere: bool = False) -> Any:
+    """The listener of `--http HOST:PORT`, bound and listening: `serve_forever()` runs it,
+    `server_address` says where (port 0 is a free port). `proxy` is told the address.
+
+    Raises ValueError for an address that is not `HOST:PORT`, and for one that other
+    machines can reach unless `from_anywhere` says the operator means it: the bridge
+    lends its API key to whoever reaches it. Raises OSError when it cannot be bound."""
+    import socket
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    host, _, port = listen.rpartition(":")
-    host = host or "127.0.0.1"
+    host, _, port = listen.strip().rpartition(":")
+    host = (host or "127.0.0.1").strip("[]")
+    if not (port.isascii() and port.isdigit()) or int(port) > 65535:
+        raise ValueError("--http takes HOST:PORT, for example 127.0.0.1:8281, not %r"
+                         % (listen,))
 
     class Handler(BaseHTTPRequestHandler):
         def _answer(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if 0 < length <= jsonrpc.MAX_MESSAGE_BYTES else b""
-            headers = {name.lower(): value for name, value in self.headers.items()}
-            status, out_headers, reply = proxy.respond(self.command, headers, body)
+            headers = {name.lower(): ", ".join(self.headers.get_all(name))
+                       for name in self.headers.keys()}
+            status, out_headers, reply = proxy.respond(self.command, headers, body, self.path)
             self.send_response(status)
             for name, value in out_headers:
                 self.send_header(name, value)
@@ -331,7 +404,33 @@ def serve_http(listen: str, proxy: HttpProxy) -> None:  # pragma: no cover - nee
         def log_message(self, *args: Any) -> None:
             return
 
-    ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    server = Server((host, int(port)), Handler, bind_and_activate=False)
+    try:
+        server.server_bind()                    # not listening yet: nobody connects
+        if not from_anywhere and not _is_loopback(server.server_address[0]):
+            raise ValueError(
+                "--http %s is not a loopback address. The bridge adds the API key it was "
+                "started with to every request that brings no Authorization header, so "
+                "whoever can reach that address can use the key. Listen on 127.0.0.1, or "
+                "set %s=true if that is what you mean." % (listen, FROM_ANYWHERE_VARIABLE))
+        proxy.listen_host, proxy.listen_port = host, server.server_address[1]
+        server.server_activate()
+    except BaseException:
+        server.server_close()
+        raise
+    return server
+
+
+def serve_http(listen: str, proxy: HttpProxy, from_anywhere: bool = False) -> None:
+    """Serve `proxy` on `HOST:PORT` until interrupted. See `http_listener`."""
+    server = http_listener(listen, proxy, from_anywhere)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 def main(argv: Optional[List[str]] = None, stdin: Any = None, stdout: Any = None,
@@ -355,7 +454,10 @@ def main(argv: Optional[List[str]] = None, stdin: Any = None, stdout: Any = None
         return int(exit_.code or 0)
     try:
         if options.http:
-            serve_http(options.http, HttpProxy(options.api_url, options.api_key, post))
+            proxy = HttpProxy(options.api_url, options.api_key, post, allowed_hosts=(
+                env.get(ALLOWED_HOSTS_VARIABLE) or "").split(","))
+            serve_http(options.http, proxy,
+                       (env.get(FROM_ANYWHERE_VARIABLE) or "").strip().lower() in _TRUE)
             return 0
         if not options.api_key:
             err.write("trailgrep mcp: no API key. Set TRAILGREP_API_KEY or pass --api-key. Create "

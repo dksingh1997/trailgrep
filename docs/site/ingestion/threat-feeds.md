@@ -102,8 +102,24 @@ is saved all the same: the answer is 201 with `status` `failed` and the reason i
 | `allow_http` | false | Fetch over plain http. See the next section |
 | `allow_private` | false | Fetch from an address on your own network. See the next section |
 
-`${NAME}` in the URL, a header value, the password or the token is replaced by the
-environment variable `NAME` of the server when the feed is fetched.
+`${NAME}` in the URL, a header value, the user name, the password or the token is
+replaced by the environment variable `NAME` of the server when the feed is fetched. A
+placeholder reads what a [secret reference](../admin/secrets.md) `env:NAME` may read
+and nothing else: by default the names that start with `TRAILGREP_SECRET_`, more when
+`TRAILGREP_SECRET_ENV_ALLOW` lists them, and never `TRAILGREP_SECRET_KEY`,
+`TRAILGREP_SECRET_KEY_OLD` or `TRAILGREP_ADMIN_API_KEY`. This holds for everyone, an
+administrator included, because whoever edits a feed chooses the server it is sent to.
+
+- A create, a change or a test of a feed that names another variable answers 400
+  `secret_error`. The message names the placeholder. Nothing is saved or fetched.
+- A feed that is already saved with such a placeholder is not fetched and nothing is
+  sent. Its `status` is `failed` and `last_error` says which placeholder and how to
+  allow the name. A variable that is allowed but not set fails the fetch the same way.
+- What a placeholder stood for is in the request to the feed's server and nowhere else.
+  An error, the log and `last_error` show the address with the placeholder as written.
+- The address is checked with the placeholder in it when the feed is saved, and whole,
+  with the value in it, each time it is fetched. A host that is itself a placeholder is
+  checked when it is fetched.
 
 ## Secrets
 
@@ -116,6 +132,19 @@ The settings store keeps them encrypted. A feed is shown like this:
 | `url_has_credentials` | `true` when the saved address has a query string or a user name |
 | `headers` | Each header name with `***` as its value. `Accept`, `User-Agent` and `Content-Type` are shown |
 | `has_password`, `has_bearer_token` | `true` when one is saved |
+
+A password or a token can also be a [secret reference](../admin/secrets.md),
+`env:NAME` or `file:/path`. The reference is read each time the feed is fetched, also
+for a test and for the first fetch of a create, and it stays a reference when the feed
+or another feed is changed.
+
+- A create or a change with a reference that cannot be read at that moment answers 400
+  `secret_error`, and nothing is saved.
+- When the secret of a saved feed can no longer be read (the variable is gone, its name
+  is no longer allowed, the file is missing, or the value is under another key), that
+  feed is `invalid`: `last_error` names the reference, the feed is not fetched, and a
+  refresh or a test of it answers 400. Every other feed goes on. Make the secret
+  readable again, send the feed again with `PUT` and a new secret, or delete it.
 
 To change a feed, send `PUT /v1/threat-feeds/{id}` with the fields to change. A field
 that is left out stays as it is. So does a header sent back as `***`, and the saved

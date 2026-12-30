@@ -826,8 +826,11 @@ def test_the_meter_counts_only_what_the_engine_was_asked_about():
         def resolve(self, name, pending):
             return self.verdict
 
-    inner, told = Engine(), []
-    engine = metering.MeteredEngine(inner, lambda batch: told.append(batch.events))
+    inner, told, void = Engine(), [], []
+    # The meter also says when a part it named is not stored, so that the name can be
+    # taken out (`Batch.void`): that is no count.
+    engine = metering.MeteredEngine(
+        inner, lambda batch: (void if batch.void else told).append(batch.events))
     events = [{"_time": "2026-12-24T10:00:0%dZ" % n, "msg": "m%d" % n} for n in range(3)]
 
     def failed(sent):
@@ -847,6 +850,7 @@ def test_the_meter_counts_only_what_the_engine_was_asked_about():
     assert engine.resolve("trail", pending) is True and told == [3], "once"
     inner.verdict = False
     assert engine.resolve("trail", failed(events)) is False and told == [3]
+    assert void == [0], "said once, as a part that is not stored, with nothing to add"
     # An error that claims more events than were sent is not kept.
     inner.verdict, inner.claims = True, 4
     assert engine.resolve("trail", failed(events)) is True and told == [3]

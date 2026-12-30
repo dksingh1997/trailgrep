@@ -231,7 +231,7 @@ def test_a_worker_thread_that_ended_is_started_again_by_the_next_alert(monkeypat
     logs = []
     _store, deliverer = memory(got, log=logs.append)
     threads = Refusing(monkeypatch, 0)
-    deliverer._work = lambda: None              # a worker that ends at once
+    deliverer._work = lambda *start: None       # a worker that ends at once
     deliverer.start()
     deliverer._thread.join(WAIT)
     assert deliverer.expected and not deliverer.running

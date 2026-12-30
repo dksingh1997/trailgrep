@@ -319,8 +319,14 @@ it through the same [sinks](../detections/sinks.md) as any other alert:
 | `system.source.credential-expiring` | Source credential expires soon | low | `credential_expires_at` is 14 days away or less |
 
 Each rule raises one detection for each episode: nothing more is raised while the
-condition lasts, and the detection is resolved when the condition ends. The detections
-are stored in the `_detections` index:
+condition lasts, and the detection is resolved when the condition ends. That also holds
+when more than one Trailgrep process works on the data directory, and when a request
+pauses, resumes or rotates a connection at the moment its health is checked. The
+episode is written down in the data directory before its detection is sent, by one
+check, and every other check finds it there. A detection that could not be handed over
+stays with the episode and is offered again a minute later under the same id, by
+another process when the first one has stopped. The detections are stored in the
+`_detections` index:
 
 ```query
 _index=_detections rule_id=system.source.* | table _time, rule_id, severity, status, title

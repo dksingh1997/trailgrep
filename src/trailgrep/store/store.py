@@ -28,10 +28,11 @@ from typing import (Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequ
 
 from trailgrep import measurements
 from trailgrep.core.tenancy import tenant_id
+from trailgrep.sqlitefile import wal_mode
 
 from . import validators as _validators  # noqa: F401  (registers the built-in hooks)
 from .audit import AuditMixin
-from .errors import (BusyError, DuplicateError, NotFoundError, StoreError,
+from .errors import (BusyError, DuplicateError, NotFoundError, SecretError, StoreError,
                      ValidationError,
                      VersionConflictError)
 from .kinds import KINDS, KindSpec, ValidationContext, is_secret_key, kind_spec
@@ -90,8 +91,11 @@ class Store(AuditMixin, UsageMixin):
         self._tables = set()  # type: Set[str]
         #: kind: the hooks called inside the transaction of every change (`on_change`).
         self._change_hooks = {}  # type: Dict[str, List[Callable[[Dict[str, Any]], Any]]]
-        #: Hooks that raised. A hook never fails the change it was told about.
+        #: Hooks that raised. A hook fails the change it was told about only when it was
+        #: registered with `must`.
         self.change_hook_errors = 0
+        #: The hooks that fail the change when they raise (`on_change(..., must=True)`).
+        self._must_hooks = []  # type: List[Callable[[Dict[str, Any]], Any]]
         if not self._memory:
             folder = os.path.dirname(os.path.abspath(self.path))
             os.makedirs(folder, exist_ok=True)
@@ -117,33 +121,12 @@ class Store(AuditMixin, UsageMixin):
         conn.execute("PRAGMA busy_timeout = %d" % int(self.busy_timeout * 1000))
         conn.execute("PRAGMA foreign_keys = ON")
         if not self._memory:
-            self._wal(conn)
+            # Processes that start together on a new data directory all ask for WAL
+            # mode, and whoever does not come first is refused at once: `wal_mode`
+            # asks again until the busy timeout set above is over.
+            wal_mode(conn)
             conn.execute("PRAGMA synchronous = NORMAL")
         return conn
-
-    def _wal(self, conn: sqlite3.Connection) -> None:
-        """Put the database in WAL mode.
-
-        Processes that start together on a new data directory all ask for it. Whoever
-        does not come first is told "database is locked" at once: for this statement
-        SQLite does not wait as it does for every other. So it is asked again until it
-        answers or the busy timeout is over; once the first process has made the
-        change, the others find the mode already there.
-        """
-        deadline = time.monotonic() + self.busy_timeout
-        pause = 0.001
-        while True:
-            try:
-                conn.execute("PRAGMA journal_mode = WAL")
-                return
-            except sqlite3.OperationalError as err:
-                text = str(err).lower()
-                if ("locked" not in text and "busy" not in text) \
-                        or time.monotonic() >= deadline:
-                    conn.close()
-                    raise
-            time.sleep(pause)
-            pause = min(pause * 2, 0.05)
 
     def _conn(self) -> sqlite3.Connection:
         """This thread's connection (one shared connection for ":memory:")."""
@@ -527,12 +510,18 @@ class Store(AuditMixin, UsageMixin):
 
     get_by_name = get_by_unique
 
-    def reveal(self, kind: str, id: str) -> Record:
+    def reveal(self, kind: str, id: str,
+               unread: Optional[Dict[Tuple[Any, ...], SecretError]] = None) -> Record:
         """Read one record with its secrets decrypted or resolved, and private fields.
 
         This is the only call that returns secret values. Use it right before the
         secret is needed (sending to a sink, calling a vendor API) and do not log or
         return the result. Raises SecretError when a secret cannot be read.
+
+        unread: a dict to collect the secrets that cannot be read, for a record that
+        keeps several things with a secret each. With it nothing is raised: such a
+        secret stays in the body as it is stored (the reference, or the encrypted
+        text, never a value) and its path maps to the error.
         """
         spec = self._spec(kind)
         with self._reading() as conn:
@@ -540,16 +529,22 @@ class Store(AuditMixin, UsageMixin):
         body = json.loads(row[2])
         for path in self._secret_paths(spec, body):
             value = get_path(body, path)
-            if is_encrypted(value):
-                plain = self.box.decrypt(value, self._aad(spec, row[1], path))
-                set_path(body, path, decode_plain(plain))
-            elif is_reference(value):
-                set_path(body, path, self.policy.resolve(value, self.env))
+            try:
+                if is_encrypted(value):
+                    plain = self.box.decrypt(value, self._aad(spec, row[1], path))
+                    set_path(body, path, decode_plain(plain))
+                elif is_reference(value):
+                    set_path(body, path, self.policy.resolve(value, self.env))
+            except SecretError as err:
+                if unread is None:
+                    raise
+                unread[path] = err
         return Record(row[1], spec.name, body, row[3], row[4], row[5], row[6])
 
     # --- change hooks ------------------------------------------------------------------
 
-    def on_change(self, kind: str, hook: Callable[[Dict[str, Any]], Any]) -> None:
+    def on_change(self, kind: str, hook: Callable[[Dict[str, Any]], Any],
+                  must: bool = False) -> None:
         """Call `hook(change)` for every create, update and delete of a record of `kind`.
 
         The hook runs inside the transaction of the change, on the thread that makes
@@ -559,11 +554,18 @@ class Store(AuditMixin, UsageMixin):
         fields dropped) and `before` or `after` is None for a create or a delete. A hook
         that raises is counted (`change_hook_errors`) and the change still goes through.
         `touch` (volatile bookkeeping) calls no hook.
+
+        must: the hook writes what has to be written with the change or not at all (an
+        outbox row that says the change is to be told). When such a hook raises, the
+        change fails: the error leaves the call that made the change, and the change is
+        undone with everything its hooks wrote.
         """
         self._spec(kind)
         if not callable(hook):
             raise TypeError("a change hook is a callable")
         self._change_hooks.setdefault(kind, []).append(hook)
+        if must:
+            self._must_hooks.append(hook)
 
     def _changed(self, op: str, spec: KindSpec, record_id: str,
                  old: Optional[Dict[str, Any]], new: Optional[Dict[str, Any]],
@@ -581,6 +583,8 @@ class Store(AuditMixin, UsageMixin):
                     hook(change)
             except Exception:  # noqa: BLE001 - a listener must not fail the change
                 self.change_hook_errors += 1
+                if any(hook is found for found in self._must_hooks):
+                    raise                      # unless the change is not whole without it
 
     # --- update, delete ----------------------------------------------------------------
 
@@ -728,9 +732,8 @@ class Store(AuditMixin, UsageMixin):
                         clauses.append("%s %s ?" % (expr, _OPS[op]))
                         params.append(_scalar(value, field))
                     elif op == "in":
-                        values = [_scalar(item, field) for item in value]
-                        clauses.append("%s IN (%s)" % (expr, ", ".join("?" * len(values)))
-                                       if values else "0")
+                        clause, values = _any_of(expr, value, field)
+                        clauses.append(clause)
                         params.extend(values)
                     elif op == "prefix":
                         clauses.append("substr(%s, 1, ?) = ?" % expr)
@@ -748,9 +751,8 @@ class Store(AuditMixin, UsageMixin):
                             "lte, in, prefix, exists or contains (a list in the body)"
                             % (op, field), field=field)
             elif isinstance(condition, (list, tuple, set, frozenset)):
-                values = [_scalar(item, field) for item in condition]
-                clauses.append("%s IN (%s)" % (expr, ", ".join("?" * len(values)))
-                               if values else "0")
+                clause, values = _any_of(expr, condition, field)
+                clauses.append(clause)
                 params.extend(values)
             elif condition is None:
                 clauses.append("%s IS NULL" % expr)
@@ -782,6 +784,9 @@ class Store(AuditMixin, UsageMixin):
         prefix, exists and contains (the field is a list in the body and holds this
         value). A field is a dotted body path, or one of id, created_at, updated_at,
         created_by, version. Conditions are AND-ed.
+        A record that does not have the field passes none of these, except that None
+        in a list of values ({field: [a, None]}, or "in") stands for the records
+        without the field: those are found as well.
         order: "asc" (oldest first) or "desc" (newest first).
         cursor: `next_cursor` from the previous page, with the same filters and order.
 
@@ -1018,6 +1023,18 @@ class Store(AuditMixin, UsageMixin):
                 self._audit_event(conn, actor_dict(actor), "secrets.rotate", None, "success",
                                   {"values": rewritten, "key_id": self.box.key_id})
         return rewritten
+
+
+def _any_of(expr: str, wanted: Any, field: str) -> Tuple[str, List[Any]]:
+    """The clause for "`expr` is one of `wanted`", and its values. None among them
+    stands for the records that do not have the field: no value compares equal to
+    nothing, so it is asked for by name."""
+    wanted = list(wanted)
+    values = [_scalar(item, field) for item in wanted if item is not None]
+    clause = "%s IN (%s)" % (expr, ", ".join("?" * len(values))) if values else "0"
+    if len(values) < len(wanted):
+        clause = "(%s OR %s IS NULL)" % (clause, expr)
+    return clause, values
 
 
 def _scalar(value: Any, field: str) -> Any:

@@ -160,8 +160,9 @@ def test_a_folder_that_stays_unlisted_is_an_error_and_not_a_missing_index(tmp_pa
 def test_with_no_wait_the_folder_is_asked_for_as_often_as_the_settings_are(tmp_path,
                                                                           monkeypatch):
     # The looks at what says whether there is an index come first (`store.asked`);
-    # with no wait there are no others.
-    looks = getattr(store, "SETTINGS_LOOKS", 1)
+    # with no wait there are no others. A folder that the last of them lists and did
+    # not find is asked for once more: it may have been made during that look.
+    looks = getattr(store, "SETTINGS_LOOKS", 1) + 1
     monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", 0.0, raising=False)
     monkeypatch.setattr(store, "SETTINGS_PAUSE", 0.0, raising=False)
     engine = made_again(tmp_path)

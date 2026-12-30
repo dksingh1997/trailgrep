@@ -345,6 +345,41 @@ the index pattern `*`. A narrower pattern, such as `v*` or `*-index`, reads a pa
 the indexes however many names it matches, and its holder is limited in every row of
 the table below.
 
+### Which indexes an alert names
+
+An alert keeps at most five sample events, so its samples cannot say where all of its
+events came from. The alert records that when it is made, from what was read, as
+`provenance.indexes`:
+
+| How the alert was made | The indexes it names |
+|---|---|
+| A rule that is counted at ingest | The index of every event that was counted for the group, also across a restart |
+| A rule that is run as a search | Every index the search went over, and every index that a subquery or a `let` in the rule names |
+| A check of past data that opens alerts | The index of every event the alert's group was made from, for a rule that is filters and at most one `stats`. For a rule with other stages: the index of every event of the window. For a rule whose windows are computed by the search engine: every index those searches went over |
+| A correlation rule | The indexes of every alert it is made of |
+
+Where what was read does not say it, the alert names every index its rule names, and
+`provenance.indexes_from` is `rule` instead of `read`. A rule that names no index reads
+all of them, so such an alert is shown only to a caller who may read every index
+(the built-in ones aside, which a rule reads only when it names them). This is the
+case for an event that reached a rule without the name of its index, for a rule that
+fired because nothing matched, and for counts that were stored before Trailgrep kept
+the index of every counted event. A correlation alert with such a part names every
+index its member rules name.
+
+An example. A rule counts failed sign-ins by user over every index and fires at six.
+alice has three in the index `secret` and, a little later, five in `prod`. The alert
+keeps her five newest events, all from `prod`, and names `prod` and `secret`. A role
+that reads `prod` only is not shown the alert: its count and the addresses in its
+title were made from events in `secret` as well.
+
+Alerts that an earlier version opened from a rule counted at ingest, or from a check of
+past data, name the indexes of their sample events alone, which can be too few. They
+are not changed by an upgrade: such an alert has no `indexes_from` in its `provenance`,
+and it is shown as before. The alerts of a live rule that was run as a search already name every
+index the search went over. An alert with no `provenance` at all (one that Trailgrep
+raised about itself) stays hidden from every caller whose scope is limited.
+
 ### Alerts of a rule that changes its events
 
 The rules above read the sample events as they are stored: a mask is a path in the
@@ -384,9 +419,11 @@ made is withheld from a caller with masks.
 | [Cases](../triage/cases.md) | A case is shown only when the caller may see **every** linked alert and **every** pinned event in full, with nothing withheld. Otherwise it answers 404 and is left out of lists and counts. Linking an alert needs that alert in full. Notes and tasks are written by people; `cases:read` grants them |
 | Home, `GET /v1/home` | Open alerts, alerts per day and the top entities are counted alert by alert, so a number on Home never says more than the alert list does. The open alerts are counted over every open alert, however many of them the caller may not see, so Home says no less than the list either. The count stops only after 100,000 open alerts (`TRAILGREP_HOME_OPEN_ALERT_SCAN`, 1,000 to 10,000,000). Then `alerts.open_truncated` is `true`, the numbers are lower bounds, and the "needs attention" item stays and says that not every open alert was counted. The alerts of the last 14 days and the top entities are made from the newest 5,000 alerts (`TRAILGREP_HOME_ALERT_SCAN`, 1,000 to 10,000,000); with more, the panel says `truncated` |
 | Numbers beside a rule: the rule list, a rule's page, `GET /v1/rules/noise`, `GET /v1/rules/health` | Alerts in seven days, alerts per day, the last time the rule fired and the false-positive share count only the alerts the caller may see. A rule whose alerts are all hidden reads as one that has not fired |
+| [System health](../operations/health.md): `GET /v1/health/rules`, `GET /v1/health`, `GET /v1/health/history`, `GET /v1/status` | The rules check is made again for the caller from the alerts they may see: the alerts of a rule, the last time it fired, whether it is noisy and whether it never fired, in `GET /v1/health/rules` and in `rules.never_fired` of `GET /v1/status`. Where the check is shown in brief, among the parts of `GET /v1/health` and in the history, its words leave out how many rules never fired and how many are noisy, because those were counted over every alert. Errors and slow runs are told to everyone |
+| [Metrics](../operations/metrics.md), `GET /metrics` | Refused with status 403 and `"reason": "data_scope"`. The page counts the alerts and the events of the whole server, so beside `settings:read` it needs a data scope that hides nothing. A monitoring system reads it with the metrics token |
 | [Audit log](audit.md), `GET /v1/audit` and a search of `_audit` | Needs `audit:read`. The audit event of an alert names it by its rule and its id and says what was done to it. It never holds the title, the group values, the summary fields, the sample events or the notes, for any reader. The audit event of a case leaves out the events pinned to it |
 | Index list, `GET /v1/indexes` | For an index the role reads through a restriction filter, `events`, `earliest_at` and `latest_at` are counted by searches run as the caller, `size_bytes` is null and `pending_deletion_events` is 0. The engine's own figures are for the whole index |
-| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 for a caller whose roles hide rows or fields of the index. The answer is the same whatever the filter matches, and nothing is counted first |
+| [Deleting events](data-lifecycle.md) | A deletion and its preview are refused with status 403 for a caller whose roles hide rows or fields of the index. The answer is the same whatever the filter matches, and nothing is counted first. The list of an index's deletions, `GET /v1/indexes/{name}/deletions`, is refused in the same way: a deletion keeps its filter and its count. A deletion that does not finish is listed in the health answer and on Home only for a caller who reads the whole index |
 | [Entity pages](../triage/entities.md) | Events come from searches run as the caller. Fields the role masks are left out of the entity's own queries. Related alerts and cases follow the rows above |
 | [MCP tools](../ai/tools.md) | Tools read events only through searches run as the caller. The alert and case tools use the alert rules above; a hidden alert is reported as not found |
 | [AI analyst](../ai/ai-analyst.md) | Triage of an alert the caller may not see answers 404. With the in-process backend, every tool call of a run is made as the caller who started it. With the hosted backend, the agent calls the tools with its own API key, so the role of that key is the limit, not the role of the person who asked |
@@ -405,8 +442,25 @@ says so.
 
 The output of a run holds what one account's scope let through. Each kept run records a
 name for that scope: a hash of its index patterns, filters and masks, without role
-names. A caller reads the output when their own scope is not limited, or when it is the
-same scope. Every run in the API carries `readable`. When it is `false`, `download` is
+names, and the built-in indexes (`_audit`, `_usage`, `_detections`) the account could
+read. A caller reads the output in one of two cases:
+
+- Their scope is the same scope.
+- Their scope is not limited, and they read every built-in index that the account
+  the run was made as could read. `*` reaches no built-in index, so this is about
+  permissions: a run made by an administrator, who holds `audit:read`, `usage:read`
+  and `alerts:read`, is read only by a caller who holds all three, whatever index the
+  report reads. A `reader` or an `analyst` holds `alerts:read` alone and does not read
+  it. They read the runs of an account that holds no more than they do, so let such an
+  account own a report that is made for them (take ownership), or let them run it.
+
+A run that was kept before runs recorded the built-in indexes does not say which of
+them it may hold. It is read by the same scope, and otherwise only by a caller who is
+not limited and holds all three permissions. Nothing is rewritten in the kept runs. A
+kept check of past data (`GET /v1/rules/backtest`) follows the same rule, and answers
+404 for a check the caller may not read.
+
+Every run in the API carries `readable`. When it is `false`, `download` is
 `null`, `not_readable_reason` says whose access the run was made with, and the download
 route answers 403 with the code `run_not_readable`.
 
@@ -434,7 +488,7 @@ When Trailgrep cannot tell whether a caller may see something, the answer is no.
 | The rule's query changed a field that the caller's restriction filter reads | The alert is not shown |
 | A caller whose scope cannot be read | Reads no index |
 | A scope that does not say which roles it is made of | Limited: it is never taken for one that reads everything |
-| A report run that does not say what scope it was made with | Readable only by callers who are not limited |
+| A report run or a kept check of past data that does not say what scope it was made with, or which built-in indexes its account could read | Readable only by callers who are not limited and hold `audit:read`, `usage:read` and `alerts:read` |
 | Rows the server kept for a caller whose scope has changed since they were read: a query job, a result an agent pages through | Dropped, never shown |
 | A permission name the code does not know | Refused for everyone, administrators included |
 

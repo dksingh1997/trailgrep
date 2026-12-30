@@ -186,7 +186,10 @@ between. A setting that was deleted since you read it also answers `version_conf
 and is not created again from the old copy. A setting that is not stored yet (`GET`
 answers 404) is at version 0: `{"value": ..., "version": 0}` stores the first value
 only while there is still none. `GET /v1/alerts/sla` and `PUT /v1/alerts/sla`, which
-read and write the setting `alert_sla`, hand out and take the same version.
+read and write the setting `alert_sla`, hand out and take the same version. So do
+`GET` and `PUT /v1/usage/budget` (the ingest budget, which `PUT` replaces as a whole)
+and `GET` and `PUT /v1/playbooks/settings` (the off switch for response actions and
+the approval expiry): their answers carry `version`, 0 while nothing was ever saved.
 
 ## Events are different
 

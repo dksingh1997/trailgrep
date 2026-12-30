@@ -10,7 +10,8 @@ mode is there (`trailgrep.sqlitefile.wal_mode`).
 
 Four files are opened this way and are tested alike: the runtime state of the
 connections, the state of the detect service, the record of ingested objects and the
-positions of the stream readers.
+positions of the stream readers. The metadata store asks through the same function,
+and the last test keeps it the one place that asks.
 
 Two real processes are used in two ways. In the first, both stand at a barrier right
 before their request for WAL mode and are let go together, on a new file each round.
@@ -22,6 +23,7 @@ one has been refused once.
 
 import fcntl
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -33,6 +35,7 @@ import trailgrep
 from trailgrep.connections.state import RuntimeState
 from trailgrep.detect.state import DetectState
 from trailgrep.ingest.state import SqliteFileState
+from trailgrep.store import Store
 from trailgrep.streams.state import SqliteStreamState
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(trailgrep.__file__)))
@@ -414,3 +417,51 @@ def test_a_database_in_memory_is_opened_as_before(helper):
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "memory"
     conn.close()
     SqliteFileState(":memory:").close()
+
+
+# --- the metadata store, and whoever opens a database next ------------------------------
+
+
+def test_the_metadata_store_opens_while_another_process_puts_its_database_in_wal_mode(
+        tmp_path, monkeypatch, holder):
+    path = str(tmp_path / "trailgrep.db")
+    other = holder(path)
+    refused = at_the_first_refusal(monkeypatch, other.make_the_change)
+    with Store(path) as store:                  # must not fail
+        assert store.create("roles", {"name": "night-shift", "permissions": []}).id \
+            == "night-shift"
+    assert refused == ["database is locked"]
+    assert journal_mode(path) == "wal"
+
+
+def test_the_metadata_store_asks_for_as_long_as_its_busy_timeout_and_then_fails(
+        tmp_path, monkeypatch, helper):
+    """The store waits for another writer as long as its `busy_timeout` says, and for
+    WAL mode it asks for the same time, in the same short steps as the state files."""
+    clock = Clock()
+    monkeypatch.setattr(helper, "time", clock)
+    path = str(tmp_path / "trailgrep.db")
+    held = sqlite3.connect(path, isolation_level=None)
+    held.execute("BEGIN IMMEDIATE")                     # and never lets go
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        Store(path, busy_timeout=2.0)
+    held.close()
+    assert 1.9 < sum(clock.pauses) < 2.1
+    assert len(clock.pauses) > 30 and max(clock.pauses) <= 0.05
+
+
+def test_wal_mode_is_asked_for_in_one_place():
+    """A module that asks SQLite itself is refused beside another process, the way the
+    four state files were while only the metadata store asked again. So nothing in the
+    package asks but the one function, and what is learnt about the request later is
+    changed there for every file."""
+    asks = re.compile(r"journal_mode\s*=\s*wal", re.IGNORECASE)
+    package = os.path.dirname(os.path.abspath(trailgrep.__file__))
+    asking = []
+    for folder, _folders, names in os.walk(package):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as source:
+                    if asks.search(source.read()):
+                        asking.append(os.path.relpath(os.path.join(folder, name), package))
+    assert sorted(asking) == ["sqlitefile.py"]

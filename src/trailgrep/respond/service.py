@@ -17,7 +17,9 @@ is cancelled before its next step. Dry runs still work.
 On every tick the service:
 
 1. expires runs that have waited for approval longer than the approval expiry,
-2. picks up runs that a stopped server left in progress (see `Engine.recover`), and
+2. picks up runs that a stopped server left in progress: runs that nobody has touched
+   for `STALE_SECONDS` (see `Engine.hand_on`; a step that is on its way keeps its run
+   touched), and
 3. starts each enabled playbook with `trigger: alert` once for every open alert that
    matches it, was raised after the playbook was last saved, and is at most an hour
    old. Such a run is requested by the system, so its high-risk steps wait for a person.
@@ -39,13 +41,12 @@ from . import model
 from . import templates as shipped
 from .actions import list_actions
 from .engine import (DEFAULT_EXPIRY_HOURS, MAX_EXPIRY_HOURS, MIN_EXPIRY_HOURS, OPEN_STATUSES,
-                     SWITCH, Engine)
+                     STALE_SECONDS, SWITCH, Engine)
 from .runs import RunsMixin, principal_of, who
 
 NAME = "respond"
 TICK_SECONDS = 30
 LOOKBACK_SECONDS = 3600
-STALE_SECONDS = 180
 RUNS_WINDOW_DAYS = 30
 
 
@@ -174,10 +175,12 @@ class RespondService(RunsMixin):
         return self.engine.switched_on()
 
     def settings(self) -> Dict[str, Any]:
+        version = self.app.store.setting_version(SWITCH)        # before the value is read
         value = self.app.store.get_setting(SWITCH, None)
         value = value if isinstance(value, dict) else {}
         return {"enabled": value.get("enabled") is not False, "reason": value.get("reason"),
                 "changed_by": value.get("changed_by"), "changed_at": value.get("changed_at"),
+                "version": version,
                 "approval_expiry_hours": self.engine.expiry_hours(),
                 "waiting_for_approval": self.app.store.count(
                     "playbook_runs", {"status": "pending_approval"})}
@@ -186,8 +189,18 @@ class RespondService(RunsMixin):
         """Change the playbook settings: the off switch (`enabled`, with an optional
         `reason`) and how long a run may wait for approval (`approval_expiry_hours`, 1 to
         720). Off takes effect before the next step of any run; a request that is
-        already on its way is not recalled. A key that is not sent keeps its value."""
+        already on its way is not recalled. A key that is not sent keeps its value.
+
+        What is kept is read in the store transaction that writes, so it is what is
+        stored at that moment: a change of the expiry that was on its way when the
+        switch was turned off leaves it off. With `version` (the one `settings` gave)
+        nothing is written unless the settings are still at that version."""
         known = ("enabled", "reason", "approval_expiry_hours")
+        if isinstance(changes, dict) and "version" in changes:
+            changes = dict(changes)
+            version = changes.pop("version")
+        else:
+            version = None
         if not isinstance(changes, dict) or not changes:
             raise ApiError.bad_request("Send at least one of: %s." % ", ".join(known))
         for key in changes:
@@ -198,6 +211,11 @@ class RespondService(RunsMixin):
         if "enabled" not in changes and "approval_expiry_hours" not in changes:
             raise ApiError.bad_request("reason goes with enabled; send enabled as well.",
                                        field="reason")
+        with self.app.store.transaction():
+            return self._configure(request, changes, version)
+
+    def _configure(self, request: Any, changes: Dict[str, Any], version: Any) -> Dict[str, Any]:
+        """`configure`, inside its transaction."""
         current = self.app.store.get_setting(SWITCH, None)
         value = dict(current) if isinstance(current, dict) else {}
         principal = principal_of(request)
@@ -221,7 +239,7 @@ class RespondService(RunsMixin):
             value["approval_expiry_hours"] = hours
             detail["approval_expiry_hours"] = hours
         value.update({"changed_by": who(principal)["name"], "changed_at": self.engine.stamp()})
-        self.app.store.set_setting(SWITCH, value, actor=principal)
+        self.app.store.set_setting(SWITCH, value, actor=principal, version=version)
         self.app.audit(request, "respond.switch", {"kind": "setting", "id": SWITCH}, detail)
         return self.settings()
 
@@ -261,16 +279,13 @@ class RespondService(RunsMixin):
                 self.app.log("respond: run %s could not be expired: %s: %s"
                              % (record.id, type(err).__name__, err))
         for record in store.list_all("playbook_runs", {"status": ["running", "approved"]}):
-            try:
-                idle = now - parse_timestamp(str(record.body.get("touched_at")
-                                                 or record.body.get("requested_at")))
-            except (ValueError, TypeError):
-                idle = STALE_SECONDS
-            if idle < STALE_SECONDS or self.engine.is_active(record.id):
+            if not self.engine.untouched(record.body, now) \
+                    or self.engine.is_active(record.id):
                 continue
             try:
-                self.engine.recover(record.id, system)
-                out["recovered"] += 1
+                # Asked again inside the write: what was read above may be old by now.
+                if self.engine.hand_on(record.id, system, now) is not None:
+                    out["recovered"] += 1
             except Exception as err:  # noqa: BLE001 - one bad run must not stop the timer
                 self.app.log("respond: run %s could not be picked up: %s: %s"
                              % (record.id, type(err).__name__, err))

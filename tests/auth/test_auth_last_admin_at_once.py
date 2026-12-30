@@ -49,21 +49,8 @@ def people(admin, member):
     return member("mona@example.com", "people")
 
 
-def code(answer):
-    """(status, error code) of an answer, from this process or from another."""
-    if isinstance(answer, race.Answer):
-        return (answer.status, answer.code)
-    return (answer.status, flow.error_code(answer))
-
-
-def usable(app):
-    """Who administers the workspace by the product's own rule: the accounts with the
-    `admin` role that somebody can act as."""
-    return sorted(record.body["username"] for record in app.auth.firstrun.administrators())
-
-
 def one_is_left(app, among=(ADMIN, BEA)):
-    left = usable(app)
+    left = race.usable(app)
     assert len(left) == 1 and left[0] in among, left
     assert app.auth.setup_required() is False
     return left[0]
@@ -90,35 +77,12 @@ WAYS = [demote, disable, delete]
 REFUSED = {"demote": (403, "forbidden"), "disable": GONE, "delete": GONE}
 
 
-def at_once(app, monkeypatch, routes, first, second):
-    """Send two requests, each `(client, (method, path, body))`, on two threads that
-    meet at the door of the store transaction of their handlers. Returns the answers
-    as {"first": ..., "second": ...}."""
-    met = race.together(monkeypatch, app.store, routes)
-    answers = race.both({"first": lambda: first[0].send(*first[1]),
-                         "second": lambda: second[0].send(*second[1])})
-    assert sorted(met) == ["first", "second"]
-    return answers
-
-
-def in_two_processes(app, tmp_path, routes, first, second):
-    """The same through two real server processes on the data directory of `app`."""
-    one = race.in_a_process(app, tmp_path, first[0], *first[1], handler=routes)
-    two = race.in_a_process(app, tmp_path, second[0], *second[1], handler=routes)
-    answers = race.both_processes(one, two)
-    return {"first": answers[0], "second": answers[1]}
-
-
-def outcome(answers):
-    return sorted(code(answer) for answer in answers.values())
-
-
 # --- the two administrators take each other away ----------------------------------------
 
 
 def test_two_administrators_who_demote_each_other_at_once_leave_one(app, admin, bea,
                                                                     monkeypatch):
-    answers = at_once(app, monkeypatch, "update_user",
+    answers = race.at_once(app, monkeypatch, "update_user",
                       (admin, ("PATCH", "/v1/users/%s" % bea.user_id,
                                {"roles": ["analyst"]})),
                       (bea, ("PATCH", "/v1/users/%s" % admin.user_id,
@@ -126,9 +90,9 @@ def test_two_administrators_who_demote_each_other_at_once_leave_one(app, admin, 
 
     # The one whose turn came second is no administrator any more by then: the right
     # to manage users is asked again with the write lock held, and is gone.
-    assert outcome(answers) == [DONE, (403, "forbidden")], outcome(answers)
+    assert race.outcome(answers) == [DONE, (403, "forbidden")], race.outcome(answers)
     left = one_is_left(app)
-    assert code(answers["first" if left == ADMIN else "second"]) == DONE
+    assert race.code(answers["first" if left == ADMIN else "second"]) == DONE
 
 
 def mutual(app, one, two, answers):
@@ -136,15 +100,16 @@ def mutual(app, one, two, answers):
     and the other request was refused because its caller was gone by its turn."""
     left = one_is_left(app)
     won, lost, way = ("first", "second", one) if left == ADMIN else ("second", "first", two)
-    assert code(answers[won]) == DONE, outcome(answers)
-    assert code(answers[lost]) == REFUSED[way.__name__], (way.__name__, outcome(answers))
+    assert race.code(answers[won]) == DONE, race.outcome(answers)
+    assert race.code(answers[lost]) == REFUSED[way.__name__], (
+        way.__name__, race.outcome(answers))
 
 
 @pytest.mark.parametrize("one", WAYS)
 @pytest.mark.parametrize("two", WAYS)
 def test_each_of_two_administrators_takes_the_other_away_at_once(app, admin, bea, one, two,
                                                                  monkeypatch):
-    answers = at_once(app, monkeypatch, USER_ROUTES,
+    answers = race.at_once(app, monkeypatch, USER_ROUTES,
                       (admin, one(bea.user_id)), (bea, two(admin.user_id)))
     mutual(app, one, two, answers)
 
@@ -158,12 +123,12 @@ def test_someone_else_takes_both_administrators_away_at_once(app, admin, bea, pe
                                                              one, two, monkeypatch):
     """Mona stays allowed whichever request is first, so the second one gets as far as
     the look for another administrator, and that look refuses it."""
-    answers = at_once(app, monkeypatch, USER_ROUTES, (people, one(admin.user_id)),
+    answers = race.at_once(app, monkeypatch, USER_ROUTES, (people, one(admin.user_id)),
                       (race.on(app, people), two(bea.user_id)))
 
-    assert outcome(answers) == [DONE, LAST], outcome(answers)
+    assert race.outcome(answers) == [DONE, LAST], race.outcome(answers)
     left = one_is_left(app)
-    assert code(answers["second" if left == ADMIN else "first"]) == DONE
+    assert race.code(answers["second" if left == ADMIN else "first"]) == DONE
     # nobody who is left could have given the role back
     assert people.patch("/v1/users/%s" % people.user_id, {"roles": ["admin"]}).status == 403
 
@@ -177,11 +142,11 @@ def test_a_person_stays_when_a_service_account_is_an_administrator_too(app, admi
     assert admin.post("/v1/service-accounts/%s/keys" % account.json_body()["id"],
                       {"name": "ops"}).status == 201
 
-    answers = at_once(app, monkeypatch, USER_ROUTES, (people, delete(admin.user_id)),
+    answers = race.at_once(app, monkeypatch, USER_ROUTES, (people, delete(admin.user_id)),
                       (race.on(app, people), demote(bea.user_id)))
 
-    assert outcome(answers) == [DONE, LAST], outcome(answers)
-    left = usable(app)
+    assert race.outcome(answers) == [DONE, LAST], race.outcome(answers)
+    left = race.usable(app)
     assert len(left) == 2 and "ops" in left and (ADMIN in left or BEA in left), left
 
 
@@ -215,7 +180,7 @@ def key_owners(tmp_path, clock):
     mona = Client(app)
     assert mona.login("mona@example.com").status == 200
     mona.user_id = made.json_body()["id"]
-    assert usable(app) == ["admin", "ops"]
+    assert race.usable(app) == ["admin", "ops"]
     yield app, owner, ops, mona
     app.close()
 
@@ -256,10 +221,10 @@ def test_two_keys_that_revoke_each_other_at_once_leave_one_that_works(key_owners
                                                                       monkeypatch):
     app, owner, ops, mona = key_owners
 
-    answers = at_once(app, monkeypatch, KEY_ROUTES, (owner, way(ops)), (ops, way(owner)))
+    answers = race.at_once(app, monkeypatch, KEY_ROUTES, (owner, way(ops)), (ops, way(owner)))
 
     # The key whose turn came second is revoked by then, and is not let through.
-    assert outcome(answers) == [DONE, GONE], outcome(answers)
+    assert race.outcome(answers) == [DONE, GONE], race.outcome(answers)
     a_key_works(app, owner, ops)
 
 
@@ -271,10 +236,10 @@ def test_someone_else_takes_both_key_owners_away_at_once(key_owners, one, two,
     or is deleted: one administrator with a key that works is left."""
     app, owner, ops, mona = key_owners
 
-    answers = at_once(app, monkeypatch, KEY_ROUTES, (mona, one(owner)),
+    answers = race.at_once(app, monkeypatch, KEY_ROUTES, (mona, one(owner)),
                       (race.on(app, mona), two(ops)))
 
-    assert outcome(answers) == [DONE, LAST], outcome(answers)
+    assert race.outcome(answers) == [DONE, LAST], race.outcome(answers)
     a_key_works(app, owner, ops)
 
 
@@ -286,7 +251,7 @@ def test_two_processes_each_administrator_takes_the_other_away(app, admin, bea, 
                                                                tmp_path):
     """Each administrator takes the other away, each through a server process of its
     own. What takes turns is the write lock of the database file."""
-    answers = in_two_processes(app, tmp_path, USER_ROUTES,
+    answers = race.in_two_processes(app, tmp_path, USER_ROUTES,
                                (admin, way(bea.user_id)), (bea, way(admin.user_id)))
     mutual(app, way, way, answers)
 
@@ -294,20 +259,20 @@ def test_two_processes_each_administrator_takes_the_other_away(app, admin, bea, 
 @pytest.mark.parametrize("way", WAYS)
 def test_two_processes_someone_else_takes_both_away(app, admin, bea, people, way,
                                                     tmp_path):
-    answers = in_two_processes(app, tmp_path, USER_ROUTES,
+    answers = race.in_two_processes(app, tmp_path, USER_ROUTES,
                                (people, way(admin.user_id)), (people, way(bea.user_id)))
 
-    assert outcome(answers) == [DONE, LAST], outcome(answers)
+    assert race.outcome(answers) == [DONE, LAST], race.outcome(answers)
     one_is_left(app)
 
 
 def test_two_processes_two_keys_revoke_each_other(key_owners, tmp_path):
     app, owner, ops, mona = key_owners
 
-    answers = in_two_processes(app, tmp_path, KEY_ROUTES,
+    answers = race.in_two_processes(app, tmp_path, KEY_ROUTES,
                                (owner, revoke(ops)), (ops, revoke(owner)))
 
-    assert outcome(answers) == [DONE, GONE], outcome(answers)
+    assert race.outcome(answers) == [DONE, GONE], race.outcome(answers)
     a_key_works(app, owner, ops)
 
 
@@ -317,8 +282,8 @@ def test_two_processes_someone_else_takes_both_key_owners_away(key_owners, one, 
                                                                tmp_path):
     app, owner, ops, mona = key_owners
 
-    answers = in_two_processes(app, tmp_path, KEY_ROUTES,
+    answers = race.in_two_processes(app, tmp_path, KEY_ROUTES,
                                (mona, one(owner)), (mona, two(ops)))
 
-    assert outcome(answers) == [DONE, LAST], outcome(answers)
+    assert race.outcome(answers) == [DONE, LAST], race.outcome(answers)
     a_key_works(app, owner, ops)

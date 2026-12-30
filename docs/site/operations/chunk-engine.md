@@ -236,8 +236,34 @@ What the engine does about it:
   and the engine is asked again before anything is sent a second time. In a folder
   the call reads the commit records and removes its segment with the lock of the
   index held, so that no record can come to name the segment between the two; it
-  does not wait for the lock, and removes nothing when another writer has it. In a
-  bucket a writer of new events takes no lease, and this last step is not closed.
+  does not wait for the lock, and removes nothing when another writer has it. A
+  segment that is no longer there counts as taken back only in a folder that holds
+  no commit record: where there is one, a merge may have taken the segment in.
+- **In a bucket that writer deletes nothing while the index may be there.** A lock
+  does not close this in a bucket, because a request can be carried out after its
+  sender gave up: the one that deletes the segment, and another machine's commit
+  record. So the call takes its index for deleted only from an answer that came:
+  `index.json` holds the mark a deletion leaves, or the settings of another index.
+  Then it removes what it wrote and says "send them again". When it is told that
+  there is no `index.json`, it takes the lease of the index, without waiting for
+  it, and writes that mark with a write the bucket carries out only when nothing
+  has the name. Carried out, there were no settings: the index is gone. Refused,
+  the settings are there, whatever the reads said: the call deletes nothing and
+  says that it does not know, with status 503. It says the same when another
+  machine holds the lease. A store that cannot write on a condition leaves no mark
+  when an index is deleted. There the call takes the lease, reads the commit
+  records and removes what none of them names, and a segment that is no longer
+  there counts as taken back only when no commit record is left. That is a check
+  and not a guarantee, as the lease is on such a store.
+- **Asked about an index that is not there, the engine takes back before it
+  answers.** `trailgrep collect`, a connection and an ingest node ask what became
+  of a batch whose call did not know. When the index is not there, the engine takes
+  back what that call wrote, as the two entries above say, and answers "not stored"
+  only when nothing is left. Until then it answers that it does not know. That can
+  last where a deleted index left a commit record behind and no mark: in a folder
+  that was not removed with its index, and on a store that cannot write on a
+  condition. Create the index again, or remove what is left of it, and the answer
+  is "not stored".
 - **A segment whose rename answers with an error is looked for.** A segment is
   written under a temporary name and renamed. When the rename answers with an error,
   the files say what happened. The segment is stored when the file that was written
@@ -247,6 +273,16 @@ What the engine does about it:
   are stored. With receipts the reservation keeps such a segment out of the index,
   and the call fails plainly. With the index in a bucket, a segment without a
   receipt whose request failed is asked for in the same way.
+- **"Not stored" is said of such a segment on a proof, and not because it is not
+  there.** Asked again, the engine says "stored" when the segment is part of the
+  index. It says "not stored" in two cases. In a folder, the temporary file of the
+  write is still there: a rename that was carried out leaves none, and the engine
+  removes the file so that nothing can be renamed later. In a folder and in a
+  bucket, no commit record was written since the writer last read or wrote one: a
+  segment leaves an index only by a merge, a deletion or retention, and each of
+  them writes a record. The engine asks for the next record by its name before it
+  believes that. Without such a proof it goes on answering that it does not know.
+  "Limits" at the end of this page says what you see then.
 - **"No such file" for the settings of an index is asked again before it is
   believed.** The file `index.json` is what makes a folder an index. When the
   engine is told that it is not there, or that the folder of the index or the
@@ -254,7 +290,10 @@ What the engine does about it:
   and each time it lists the folder that would hold what it asked for. It takes
   "there is no such index" only from three such answers in a row and no listing
   that shows the file. An error on one of these looks is asked again in the same
-  way. When three looks have not settled it, the call fails and says so, and
+  way. A file that the last look lists and did not find is asked for once more: it
+  may have been made between the question and the listing, as the settings of an
+  index are when several processes create it together. When the looks have not
+  settled it, the call fails and says so, and
   nothing is concluded: a search does not answer, nothing is merged, created or
   deleted, and an ingest that asks what became of a batch is told that it cannot be
   told yet, so the batch is not sent again. With the index in a bucket the settings
@@ -274,13 +313,57 @@ What the engine does about it:
   the name; in a bucket they are written only when none are there. A creator that
   finds settings in place takes back the commit record it wrote, leaves every other
   file alone and goes on with the index that is there: its call answers as it does
-  for an index that exists, and what it stores next is stored in that index. A
-  store that cannot write on a condition (none of the built-in ones) is looked at
-  before the write instead, which is a check and not a guarantee.
-- **"No such file" for the lock of an index is checked against its settings.** The
-  lock is a file in the folder of the index, so that answer means that the folder
-  is gone. When the settings are there all the same, the call fails with an error
-  that is not "no such index", and changes nothing.
+  for an index that exists, and what it stores next is stored in that index.
+- **In a bucket the first settings are written on the mark their creator knows.**
+  A deleted index leaves a mark under the name of its settings, and the settings of
+  the next index of that name are written on it. A creator that finds a commit
+  record and no settings takes the record for what an unfinished creation left: it
+  puts a mark of its own there, so that a late request of that creation is refused,
+  and removes the record. A creator keeps the mark it found or wrote when it had
+  cleared the place, and writes its settings on that one and on no other. When its
+  write is refused it looks at what is there, and once more when the write on the
+  mark is refused too. Settings there: it goes on with that index. A mark it does
+  not know, or a look that fails: the creation starts over, as the entry after the
+  next one says.
+- **"No such file" for the lock of an index is asked again before it is believed.**
+  The lock is a file in the folder of the index, and opening it makes it, so that
+  answer says that the folder is gone. It is asked again as the settings are, three
+  times in all, and believed only when the folder that holds all indexes does not
+  list the folder of the index either. An error is asked again in the same way.
+  When the answer stands and the settings are there all the same, the call fails
+  with an error that is not "no such index", and changes nothing.
+- **A creation that is overtaken starts over.** Making an index is a look, a lock,
+  a first commit record and the settings, and the place can change between any two
+  of them: a deletion of an index of that name ends and takes the folder away,
+  another creator gets there first, the lease of this one ends. None of that is an
+  error of the call. It starts again from the look, three times in all, and ends
+  with the index that is there, its own or the one it found. When every start was
+  overtaken, the call fails with status 503 and `was not created`, says what
+  happened the last time, and nothing of it is an index: run it again.
+- **The first commit record of a creator takes no number from the index.** A
+  creator writes its first commit record before its settings. The record has the
+  number of the newest record that is stored, and 1 when there is none. Its name
+  also carries the index of this creator, so it takes the name of no other record.
+  A creator that finds the settings of another one takes its record back.
+- **A store that cannot write on a condition is looked at before and after the
+  first settings.** None of the built-in stores is one: it is a store of your own
+  without a write that is done only when nothing has the name. There the first
+  settings are written as the lease of such a store is taken. The engine looks,
+  writes, waits for the settle time of that lease, 0.3 seconds, and looks again.
+  Each look asks as the settings are asked for, and one that fails ends the call
+  with nothing written over. A creator that finds the settings of another one, at
+  either look, goes on with that index. One that finds its own looks whether its
+  first commit record is still stored, and stores it again when another creator
+  cleared it away as a leftover. One that finds nothing after its write starts
+  over: a deletion took the settings away. This leaves one index that both
+  creators have, as long as neither is held up for longer than those 0.3 seconds
+  between a look and the write that follows it. That is as far as the lease of such
+  a store holds too. A creator that is held up for longer writes last, and its
+  settings stand. The other one has been told that it made the index. From its
+  next call on it works with the index that is there, and events it stored before
+  that are not read any more. A request of a deletion that arrives after the second
+  look takes the settings of the index that was made since. Where two machines can
+  create the same index, use a store that writes on a condition.
 - **A name that is listed twice is one file.** A folder can list a name twice while
   files are added and removed. A segment that was listed twice was read twice: a
   count gave 15 for 12 events and called the number exact. Now it is read once.
@@ -404,7 +487,9 @@ from 2 to 20; it is 3 when the variable is not set. `TRAILGREP_CHUNK_SETTINGS_PA
 sets how long the engine waits before it asks again after an answer that settled
 nothing, from 0 to 5 seconds; it is 0.05 seconds when the variable is not set.
 Answers that agree follow each other at once, so asking for an index that is not
-there costs a few calls and no wait. Both are read when a process starts.
+there costs a few calls and no wait. Both are read when a process starts. The first
+also says how many times the lock of an index is asked for, and how many times a
+creation that is overtaken starts.
 
 Until 30 December 2026 the writer looked once. It took the answer to mean that its
 publication had been cancelled, asked the engine what had become of it, and that
@@ -435,6 +520,17 @@ moment before. And in an index without receipts, a segment whose rename was carr
 out and answered with an error was reported as not written: the batch was sent again
 and its events were there twice.
 
+Two more were found in a bucket, by tests that let a second machine act between two
+requests of the writer, and were not seen to happen. A writer that was told that the
+settings were not there deleted its segment after the other machine had named it in
+a commit record, and every search of the index failed with `the index ... is
+damaged` until `trailgrep engine repair` was run. And a segment that two merges of
+the other machine had taken in and removed counted as taken back, because a request
+to delete does not say whether the object was there: the batch was sent again and
+its events were there twice. Until then, too, the engine never answered "not stored"
+about a write into an index without receipts that could not see what became of its
+segment, and that batch stayed pending for as long as the index was there.
+
 Until 30 December 2026 one "no such file" for `index.json` was also taken as it
 came, as "there is no such index" or as "the index is empty". A search of an index
 with stored events answered that it holds none and called the count exact. An
@@ -463,6 +559,25 @@ moment`, an error for something it could not have avoided. And a merge, a repair
 change of retention and a deletion of events answered "no such index" when only the
 lock file was said not to be there. This was found by tests that put the second
 creator between the steps of the first. It was not seen on a real deployment.
+
+Six more were closed the same day. They were found by tests that put a second
+creator, the end of a deletion or one wrong answer between two steps of a creation,
+and none was seen on a real deployment. A creation that met the end of a deletion
+of the same name failed with `index ... not found`. One whose lease ended, or that
+found the settings of another creator while it cleared the place, failed with `was
+rewritten by another writer`. The first commit record of a creator had the number
+after the newest one: the record of a creator that came too late stood for a moment
+with the next number of the index of the other one, a commit at that moment took
+the number after it, and a reader that asks for the record after the one it has
+would have taken the older one for the newest. In a bucket a creator whose commit
+record had been cleared away by another one wrote its settings on the mark that was
+to keep them out, and the index had settings and no commit record. One whose write
+was refused by a mark it had not seen, or that could not read what had refused it,
+answered as for an index that exists when there was none; an index of that name
+that had been deleted before was all it took. On a store that cannot write on a
+condition the one look before the first settings was taken for "nothing there" when
+it failed, and nothing looked after the write. And one "no such file" for the lock
+of an index was believed as it came.
 
 The last four changes of the list were made after tests that change what a folder
 or a bucket lists: one listing that shows a name twice, does not show a segment or a
@@ -1026,6 +1141,98 @@ receipt is no proof and its segment is kept in the index as before.
 > segment is the one of the first run. The line under the last table is from a run
 > made the same way on 30 December 2026.
 
+### When what is stored can be read in two ways
+
+A copy of an index can hold more than the index held at any one moment (see "Backup"
+below). The engine sorts most of that out by itself. In two cases it cannot: what is
+stored fits two different indexes, and nothing in it says which of them is yours.
+`trailgrep engine repair` then changes nothing, whatever options you gave it. It
+says what it found and what you can choose, and ends with status 1.
+`trailgrep engine verify` does not pass such an index:
+
+```text
+INDEX  EVENTS  SEGMENTS  CHUNKS  UNRESOLVED  STATUS  DIAGNOSTIC
+main   7       1         1       1           FAILED  Can be read in two ways. Run engine repair to see why.
+```
+
+The health check of the engine fails as well, because it runs the same
+verification.
+
+**The commit record is older than a segment that is stored.** The copy holds an older
+commit record and the merged segment of a newer one, and not the newer record:
+
+```text
+main: chunk engine: what is stored of the index main can be read in more than one way, so it was not repaired. Nothing was changed. The segment 001a2c8132ae8-4e7f3e3641a1 (15 events, written 2026-12-30 17:50:29Z) was written in the place of others that are no longer stored, and no commit record that is stored (commit.000000000002-46fbdb9373fa8c57) names it. A segment is removed only after a commit record names the one that took its place: a newer record named this segment and is not stored, or what it replaced was lost. By the record that is stored, the index is without events this segment holds, and may hold events that were deleted since. Put the newest commit record back from a copy. Or go on by what the segments say: move the commit records out of where the index is stored, and run trailgrep engine repair --index main --without-record. Or keep the index as the record has it: move this segment out, and run the command again.
+```
+
+The engine removes what a merge or a deletion replaced only after a commit record
+names the new segment. A stored segment whose sources are gone was therefore named
+by a record once. When the record that is stored does not name it, and the index
+lacks events that the segment holds, that record is not the last one the index had.
+You have three ways to go on:
+
+- Put the newest commit record back from a copy, when you have one.
+- Go on by what the segments say. Move the `commit.` files out of the folder of the
+  index (in a bucket, the `commit.` objects out of its prefix) and run
+  `trailgrep engine repair --index main --without-record`. In the run above that
+  gave the index of 15 events.
+- Keep the index as the record has it. Move the segment that the message names out
+  and run the command again. In the run above that is the index of 7 events.
+
+A sweep leaves such a segment where it is, however old it is.
+
+Until 30 December 2026 the engine read such a copy by the record it had and said
+nothing. A test copy of an index of 15 events answered 7, `trailgrep engine verify
+--deep` said ok, and `trailgrep engine repair` said that nothing was lost. An hour
+later the merged segment was removed as a rewrite that nobody had committed, and it
+was the only copy of the other 8 events. Where the segment that the older record
+names was not in the copy either, the command gave that segment up and left an index
+of no events beside a stored segment that held all 15.
+
+**Two segments hold the same events.** The commit record is lost. Beside the merged
+segment, the copy holds a segment from before that merge which was itself written
+in the place of another one, by a deletion or an earlier merge:
+
+```text
+main: chunk engine: what is stored of the index main can be read in more than one way, so it was not repaired. Nothing was changed. The segments 001a2c8132da0-3351f559f3b3 (7 events, written 2026-12-30 17:50:29Z) and 001a2c8132ec1-65cb416d0750 (15 events, written 2026-12-30 17:50:30Z) hold events that were first written in one and the same segment: one of them is from before a merge or a deletion that the other has in it, and a search of both returns those events twice. The commit record is lost, and the segments do not say which of the two is part of the index. Move the one that is not part of the index out of where the index is stored, and run the command again. The one that was written last is the index as it was last rewritten, unless that rewrite was never completed.
+```
+
+Each segment says which segments it was written in the place of, one step back and
+no further. The old segment here is two steps back, so no stored segment names it,
+and with the record gone nothing else does. Move one of the two out and run the
+command again.
+
+Until 30 December 2026 `trailgrep engine repair --without-record` took both. A test
+copy of an index of 15 events then answered 22 and said the count was exact, and
+`trailgrep engine verify --deep` said ok. `verify` also reports an index that such a
+repair left behind, whose commit record names both segments, and `repair` asks you
+the same question about it.
+
+What the engine still does not see:
+
+- A copy with an older commit record whose newer segments hold no event that the
+  index lacks by that record, for example because the newer record came from a
+  deletion. The copy is read as the index at the older record, with the events
+  that were deleted after it.
+- A copy with an older commit record in which every segment that record names is
+  stored, when the record and the newer segment were written by two machines and
+  the clock of the one that wrote the record was ahead by more than the time
+  between the two. The engine tells an older record from an old segment that a
+  copy put back by these two times. Where the record names a segment that is not
+  stored, no clock is asked.
+- Chunks from a writer older than the one that puts the id of the segment into the
+  number of each chunk. They do not say in which segment their events were first
+  written, so two segments made of them are not seen to hold the same events.
+
+> **Note** The messages come from two runs on 30 December 2026, each on an index of
+> 15 invented events in a scratch folder. For the first, the commit record and the
+> segment of the first 7 events were kept aside, two more batches were ingested and
+> merged, and the newest record was replaced with the one kept aside. For the
+> second, 4 of 11 events were deleted, the segment the deletion wrote was kept
+> aside, two more batches were ingested and merged, the kept segment was put back
+> and the commit record removed. The same cases are tested in a folder that is read
+> as a bucket; the commands were not run on a bucket.
+
 ### A segment without a receipt
 
 A search that finds a segment in its time range without a receipt or a commit
@@ -1135,7 +1342,7 @@ events it excluded.
 | none | `TRAILGREP_CHUNK_UNACKED_SECONDS` | `604800` | How long a segment of new events that has neither a receipt nor a void one is kept before the engine removes it, from 3,600 seconds to ten years. `trailgrep engine repair` counts such segments and takes them in or removes them. Read when a process starts |
 | none | `TRAILGREP_INGEST_RESOLVE_SECONDS` | `300` | How long `trailgrep collect`, a connection and an ingest node go on asking the engine what became of a batch whose ingest call could not tell, before they give up and leave the batch to the next run, from 0 to 86,400 seconds. `0` asks once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_CHECK_SECONDS` | `8` | How long an ingest call goes on asking whether the index is still the one it wrote its events for, when the store does not answer, from 0 to 600 seconds. After that the call fails and says that it cannot tell whether the events are stored |
-| none | `TRAILGREP_CHUNK_SETTINGS_LOOKS` | `3` | How many times the engine asks for the settings of an index, for its folder or for the folder of all indexes, before it takes "no such file" for "there is no such index", from 2 to 20. An error on such a look is asked again as often, and then the call fails. "Where the folder can be" on this page says what that guards against. Read when a process starts |
+| none | `TRAILGREP_CHUNK_SETTINGS_LOOKS` | `3` | How many times the engine asks for the settings of an index, for its folder, for its lock or for the folder of all indexes, before it takes "no such file" for "there is no such index", from 2 to 20. An error on such a look is asked again as often, and then the call fails. A creation of an index that is overtaken starts as many times. "Where the folder can be" on this page says what that guards against. Read when a process starts |
 | none | `TRAILGREP_CHUNK_SETTINGS_PAUSE` | `0.05` | How long the engine waits before it asks again after such a look settled nothing: an error, or "no such file" for a file that a listing shows. From 0 to 5 seconds. Answers that agree follow each other at once. Read when a process starts |
 | none | `TRAILGREP_CHUNK_LIST_SECONDS` | `0` | Bucket only. How long a listing of an index is used again. `0` lists for every search. A kept listing is checked before each search with two small requests, so a deletion, a retention run or a merge on another machine, and an index that was deleted and created again, are seen at once and only new events are seen up to this many seconds late |
 | none | `TRAILGREP_CHUNK_GRACE_SECONDS` | `300` | Bucket only. How long a segment that a merge replaced stays in the bucket |
@@ -1550,8 +1757,26 @@ Two things such a copy can still bring back, because nothing in it tells:
   index holds any of its events, so nothing says that it was ever replaced. With
   its receipt in the copy, its events are searched again. Without the receipt it is
   a segment without a receipt, which `trailgrep engine repair` counts.
-- **An older commit record without the newer one.** The copy is then the index as
-  it was at that record, when the segments the record names are in the copy too.
+
+  For deleted events the two commands now say so. They ask every deletion that
+  the index settings still list whether a segment holds events that match it and
+  were written before it. `trailgrep engine verify` then fails, with `Holds events
+  that were deleted. Make the deletion again.` in the row, and `trailgrep engine
+  repair` prints which deletion and how many events. Neither removes anything:
+  make the deletion again, and the events are gone. Without `--deep`, `verify`
+  asks only the segments that no commit record names yet, which is where a copy
+  leaves such a segment; run `trailgrep engine verify --deep` after a restore, so
+  that every segment is asked. A writer that needed more than two minutes from
+  its segment to its receipt, with a deletion in between, is reported the same
+  way. A deletion that the settings no longer list is not asked, and a search
+  does not ask at all: until the deletion is made again it finds these events.
+  Expired events are not reported: the next retention run removes them.
+- **An older commit record without the newer one.** When the copy also holds a
+  segment of the newer record with events that the index lacks by the older one,
+  `trailgrep engine verify` fails and `trailgrep engine repair` asks which of the
+  two you want (see "When what is stored can be read in two ways" above). Else the
+  copy is the index as it was at that record, when the segments the record names
+  are in the copy too.
 
 Copy with the means that remove from the copy what the source removed (`rsync
 --delete`, replication that carries deletions), or copy into an empty place.
@@ -1598,10 +1823,20 @@ printed `No indexes to verify.` for such a copy, with status 0.
   A write that was carried out before its call got an error is found by the call
   itself, which then answers that the events are stored; only one that is carried
   out after the call has looked is read late.
-  When such a call could not see whether its segment was stored, and it was not, the
-  engine keeps answering that it does not know for as long as the index exists: a
-  segment that is not there now may still arrive, so nothing says that the events
-  are not stored, and the batch stays pending until you decide. And a store that
+  When such a call could not see whether its segment was stored, the engine is asked
+  again and answers "not stored" on a proof only: in a folder the temporary file of
+  the write is still there, or, in a folder and in a bucket, no commit record was
+  written since the writer last read or wrote one. The file is there for an hour;
+  after that a sweep removes it. A bucket has no such file, an index that takes in
+  events gets a new commit record every minute or so there, and the first call of a
+  process has read no record. With neither proof the engine keeps answering that it
+  does not know for as long as the index exists. A segment that is not there may
+  never have been stored, or it was stored, merged into another segment and emptied
+  since by retention or a deletion, and nothing that is stored tells the two apart:
+  sent again, events that were deleted would be back. `trailgrep collect` then
+  stops at that file with `pending receipt for ... is still unresolved` and sends
+  none of its events, and an ingest node leaves the file pending. What you can do
+  is under "A publication whose events were all removed" below. And a store that
   answers a write with success without carrying it out loses those events without
   an error. None of this can be closed for such an index, because nothing but the
   segment itself says that it counts. An index with receipts, which is what you get
@@ -1644,7 +1879,10 @@ printed `No indexes to verify.` for such a copy, with status 0.
   again. You decide which it is.
 - **A deleted index leaves one small object in a bucket.** `index.json`, 25 bytes
   that say the index is deleted, stays until an index of that name is created
-  again. On a store that cannot write on a condition the settings are deleted as
+  again. An ingest call that finds no `index.json` after its events were stored
+  writes the same object. What else is under the name then, the lease object
+  included, goes when an index of that name is created.
+  On a store that cannot write on a condition the settings are deleted as
   before, and a delete request that is carried out late can still take the settings
   of an index made again.
 - **A delayed duplicate receipt from a legacy writer can look like damage.** A client that gets no answer sends its request again, and a bucket can
@@ -1655,7 +1893,10 @@ printed `No indexes to verify.` for such a copy, with status 0.
   in a test.
 - **`trailgrep engine repair --without-record` guesses.** It takes every merged
   segment that is stored for one that is part of the index. Events that were deleted
-  can come back, and the events of a merge that never completed can be there twice.
+  can come back. Where two stored segments hold the same events it stops and asks
+  (see "When what is stored can be read in two ways" above). It does not see that
+  in segments whose chunks do not say where their events were first written, and
+  the events of a merge that never completed can then be there twice.
   It keeps every segment of new events that has no receipt, and counts them: one
   whose writer was stopped before its receipt cannot be told from one the lost
   record named, and when its events were sent again they are there twice.

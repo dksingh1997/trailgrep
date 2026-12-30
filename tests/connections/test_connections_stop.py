@@ -46,7 +46,7 @@ class Runs(object):
         svc.worker.run = self
         svc.keep_offers_warm = lambda: False    # reads a thousand rule files otherwise
 
-    def __call__(self, record, now=None):
+    def __call__(self, record, now=None, stop=None):
         with self.guard:
             self.begun.append(record.id)
             if self.stop_called.is_set():

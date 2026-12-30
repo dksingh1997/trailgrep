@@ -127,12 +127,12 @@ Change a user.
 | `id` | path | text | Required. For example `usr_01jf3q8z6m4k2v9x7c5b1n0d8a` |
 | `active` | body | JSON | Read by the handler |
 | `status` | body | JSON | Read by the handler |
+| `password` | body | JSON | Read by the handler |
 | `version` | body | JSON | Read by the handler |
 | `roles` | body | JSON | Read by the handler |
 | `email` | body | JSON | Read by the handler |
 | `name` | body | JSON | Read by the handler |
 | `display_name` | body | JSON | Read by the handler |
-| `password` | body | JSON | Read by the handler |
 | `unlock` | body | JSON | Read by the handler |
 
 ```bash

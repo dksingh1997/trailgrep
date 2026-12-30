@@ -98,11 +98,11 @@ def test_what_a_dead_worker_published_is_not_sent_again(tmp_path):
     assert all(record.status == DONE and record.events == 5 and not record.pending
                for record in last.values())
     # ... the engine is asked what became of the request, and nothing is sent again.
-    # The worker that died never counted the ten events it stored. They are counted
-    # now: one request, under the name the meter wrote into its receipt, for the two
-    # files that ask about it.
+    # The worker that died never counted the ten events it stored. They are reported
+    # now: one part, under the name the meter wrote into its receipt, for the two
+    # files that ask about it, and as stored.
     assert [batch[:2] for batch in report["batches"]] == [("trail", 10)]
-    assert report["batches"][0][5] and report["batches"][0][6] is None
+    assert report["batches"][0][5] and report["batches"][0][6] is False
     assert sequences(tmp_path) == list(range(10))
 
 

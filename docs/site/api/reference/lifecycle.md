@@ -100,7 +100,7 @@ curl \
 
 ## GET /v1/usage/budget
 
-The ingest budget, GB ingested this month to date, the projection for the whole month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or `exceeded`.
+The ingest budget, GB ingested this month to date, the projection for the whole month and the state: `ok`, `warning` (a threshold of `warn_at` is reached) or `exceeded`. `version` is the version of the stored budget, to send back with `PUT`: 0 while no budget was ever saved.
 
 - Permission: `usage:read`.
 

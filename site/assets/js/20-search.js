@@ -12,9 +12,14 @@
    before "logs" does. So a page whose title the question covers whole comes before one
    whose longer title only contains the words, and a title that has the question as it was
    typed, question words included, before both: that is what puts "What is SIEM?" first
-   for "what is a SIEM", where the word "siem" alone is in the title of forty pages. The
-   order in which the words are typed counts for nothing: the same words give every page
-   the same score in any order. */
+   for "what is a SIEM", where the word "siem" alone is in the title of forty pages.
+
+   A question about how to do one thing is answered by a part of a page. A heading, and a
+   clause of the description, which lists what the page is for, count for the question as
+   a whole as a title does, each by the share of it that the question is: the heading
+   "Set retention, access and backup" is half about "how do I set retention", and it used
+   to count as if it were all about it. The order in which the words are typed counts for
+   nothing: the same words give every page the same score in any order. */
 (function (root) {
   "use strict";
 
@@ -117,9 +122,10 @@
      value is for a name that is asked for whole, and it sets how long a title may be
      before a page with a heading, a summary and text about the word (46 in all) comes
      before it: at 200 a title of four words with one of them asked for still comes first
-     and one of five does not. At 150 "how do I delete old data" loses the page named
-     "Retention and deletion", at 250 "streaming rules" the page named "Streaming and
-     scheduled evaluation". The three values are close on purpose: a name that has the
+     and one of five does not. At 150 "how do I set retention" loses the page named
+     "Retention and deletion" to a guide that has a heading on it among others; at 250
+     "how do I check a query without running it" loses the page that has that heading to
+     the page named "Query". The three values are close on purpose: a name that has the
      word in any form is about it, and the lower ones only put the word as typed first. */
   var NAME = 200;        // the word as typed, or its plural, is a word of the title or the address
   var NAME_START = 180;  // a longer word of a name starts with it ("detect" in "Detections")
@@ -143,26 +149,30 @@
   var BODY_FORM = 2;
   /* A title that has the question as it was typed, question words included, or an address
      that is the question: "What is SIEM? ..." for "what is a siem". Worth half a name
-     more for every word that is searched: at 150 and at 50 questions of the table lose
-     their page ("threat hunting", "how do I share a dashboard"). A title that has all the
+     more for every word that is searched. At 150 a heading that is half about the
+     question passes the page that is named for its subject ("how do I set retention");
+     at 50 a page named for one word of the question passes the page with a part that is
+     the question ("how do I check a query without running it"). A title that has all the
      searched words next to each other, "Testing rules" for "test rule", counts by the
      share of the title that those words are, so a long title that only contains the
      question does not come before the page that is named for its subject. A title of two
      words or more that the question has whole and asks more than, as "rotate api keys"
      has "API keys", counts for its own words. The order in which the words were typed
-     counts for nothing: "slow search why" is the question "why is my search slow". */
+     counts for nothing: "slow search why" is the question "why is my search slow".
+
+     A heading and a clause of the description are held against the question in the same
+     three ways and count for as much, a heading and a clause together for no more than a
+     title: see `about`. What keeps a part of a page behind a page that is named for the
+     question is what the words are worth in a name and in a heading, not a smaller value
+     here. */
   var PHRASE = 100;
-  /* A heading or a description that has the searched words next to each other says that
-     the page has a part about the question, which is less than being named for it; both
-     together count as a title does. */
-  var PART_PHRASE = 80;
   /* A description that has every searched word, anywhere in it, says that the page as a
      whole is about the question: it is the summary of the page. Worth a fifth of a title
      that is the question. At two fifths a summary that lists many subjects passes the
      page that is named for one of them, as a page on commands for users and API keys did
      for "rotate api keys"; with nothing, the page whose summary speaks of a search and of
-     a slow query is level with one that has "slow" in a heading on rules and "search"
-     somewhere in its text. */
+     a slow query is a few points from one that has "slow" in a heading on rules and
+     "search" somewhere in its text (107 and 101 for "why is my search slow"). */
   var SUMMARY = 20;
   var EXACT = 1000;  // the title is the question, in any order of its words: nothing is before it
   /* A question is searched by its first words. Every word costs a pass over the text of
@@ -194,6 +204,17 @@
     });
   }
 
+  /* The clauses of a description. A description lists what its page is for, one clause for
+     each thing: "Set the rate limits of the server, know the size limit of each request,
+     repeat a create safely with an idempotency key, ...". A clause ends at a comma, a
+     semicolon, a colon or the end of a sentence, and at a parenthesis; a dot inside a
+     name, "trailgrep.yaml", ends nothing. */
+  function clauses(text) {
+    return String(text || "").split(/[,;:.!?]+(?:\s+|$)|[()]+/).filter(function (clause) {
+      return inOrder(clause).length > 0;
+    });
+  }
+
   /* Add the lower-cased haystacks to each page once. */
   function prepare(index) {
     var pages = (index && index.pages) || [];
@@ -214,13 +235,18 @@
       page._x = " " + (page.x || "") + " ";
       page._w = nameWords(page.t);
       page._n = nameWords(name);
-      // The title, the own name, the headings and the description as they read, to hold
-      // against the question as it was typed, and the length of the longest of them.
+      // The title, the own name, the headings and the clauses of the description as they
+      // read, to hold against the question as it was typed, and the length of the longest
+      // of them. The headings and the clauses also by their content words, as the title is
+      // in `_w`: a part of the page is about a question by the share of these it asks for.
       page._to = inOrder(page.t);
       page._ao = inOrder(name);
       page._ho = (page.h || []).map(function (heading) { return inOrder(heading[0]); });
+      page._hw = (page.h || []).map(function (heading) { return nameWords(heading[0]); });
       page._do = inOrder(page.d);
-      [page._to, page._ao, page._do].concat(page._ho).forEach(function (list) {
+      page._co = clauses(page.d).map(inOrder);
+      page._cw = clauses(page.d).map(nameWords);
+      [page._to, page._ao].concat(page._ho, page._co).forEach(function (list) {
         if (list.length > index._longest) { index._longest = list.length; }
       });
     });
@@ -355,9 +381,9 @@
     var spare = words.length >= 3 ? 1 : 0;  // a question of three words may miss one
     var pages = prepare(index);
     // The question as it was typed, without the little words, when a title, a heading or
-    // a description could be as long. It is a question, and not only the words that are
-    // searched, when it has words that are left out of the search: "what is" of "what is
-    // siem".
+    // a clause of a description could be as long. It is a question, and not only the
+    // words that are searched, when it has words that are left out of the search: "what
+    // is" of "what is siem".
     var typed = inOrder(terms(query).join(" "));
     var typedWords = typed.length <= ((index && index._longest) || 0) ? typed.map(function (word) {
       return queryWord(word, FILLER[word] === true);
@@ -399,18 +425,44 @@
         Math.log((pages.length - word.pages + 0.5) / (word.pages + 0.5) + 1) : 0;
       weightOfAll += word.rare;
     });
-    /* Whether a heading or a description is about the question as a whole: it has the
-       searched words next to each other, or the question as it was typed. */
-    function aboutAll(list) {
-      return (plain.length > 1 && nextToEachOther(list, plain, false)) ||
-        (isQuestion && nextToEachOther(list, typedWords, false));
+    /* How much of a part of a page, a heading or a clause of the description, is about the
+       question as a whole: a share between 0 and 1. `list` is the part as it reads,
+       `content` its content words and `title` those of the title of its page.
+
+       A part that has the searched words next to each other, or the question as it was
+       typed, counts by the share of it that the question asks for: all of "Set retention",
+       half of "Set retention, access and backup". A part of two words or more that the
+       question has whole and asks more than counts for the weight of its own words, as a
+       title does: "Check a query without running it" has every searched word of "how do I
+       check a query without running it", with words between them that are not searched. A
+       part that leaves out what the title of its page says is read under that title: the
+       heading "Close with a resolution" of the page "Alerts" is about "how do I close an
+       alert". It counts by the share of the title that the question asks for times the
+       share of the part, so that a long title with one of the words and a long heading
+       with another count for little. A part that has every searched word, but apart, is
+       not read under the title: it says the words itself, and says them of other things. */
+    function about(list, content, title) {
+      if ((plain.length > 1 && nextToEachOther(list, plain, false)) ||
+          (isQuestion && nextToEachOther(list, typedWords, false))) {
+        return covered(content, plain);
+      }
+      if (plain.length < 2) { return 0; }
+      if (content.length > 1 && hasOnly(content, plain)) {
+        return weightIn(content, words) / weightOfAll;
+      }
+      if (!hasAll(content, plain) && hasAll(title.concat(content), plain)) {
+        return covered(title, plain) * covered(content, plain);
+      }
+      return 0;
     }
     var results = [];
     pages.forEach(function (page, number) {
       var row = hits[number];
       var score = 0;
       var named = 0;        // how many words the title or the own name of the page has
-      var heading = -1;     // the heading to open the page at: the one with the rarest word
+      // The heading to open the page at: the one that is most about the question, or else
+      // the one that has its rarest word.
+      var heading = -1;
       var rarest = -1;
       var missed = 0;
       var i;
@@ -442,22 +494,26 @@
           // All of "Testing rules" for "test rule", less than half of "Who created a
           // service account key? Check Google SecOps" for "create a service account".
           phrase = share;
-        } else if (plain.length > 1 && page._to.length > 1 && hasOnly(page._to, plain)) {
+        } else if (plain.length > 1 && page._w.length > 1 && hasOnly(page._w, plain)) {
           // The question asks for more than the title names: the title counts for its own
           // words, "API keys" for two of the three words of "rotate api keys".
-          phrase = weightIn(page._to, words) / weightOfAll;
+          phrase = weightIn(page._w, words) / weightOfAll;
         }
       }
-      if (PHRASE * phrase < PART_PHRASE && (isQuestion || plain.length > 1)) {
-        var parts = aboutAll(page._do) ? 1 : 0;
+      if (phrase < 1 && (isQuestion || plain.length > 1)) {
+        // The heading that is most about the question, which is also where the page is
+        // opened, and the clause of the description that is: a page that says it in both
+        // places counts for both, and for no more than a title that is the question.
+        var inHeading = 0;
+        var inClause = 0;
         for (i = 0; i < page._ho.length; i += 1) {
-          if (aboutAll(page._ho[i])) {
-            parts += 1;
-            heading = i;
-            break;
-          }
+          var part = about(page._ho[i], page._hw[i], page._w);
+          if (part > inHeading) { inHeading = part; heading = i; }
         }
-        phrase = Math.max(phrase, Math.min(1, parts * PART_PHRASE / PHRASE));
+        for (i = 0; i < page._co.length; i += 1) {
+          inClause = Math.max(inClause, about(page._co[i], page._cw[i], page._w));
+        }
+        phrase = Math.max(phrase, Math.min(1, inHeading + inClause));
       }
       if (PHRASE * phrase < SUMMARY && plain.length > 1 && hasAll(page._do, plain)) {
         phrase = SUMMARY / PHRASE;

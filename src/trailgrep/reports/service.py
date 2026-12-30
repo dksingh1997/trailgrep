@@ -571,7 +571,8 @@ class ReportService(object):
             body = dict(body, range=dict(period))
             run["range"] = dict(period)
         # The output holds what this account's data scope let through, so it is kept
-        # with a name for that scope: see `readable`.
+        # with a name for that scope and for the built-in indexes (`_audit`, `_usage`,
+        # `_detections`) the account's permissions open: see `not_readable`.
         run["scope"] = Visibility.of(request).fingerprint()
         files = []  # type: List[Dict[str, Any]]
         document = None
@@ -807,8 +808,14 @@ class ReportService(object):
         them: `scope` or `dashboard`.
 
         The output was made with one account's data scope. A caller whose own scope is
-        limited reads it only when their scope is that same one; a run that does not say
-        what scope it was made with is read only by callers who are not limited. And the
+        limited reads it only when their scope is that same one. A caller who is not
+        limited reads it only when they also read every built-in index (`_audit`,
+        `_usage`, `_detections`) that the account it was made as could read: no index
+        pattern reaches those, so `*` alone does not give what an account with
+        `audit:read` put into a run. A run that does not say which built-in indexes its
+        account could read (every run kept before runs said it), or what scope it was
+        made with, is read only by a caller who is not limited and reads all three
+        (`Visibility.may_read_output`). And the
         output holds the panels of the report's dashboards, so the caller must be able
         to see each of those dashboards: as it is shared now, or, when it has been
         deleted since, as it was shared when the run was made."""

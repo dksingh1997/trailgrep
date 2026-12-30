@@ -258,11 +258,12 @@ def setup(app: Any, request: Request) -> Any:
             "The name %s belongs to a service account of this install. Choose another "
             "name, for example your email address." % username.strip(),
             "username_taken", field="username")
+    hashed = app.auth.password_hash(password)   # slow: before the write lock is taken
     with app.store.transaction():
         if not app.first_run:      # someone else finished setup in the meantime
             raise ApiError.conflict(_SETUP_DONE, "setup_done")
         user = app.auth.create_user(
-            username.strip(), password, roles=["admin"],
+            username.strip(), password, roles=["admin"], hashed=hashed,
             email=body.get("email") if isinstance(body.get("email"), str) else None,
             display_name=name if isinstance(name, str) and name.strip() else None,
             actor={"id": "setup", "type": "system", "ip": request.remote_ip})

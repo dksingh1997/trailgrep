@@ -233,13 +233,16 @@ placeholder step does not apply there, and the provider keeps the session histor
 | Threat | Control | Where in the code |
 |---|---|---|
 | A web page drives the endpoint through a signed-in browser | The endpoint takes an API key only and refuses a browser session | `src/trailgrep/mcp/http.py` |
-| A request from another origin, or DNS rebinding | An `Origin` header must equal the request's host or an allow-listed origin. `null` is refused | `src/trailgrep/mcp/http.py` (`_origin_ok`) |
+| A request from another origin, or DNS rebinding | An `Origin` header must equal the request's host or an allow-listed origin. `null` is refused. The endpoint lends no credential: a page has no API key, whatever name it calls the server by | `src/trailgrep/mcp/http.py` (`_origin_ok`) |
+| A web page uses the key of the local bridge (`trailgrep mcp --http`), which adds its API key to a request that brings none | The bridge answers only a request whose `Host` names it: `127.0.0.1`, `localhost`, `[::1]`, the host it listens on or a name the operator listed, with its port. A page whose name was pointed at the machine (DNS rebinding) sends its own name and gets 403. `Origin` must name one of the same hosts. The bridge refuses to start on an address that is not loopback unless a setting says so | `src/trailgrep/mcp/stdio.py` (`HttpProxy`, `http_listener`) |
 | An agent reads more than its key allows | The endpoint needs `agents:use`, and each tool needs its own permissions. Queries run through the same scoped path as every other search and are recorded with the source `mcp` | `src/trailgrep/mcp/server.py`, `src/trailgrep/mcp/registry.py` |
 | An agent changes what is detected or alerted | Three of the 27 tools write. `propose_rule` saves to staging only and never overwrites an active or paused rule. `add_case_note` adds one note. `backtest_rules` opens alerts only when asked, and only for a key with `alerts:write` and an unrestricted scope | `src/trailgrep/mcp/tools_rules.py`, `src/trailgrep/mcp/tools_alerts.py`, `src/trailgrep/mcp/tools_hunt.py` |
 | One result carries the whole index out | A result is cut at 16,000 bytes by default and 48,000 at most. A stored result is read back by its owner only and is kept for 1,800 seconds | `src/trailgrep/mcp/render.py`, `src/trailgrep/mcp/results.py` |
 
 **What is left.** A request without an `Origin` header passes, because clients that are
-not browsers send none. What the model does with a result is outside Trailgrep, and the
+not browsers send none. The local bridge lends its key to every program on the machine
+that can reach its port, and to every machine that can when it was started on an address
+that is not loopback. What the model does with a result is outside Trailgrep, and the
 result goes to whichever provider the agent uses. The placeholder step of the built-in
 assistant does not apply to MCP results. Give an agent key a restriction filter and
 masked fields; see [MCP server](../ai/mcp.md).
@@ -296,6 +299,8 @@ What that means for you:
   one, and run `trailgrep admin rotate-secrets`. The run is audited as `secrets.rotate`.
 - **References are limited.** Only allow-listed variable names and directories can be
   named, a file may hold 64 KiB at most, and the server's own keys can never be named.
+  A `${NAME}` placeholder in a threat feed is read under the same limits, so editing
+  feeds (`lookups:write`) does not give a way to the server's environment.
 
 ## The audit trail
 

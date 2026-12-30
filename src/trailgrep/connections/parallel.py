@@ -46,9 +46,9 @@ the time before (`Crew.so_far`): the outcome of every object that settled and wh
 the engine has of every request it answered. The backfill counts that and writes it
 down then, and not when the chunk reports. A chunk whose process is gone has then
 left uncounted only what it stored after its last positions were saved, which is the
-request the receipt in those positions names: the meter wrote into the receipt what
-that request is billed, and the next backfill counts it when the engine says that it
-is stored (`metering`). Kept until the chunk reported, as all of it was, what the
+request the receipt in those positions names: the meter gave it a name, the
+backfill wrote down under that name what it is billed, and whoever learns that it is
+stored counts it by taking the name out (`metering`). Kept until the chunk reported, as all of it was, what the
 requests before were billed was gone with the process, and the events of a large file
 that was read half way were in the index and in no count.
 
@@ -185,14 +185,15 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
 
     Returns `{"records", "batches", "relayed", "relay_dropped", "stopped", "span"}`:
     the `FileRecord` of each object that settled, in order; one `(index, events, bytes,
-    rejected, newest, request, receipt)` for what the engine has of each request, as
-    the meter counts it (`metering.Batch`; `request` names one that was counted after
-    the fact, `receipt` holds the names in the receipts of one that has them, and each
-    is None otherwise); the events newer than `relay_since` (only when there is no
-    `on_event`); when the engine or the hook refused, the reason as text; and the
-    oldest and newest `_time` that was read. An object the engine took only part of is
-    recorded `partial` with the number of events it did take, so a retry sends the rest.
-    Raises what the object store raises for a failure that is not about one object.
+    rejected, newest, key, void)` for what the engine has of each request or of each
+    named part of one, as the meter reports it (`metering.Batch`; `key` is the name
+    a part is written down under and None for what has none, `void` says that the
+    engine does not have the named part); the events newer than `relay_since` (only
+    when there is no `on_event`); when the engine or the hook refused, the reason as
+    text; and the oldest and newest `_time` that was read. An object the engine took
+    only part of is recorded `partial` with the number of events it did take, so a
+    retry sends the rest. Raises what the object store raises for a failure that is
+    not about one object.
 
     checkpoint: called with the file records the runner writes down before the engine
     publishes (see `_Recording`); it returns when they are saved. Those of a piece of
@@ -200,26 +201,37 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
     record of finished files keeps a piece (`pieces.Splitter.settle`): the row of the
     object itself says only that it is read in pieces.
 
-    so_far: called each time `checkpoint` has returned, with what the chunk finished
+    so_far: called each time `checkpoint` is called, with what the chunk finished
     since the time before: `{"records", "batches"}` as in what is returned, which then
-    holds only what `so_far` was not given. It is given each thing once, also when it
-    raises: the request whose positions were being saved is then not published, and
-    the chunk stops. A piece gives its one outcome with its report.
+    holds only what `so_far` was not given. The named batches are handed over before
+    `checkpoint` and the rest after it. The positions that `checkpoint` saves replace
+    the receipts of the requests before, and a named part is counted by whoever
+    finds its name: handed over first, a backfill that is gone between the two leaves
+    a receipt that still says what to ask, and one that is gone after them has
+    counted. What has no name is counted after its files are written down, as it
+    was. `so_far` is given each thing once, also when it raises: the request whose
+    positions were being saved is then not published, and the chunk stops. A piece
+    gives its one outcome with its report.
     """
     # A piece of a large object: read only its lines, and number its events from the
     # piece's first byte so that no two pieces of the object give the same `_id`.
     piece = pieces.result_piece(tasks)
-    handed = [0, 0]     # how many of the outcomes and of the requests `so_far` has
+    handed = [0]        # how many of the outcomes `so_far` has
 
     def forward(records: List[FileRecord]) -> Any:
+        if so_far is not None:
+            named = [batch for batch in batches if batch[5]]
+            if named:
+                batches[:] = [batch for batch in batches if not batch[5]]
+                so_far({"records": [], "batches": named})
         answer = checkpoint([pieces.as_piece_row(piece, record) for record in records]
                             if piece is not None else records)
         if so_far is not None:
             part = {"records": state.puts[handed[0]:] if piece is None else [],
-                    "batches": batches[handed[1]:]}
+                    "batches": list(batches)}
             if part["records"] or part["batches"]:
                 handed[0] += len(part["records"])
-                handed[1] += len(part["batches"])
+                del batches[:]
                 so_far(part)
         return answer
     state = _Recording(forward if checkpoint is not None else None)
@@ -268,9 +280,11 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
                 span[1] = when
         if hook is not None:
             hook(event)
+    # No `intend`: the meter names the parts, and the backfill writes the names down
+    # when it saves the receipts that hold them (`checkpoint`).
     metered = MeteredEngine(engine, lambda batch: batches.append(
         (batch.index, batch.events, batch.bytes, batch.rejected, batch.newest,
-         batch.request, batch.receipt)))
+         batch.key, batch.void)))
     # A read the store failed says nothing about the object and is none of its
     # attempts, as for the connection's own reader: the next backfill reads it.
     runner = IngestRunner(store, metered, [plan], state, on_event=seen,
@@ -300,7 +314,7 @@ def run_chunk(store: Any, engine: Any, plan: Any, tasks: List[Task],
     except RunAborted as err:
         cause = err.__cause__ or err
         stopped = "%s: %s" % (type(cause).__name__, cause)
-    return {"records": state.puts[handed[0]:], "batches": batches[handed[1]:],
+    return {"records": state.puts[handed[0]:], "batches": list(batches),
             "relayed": relayed,
             "relay_dropped": dropped[0], "stopped": stopped, "span": (span[0], span[1]),
             "piece": pieces.as_tuple(piece) if piece is not None else None,

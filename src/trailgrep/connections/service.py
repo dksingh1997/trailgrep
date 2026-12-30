@@ -18,8 +18,14 @@ when the connection was changed, paused or rotated while the run went on. After
 `start()` the runs go to a small thread pool, so one slow vendor does not hold up the
 others; without `start()` (tests) a tick does everything itself, in order.
 
-`stop()` drops the runs that are queued and have not begun, and gives the ones that are
-under way `STOP_SECONDS` to end (`TRAILGREP_CONNECTIONS_STOP_SECONDS`).
+`stop()` drops the runs that are queued and have not begun, tells the ones that are
+under way to stop, and gives them `STOP_SECONDS` to end
+(`TRAILGREP_CONNECTIONS_STOP_SECONDS`). A run that is told so ends at its next page or
+batch (`run_stop`): it asks the vendor for no further page, reads the stream no
+further, takes no further file, and stops in the file it is on after the events it has
+read of it. What it has done is written down, so the next run goes on from there. The
+server calls `stop` when it stops and when it loses the worker lease, and another
+process may run the connections from that moment on.
 
 When the system has no thread to give ("can't start new thread"), a tick goes on. A
 run waits for the run threads that are there; when there is none, it is not begun and
@@ -80,6 +86,19 @@ def _stop_seconds() -> float:
 
 STOP_SECONDS: float = _stop_seconds()
 
+#: What a run that was asked to stop says where it ends inside a poll or a file.
+STOPPED = ("the service was asked to stop, so the run ended here; the next run goes on "
+           "from what is written down")
+
+
+class RunStopped(Exception):
+    """Raised inside a run that was asked to stop, at the two places where a run cannot
+    look at `Live.stop` and return: where the collector of a pull sends a request, and
+    where ingest takes the next event of a file (`ConnectionsService.stop_between_requests`,
+    `stop_between_events`). The poll ends there. The file is written down as read up to
+    that event, like a file the engine stopped half way, and is read on from there.
+    `Worker.run` does not take a run that was asked to stop for one that failed."""
+
 
 def create(app: Any) -> "ConnectionsService":
     return ConnectionsService(app)
@@ -124,6 +143,9 @@ class ConnectionsService(object):
         self._pool: Optional[ThreadPoolExecutor] = None
         #: Set from `stop` until the next `start`: a queued run does not begin.
         self._stopping = threading.Event()
+        #: What the runs that are under way look at (`run_stop`). `stop` sets it and
+        #: puts a new one here, for the runs that begin after it.
+        self._asked = threading.Event()
         self._lock = threading.Lock()
         #: How many calls the run threads are making now (`_begin`); `_idle` is told
         #: when one ends.
@@ -218,6 +240,34 @@ class ConnectionsService(object):
     def delete_connection(self, connection_id: str, body: Any, actor: Any = None
                           ) -> Dict[str, Any]:
         return lifecycle.delete(self, connection_id, body, actor)
+
+    def drop_gone(self, connection_id: str) -> bool:
+        """Remove the runtime state of a connection that is not in the store any more.
+        True when there was no such connection and its state was removed.
+
+        Deleting a connection takes its runtime state away with it. A run of it that
+        is under way then, in this process or in the one that holds the lease, goes
+        on to its end and writes what every run writes: where it is, its hour, the
+        files that still wait. That would stay for ever, and the files with it, which
+        the retention of landed objects spares for as long as they are listed. So a
+        run that was told to drop what it holds removes it at its end
+        (`Worker._done`), and the tick removes it for every connection the worker
+        kept something for and that the store does not hold any more.
+
+        An id is given out once. A connection that the worker ran and that is not in
+        the store was therefore deleted, and one that is in the store keeps its
+        state. Never raises: the run and the tick go on, and the log says what stays.
+        """
+        try:
+            if self.store.find("connections", connection_id) is not None:
+                return False
+            self.state.delete(connection_id)
+            return True
+        except Exception as err:  # noqa: BLE001 - tidying up must not stop a tick
+            self.app.log("connections: what the last run of the deleted connection %s "
+                         "wrote could not be removed and stays in the runtime state: "
+                         "%s: %s" % (connection_id, type(err).__name__, err))
+            return False
 
     def health(self, connection_id: str) -> Dict[str, Any]:
         return monitor.view(self, manager.get_record(self, connection_id))
@@ -320,7 +370,7 @@ class ConnectionsService(object):
         count = 0
         for backfill_id in pending:
             if not threaded:
-                if backfills.run(self, backfill_id) is not None:
+                if self._run_backfill(backfill_id) is not None:
                     count += 1
                 continue
             with self._lock:
@@ -331,7 +381,7 @@ class ConnectionsService(object):
                 self._backfill_threads = alive
                 if backfill_id in alive or len(alive) >= BACKFILL_THREADS:
                     continue
-                thread = threading.Thread(target=backfills.run, args=(self, backfill_id),
+                thread = threading.Thread(target=self._run_backfill, args=(backfill_id,),
                                           name="trailgrep-backfill-" + backfill_id, daemon=True)
                 try:
                     # Under the lock, and kept only once it runs: `stop` joins what it
@@ -351,6 +401,109 @@ class ConnectionsService(object):
                 break
             count += 1
         return count
+
+    def _run_backfill(self, backfill_id: str) -> Optional[str]:
+        """Run one backfill (`backfills.run`): its final status, or None when there
+        was nothing to do.
+
+        A backfill is deleted with its connection or its index rule, also while it
+        runs. It is told to stop, and when it has stopped it has no record to write
+        its end into: the worker fails on the record that is gone. That is how such
+        a backfill ends, and no error of the tick. What it wrote after the delete is
+        removed: its progress, and for a connection that is gone the hours and the
+        refused records it counted for it (`drop_gone`). The answer is `deleted`.
+        Any other failure is raised as before.
+        """
+        record = self.store.find("backfills", backfill_id)
+        connection_id = record.body.get("connection_id") if record is not None else None
+        try:
+            return backfills.run(self, backfill_id)
+        except Exception as err:  # noqa: BLE001 - raised again unless the record is gone
+            try:
+                gone = self.store.find("backfills", backfill_id) is None
+            except Exception:  # noqa: BLE001 - the store cannot say: the first error
+                gone = False
+            if not gone:
+                raise
+            self.app.log("connections: the backfill %s was deleted while it ran, with "
+                         "its connection or its index rule. It stopped (%s); the events "
+                         "it had indexed stay." % (backfill_id, type(err).__name__))
+            try:
+                self.state.delete_backfill(backfill_id)
+            except Exception as failed:  # noqa: BLE001 - tidying up; the tick goes on
+                self.app.log("connections: the progress of the deleted backfill %s could "
+                             "not be removed and stays in the runtime state: %s: %s"
+                             % (backfill_id, type(failed).__name__, failed))
+            if connection_id:
+                self.drop_gone(connection_id)
+            return "deleted"
+
+    # -- telling a run to stop -----------------------------------------------------------
+
+    def run_stop(self) -> threading.Event:
+        """For a run that begins now: the event that is set when the service is asked
+        to stop while the run is under way. The worker keeps it as `Live.stop`, and the
+        run looks at it between its pages and its batches and ends there:
+
+            storage  before each poll of the queue and each file of a listing; a
+                     listing that was cut short is made again by the next run, from
+                     the same place
+            pull     before the vendor is asked; a poll that was under way ends at its
+                     next request and what it had read is not kept, so the cursor
+                     stays and the next run asks for it again
+            push     before each buffer file
+            stream   before each read; what was read is in buffer files that are on
+                     the list of what waits, and their positions are committed
+            any      inside a file, before the next event: the events read so far are
+                     sent, and the file is written down as read up to there
+
+        Such a run writes neither that it went well nor that it failed: the error
+        streak of the connection and the time of its next run stay as they were, for
+        the process that runs the connection next.
+
+        `stop` sets the event and puts a new one in its place. So a run knows only of
+        a stop that came while it was under way, also when the service was started
+        again since; and a tick that is called on a stopped service does its work as
+        it did before `start`."""
+        return self._asked
+
+    @staticmethod
+    def stop_between_events(live: Any, hook: Any) -> Callable[[Any], None]:
+        """The hook ingest calls with every event of a file (`runtime.event_hook`,
+        which may be None), made to end the run of `live` there once it was asked to
+        stop. Ingest takes what the hook raises for the end of the run: it sends the
+        events the hook has passed, writes down how many of the file the engine has,
+        and raises `RunAborted`. The event at which it is raised was not handed to
+        `hook`, and is read again by the next run."""
+        def on_event(event: Any) -> None:
+            if live.stop.is_set():
+                raise RunStopped(STOPPED)
+            if hook is not None:
+                hook(event)
+        return on_event
+
+    @staticmethod
+    def stop_between_requests(live: Any, collector: Any) -> None:
+        """Make the collector of a pull connection send no request once the run of
+        `live` was asked to stop: the request raises `RunStopped` instead, which ends
+        the poll, and a pause between two tries of a request ends at once. A poll
+        reads up to twenty pages and waits up to a minute for a vendor that says
+        "later", so without this a run that was told to stop would go on for minutes.
+
+        This holds for a collector of `trailgrep.collect`, which sends through its
+        `transport` and pauses with its `sleep`. Any other (a test's) is polled as it
+        is, and a `sleep` that is not the real one is left alone: it does not wait."""
+        transport = getattr(collector, "transport", None)
+        if not callable(transport):
+            return
+
+        def send(request: Any) -> Any:
+            if live.stop.is_set():
+                raise RunStopped(STOPPED)
+            return transport(request)
+        collector.transport = send
+        if getattr(collector, "sleep", None) is time.sleep:
+            collector.sleep = lambda seconds: live.stop.wait(seconds)
 
     # -- the tick ------------------------------------------------------------------------
 
@@ -382,13 +535,19 @@ class ConnectionsService(object):
         """Stop starting new work, ask backfills to stop, and close what is open.
 
         A run that a tick queued and that has not begun is dropped: it is due again at
-        the next tick of whichever process runs the connections then. The runs and
-        the backfills that are under way get `STOP_SECONDS` in all to end. What takes
-        longer is left to end by itself and is named in the log; nothing of it is
-        lost, because a run continues from what it saved, as it does after a crash."""
+        the next tick of whichever process runs the connections then. The runs that
+        are under way are told to stop and end at their next page or batch
+        (`run_stop`). They and the backfills get `STOP_SECONDS` in all to end. What
+        takes longer (a request to a vendor or to a store that does not come back) is
+        left to end by itself and is named in the log; nothing of it is lost, because
+        a run continues from what it saved, as it does after a crash."""
         self._stopping.set()
         with self._lock:
             self.threaded = False
+            # After `_stopping`, which `_run_queued` relies on. The runs under way are
+            # told; one that begins from here on has another event (`run_stop`).
+            self._asked.set()
+            self._asked = threading.Event()
             for event in self._cancel.values():
                 event.set()
             threads = list(self._backfill_threads.values())
@@ -495,7 +654,16 @@ class ConnectionsService(object):
                 skipped += 1
         for gone in [key for key in list(self.worker._lives) if key not in seen]:
             self.worker.forget(gone)
+            # Deleted, by another process or while a run was queued: what its last
+            # run wrote after that. A run that still goes on does this at its end.
+            self.drop_gone(gone)
         ran_backfills = self._run_backfills(threaded)
+        # What a process that is gone did not live to count (`Worker.settle_due`):
+        # also on a server that ingests nothing now.
+        if threaded:
+            self._submit(self.worker.settle_due, now)
+        else:
+            self.worker.settle_due(now)
         changes = 0
         if now >= self._next_monitor:
             self._next_monitor = now + MONITOR_SECONDS
@@ -553,13 +721,23 @@ class ConnectionsService(object):
     def _run_queued(self, record: Any, now: float) -> bool:
         """A run on a run thread. One that a thread takes up after `stop` was called
         does not begin."""
+        # Taken before the look at `_stopping`, never after: a `stop` that comes
+        # between the two has set this event, so the run that begins all the same is
+        # one that was told to stop (`run_stop`).
+        asked = self.run_stop()
         if self._stopping.is_set():
             return False
-        return self._run_safely(record, now)
+        return self._run_safely(record, now, asked)
 
-    def _run_safely(self, record: Any, now: float) -> bool:
+    def _run_safely(self, record: Any, now: float,
+                    asked: Optional[threading.Event] = None) -> bool:
+        """Run one connection; an error of the run is logged and never raised. asked:
+        what the run looks at to know that it was told to stop, for a run on a run
+        thread; a run the tick makes itself takes it when it begins."""
         try:
-            return self.worker.run(record, now)
+            if asked is None:
+                return self.worker.run(record, now)
+            return self.worker.run(record, now, asked)
         except Exception as err:  # noqa: BLE001 - one connection must not stop the tick
             self.app.log("connections: the run of %s stopped: %s: %s"
                          % (record.id, type(err).__name__, err))
@@ -571,4 +749,4 @@ class ConnectionsService(object):
         return monitor.check(self, self.now() if now is None else float(now))
 
 
-__all__ = ["ConnectionsService", "NAME", "TICK_SECONDS", "create"]
+__all__ = ["ConnectionsService", "NAME", "RunStopped", "TICK_SECONDS", "create"]

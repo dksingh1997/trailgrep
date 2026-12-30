@@ -20,7 +20,10 @@ const TIERS = [
   { id: "1y", label: "1 year", days: 365 },
 ];
 
-function priceEditor(ctx, pricing, canWrite, done) {
+// `version` is the version the price table was read at (0: none is stored, null: the
+// read failed). It goes back with the save, which the server then stores only while
+// nobody else has saved the table since.
+function priceEditor(ctx, pricing, canWrite, done, version) {
   const inputs = {};
   const errorSlot = h("div", null);
   const grid = h(
@@ -64,11 +67,14 @@ function priceEditor(ctx, pricing, canWrite, done) {
         if (pricing && pricing[key] !== undefined) value[key] = pricing[key];
       }
       try {
-        await ctx.api.putSetting("pricing", { value });
+        await ctx.api.putSetting("pricing", typeof version === "number" ? { value, version } : { value });
         toast("Prices saved");
         done();
       } catch (err) {
-        if (!(err && err.cancelled)) replace(errorSlot, errorPanel({ what: "Could not save the prices", error: err, compact: true }));
+        if (err && err.code === "version_conflict") {
+          toast("Someone else changed the prices while this page was open, so nothing was saved. These are the prices as they are now. Make your change again if it is still wanted.", { kind: "error" });
+          done();
+        } else if (!(err && err.cancelled)) replace(errorSlot, errorPanel({ what: "Could not save the prices", error: err, compact: true }));
       } finally {
         save.setBusy(false);
       }
@@ -242,7 +248,7 @@ export function render(ctx) {
       typeof state.api.getUsageBudget === "function" ? budgetBlock(state, { canWrite }) : null,
       usage.basis === "hosted_price" ? ratesInUse(usage) : null,
       h("section", { class: "stack" }, sectionTitle("What will it cost?"), h("p", { class: "muted small" }, "A steady ingest, priced by the server with the function that prices real usage."), quoteCalculator(state, { profiles: usage.basis === "price_table" })),
-      canPrices ? priceEditor(state, pricing, canWrite, () => list.reload()) : null,
+      canPrices ? priceEditor(state, pricing, canWrite, () => list.reload(), setting && typeof setting.version === "number" ? setting.version : null) : null,
       (usage.not_metered || []).length ? h("p", { class: "muted small" }, "Not metered: " + usage.not_metered.join(", ") + ".") : null,
     );
   }
@@ -254,7 +260,8 @@ export function render(ctx) {
       load: () => {
         const end = new Date();
         const start = new Date(end.getTime() - RANGES[range()].days * 86400000);
-        const quiet = (p) => p.then((v) => v, () => null);
+        // No price table is version 0 of it; any other failed read gives no version.
+        const quiet = (p) => p.then((v) => v, (err) => (err && (err.status === 404 || err.code === "not_found") ? { version: 0 } : null));
         // The month's estimate is its own block: when it fails, the block says why and the
         // rest of the page still shows.
         const month = typeof state.api.getUsageEstimate === "function" ? state.api.getUsageEstimate().then((estimate) => ({ estimate }), (error) => (error && error.cancelled ? null : { error })) : Promise.resolve(null);

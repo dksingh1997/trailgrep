@@ -27,21 +27,28 @@ class StreamBatch(object):
     events: the decoded events, in stream order.
     positions: checkpoint key to value. Committing them means "everything up to here
         is safe"; a batch may carry positions and no events.
-    start: checkpoint key to the value the source had before it read this batch: where
-        to go back to (`StreamSource.rewind`) to read the same events again. It has
-        the keys of `positions`. None for a source that cannot go back.
+    key: the checkpoint key of the partition or shard the events came from. None for
+        a batch without events, or of a source that does not say.
+    marks: for each event, where it is in the stream: `(position, index)`, two whole
+        numbers. The position is that of its record (a Kafka offset, a Kinesis
+        sequence number), the index counts the events of that one record. Within one
+        key they only grow. They are what an object that holds some of the events is
+        described by, so that exactly those can be read again (`StreamSource.rewind`).
+        None for a source that cannot go back.
     replay: True for a batch that was read a second time after `rewind`. Its positions
         are behind what is committed and are not committed again, and its events are
         only for whoever asked for them.
     """
 
-    __slots__ = ("events", "positions", "start", "replay")
+    __slots__ = ("events", "positions", "key", "marks", "replay")
 
     def __init__(self, events: List[Dict[str, Any]], positions: Dict[str, str],
-                 start: Optional[Dict[str, str]] = None, replay: bool = False):
+                 key: Optional[str] = None,
+                 marks: Optional[List[Tuple[int, int]]] = None, replay: bool = False):
         self.events = events
         self.positions = positions
-        self.start = start
+        self.key = key
+        self.marks = marks
         self.replay = replay
 
     def __repr__(self) -> str:
@@ -58,12 +65,19 @@ class StreamSource(Protocol):
                 beside them, what it wrote of a read that is not stored whole yet.
     gaps        a list the source adds a note to whenever it had to leave records of
                 the stream unread (`gap_note`). The runner takes the notes out.
-    rewind(positions, until)  read a stretch a second time: from `positions` (the
-                `start` of its first batch) to `until` (the `positions` of its last).
-                The batches of the stretch come with `replay` set; after it the source
-                goes on where it was. False when it cannot.
+    rewind(spans)  read stretches a second time: `spans` is checkpoint key to
+                `(first, last)`, the positions of the first and the last record of
+                the stretch of that partition or shard (the positions of
+                `StreamBatch.marks`). The batches of the stretch come with `replay`
+                set; after it the source goes on where it was. False when it cannot.
     replaying   True while a stretch asked for with `rewind` is not read to its end.
     forward()   stop reading again and go on where the source was.
+    failing     True while the error of one partition or shard waits to be raised by
+                the next `poll` (the poll that met it handed over what the others
+                returned).
+    more        True when the last `poll` left records unread that are there now (a
+                read that was cut by a limit of the stream): the next one is worth
+                making at once.
     """
 
     def poll(self) -> List[StreamBatch]:
@@ -84,6 +98,12 @@ def gap_note(kind: str, where: str, text: str, records: Optional[int] = None,
     was made again and the saved position is not in it) or `undecodable` (they cannot
     be turned into events). where: the partition or shard. records: how many, None when
     the stream does not say. text: one sentence for an operator.
+
+    A source hands a note out in the read whose batch moves a position past the
+    records it is about, and names the checkpoint key of that position (`key=`), so
+    that whoever saves the two saves them in one write: saved before the position, a
+    stop would have the records met and said a second time; saved after it, a stop
+    would leave them unsaid.
     """
     return dict(more, kind=kind, where=where, records=records, text=text)
 

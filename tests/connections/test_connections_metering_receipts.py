@@ -38,6 +38,7 @@ from trailgrep.ingest.pipeline import IndexRule  # noqa: E402
 from trailgrep.ingest.runner import (DONE, IngestRunner, RunAborted,  # noqa: E402
                                      SqliteFileState)
 from trailgrep.objstore import LocalStore  # noqa: E402
+from trailgrep.store import Store  # noqa: E402
 from trailgrep.streams.runner import StreamBatch  # noqa: E402
 from test_ingest_support import cloudtrail_file, sample_event  # noqa: E402
 
@@ -488,6 +489,7 @@ class Receipts(object):
     def __init__(self, cut=1000, refuse=0):
         self.cut, self.refuse = cut, refuse
         self.gone = None
+        self.before = {}            # segment number -> what is called before it is written
         self.written = 0
         self.published = {}         # the receipt's segment -> its events
         self.void = set()
@@ -511,6 +513,8 @@ class Receipts(object):
         for start in range(0, len(events), self.cut):
             part = events[start:start + self.cut]
             self.written += 1
+            if self.written in self.before:
+                self.before.pop(self.written)()
             segment = "segment-%d" % self.written
             refused = min(self.refuse, len(part))
             if self._save is not None:
@@ -557,21 +561,32 @@ def trail(tmp_path, files, per_file):
 
 
 class Process(object):
-    """One process that reads the store: a runner, its meter, and what the meter was
-    told. `ledger`, when given, is the state of a connection as `metering.first_time`
-    and `metering.claim` keep it (a dict that outlives the process)."""
+    """One process that reads the store: a runner, its meter, and what was counted.
+    `book`, when given, is the path of the store in which named parts are written
+    down (`metering.Owed`): it outlives the process, as the usage record does, and a
+    named part is counted only while its name is there. Without it the meter is
+    alone, and every batch it tells is counted."""
 
-    def __init__(self, store, path, engine, ledger=None, **limits):
+    def __init__(self, store, path, engine, book=None, **limits):
         self.told = []
+        self.gone = 0               # named batches whose name was not there any more
         self.files = SqliteFileState(path)
-        more = {}
-        if ledger is not None:
-            state = Ledger(ledger)
-            more = dict(first_time=lambda request: metering.first_time(state, "c", request),
-                        claim=lambda meter, request: metering.claim(state, "c", meter,
-                                                                    request))
-        self.meter = MeteredEngine(engine, self.told.append, **more)
+        self.owed = metering.Owed(Store(book)) if book is not None else None
+        more = dict(intend=self.intend) if book is not None else {}
+        self.meter = MeteredEngine(engine, self.count, **more)
         self.runner = IngestRunner(store, self.meter, [trail_rule()], self.files, **limits)
+
+    def intend(self, key, entry):
+        self.owed.add(key, entry, 100.0)
+        return ()
+
+    def count(self, batch):
+        if self.owed is not None and batch.key is not None \
+                and self.owed.take(batch.key) is None:
+            self.gone += 1
+            return
+        if not batch.void:
+            self.told.append(batch)
 
     def run(self):
         try:
@@ -582,66 +597,67 @@ class Process(object):
     def counted(self):
         return sum(batch.events for batch in self.told)
 
-
-class Ledger(object):
-    """The part of `connections.state.RuntimeState` the meter writes to."""
-
-    def __init__(self, body):
-        self.body = body
-
-    def mutate(self, connection_id, change):
-        body = json.loads(json.dumps(self.body))    # as a state gives it back
-        change(body)
-        self.body.clear()
-        self.body.update(json.loads(json.dumps(body)))
-        return body
+    def waiting(self):
+        """The names that are written down and not counted."""
+        return [key for key, _entry in self.owed.waiting()]
 
 
 def billed(events):
     return sum(source_bytes(event) for event in events)
 
 
-@pytest.mark.parametrize("ledger", [None, {}])
-def test_the_meter_counts_a_published_request_when_the_next_process_asks(tmp_path, ledger):
+@pytest.fixture
+def book(tmp_path):
+    return str(tmp_path / "usage.db")
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_the_meter_counts_a_published_request_when_the_next_process_asks(tmp_path, book,
+                                                                         named):
     """Two files of four events in one request. The process is gone when the segment
     is published. The next one asks once for each file and counts the request once,
     with its bytes; a third process finds nothing to ask or count."""
     store, path = trail(tmp_path, files=2, per_file=4)
+    book = book if named else None
     engine = Receipts()
     engine.gone = (1, "published")
-    first = Process(store, path, engine, ledger)
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
         first.run()
     assert first.told == [] and len(engine.events()) == 8
+    assert not named or len(first.waiting()) == 1
 
     engine.gone = None
-    second = Process(store, path, engine, ledger)
+    second = Process(store, path, engine, book)
     assert second.run().events == 0
     assert len(engine.asked) == 2 and len(engine.events()) == 8
     assert [(batch.events, batch.bytes, batch.rejected) for batch in second.told] == [
         (8, billed(engine.events()), 0)]
-    assert second.told[0].request and second.told[0].newest is not None
-    third = Process(store, path, engine, ledger)
+    assert second.told[0].key and second.told[0].newest is not None
+    assert not named or second.waiting() == []
+    third = Process(store, path, engine, book)
     assert third.run().events == 0 and third.told == [] and len(engine.asked) == 2
 
 
-def test_the_meter_counts_nothing_for_a_segment_that_was_not_published(tmp_path):
+def test_the_meter_counts_nothing_for_a_segment_that_was_not_published(tmp_path, book):
     store, path = trail(tmp_path, files=2, per_file=4)
     engine = Receipts()
     engine.gone = (1, "saved")
-    first = Process(store, path, engine, {})
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
         first.run()
+    assert len(first.waiting()) == 1
     engine.gone = None
-    second = Process(store, path, engine, {})
+    second = Process(store, path, engine, book)
     assert second.run().events == 8 and len(engine.asked) == 2
-    assert [batch.events for batch in second.told] == [8] and second.told[0].request is None
+    assert [batch.events for batch in second.told] == [8]
     assert len(engine.events()) == 8
+    assert second.waiting() == [], "the name of the void segment is taken out as well"
 
 
-@pytest.mark.parametrize("step,counted", [("saved", [(4, None)]), ("published", [])])
+@pytest.mark.parametrize("step", ["saved", "published"])
 def test_the_segments_before_the_one_in_doubt_are_counted_whatever_became_of_it(
-        tmp_path, step, counted):
+        tmp_path, book, step):
     """One request of eight events that the engine stores as three segments of three.
     The process is gone at the second. The first segment is stored whatever became of
     the second: the receipt of the second says so, and the next process counts it,
@@ -649,47 +665,50 @@ def test_the_segments_before_the_one_in_doubt_are_counted_whatever_became_of_it(
     store, path = trail(tmp_path, files=2, per_file=4)
     engine = Receipts(cut=3)
     engine.gone = (2, step)
-    first = Process(store, path, engine, {})
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
         first.run()
-    assert first.told == []
+    assert first.told == [] and len(first.waiting()) == 2
     engine.gone = None
-    second = Process(store, path, engine, {})
+    second = Process(store, path, engine, book)
     second.run()
     events = engine.events()
     assert len(events) == 8 and second.counted() == 8
     assert sum(batch.bytes for batch in second.told) == billed(events)
-    after_the_fact = [batch for batch in second.told if batch.request]
-    assert [batch.events for batch in after_the_fact] == [3 if step == "saved" else 6]
+    # The first segment, then the second by its receipt (stored) or as it is sent
+    # again (void), then what is left of the request.
+    assert [batch.events for batch in second.told] == [3, 3, 2]
+    assert engine.written == (4 if step == "saved" else 3)
+    assert second.waiting() == []
 
 
-def test_rejected_events_of_a_receipt_are_not_billed(tmp_path):
+def test_rejected_events_of_a_receipt_are_not_billed(tmp_path, book):
     """The engine rejects one event of each segment. What the next process counts for
-    the receipt says so, and bills the others."""
+    the receipts says so, and bills the others."""
     store, path = trail(tmp_path, files=1, per_file=8)
     engine = Receipts(cut=4, refuse=1)
     engine.gone = (2, "published")
-    first = Process(store, path, engine, {})
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
         first.run()
     engine.gone = None
-    second = Process(store, path, engine, {})
+    second = Process(store, path, engine, book)
     second.run()
-    assert [(batch.events, batch.rejected) for batch in second.told] == [(6, 2)]
-    assert 0 < second.told[0].bytes < billed(engine.events()) * 8 // 6 + 8
+    assert [(batch.events, batch.rejected) for batch in second.told] == [(3, 1), (3, 1)]
+    assert 0 < sum(batch.bytes for batch in second.told) < billed(engine.events()) * 8 // 6 + 8
 
 
-@pytest.mark.parametrize("ledger", [None, {}])
-def test_a_request_that_was_counted_leaves_a_receipt_that_counts_only_with_no_ledger(
-        tmp_path, ledger):
+@pytest.mark.parametrize("named", [False, True])
+def test_a_request_that_was_counted_is_counted_again_only_where_nothing_is_written_down(
+        tmp_path, book, named):
     """The engine answers, the meter counts, and the process is gone before the files
-    are written down. With the state of a connection behind it the meter has written
-    the request down, and the next process counts nothing for its receipt. A meter
-    without one (a backfill worker) counts it: whoever uses such a meter counts a
-    request only after the files are written down, so no such receipt is left."""
+    are written down. Where the name of the request was written down, the count took
+    it out, and the next process counts nothing for the receipt it finds. A meter
+    that is alone tells the request again: whoever uses one counts by the name."""
     store, path = trail(tmp_path, files=2, per_file=4)
+    book = book if named else None
     engine = Receipts()
-    first = Process(store, path, engine, ledger)
+    first = Process(store, path, engine, book)
     put = first.files.put
 
     def gone(record):
@@ -701,30 +720,38 @@ def test_a_request_that_was_counted_leaves_a_receipt_that_counts_only_with_no_le
     first.files.put = put
     assert first.counted() == 8
 
-    second = Process(store, path, engine, ledger)
+    second = Process(store, path, engine, book)
     assert second.run().events == 0 and len(engine.asked) == 2
-    assert second.counted() == (0 if ledger is not None else 8)
-    if ledger is not None:
-        assert list(ledger[metering.CLAIMS_KEY]) == [first.meter._meter]
+    assert second.counted() == (0 if named else 8)
+    assert second.gone == (1 if named else 0)
+    assert second.told == [] or second.told[0].key == first.told[0].key
 
 
-def test_what_the_meter_writes_into_a_receipt_holds_nothing_of_an_event(tmp_path):
+def test_what_the_meter_writes_into_a_receipt_holds_nothing_of_an_event(tmp_path, book):
     store, path = trail(tmp_path, files=1, per_file=6)
     engine = Receipts(cut=4)
     engine.gone = (2, "published")
     with pytest.raises(Killed):
-        Process(store, path, engine, {}).run()
+        Process(store, path, engine, book).run()
     files = SqliteFileState(path)
     info = list(store.list("trail/"))[0]
     request = files.get("trail", info.key, info.etag).pending["request"]
     files.close()
     note = request[metering.TOKEN_KEY]
     assert sorted(note) == ["bytes", "events", "id", "newest", "rejected", "settled"]
-    assert sorted(note["settled"]) == ["bytes", "events", "newest", "rejected"]
-    assert (note["events"], note["settled"]["events"]) == (2, 4)
+    assert len(note["settled"]) == 1 and len(note["settled"][0]) == 5
+    assert (note["events"], note["settled"][0][1]) == (2, 4)
     assert all(isinstance(value, (int, float)) for name, value in note.items()
                if name not in ("id", "settled"))
-    assert len(note["id"]) == 16 and request["segment"] == "segment-2"
+    assert all(isinstance(value, (int, float)) for value in note["settled"][0][1:])
+    assert len(note["id"]) == 16 and len(note["settled"][0][0]) == 16
+    assert request["segment"] == "segment-2"
+    # What is written down for the names holds the engine's words and the figures.
+    waiting = dict(metering.Owed(Store(book)).waiting())
+    assert sorted(waiting) == sorted([note["id"], note["settled"][0][0]])
+    assert waiting[note["id"]]["words"] == dict(
+        (key, value) for key, value in request.items() if key != metering.TOKEN_KEY)
+    assert "eventTime" not in json.dumps(waiting)
 
 
 def test_an_engine_without_receipts_has_none_through_the_meter():
@@ -768,73 +795,49 @@ def test_a_receipt_that_says_what_cannot_be_is_handed_on_as_it_is():
         assert meter._note(request, pending, known, rejected) is pending
 
 
-def test_the_newest_request_of_each_meter_is_kept_and_no_more_meters_than_the_bound():
-    state = Ledger({})
-    metering.claim(state, "c", "meter-a", "one")
-    metering.claim(state, "c", "meter-b", "two")
-    metering.claim(state, "c", "meter-a", "three")
-    assert state.body[metering.CLAIMS_KEY] == {"meter-b": ["two"], "meter-a": ["three"]}
-    assert list(state.body[metering.CLAIMS_KEY]) == ["meter-b", "meter-a"]
-    assert metering.first_time(state, "c", "two") is False
-    assert metering.first_time(state, "c", "three") is False
-    assert metering.first_time(state, "c", "one") is True, "its receipt is with no file"
-    assert metering.first_time(state, "c", "one") is False
-    for number in range(metering.REQUESTS_KEPT + 5):
-        metering.claim(state, "c", "meter-%d" % number, "request-%d" % number)
-    kept = state.body[metering.CLAIMS_KEY]
-    assert len(kept) == metering.REQUESTS_KEPT and "meter-a" not in kept
-    assert list(kept)[-1] == "meter-%d" % (metering.REQUESTS_KEPT + 4)
-    # A backfill writes several down at once, and lets go of them.
-    metering.claim(state, "c", "backfill", ["six", "seven"])
-    assert metering.first_time(state, "c", "seven") is False
-    metering.release(state, "c", "backfill")
-    assert "backfill" not in state.body[metering.CLAIMS_KEY]
-    assert metering.first_time(state, "c", "seven") is True
-    metering.release(state, "c", "backfill")       # nothing to let go of
-    # What is there and is no table of names is not read, and is replaced.
-    state.body[metering.CLAIMS_KEY] = ["one"]
-    assert metering.first_time(state, "c", "four") is True
-    metering.claim(state, "c", "meter-a", "five")
-    assert state.body[metering.CLAIMS_KEY] == {"meter-a": ["five"]}
-    state.body[metering.CLAIMS_KEY] = {"meter-a": "five", "meter-b": [5, "nine"]}
-    assert metering.first_time(state, "c", "five") is True
-    assert metering.first_time(state, "c", "nine") is False
-
-
-def test_a_request_is_not_counted_when_it_cannot_be_written_down_first(tmp_path):
-    """The state of the connection cannot be written when the engine answers. The
-    request is not counted, the failure is said with what was not counted, and the
-    engine's answer stands. Its receipt is still with the files: a process that finds
-    it there counts the request then."""
+def test_a_request_whose_name_cannot_be_written_down_is_counted_when_it_is_answered(
+        tmp_path):
+    """The usage record cannot be written when the engine hands out the receipt.
+    The engine publishes all the same, the receipt is saved as the engine made it,
+    and the request is counted when the engine answers, as one of an engine without
+    receipts is."""
     store, path = trail(tmp_path, files=2, per_file=4)
-    engine, said, told = Receipts(), [], []
+    engine, told = Receipts(), []
 
-    def refuse(meter, request):
-        raise OSError("the state cannot be written")
+    def away(key, entry):
+        raise OSError("the store cannot be written")
 
     files = SqliteFileState(path)
-    meter = MeteredEngine(engine, told.append, claim=refuse,
-                          on_failure=lambda err, index, batch: said.append(
-                              (str(err), batch.events)))
+    saved, save = [], files.checkpoint
+
+    def keep(records):
+        saved.extend(records)
+        save(records)
+
+    files.checkpoint = keep
+    meter = MeteredEngine(engine, told.append, intend=away)
     assert IngestRunner(store, meter, [trail_rule()], files).run_once().events == 8
     files.close()
-    assert told == [] and said == [("the state cannot be written", 8)] and meter.failures == 1
-    assert len(engine.events()) == 8
+    assert [(batch.events, batch.key) for batch in told] == [(8, None)]
+    assert meter.unnamed == 1 and meter.failures == 0 and len(engine.events()) == 8
+    assert saved and all(metering.TOKEN_KEY not in record.pending["request"]
+                         for record in saved)
 
 
-def test_two_requests_of_one_run_are_each_counted_once_after_the_second_is_gone(tmp_path):
+def test_two_requests_of_one_run_are_each_counted_once_after_the_second_is_gone(tmp_path,
+                                                                                book):
     """Three files of four events in requests of five: the first request is answered
     and counted, the process is gone when the second is published. The next process
     counts the second by its receipt and sends the rest."""
     store, path = trail(tmp_path, files=3, per_file=4)
-    engine, ledger = Receipts(), {}
+    engine = Receipts()
     engine.gone = (2, "published")
-    first = Process(store, path, engine, ledger, batch_events=5)
+    first = Process(store, path, engine, book, batch_events=5)
     with pytest.raises(Killed):
         first.run()
     assert first.counted() == 5
     engine.gone = None
-    second = Process(store, path, engine, ledger, batch_events=5)
+    second = Process(store, path, engine, book, batch_events=5)
     assert second.run().events == 2
     assert [batch.events for batch in second.told] == [5, 2]
     assert len(engine.events()) == 12 == first.counted() + second.counted()
@@ -842,34 +845,37 @@ def test_two_requests_of_one_run_are_each_counted_once_after_the_second_is_gone(
     rows = [records.get("trail", info.key, info.etag) for info in store.list("trail/")]
     records.close()
     assert all(row.status == DONE and row.pending is None for row in rows)
+    assert second.waiting() == []
 
 
-def test_a_receipt_the_engine_cannot_tell_of_stops_the_run_and_counts_nothing(tmp_path):
+def test_a_receipt_the_engine_cannot_tell_of_stops_the_run_and_counts_nothing(tmp_path,
+                                                                              book):
     store, path = trail(tmp_path, files=1, per_file=4)
     engine = Receipts()
     engine.gone = (1, "published")
     with pytest.raises(Killed):
-        Process(store, path, engine, {}).run()
+        Process(store, path, engine, book).run()
     engine.gone = None
     engine.resolve = lambda name, pending: None
-    second = Process(store, path, engine, {})
+    second = Process(store, path, engine, book)
     with pytest.raises(RunAborted):
         second.run()
-    assert second.told == []
+    assert second.told == [] and len(second.waiting()) == 1
     del engine.resolve
-    third = Process(store, path, engine, {})
+    third = Process(store, path, engine, book)
     assert third.run().events == 0 and third.counted() == 4
 
 
-def test_a_chunk_reports_what_it_found_stored_under_the_name_of_the_request(tmp_path):
-    """A worker of a backfill has no state of a connection. What it counts for a
-    receipt it reports with the name of the request, and the backfill, which has the
-    state, counts a request once however many chunks found it."""
+def test_a_chunk_reports_what_it_found_stored_under_the_name_of_the_request(tmp_path, book):
+    """A worker of a backfill has nowhere to write. What it finds stored by a receipt
+    it reports with the name in the receipt, and the backfill, which has the usage
+    record, counts a name once however many chunks found it."""
     store, path = trail(tmp_path, files=2, per_file=4)
     engine = Receipts()
     engine.gone = (1, "published")
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
-        Process(store, path, engine).run()
+        first.run()
     engine.gone = None
     files = SqliteFileState(path)
     tasks = [(info, files.get("trail", info.key, info.etag)) for info in store.list("trail/")]
@@ -878,28 +884,27 @@ def test_a_chunk_reports_what_it_found_stored_under_the_name_of_the_request(tmp_
     reports = [parallel.run_chunk(store, engine, plan, [task]) for task in tasks]
     names = [report["batches"][0][5] for report in reports]
     assert [report["batches"][0][1] for report in reports] == [8, 8]
-    assert names[0] and names[0] == names[1]
-    state = Ledger({})
-    assert [metering.first_time(state, "c", name) for name in names] == [True, False]
+    assert [report["batches"][0][6] for report in reports] == [False, False]
+    assert names[0] and names[0] == names[1] == first.waiting()[0]
+    assert [first.owed.take(name) is not None for name in names] == [True, False]
 
 
 def test_a_request_without_events_has_no_receipt_and_no_count():
-    engine, saved, told = Receipts(), [], []
-    meter = MeteredEngine(engine, told.append, claim=lambda meter, names: saved.append(names))
+    engine, saved, told, written = Receipts(), [], [], []
+    meter = MeteredEngine(engine, told.append,
+                          intend=lambda key, entry: written.append(key))
     with meter.checkpoint_publication(lambda *given: saved.append(given)):
         assert meter.ingest("trail", []) == {"ingested": 0, "rejected": 0}
-    assert saved == [] and told == [] and meter.failures == 0
+    assert saved == [] and told == [] and written == [] and meter.failures == 0
 
 
-def test_a_process_gone_between_the_note_and_the_count_leaves_a_request_out_not_in_twice(
-        tmp_path):
-    """The limit that is left: the meter has written down that it counts the request,
-    and the process is gone before the usage is written. The next process finds the
-    receipt, is told "stored", and counts nothing: the request is missing from the
-    usage, and it is not there twice."""
+def test_a_process_gone_before_it_counts_a_request_leaves_it_to_the_next_one(tmp_path, book):
+    """The engine has answered, and the process is gone before anything is counted.
+    The name of the request is written down and its receipt is with the files: the
+    next process asks, is told "stored", and counts it. Once: a third finds nothing."""
     store, path = trail(tmp_path, files=2, per_file=4)
-    engine, ledger = Receipts(), {}
-    first = Process(store, path, engine, ledger)
+    engine = Receipts()
+    first = Process(store, path, engine, book)
 
     def gone(batch):
         raise Killed()
@@ -907,48 +912,53 @@ def test_a_process_gone_between_the_note_and_the_count_leaves_a_request_out_not_
     first.meter._on_batch = gone
     with pytest.raises(Killed):
         first.run()
-    assert len(engine.events()) == 8 and ledger[metering.CLAIMS_KEY]
-    second = Process(store, path, engine, ledger)
+    assert len(engine.events()) == 8 and len(first.waiting()) == 1
+    second = Process(store, path, engine, book)
     assert second.run().events == 0 and len(engine.asked) == 2
-    assert second.told == []
+    assert second.counted() == 8 and second.waiting() == []
+    third = Process(store, path, engine, book)
+    assert third.run().events == 0 and third.told == []
 
 
-def test_a_receipt_that_two_processes_find_is_counted_by_the_first_to_ask(tmp_path):
+def test_a_receipt_that_two_processes_find_is_counted_by_the_first_to_ask(tmp_path, book):
     """The reader of a connection and a worker of its backfill come to the two files
-    of one request that a process before them published. The reader asks first and
-    counts it; what the worker reports under the same name is not counted."""
+    of one request that a process before them published. Both report it under the
+    name in the receipt: the one that comes first to the usage record counts it."""
     store, path = trail(tmp_path, files=2, per_file=4)
-    engine, ledger = Receipts(), {}
+    engine = Receipts()
     engine.gone = (1, "published")
+    first = Process(store, path, engine, book)
     with pytest.raises(Killed):
-        Process(store, path, engine, ledger).run()
+        first.run()
     engine.gone = None
     files = SqliteFileState(path)
     rows = [files.get("trail", info.key, info.etag) for info in store.list("trail/")]
     files.close()
-    told, state = [], Ledger(ledger)
-    reader = MeteredEngine(engine, told.append,
-                           first_time=lambda name: metering.first_time(state, "c", name))
-    assert reader.resolve("trail", rows[0].pending["request"]) is True
-    assert [batch.events for batch in told] == [8]
+    reader = Process(store, path, engine, book)
+    reader.files.close()
+    assert reader.meter.resolve("trail", rows[0].pending["request"]) is True
+    assert [batch.events for batch in reader.told] == [8]
     chunk = []
     worker = MeteredEngine(engine, chunk.append)
     assert worker.resolve("trail", rows[1].pending["request"]) is True
-    assert [batch.request for batch in chunk] == [told[0].request]
-    assert metering.first_time(state, "c", chunk[0].request) is False
+    assert [batch.key for batch in chunk] == [reader.told[0].key]
+    assert reader.owed.take(chunk[0].key) is None, "the reader has counted it"
     # And the reader, asked for the second file as well, counts nothing more.
-    assert reader.resolve("trail", rows[1].pending["request"]) is True and len(told) == 1
+    assert reader.meter.resolve("trail", rows[1].pending["request"]) is True
+    assert len(reader.told) == 1
 
 
-def test_a_receipt_that_could_not_be_saved_is_written_down_with_the_one_before_it(tmp_path):
+def test_a_receipt_that_could_not_be_saved_leaves_a_name_that_the_pass_takes_out(
+        tmp_path, book):
     """One request of eight events in three segments. The positions of the second
     cannot be saved (a full disk), so it is not published and the request fails with
-    the first segment stored. Those three events are counted with the failure. Which
-    receipt the files hold then, nobody knows: the meter writes both names down, so
-    that neither counts the three events again, and the run after it sends the rest."""
+    the first segment stored. Those three events are counted with the failure, and
+    the run after it sends the rest. The name of the second segment stays written
+    down, and no file holds its receipt: the pass over what has waited asks the
+    engine about it, is told that it is not stored, and takes the name out."""
     store, path = trail(tmp_path, files=2, per_file=4)
-    engine, ledger = Receipts(cut=3), {}
-    first = Process(store, path, engine, ledger)
+    engine = Receipts(cut=3)
+    first = Process(store, path, engine, book)
     save, calls = first.files.checkpoint, [0]
 
     def full(records):
@@ -961,9 +971,44 @@ def test_a_receipt_that_could_not_be_saved_is_written_down_with_the_one_before_i
     with pytest.raises(RunAborted):
         first.run()
     assert [batch.events for batch in first.told] == [3] and len(engine.events()) == 3
-    assert len(first.told[0].receipt) == 2
-    assert ledger[metering.CLAIMS_KEY] == {first.meter._meter: first.told[0].receipt}
-    second = Process(store, path, engine, ledger)
+    left = first.waiting()
+    assert len(left) == 1
+    second = Process(store, path, engine, book)
     assert second.run().events == 5
-    assert [batch.events for batch in second.told] == [5] and len(engine.events()) == 8
+    assert [batch.events for batch in second.told] == [3, 2] and len(engine.events()) == 8
     assert engine.asked == [], "the failed run wrote the positions down as it stopped"
+    assert second.waiting() == left
+
+    settled = []
+    done = metering.settle_waiting(second.owed, engine, 100.0 + metering.SETTLE_SECONDS,
+                                   lambda key, entry, stored: settled.append((key, stored)))
+    assert done == 1 and settled == [(left[0], False)]
+    assert [asked["segment"] for asked in engine.asked] == ["segment-2"]
+
+
+def test_a_request_that_two_meters_report_while_it_is_stored_is_counted_once(tmp_path, book):
+    """One request of eight events in three segments. While the engine stores the
+    third, a second process comes to the file, finds the receipt of the second
+    segment and asks: it is told "stored" and reports the first two segments. Then
+    the engine answers the first process, which reports all three. Each segment has
+    its own name, so each is counted once, by whoever comes first."""
+    store, path = trail(tmp_path, files=2, per_file=4)
+    engine = Receipts(cut=3)
+    first = Process(store, path, engine, book)
+    other = Process(store, path, engine, book)
+    other.files.close()
+
+    def meet():
+        files = SqliteFileState(path)
+        info = list(store.list("trail/"))[0]
+        request = files.get("trail", info.key, info.etag).pending["request"]
+        files.close()
+        assert request["segment"] == "segment-2"
+        assert other.meter.resolve("trail", request) is True
+
+    engine.before = {3: meet}
+    assert first.run().events == 8
+    assert [batch.events for batch in other.told] == [3, 3]
+    assert [batch.events for batch in first.told] == [2] and first.gone == 2
+    assert first.counted() + other.counted() == 8 == len(engine.events())
+    assert first.waiting() == []

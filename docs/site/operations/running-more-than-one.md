@@ -210,8 +210,10 @@ Most work that a request starts is saved in the store and done by the holder. A
 backfill started through a standby is saved as pending, and the holder starts it the
 next time it looks, within 10 seconds. A case notification waits in the store until
 the holder sends it, and stays there until its delivery is recorded (see "Case
-messages" in [Alert destinations](../detections/sinks.md)). A test message to a
-destination is sent at once, by the process that answered.
+messages" in [Alert destinations](../detections/sinks.md)). A process begins to send a
+case notification only while the store names it as the holder of the lease, so at a
+hand-over only the one notification that was being sent at that moment can go out
+twice. A test message to a destination is sent at once, by the process that answered.
 
 Changes that two processes make to the same thing at the same moment take turns. For a
 lookup table that is every change: an upload, added rows, a change of its options, a
@@ -220,16 +222,28 @@ it and then works on what that one left, so rows added through two processes at 
 are all in the table. A request waits for its turn for up to 30 seconds. Then it
 answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 `TRAILGREP_LOOKUP_GATE_WAIT_SECONDS` (0 to 3600; 0 does not wait) where the upload of a
-very large table takes longer than that. 409 `lookup_table_changed` means that the
-table's record was changed by something that does not take turns, for example a server
-of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. Adding rows answers the
-same when a threat feed replaced the table's file while the rows were being added: the
-rows are not written over what the feed put. The turns are kept with
-a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there. Whatever writes a table's files, a threat feed too, also holds
-`lookups/.lock` for the moment it switches the table
-(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
+very large table takes longer than that.
+
+409 `lookup_table_changed` means that the table's record was changed by something that
+does not take turns, for example a server of an older version during an upgrade, while
+the request was being carried out. Read the table again before you repeat the request. A
+change of options that was refused this way has left nothing behind. Rows, an upload or
+a rollback that had reached the table's files before the record was refused are in the
+table that you then read, and rows that are sent again are added twice.
+
+Adding rows answers the same when a threat feed replaced the table's file while the rows
+were being added: the rows are not written over what the feed put. A rollback answers
+the same when a threat feed has replaced the table's file and the table's record does
+not show it yet, or replaces it while the rollback is being made: what the feed put is
+not undone. The record follows the file as soon as the feed has written it, or at the
+holder's next look at the table files, which it takes every 60 seconds.
+
+The turns are kept with a lock file for each table in `lookups/.gates/` of the data
+directory; the files are empty and stay there. Whatever writes a table's files, a threat
+feed too, also holds `lookups/.lock` for the moment it switches the table (see
+"Replacing a table" in [Lookup tables](../transform/lookup-tables.md)). The wait for
+that lock has a limit of its own, which that page names. A request that runs into it is
+answered with 503 `lookup_table_busy` as well, and has changed nothing.
 
 Alert deliveries that a request asks for are sent by the holder as well. Today that
 means the alerts opened from a backtest with `notify`. The process that answered writes
@@ -298,6 +312,10 @@ resuming clear the error streak, a pushed request counts what it received, a can
 marks a backfill. Each such change is one transaction that changes only its own fields,
 so a request answered by one process does not undo the cursor that the other process
 saved at the same moment, and no event is read from a vendor twice because of it.
+The health of a connection is checked by the process that runs the connections and
+by every request that pauses, resumes or rotates one. A system detection
+(`system.source.*`) is raised once for each episode whichever of them looks, and
+resolved once; see [Source health](../ingestion/source-health.md).
 
 Two processes that start at the same moment on a new data directory, on one of an
 earlier release that has to be brought up to date, or on one that a restore brought
@@ -310,9 +328,26 @@ When a process stops, or loses the lease, it starts no further run. Runs that we
 waiting for a free thread are dropped; the process that runs the connections next does
 them. Runs and backfills that are under way get 20 seconds in all to end, so that the
 lease is given up in time. The environment variable `TRAILGREP_CONNECTIONS_STOP_SECONDS`
-sets that time, from 0 (do not wait) to 600. A run that takes longer is left to end by
-itself and the log says how many there were. Nothing of it is lost: a run that is cut
-off continues from what it saved, as after a crash.
+sets that time, from 0 (do not wait) to 600.
+
+A run that is under way is told to stop, and ends at its next safe point instead of
+going on beside the process that runs the connections by then:
+
+- a storage connection takes no further file and asks its queue no more; a listing
+  that was cut short is made again by the next run, from the same place;
+- a pull connection asks the vendor for no further page, and a pause before another
+  try ends at once; the pages of the poll that was cut short are not kept, so the next
+  run asks for them again;
+- a push connection takes no further buffer file;
+- a stream connection reads no further; what it read is stored and its position kept;
+- inside a file, the run stops after the events it has read, and the file is read on
+  from there.
+
+Such a run records neither a success nor a failure: the error count of the connection
+and the time of its next run stay as they were. What a run cannot cut short is the one
+request it is in (to a vendor, a queue or a store): a run that is still in it after
+the stop time is left to end by itself, and the log says how many there were. Nothing
+of it is lost: a run that is cut off continues from what it saved, as after a crash.
 
 ## What is kept by each process
 

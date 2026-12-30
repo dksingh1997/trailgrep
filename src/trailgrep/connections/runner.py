@@ -38,6 +38,11 @@ it is not taken a second time (`Worker._ask_again`, `Worker._taken_again`):
     an object nothing was sent of   its events are in the answer and are buffered and
                                     indexed like those of any poll
 
+Stopping. A run that is under way when the service is asked to stop (the server stops,
+or it lost the worker lease and another process runs the connections) ends at its next
+page or batch, and the next run goes on from what is written down: `Live.stop`,
+`ConnectionsService.run_stop`.
+
 Times. Object timestamps come from the storage system, so "is this object new" is
 decided against the real clock. Everything else uses the app's clock.
 """
@@ -60,7 +65,8 @@ from .checks import scrub
 from .drafts import ACCOUNT_SECRETS, duration_seconds, join_config
 from .errors import ConnectionsError
 from .ingestrules import build_rule, collect_prefix, compile_checked
-from .metering import Batch, MeteredEngine, claim, first_time, rfc3339
+from . import metering
+from .metering import Batch, MeteredEngine, rfc3339
 from .runtime import (Answer, BufferGone, ClaimedState, Kept, PrefixedStreamState,
                       RecordingBuffer, StoreAway, buffer_ids, buffer_payload, event_hook,
                       event_id, explain, not_among, pack_ids, unpack_ids, unwritable_text)
@@ -147,6 +153,9 @@ class Live(object):
         self.lock = threading.Lock()
         # Set by `Worker.forget` while a run holds the lock: the run drops it at its end.
         self.stale = False
+        # While a run goes on: set when the service is asked to stop. The run looks at
+        # it between its pages and batches and ends there (`ConnectionsService.run_stop`).
+        self.stop = threading.Event()
         self.signature: Any = None
         self.plan: Any = None
         self.store: Any = None
@@ -262,7 +271,8 @@ class Worker(object):
     def _done(self, connection_id: str, live: Live) -> None:
         """The end of a run: give the connection free, and first drop what `forget` had
         to leave to the run. Under the guard, so that a `forget` either finds the run
-        still there or finds the connection free."""
+        still there or finds the connection free. A connection that was deleted
+        during the run has its state removed again, with what the run wrote since."""
         with self._guard:
             if not live.stale:
                 live.lock.release()
@@ -275,6 +285,7 @@ class Worker(object):
                 if self._lives.get(connection_id) is live:
                     del self._lives[connection_id]
                 live.lock.release()
+        self.svc.drop_gone(connection_id)
 
     def close(self) -> None:
         for connection_id in list(self._lives):
@@ -313,8 +324,9 @@ class Worker(object):
             clock=svc.now,
             published=delay.published_reader(source_type) if method == "pull" else None,
             on_failure=lambda err, index, batch: self.not_counted(record.id, err, index, batch),
-            first_time=lambda request: first_time(svc.state, record.id, request),
-            claim=lambda meter, request: claim(svc.state, record.id, meter, request))
+            intend=lambda key, entry: metering.write_down(
+                svc.store, svc.state, record.id, key,
+                dict(entry, connection_id=record.id, source_type=source_type), svc.now()))
         if method == "s3":
             live.settings = store.reveal("storage_accounts", account.id).body if account else {}
             live.store = svc.clients.object_store(live.settings)
@@ -333,6 +345,7 @@ class Worker(object):
             live.interval = float(duration_seconds(saved.get("interval") or "1m", "interval"))
             if method == "pull":
                 live.collector = svc.clients.collector(source_type, dict(live.settings))
+                svc.stop_between_requests(live, live.collector)
             elif method == "stream":
                 from trailgrep.streams.runner import StreamRunner
                 with self._guard:
@@ -350,7 +363,8 @@ class Worker(object):
         # any more. Such a run fails (`_store_answered`), which is what makes the
         # connection wait longer between two tries.
         live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
-                                   on_event=event_hook(detect, live.plan),
+                                   on_event=svc.stop_between_events(
+                                       live, event_hook(detect, live.plan)),
                                    max_rejects=rejected.PER_OBJECT,
                                    retry_store_failures=True)
         live.runner.on_object = lambda result: self._object(live, result)
@@ -401,34 +415,86 @@ class Worker(object):
                     batch: Optional[Batch]) -> None:
         """Told by the meter that it failed for a request the engine accepted
         (`MeteredEngine`). The events are indexed and are not sent again. What was not
-        counted is logged, so that the figures of the connection can be made up."""
+        counted is logged, so that the figures of the connection can be made up. A
+        part that is written down under a name is counted later, by the pass over
+        what has waited (`metering.settle_waiting`), and the log says so."""
         what = "%d events of %d bytes" % (batch.events, batch.bytes) if batch is not None \
             else "the events of a request"
+        if batch is not None and batch.void:
+            # Nothing was stored and nothing is to count: only the name is still
+            # written down, and the pass over what has waited takes it out.
+            self.svc.app.log("connections: a part of a request into %s for %s that was "
+                             "not stored is still written down as waiting, and is taken "
+                             "out later: %s: %s" % (index, connection_id,
+                                                    type(err).__name__, err))
+            return
+        if batch is not None and batch.key is not None:
+            self.svc.app.log("connections: %s were indexed in %s for %s and are counted "
+                             "later: %s: %s" % (what, index, connection_id,
+                                                type(err).__name__, err))
+            return
         self.svc.app.log("connections: %s were indexed in %s for %s and not counted: %s: %s"
                          % (what, index, connection_id, type(err).__name__, err))
 
+    def settle(self, key: str, entry: Dict[str, Any], stored: bool) -> None:
+        """Told by the pass over what has waited what became of a part nobody
+        counted (`metering.settle_waiting`): count it as it was written down, for the
+        connection it was written down for when that one is still there."""
+        connection_id = entry.get("connection_id")
+        if connection_id and self.svc.store.find("connections", connection_id) is None:
+            connection_id = None
+        self.on_batch(connection_id, str(entry.get("source_type") or ""),
+                      metering.batch_of(key, entry, stored), None, False)
+
     def on_batch(self, connection_id: Optional[str], source_type: str, batch: Batch,
-                 live: Optional[Live]) -> None:
-        """Count one engine request that was accepted. `live` is None for a backfill,
-        whose events are billed but say nothing about when the source sends."""
+                 live: Optional[Live], sweep: bool = True) -> bool:
+        """Count what the engine has of one request, or of one named part of it.
+        `live` is None for a backfill, whose events are billed but say nothing about
+        when the source sends. Returns whether the usage record counted it now.
+
+        A batch with a name (`Batch.key`) is counted where the name is still written
+        down, and the name goes with the count (`metering.Owed.take`,
+        `metering.taken`): in the state of the connection first and in the usage
+        record last, each as one change. So it is counted once in each, whoever else
+        reports it, and a process that is gone in between leaves the name where the
+        count is still to come. A batch that says that the part is not stored
+        (`Batch.void`) takes the name out and counts nothing.
+
+        sweep: also ask the engine about what has waited long, when that is due."""
         svc = self.svc
         now = svc.now()
-        if batch.events:
-            dimensions = {"index": batch.index, "source_type": source_type}
-            if connection_id:
-                dimensions["connection_id"] = connection_id
-            try:
+        named = batch.key is not None
+        mine = [False]     # whether the state of the connection counts the batch now
+
+        def usage() -> bool:
+            def record(_entry: Any = None) -> None:
+                if not batch.events or batch.void:
+                    return
+                dimensions = {"index": batch.index, "source_type": source_type}
+                if connection_id:
+                    dimensions["connection_id"] = connection_id
                 svc.app.record_usage("bytes_ingested", batch.bytes, **dimensions)
                 svc.app.record_usage("events_ingested", batch.events, **dimensions)
+            try:
+                if not named or metering.USAGE in batch.loose:
+                    record()
+                    return not batch.void
+                return metering.owed(svc.store).take(batch.key, record) is not None \
+                    and not batch.void
             except Exception as err:  # noqa: BLE001 - the events are indexed; never resend
-                svc.app.log("connections: usage of %d bytes for %s was not recorded: %s: %s"
-                            % (batch.bytes, connection_id, type(err).__name__, err))
-        if not connection_id:
-            return
-        svc.state.add_hour(connection_id, now, lags=batch.lags if live is not None else (),
-                           events=batch.events, bytes=batch.bytes)
+                svc.app.log("connections: usage of %d bytes for %s was not recorded%s: %s: %s"
+                            % (batch.bytes, connection_id,
+                               " and is recorded later" if named else "",
+                               type(err).__name__, err))
+                return False
 
         def change(state: Dict[str, Any]) -> None:
+            if not metering.taken(state, batch) or batch.void:
+                return
+            mine[0] = True
+            svc.state.add_hour(connection_id, now,
+                               lags=batch.lags if live is not None else (),
+                               events=batch.events, bytes=batch.bytes)
             state["events_total"] = int(state.get("events_total") or 0) + batch.events
             state["bytes_total"] = int(state.get("bytes_total") or 0) + batch.bytes
             if batch.rejected:
@@ -439,18 +505,49 @@ class Worker(object):
                 if batch.newest is not None:
                     state["last_event_time"] = max(batch.newest,
                                                    state.get("last_event_time") or 0)
-        state = svc.state.mutate(connection_id, change)
-        if batch.rejected:
-            rejected.engine_refused(svc, connection_id, batch.index, batch.rejected, now)
-        if live is not None and batch.events:
-            live.arrived = True
-            if live.method == "pull" and batch.times:
-                # A polled event is late by what is left of its age after the vendor's
-                # own delay. What the first poll looked back for was already there.
-                samples, basis, looked_at = delay.pull_samples(
-                    batch.times, now, source_type, state.get("created_at"))
-                svc.state.add_delay(connection_id, now, samples,
-                                    batch.events * len(samples) // max(1, looked_at), basis)
+
+        state: Dict[str, Any] = {}
+        if named:
+            if connection_id:
+                state = svc.state.mutate(connection_id, change)
+            counted = usage()
+        else:
+            counted = usage()
+            if connection_id:
+                state = svc.state.mutate(connection_id, change)
+        if connection_id and mine[0]:
+            if batch.rejected:
+                rejected.engine_refused(svc, connection_id, batch.index, batch.rejected, now)
+            if live is not None and batch.events:
+                live.arrived = True
+                if live.method == "pull" and batch.times:
+                    # A polled event is late by what is left of its age after the
+                    # vendor's own delay. What the first poll looked back for was
+                    # already there.
+                    samples, basis, looked_at = delay.pull_samples(
+                        batch.times, now, source_type, state.get("created_at"))
+                    svc.state.add_delay(connection_id, now, samples,
+                                        batch.events * len(samples) // max(1, looked_at), basis)
+        if sweep:
+            self.settle_due(now)
+        return counted
+
+    def settle_due(self, now: Optional[float] = None) -> int:
+        """The pass over what has waited to be counted, when one is due
+        (`metering.settle_waiting`): the parts a process that is gone did not live to
+        count, and the parts whose count failed. Called where a request is counted and
+        at every tick of the service, so that a server that ingests nothing counts
+        them as well. Returns how many parts were counted or taken out. Never raises."""
+        svc = self.svc
+        try:
+            return metering.settle_waiting(metering.owed(svc.store), svc.app.engine,
+                                           svc.now() if now is None else float(now),
+                                           self.settle)
+        except Exception as err:  # noqa: BLE001 - the next pass tries again
+            svc.app.log("connections: what waits to be counted could not all be looked "
+                        "at, and is looked at again later: %s: %s"
+                        % (type(err).__name__, err))
+            return 0
 
     def _timed(self, connection_id: str, live: Live, watch: Any, available: Any,
                basis: str) -> Totals:
@@ -497,14 +594,20 @@ class Worker(object):
 
     # -- one run -------------------------------------------------------------------------
 
-    def run(self, record: Any, now: Optional[float] = None) -> bool:
+    def run(self, record: Any, now: Optional[float] = None,
+            stop: Optional[threading.Event] = None) -> bool:
         """Do one connection's due work. Returns False when nothing was attempted: the
-        previous run is still going, or the connection is backing off."""
+        previous run is still going, or the connection is backing off.
+
+        stop: set when the run is to end at its next page or batch (`Live.stop`);
+        the one of the service when none is given. A run that was told so records
+        neither that it went well nor that it failed."""
         with self._guard:   # with `forget`: never a run on what is being dropped
             live = self._lives.setdefault(record.id, Live())
             if not live.lock.acquire(False):
                 return False
         try:
+            live.stop = stop if stop is not None else self.svc.run_stop()
             now = self.svc.now() if now is None else float(now)
             state = self.svc.state.get(record.id)
             if (state.get("next_run_at") or 0) > now:
@@ -523,12 +626,14 @@ class Worker(object):
                 getattr(self, "_run_" + record.body["method"])(record, live, state, now, stage)
                 self._store_answered(live)
             except Exception as err:  # noqa: BLE001 - recorded, shown in health, retried
-                self._failed(record, live, err, now, stage[0])
+                if not live.stop.is_set():
+                    self._failed(record, live, err, now, stage[0])
             else:
-                self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
-                                      auth_failures=None, last_error=None,
-                                      throttled_until=None, next_run_at=None,
-                                      gone_buffers=None)
+                if not live.stop.is_set():
+                    self.svc.state.update(record.id, last_run_at=now, consecutive_errors=None,
+                                          auth_failures=None, last_error=None,
+                                          throttled_until=None, next_run_at=None,
+                                          gone_buffers=None)
             finally:
                 keeper, live.rejects = live.rejects, None
                 if keeper is not None:
@@ -624,6 +729,8 @@ class Worker(object):
         cutoff = started - WARM_START_SECONDS
         newest: Any = None
         for info in live.store.list(plan.rule.prefix):
+            if live.stop.is_set():
+                return  # told to stop: the next run looks for the newest file again
             when = info.last_modified.timestamp()
             if cutoff <= when < floor and plan.matches(info.key) and (
                     newest is None or when > newest.last_modified.timestamp()) and (
@@ -640,10 +747,14 @@ class Worker(object):
                 stage: List[str]) -> None:
         _folder_must_exist(live)
         self._warm_start(record, live, state, now)
+        if live.stop.is_set():
+            return  # told to stop: the queue and the listing are left as they are
         since = state.get("live_since") or 0
         if live.queue is not None:
             self._queue_depth(record.id, live, state, now)
             for _ in range(QUEUE_POLLS):
+                if live.stop.is_set():
+                    break  # told to stop: what the queue still holds waits in it
                 stage[0] = "queue"
                 events = live.queue.poll()
                 if not events:
@@ -689,6 +800,8 @@ class Worker(object):
 
         def new_objects() -> Any:
             for info in live.store.list(plan.rule.prefix):
+                if live.stop.is_set():
+                    return  # told to stop: the listing ends here (see below)
                 if info.last_modified.timestamp() < floor:
                     continue
                 if not plan.matches(info.key):
@@ -704,6 +817,11 @@ class Worker(object):
         totals = self._timed(record.id, live, lambda: live.runner.watch(new_objects()),
                              written.get, delay.OBJECT_MODIFIED)
         self._count(record.id, totals, now)
+        if live.stop.is_set():
+            # The listing may not have been walked to its end. The floor stays, and
+            # the next run lists from it at once: it passes over the files that are
+            # written down as read and goes on with the rest.
+            return
         changes: Dict[str, Any] = {"next_list_at": now + live.interval}
         if not totals.failed:
             changes["list_floor"] = min([started - LIST_GRACE_SECONDS] + growing)
@@ -763,7 +881,15 @@ class Worker(object):
         not missed. Of any other object that is gone nothing certain was indexed: the
         objects that are there are indexed first, then the run fails with `BufferGone`
         (see `_gone`)."""
-        infos = [info for info in (object_info(live.store, key) for key in keys) if info]
+        looked: List[Any] = []
+        for key in keys:
+            if live.stop.is_set():
+                # Told to stop: the keys that were not looked for wait as they are.
+                # They must not pass for objects that are gone.
+                keys = keys[:len(looked)]
+                break
+            looked.append(object_info(live.store, key))
+        infos = [info for info in looked if info]
         there = set(info.key for info in infos)
         state = self.svc.state
         noted = state.pending_etags(connection_id, keys=keys)
@@ -1333,9 +1459,17 @@ class Worker(object):
             state = update(record.id, cursor={"value": pending.get("cursor")}, pending=None)
         if (state.get("next_poll_at") or 0) > now:
             return
+        if live.stop.is_set():
+            return  # told to stop: the vendor is not asked
         saved = state.get("cursor")
         events, cursor = live.collector.poll(saved.get("value") if isinstance(saved, dict)
                                              else None)
+        if live.stop.is_set():
+            # Told to stop while the vendor was asked. Its answer is not kept: nothing
+            # is saved, the cursor stays, and the next run asks for the same events. A
+            # poll saved from here on would be one the run does not index any more,
+            # beside the poll of the process that runs the connection by now.
+            return
         update(record.id, next_poll_at=now + live.interval)
         events = [event for event in events if isinstance(event, dict)]
         again = state.get("refetch")

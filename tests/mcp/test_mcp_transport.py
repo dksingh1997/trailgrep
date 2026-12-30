@@ -516,9 +516,11 @@ def test_http_proxy_forwards_and_guards(app, router):
                      principal=caller.principal, access=caller.access)
         return reply.status, dict(reply.headers), reply.data() or b""
 
-    proxy = stdio.HttpProxy("http://127.0.0.1:8280", "tgk_default", post=fake_post)
+    proxy = stdio.HttpProxy("http://127.0.0.1:8280", "tgk_default", post=fake_post,
+                            listen_port=8281)
     body = message("tools/list")
     headers = {name.lower(): value for name, value in headers_for(body).items()}
+    headers["host"] = "127.0.0.1:8281"
     status, out_headers, reply = proxy.respond("POST", dict(headers, cookie="x=1"),
                                                json.dumps(body).encode())
     assert status == 200 and json.loads(reply)["result"]["tools"]
@@ -533,5 +535,5 @@ def test_http_proxy_forwards_and_guards(app, router):
     def down(*args):
         raise OSError("refused")
 
-    assert stdio.HttpProxy("http://127.0.0.1:8280", post=down).respond(
+    assert stdio.HttpProxy("http://127.0.0.1:8280", post=down, listen_port=8281).respond(
         "POST", headers, b"{}")[0] == 502

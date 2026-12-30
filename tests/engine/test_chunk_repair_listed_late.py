@@ -21,7 +21,11 @@ name can be asked for (no record is listed, and this process has read none), it
 lists again for that long before it believes the listing.
 
 `verify` counted an index without a published segment whose receipt was not listed,
-and said ok. It now looks again, and says that the segment is not verified.
+and said ok. It now looks again, and says that the segment is not verified. With the
+newest commit record not listed and the one before it still stored, it counted the
+index as it was before a merge, without the events of the segments the merge had
+taken in, and said ok. It now looks again, and says that the index is not verified;
+`repair` says the same and changes nothing.
 """
 
 import os
@@ -30,7 +34,7 @@ import time
 import pytest
 
 from trailgrep.engine import EngineError
-from trailgrep.engine.chunk import store
+from trailgrep.engine.chunk import maintain, store
 from trailgrep.engine.chunk.commit import number_of
 from trailgrep.engine.chunk.engine import ChunkEngine
 from trailgrep.engine.chunk.receipt import VOID
@@ -407,6 +411,67 @@ def test_verify_does_not_pass_an_index_it_counted_without_a_published_segment(
     monkeypatch.undo()
     verified = opened(tmp_path).verify_index("t")
     assert (verified["events"], verified["unresolved"]) == (2, 0)
+
+
+def merged_beside_the_record_before(writer):
+    """Three events: the first in a segment the commit record names, the other two in
+    one segment, which a merge wrote of two segments that no record had named yet.
+    The record from before the merge is still stored, as it is for a moment after
+    every commit. Returns the newest record."""
+    folder = writer._folder("t")
+    writer.ingest("t", [event(1)])
+    with folder.locked():
+        folder.seal(force=True)
+    (older,) = named(writer, "records")
+    with open(os.path.join(folder.path, older), "rb") as handle:
+        kept = handle.read()
+    writer.ingest("t", [event(2)])
+    writer.ingest("t", [event(3)])
+    with folder.locked():
+        fresh = folder.survey().unsealed()
+        assert len(fresh) == 2
+        maintain._merge(folder, fresh)
+    (newest,) = named(writer, "records")
+    assert newest != older and named(writer, "receipts") == []
+    assert len(named(writer, "segments")) == 2 and ids(writer) == ["1", "2", "3"]
+    with open(os.path.join(folder.path, older), "wb") as out:
+        out.write(kept)
+    return newest
+
+
+def test_verify_waits_for_a_commit_record_the_folder_lists_late(tmp_path, monkeypatch, writer):
+    monkeypatch.setattr(store, "SEAL_SECONDS", 60)
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", LONG_WAIT)
+    newest = merged_beside_the_record_before(writer)
+    checker = opened(tmp_path)
+    asked = late(monkeypatch, checker, 3, [newest])
+    started = time.monotonic()
+    verified = checker.verify_index("t", deep=True)
+    assert time.monotonic() - started < NO_WAIT and len(asked) > 3
+    assert (verified["events"], verified["segments"], verified["unresolved"]) == (3, 2, 0)
+
+
+def test_verify_does_not_pass_an_index_it_read_by_a_record_that_is_not_the_newest(
+        tmp_path, monkeypatch, writer):
+    monkeypatch.setattr(store, "SEAL_SECONDS", 60)
+    monkeypatch.setattr(store, "RECEIPT_WAIT_SECONDS", SHORT_WAIT)
+    newest = merged_beside_the_record_before(writer)
+    before = stored(writer)
+    checker = opened(tmp_path)
+    late(monkeypatch, checker, None, [newest])
+    verified = checker.verify_index("t")
+    assert verified["events"] == 1, "the look is by the record from before the merge"
+    assert verified["unresolved"] == 1, "and the verification says so"
+    assert "not read by its newest commit record" in verified["undecided"][0]
+    for options in OPTIONS:
+        with pytest.raises(EngineError, match="not read by its newest commit record") as stopped:
+            checker.repair("t", **options)
+        assert stopped.value.status == 409 and "Nothing was changed" in str(stopped.value)
+    monkeypatch.undo()
+    assert stored(writer) == before
+    verified = opened(tmp_path).verify_index("t")
+    assert (verified["events"], verified["unresolved"]) == (3, 0)
+    assert "undecided" not in verified
 
 
 def test_verify_stops_at_a_segment_the_folder_never_lists(tmp_path, monkeypatch, writer):

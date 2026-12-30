@@ -18,6 +18,7 @@ as for an index that is deleted, to get past the first to the second.
 import builtins
 import errno
 import os
+import shutil
 
 import pytest
 
@@ -247,6 +248,95 @@ def test_a_record_that_lands_while_the_events_are_taken_back_names_nothing_remov
     assert state(tmp_path) == [0, 1, 2, 100, 101, 102], "whole, without the batch taken back"
     assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
     assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102]
+
+
+def test_resolve_does_not_say_not_stored_of_what_a_commit_record_names(
+        tmp_path, monkeypatch, first):
+    """The call said that it does not know, and its caller asks while the folder
+    still says that the settings are not there. "No such index" was answered with
+    "they are not stored": the caller sent the events again, and they were there
+    twice once the settings answered. What the call wrote is looked at first, and
+    a segment a commit record names is no "not stored"."""
+    second = opened(tmp_path)
+    with monkeypatch.context() as patch:
+        Settings(patch, tmp_path, at=2, wrong=None, meanwhile=lambda: second.ingest("t", OTHER))
+        with pytest.raises(EngineError) as unknown:
+            first.ingest("t", BATCH)
+        assert unknown.value.unknown is True
+        assert opened(tmp_path).resolve("t", unknown.value.pending) is None
+        assert first.resolve("t", unknown.value.pending) is None
+    assert opened(tmp_path).resolve("t", unknown.value.pending) is True
+    assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102]
+
+
+def test_resolve_says_not_stored_of_what_it_took_back(tmp_path, monkeypatch, first):
+    """A call could not look at its index after it had stored its events, and its
+    caller asks while the folder says that the settings are not there. No commit
+    record names the segment: it is removed, and then "they are not stored" is true.
+    It was said without that, and the events stayed stored and were sent again."""
+    monkeypatch.setattr(store, "SEAL_SECONDS", 60)      # no record names new events yet
+    folder = os.path.join(str(tmp_path), "trailgrep-t")
+    before = os.listdir(folder)
+    assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
+    (written,) = [name[:-4] for name in os.listdir(folder)
+                  if name.endswith(".tgs") and name not in before]
+    pending = {"kind": "index", "index": "t", "uid": first.index_uid("t"),
+               "segments": [written], "accepted": 3, "rejected": 0}
+    assert opened(tmp_path).resolve("t", pending) is True
+    with monkeypatch.context() as patch:
+        Settings(patch, tmp_path, at=1, wrong=None)
+        assert opened(tmp_path).resolve("t", pending) is False
+    assert state(tmp_path) == [0, 1, 2], "not stored, as it was told"
+    assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
+    assert state(tmp_path) == [0, 1, 2, 3, 4, 5]
+
+
+def test_a_deleted_index_whose_folder_is_left_is_still_a_deleted_index(
+        tmp_path, monkeypatch, first):
+    """The index is deleted after the writer stored its events, and something is
+    left in its folder. The segment is not there to be taken back, and no commit
+    record is: nothing took it in. That is a plain "send them again"."""
+    other = opened(tmp_path)
+    folder = os.path.join(str(tmp_path), "trailgrep-t")
+
+    def deleted():
+        other.delete_index("t")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "left.by.a.search"), "w"):
+            pass
+
+    with monkeypatch.context() as patch:
+        Settings(patch, tmp_path, at=2, meanwhile=deleted)
+        with pytest.raises(EngineError) as refused:
+            first.ingest("t", BATCH)
+    assert refused.value.status == 409 and refused.value.unknown is False
+    assert not [name for name in os.listdir(folder) if name.endswith(".tgs")]
+
+
+@pytest.mark.parametrize("way", ["created again", "removed"])
+def test_what_a_deletion_left_behind_is_asked_about_until_it_is_cleared(
+        tmp_path, monkeypatch, first, way):
+    """The settings of the index are gone and its folder is left, with the commit
+    record that names the writer's segment: a deletion that did not get further.
+    Nothing says that those events are not stored, so that is not said, until the
+    index is created again or what is left of it is removed."""
+    second = opened(tmp_path)
+    folder = os.path.join(str(tmp_path), "trailgrep-t")
+    with monkeypatch.context() as patch:
+        Settings(patch, tmp_path, at=2, wrong=None, meanwhile=lambda: second.ingest("t", OTHER))
+        with pytest.raises(EngineError) as unknown:
+            first.ingest("t", BATCH)
+    pending = unknown.value.pending
+    os.unlink(os.path.join(folder, "index.json"))
+    assert opened(tmp_path).resolve("t", pending) is None
+    assert opened(tmp_path).resolve("t", pending) is None, "and it stays so"
+    if way == "created again":
+        opened(tmp_path).create_index("t")
+    else:
+        shutil.rmtree(folder)
+    assert opened(tmp_path).resolve("t", pending) is False
+    if way == "created again":
+        assert state(tmp_path) == []
 
 
 def test_an_index_that_was_deleted_is_still_a_deleted_index(tmp_path, first):
