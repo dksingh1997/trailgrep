@@ -708,6 +708,12 @@ HTTP/1.1 200 OK
 | `expires_at` | When the job and its rows are removed: one hour after it ended |
 | `offset`, `limit` | The page of rows in `result`. `limit` is 100 by default, at most 10,000 |
 
+`result.meta.matched` and `result.meta.exact` mean what they mean for `POST /v1/query`:
+when `exact` is `true`, `matched` is the number of events that match in the whole time
+range. That is also so for a job that kept only its newest `max_rows` events, or the
+events its memory had room for: it counts what it did not read, once, without reading
+it. When that count is not exact, `exact` is `false` and `matched` is what was counted.
+
 Read the next page with `offset`:
 
 ```http
@@ -776,10 +782,19 @@ What to know before you rely on jobs:
   shows `failed`, and a job that is done shows `running` with all its rows to read.
   A job whose worker stopped for a reason nobody foresaw ends as `failed` with
   `internal_error` within 15 seconds, and the worker is replaced, so a queued job
-  always gets its turn. Run a job that failed in this way again. The environment
-  variables `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS` (2) and
-  `TRAILGREP_QUERY_JOB_BEAT_SECONDS` (15) change the two times; the
-  [metrics page](../operations/metrics.md) counts what went wrong.
+  always gets its turn. Run a job that failed in this way again. The
+  [metrics page](../operations/metrics.md) counts what went wrong. Three environment
+  variables set the times. `TRAILGREP_QUERY_JOB_STORE_PATIENCE_SECONDS` is how long a
+  read or a write of a job's state is tried again before the failure is the job's: 2
+  seconds, from 0 (one try) to 60. `TRAILGREP_QUERY_JOB_BEAT_SECONDS` is how often the
+  server looks after its jobs and writes on each that it is alive: every 15 seconds,
+  from 1 to 3600. `TRAILGREP_QUERY_JOB_HOLDER_SILENT_SECONDS` bounds how long a job
+  stays `queued`, `running` or `done` after the server process that holds it has gone
+  silent, when several processes share one data directory: after 90 seconds without
+  that sign of life, another process ends the job as `failed` with the code
+  `job_lost`. It can be up to a week (604800 seconds) and is never less than three
+  times `TRAILGREP_QUERY_JOB_BEAT_SECONDS`, so one late beat does not cost a job. Give
+  the processes of one data directory the same values.
 - **That memory has a limit.** The rows of all jobs together may take 512 MiB, or what
   the server setting `query_jobs_max_result_bytes` says. The server estimates it: six
   bytes for each byte of a row written as JSON. When the rows a job has just read do

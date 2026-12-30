@@ -177,6 +177,14 @@ to whatever is there, and the last writer wins.
 This also makes a retried change detectable: if your first `PUT` arrived, the retry
 with the old version is refused, and the record you read back already has your change.
 
+Settings follow the same rule. `GET /v1/settings/{name}` gives the `version`, and
+`PUT /v1/settings/{name}` with `{"value": ..., "version": N}` is stored only while the
+setting is still at version `N`. A setting is one value for everything it configures
+(`auth` is the whole sign-in policy), so send the version whenever you change one field
+of a value you read: otherwise your copy writes over a field someone else changed in
+between. A setting that was deleted since you read it also answers `version_conflict`,
+and is not created again from the old copy.
+
 ## Events are different
 
 Ingestion has its own rules, because there a duplicate is an event that is indexed and

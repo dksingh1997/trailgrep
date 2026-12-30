@@ -19,18 +19,30 @@ PART_RE = re.compile(r"[a-z0-9]+")
 STOP_WORDS = frozenset(
     "a an and are as at be but by for from has have if in into is it its of on or that the "
     "their then there these this to was were will with you your".split())
-MAX_WORDS = 1500
+# The most distinct words that one page adds to the index. The cap keeps one enormous page
+# from making the file that every reader downloads much larger; the price is that the words
+# past it cannot be found. The longest page of the site has about 1,700, and the site tests
+# fail when a page reaches the cap, so that it is raised instead of losing words unseen.
+MAX_WORDS = 3000
+# A longer run of characters is left out of the index: an ARN, an object path, a digest or
+# a line of sample data, which nobody types and which only makes the file larger. It must
+# stay above the longest name that a reader may paste whole, a metric, a setting or a rule
+# id: the longest of those is about 60 characters.
+MAX_WORD_LENGTH = 80
 SKIP_TAGS = frozenset(["script", "style", "nav", "header", "footer", "dialog", "svg", "template"])
 
 
-def words(text: str, limit: int = MAX_WORDS) -> List[str]:
-    """Distinct search words of a text, in first-seen order. A dotted or hyphenated name
-    such as `userIdentity.arn` is kept whole and also split into its parts."""
+def words(text: str, limit: Optional[int] = None) -> List[str]:
+    """Distinct search words of a text, in first-seen order, at most `limit` of them
+    (MAX_WORDS when it is not given). A dotted or hyphenated name such as
+    `userIdentity.arn` is kept whole and also split into its parts."""
+    if limit is None:
+        limit = MAX_WORDS
     seen = set()
     out = []  # type: List[str]
 
     def add(word: str) -> None:
-        if len(word) < 2 or word in STOP_WORDS or word in seen or len(word) > 40:
+        if len(word) < 2 or word in STOP_WORDS or word in seen or len(word) > MAX_WORD_LENGTH:
             return
         seen.add(word)
         out.append(word)
