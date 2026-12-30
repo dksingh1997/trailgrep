@@ -159,6 +159,12 @@ Send the token in one of these ways:
 
 A token in the URL is not accepted, because URLs end up in proxy and access logs.
 
+A token is not among the credentials that `trailgrep restore` holds after a restore
+into a data directory without a store: the receiver takes events with the token of the
+backup at once. A token that was replaced after that backup is accepted again, and
+the one that replaced it is not; rotate it once more. See
+[Backup and restore](../operations/backup-and-restore.md).
+
 To replace a token, call `POST /v1/connections/{id}/rotate`. The old and the new token
 both work until the first event arrives with the new one; then the old one stops. An
 event has arrived when a request with the new token was accepted and its events were

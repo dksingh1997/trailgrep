@@ -103,6 +103,12 @@ trailgrep restore <file> [--force] [--check] [--credentials-as-of-backup]
   (a key revoked, a user deleted) taken away and lists it; `--credentials-as-of-backup`
   leaves keys, users and roles as the backup has them. Every session of the backup is
   ended, and the restore is one audit event, `workspace.restored`.
+- `restore` into a data directory without that store has nothing to compare with: the
+  API keys, users, single sign-on connections and SCIM tokens of the backup are held
+  (401 `credentials_held`) until `trailgrep admin acknowledge-restore` or
+  `POST /v1/admin/restore/acknowledge` by a caller who is not held releases them. The
+  key of `TRAILGREP_ADMIN_API_KEY`, what is made after the restore and the tokens of
+  push receivers are not held. With `--credentials-as-of-backup` nothing is held.
 
 ## 4. Times and exit codes
 

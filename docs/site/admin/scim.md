@@ -239,7 +239,7 @@ Errors use the SCIM error body:
 | 400 | `invalidValue` | A required attribute is missing or a value has the wrong type |
 | 400 | `invalidFilter` | The `filter` cannot be read |
 | 400 | `invalidPath`, `noTarget` | A `PATCH` path cannot be read or matches nothing |
-| 401 | | The bearer token is missing, wrong, expired or revoked |
+| 401 | | The bearer token is missing, wrong, expired or revoked. Also a token that is held since the workspace was restored from a backup into a data directory without a store: `detail` says so and how an administrator releases it. See [Backup and restore](../operations/backup-and-restore.md) |
 | 404 | | Unknown resource, unknown endpoint, or a resource SCIM may not see |
 | 405 | | The method is not allowed on that endpoint |
 | 409 | `uniqueness` | The `userName` or the group name is taken |
