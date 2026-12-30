@@ -29,7 +29,8 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from trailgrep.collect import safeurl
-from trailgrep.store.secrets import is_marker
+from trailgrep.store.errors import SecretError
+from trailgrep.store.secrets import ENV_PREFIX, SecretPolicy, is_marker
 
 from .errors import ConnectionsError, bad, conflict
 from .metering import rfc3339
@@ -60,6 +61,35 @@ def _missing(name: Any) -> ConnectionsError:
 
 
 # -- what is stored ----------------------------------------------------------------------
+
+
+def _policy(svc: Any) -> Tuple[Any, Any]:
+    """`(policy, environment)` that decide what a `${NAME}` of a feed may read: those of
+    the store, so that a placeholder is under the one rule of secret references."""
+    store = getattr(svc, "store", None)
+    policy = getattr(store, "policy", None)
+    return (policy, getattr(store, "env", None)) if policy is not None \
+        else (SecretPolicy.from_env(), None)
+
+
+def secrets(svc: Any) -> Any:
+    """What a fetch reads a `${NAME}` with (`threatintel.refresh(..., secrets=)`)."""
+    policy, env = _policy(svc)
+    return lambda name: policy.resolve(ENV_PREFIX + name, env)
+
+
+def refused_placeholder(svc: Any, feed: Any) -> Optional[str]:
+    """Why the feed is not fetched as it is written: the first `${NAME}` in it that a
+    secret reference may not name, in words. None when every one may be read."""
+    policy, _env = _policy(svc)
+    for where, name in _intel().placeholders(feed):
+        try:
+            policy.check(ENV_PREFIX + name)
+        except SecretError as err:
+            return ("The feed's %s names ${%s}: %s. The feed is not fetched until the "
+                    "name is allowed or the placeholder is taken out."
+                    % (where, name, err.message.rstrip(".")))
+    return None
 
 
 def stored_items(svc: Any) -> List[Any]:
@@ -259,6 +289,10 @@ def view(svc: Any, name: str, managed_by: str, feed: Any, problem: Optional[str]
         "last_error": {"at": status.get("at"), "message": status.get("error")}
         if failed else None,
     }
+    refused = refused_placeholder(svc, feed)
+    if refused:
+        out["status"] = "failed"
+        out["last_error"] = {"at": status.get("at") if failed else None, "message": refused}
     if facts.get("foreign"):
         out["status"] = "failed"
         out["last_error"] = {"at": None, "message": "The lookup table %s exists and was not "
@@ -400,9 +434,14 @@ def _definition(body: Mapping[str, Any], saved: Any = None, name: Optional[str] 
         feed = intel.Feed.from_dict(values)
     except (intel.FeedError, TypeError) as err:
         raise bad(_sentence(str(err)))
-    if not _PLACEHOLDER.search(feed.url):
+    # A `${NAME}` does not excuse the URL from its check. What is written out is
+    # checked now, with a stand-in where a placeholder is; a host that is itself a
+    # placeholder is not known yet. The expanded URL is checked whole at every fetch.
+    host = feed.url.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0]
+    if "@" in host or not _PLACEHOLDER.search(host):
         try:
-            safeurl.check(feed.url, feed.allow_private, feed.allow_http, "feed")
+            safeurl.check(_PLACEHOLDER.sub("x", feed.url), feed.allow_private,
+                          feed.allow_http, "feed")
         except safeurl.Refused as err:
             raise bad("The feed's URL cannot be used. %s" % (err,), field="url")
     return feed
@@ -422,6 +461,14 @@ def _may_open_network(feed: Any, admin: bool, saved: Any = None) -> None:
             "setting it, or changing such a feed, needs the settings:write permission "
             "(the admin role has it)." % (" and ".join(flags),), "forbidden", 403,
             permission="settings:write", fields=flags)
+
+
+def _may_read(svc: Any, feed: Any) -> None:
+    """Refuse a feed with a `${NAME}` that a secret reference may not name, with the
+    answer a refused reference gets. The message names the placeholder, never a value."""
+    refused = refused_placeholder(svc, feed)
+    if refused:
+        raise SecretError(refused.split(" The feed is not fetched", 1)[0])
 
 
 def _read_only(name: str) -> ConnectionsError:
@@ -453,6 +500,7 @@ def create_feed(svc: Any, body: Any, actor: Any = None, admin: bool = True) -> D
     else:
         feed = _definition(body)
         _may_open_network(feed, admin)
+        _may_read(svc, feed)
         item = _to_stored(feed)
     for name, _by, other, _problem in all_entries(svc):
         if name == feed.name:
@@ -496,6 +544,7 @@ def update_feed(svc: Any, name: str, body: Any, actor: Any = None,
     else:
         feed = _definition(body, saved, name)
         _may_open_network(feed, admin, saved)
+        _may_read(svc, feed)
         items[position] = _to_stored(feed)
     _save(svc, items, actor)
     svc.configured.forget_feed(name)
@@ -554,10 +603,12 @@ def test_feed(svc: Any, body: Any, admin: bool = True) -> Dict[str, Any]:
         feed = _definition(changes, saved, saved.name if saved is not None else None) \
             if changes or saved is None else saved
         _may_open_network(feed, admin, saved if changes else None)
+        _may_read(svc, feed)
     from trailgrep.core import parse_time, to_rfc3339
     now = to_rfc3339(parse_time(rfc3339(svc.now())))  # spelled as a refresh writes it
     try:
-        found = intel.fetch(feed, getattr(svc.clients, "feed_transport", None), now)
+        found = intel.fetch(feed, getattr(svc.clients, "feed_transport", None), now,
+                            secrets(svc))
         rows, counts = intel.merge({}, found, feed.source, now, None)
     except intel.FeedError as err:
         return {"ok": False, "error": _scrub(feed, _sentence(str(err))), "indicators": [],
@@ -574,5 +625,5 @@ def test_feed(svc: Any, body: Any, admin: bool = True) -> Dict[str, Any]:
 
 __all__ = ["BY_API", "BY_CONFIGURATION", "SETTING", "TYPES", "all_entries", "create_feed",
            "delete_feed", "feeds_to_refresh", "get_feed", "list_feeds", "presets",
-           "refresh_feed", "shown_url", "stored_items", "test_feed", "to_feed", "update_feed",
-           "view"]
+           "refresh_feed", "refused_placeholder", "secrets", "shown_url", "stored_items",
+           "test_feed", "to_feed", "update_feed", "view"]

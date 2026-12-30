@@ -70,7 +70,10 @@ ALLOWED_LAZY: Dict[str, Set[str]] = {
     # events already in files from there, at the moment of the run.
     "streams": {"aws", "connections"},
     "sdk": {"api", "auth"},
-    "enrich": {"query"},
+    # A threat feed reads the variable a `${NAME}` names the way a secret reference
+    # `env:NAME` is read, by the store's own rule (`store.secrets.SecretPolicy`), so
+    # that there is one rule and not a second one in the feed code.
+    "enrich": {"query", "store"},
     "translate": {"detect", "sources"},
     # The health page says the engine's name as people write it (`provider_title`).
     "health": {"engine"},

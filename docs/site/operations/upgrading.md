@@ -146,6 +146,15 @@ installed:
   `{"replace": true}` to take the shipped version, which overwrites your changes to
   that copy. See [Dashboards](../dashboards/index.md).
 
+- **Threat feeds with a placeholder.** A `${NAME}` in a feed now reads only the
+  variables that a secret reference may read: by default the names that start with
+  `TRAILGREP_SECRET_`. A saved feed that names another variable, such as `${FEED_KEY}`,
+  stops being fetched after the upgrade: its `status` is `failed`, `last_error` names
+  the placeholder, and its lookup table stays as the last fetch left it. Add the name
+  to the allowed names of secret references ([Secrets](../admin/secrets.md)) and
+  restart, or rename the variable and change the feed. See
+  [Threat feeds](../ingestion/threat-feeds.md).
+
 ## Go back
 
 1. Stop the server.

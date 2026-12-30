@@ -5,6 +5,7 @@ Nothing here touches the network. Every address, name and id in the samples is m
 """
 
 import json
+import re
 
 import pytest
 
@@ -619,12 +620,14 @@ def test_refresh_stix_bundle(store):
 
 def test_refresh_csv_feed_with_a_key_from_the_environment(store, monkeypatch):
     feed = Feed.from_dict({
-        "name": "my_urls", "url": "https://feeds.example.com/export/${FEED_ID}/recent.csv",
-        "format": "csv", "source": "My URL feed", "headers": {"Auth-Key": "${FEED_AUTH_KEY}"},
+        "name": "my_urls",
+        "url": "https://feeds.example.com/export/${TRAILGREP_SECRET_FEED_ID}/recent.csv",
+        "format": "csv", "source": "My URL feed",
+        "headers": {"Auth-Key": "${TRAILGREP_SECRET_FEED_AUTH_KEY}"},
         "options": {"mapping": {"indicator": "url", "first_seen": "dateadded",
                                 "tags": ["threat"]}}})
-    monkeypatch.setenv("FEED_ID", "team-7")
-    monkeypatch.setenv("FEED_AUTH_KEY", "0123456789abcdef0123456789abcdef")
+    monkeypatch.setenv("TRAILGREP_SECRET_FEED_ID", "team-7")
+    monkeypatch.setenv("TRAILGREP_SECRET_FEED_AUTH_KEY", "0123456789abcdef0123456789abcdef")
     body = (b"id,dateadded,url,threat\n"
             b'1,2026-12-19 08:00:00,http://198.51.100.61/bin.sh,malware_download\n')
     transport = FakeTransport({"https://feeds.example.com/export/team-7/recent.csv": body})
@@ -635,9 +638,117 @@ def test_refresh_csv_feed_with_a_key_from_the_environment(store, monkeypatch):
         if path.is_file():
             assert b"0123456789abcdef0123456789abcdef" not in path.read_bytes()
     assert store.info("my_urls").extra["url"] == feed.url          # the placeholder, not the id
-    monkeypatch.delenv("FEED_AUTH_KEY")
-    with pytest.raises(FeedError, match="the environment variable FEED_AUTH_KEY is not set"):
+    monkeypatch.delenv("TRAILGREP_SECRET_FEED_AUTH_KEY")
+    asked = len(transport.requests)
+    with pytest.raises(FeedError, match="header Auth-Key names "
+                                        r"\$\{TRAILGREP_SECRET_FEED_AUTH_KEY\}: environment "
+                                        "variable TRAILGREP_SECRET_FEED_AUTH_KEY is not set"):
         refresh(feed, transport, NOW, store)
+    assert len(transport.requests) == asked
+
+
+@pytest.mark.parametrize("name,words", [
+    ("TRAILGREP_ADMIN_API_KEY", "can never be used as a secret reference"),
+    ("TRAILGREP_SECRET_KEY", "can never be used as a secret reference"),
+    ("TRAILGREP_SECRET_KEY_OLD", "can never be used as a secret reference"),
+    ("AWS_SECRET_ACCESS_KEY", "is not allowed as a secret reference; allowed names: "
+                              "TRAILGREP_SECRET_\\* \\(change with TRAILGREP_SECRET_ENV_ALLOW\\)"),
+])
+@pytest.mark.parametrize("where", ["url", "headers", "username", "password", "bearer_token"])
+def test_a_placeholder_reads_only_what_a_secret_reference_may_read(
+        store, monkeypatch, name, words, where):
+    """Without a policy handed in, the one of this process's environment decides."""
+    value = "value-of-the-servers-own-key-0042"
+    monkeypatch.setenv(name, value)
+    monkeypatch.delenv("TRAILGREP_SECRET_ENV_ALLOW", raising=False)
+    written = "${%s}" % name
+    fields = {"url": "https://feeds.example.com/list.txt"}
+    fields.update({"url": {"url": "https://feeds.example.com/%s/list.txt" % written},
+                   "headers": {"headers": {"X-Key": written}},
+                   "username": {"username": written, "password": "typed"},
+                   "password": {"username": "reader", "password": written},
+                   "bearer_token": {"bearer_token": written}}[where])
+    feed = Feed("probe", fields.pop("url"), "plain", **fields)
+    transport = FakeTransport()
+    for call in (lambda: refresh(feed, transport, NOW, store),
+                 lambda: threatintel.fetch(feed, transport, NOW),
+                 lambda: refresh_due([feed], transport, NOW, store)["probe"]):
+        try:
+            caught = call()
+        except FeedError as err:
+            caught = err
+        assert isinstance(caught, FeedError)
+        assert re.search("feed probe: nothing was fetched, because its .* names "
+                         + re.escape(written) + ".*" + words, str(caught)), str(caught)
+        assert value not in str(caught)
+    assert transport.requests == []
+
+
+def test_the_allowed_names_are_those_of_secret_references(store, monkeypatch):
+    feed = Feed("mine", "https://feeds.example.com/list.txt", "plain",
+                bearer_token="${PARTNER_FEED_KEY}")
+    monkeypatch.setenv("PARTNER_FEED_KEY", "partner-token-1")
+    transport = FakeTransport({feed.url: b"198.51.100.1\n"})
+    with pytest.raises(FeedError, match="is not allowed as a secret reference"):
+        refresh(feed, transport, NOW, store)
+    monkeypatch.setenv("TRAILGREP_SECRET_ENV_ALLOW", "TRAILGREP_SECRET_*,PARTNER_*")
+    assert refresh(feed, transport, NOW, store).total == 1
+    assert transport.requests[0].headers["Authorization"] == "Bearer partner-token-1"
+    # A reader that is handed in decides instead (a server hands in its store's policy).
+    refused = Feed("mine", feed.url, "plain", bearer_token="${TRAILGREP_SECRET_X}")
+
+    def never(name):
+        raise ValueError("no variable is read here")
+    with pytest.raises(FeedError, match="names \\$\\{TRAILGREP_SECRET_X\\}: no variable is read"):
+        refresh(refused, transport, NOW, store, never)
+    assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("fmt,options", [("plain", {}), ("misp", {}),
+                                         ("taxii", {"collection": "indicators"}),
+                                         ("plain", {"latest_from_listing": True})])
+def test_no_error_text_carries_what_a_placeholder_stood_for(store, monkeypatch, fmt, options):
+    """Not whole, and not the part of it that the hiding of long keys leaves over."""
+    value = "tenant.0123456789abcdef0123456789abcdef"
+    monkeypatch.setenv("TRAILGREP_SECRET_TENANT", value)
+    feed = Feed("keyed", "https://feeds.example.com/${TRAILGREP_SECRET_TENANT}/list", fmt,
+                headers={"X-Key": "${TRAILGREP_SECRET_TENANT}"}, options=options)
+
+    def echo(request):
+        raise ValueError("Invalid header value %r at %s" % (request.headers["X-Key"],
+                                                            request.url))
+    for transport in (FakeTransport(), echo, lambda request: Response(200, b"<html>")):
+        try:
+            refresh(feed, transport, NOW, store)
+        except FeedError as err:
+            text = str(err)
+            assert "tenant" not in text and "0123456789abcdef" not in text, text
+            assert "https://feeds.example.com/${TRAILGREP_SECRET_TENANT}/" in text, text
+    request = Request("https://feeds.example.com/%s/list" % value)
+    assert "tenant.***" in repr(request)       # a request of your own hides long keys only
+    seen = []
+    with pytest.raises(FeedError):
+        refresh(feed, lambda asked: seen.append(repr(asked)) or Response(500), NOW, store)
+    assert seen and "tenant" not in seen[0] and "${TRAILGREP_SECRET_TENANT}" in seen[0]
+
+
+def test_the_real_transport_names_a_url_with_its_placeholder(store, monkeypatch):
+    value = "tenant.0123456789abcdef0123456789abcdef"
+    monkeypatch.setenv("TRAILGREP_SECRET_TENANT", value)
+    monkeypatch.undo()  # the real transport, not the fixture's stand-in
+    monkeypatch.setenv("TRAILGREP_SECRET_TENANT", value)
+    feed = Feed("keyed", "https://feeds.example.com/${TRAILGREP_SECRET_TENANT}/list", "plain")
+
+    def refused_connection(scheme, host, port, address, timeout):
+        raise ConnectionRefusedError(61, "Connection refused")
+    transport = threatintel.urllib_transport(
+        resolver=lambda host, port: ["203.0.113.10"], connection_factory=refused_connection,
+        proxies=lambda scheme, host: None)
+    with pytest.raises(FeedError) as caught:
+        refresh(feed, transport, NOW, store)
+    assert str(caught.value) == ("feed keyed: cannot fetch https://feeds.example.com/"
+                                 "${TRAILGREP_SECRET_TENANT}/list: ConnectionRefusedError: "
+                                 "Connection refused")
 
 
 def test_refresh_sends_basic_or_bearer_authentication(store):

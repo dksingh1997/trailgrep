@@ -131,9 +131,13 @@ A feed definition is an object. `Feed.from_dict` refuses keys it does not know.
 | `allow_http` | `false` | Fetch over plain http. Without it only https is fetched |
 | `allow_private` | `false` | Fetch from an address on your own network, such as a MISP or TAXII server there. Without it a private, loopback or link-local address and a local name are refused. The metadata address of a cloud is refused whatever is set |
 
-`${NAME}` in the URL, a header value, the password or the token is replaced by the
-environment variable `NAME` when the feed is fetched. Keep secrets there, not in the
-definition. A variable that is not set makes the refresh fail.
+`${NAME}` in the URL, a header value, the user name, the password or the token is
+replaced by the environment variable `NAME` when the feed is fetched. Keep secrets
+there, not in the definition. Only a variable that a
+[secret reference](../admin/secrets.md) `env:NAME` may read is read: by default a name
+that starts with `TRAILGREP_SECRET_`. Another name, or a variable that is not set, makes
+the refresh fail before anything is sent. `refresh`, `refresh_due` and `fetch` take
+`secrets`, a function from a name to its value, when another rule is to decide.
 
 | Format | Reads | Options |
 |---|---|---|
@@ -173,9 +177,9 @@ feed = Feed.from_dict({
     "terms_url": "https://feeds.example.com/terms",
     "interval_seconds": 3600,
     "expire_after_seconds": 86400,
-    "headers": {"Auth-Key": "${PARTNER_FEED_KEY}"},
+    "headers": {"Auth-Key": "${TRAILGREP_SECRET_PARTNER_KEY}"},
 })
-os.environ["PARTNER_FEED_KEY"] = "example-key"
+os.environ["TRAILGREP_SECRET_PARTNER_KEY"] = "example-key"
 store = LookupTableStore("lookups")
 bodies = {
     "2026-12-20T10:00:00Z": b"198.51.100.23\n203.0.113.0/24\nbad.example.com\n",
@@ -198,7 +202,7 @@ print([row["indicator"] + " " + row["type"] for row in store.get("partner_blockl
 2026-12-20T10:00:00Z added 3 kept 0 expired 0 total 3
 2026-12-20T22:00:00Z added 0 kept 2 expired 0 total 3
 2026-12-21T12:00:00Z added 0 kept 0 expired 2 total 1
-{'Auth-Key': '${PARTNER_FEED_KEY}'}
+{'Auth-Key': '${TRAILGREP_SECRET_PARTNER_KEY}'}
 ['198.51.100.23 ip']
 ```
 

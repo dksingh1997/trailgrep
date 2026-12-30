@@ -36,7 +36,6 @@ import csv
 import hashlib
 import http.client
 import io
-import os
 import re
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -73,16 +72,20 @@ class Request(object):
 
     def __init__(self, url: str, headers: Optional[Dict[str, str]] = None, method: str = "GET",
                  body: Optional[bytes] = None, allow_private: bool = False,
-                 allow_http: bool = False) -> None:
+                 allow_http: bool = False, shown: Optional[Callable[[str], str]] = None) -> None:
         self.url = url
         self.method = method
         self.headers = dict(headers or {})
         self.body = body
         self.allow_private = allow_private
         self.allow_http = allow_http
+        #: How a URL of this request is written in an error text: hidden, and with what a
+        #: `${NAME}` stood for put back as the placeholder. A transport that names a URL
+        #: in an error calls it.
+        self.shown = shown or _hide
 
     def __repr__(self) -> str:
-        return "Request(%s %s)" % (self.method, _hide(self.url))
+        return "Request(%s %s)" % (self.method, self.shown(self.url))
 
 
 class Response(object):
@@ -112,6 +115,7 @@ def urllib_transport(timeout: float = 60.0, max_bytes: int = MAX_RESPONSE_BYTES,
     def send(request: Request) -> Response:
         url, method, body = request.url, request.method, request.body
         headers = dict(request.headers)
+        shown = getattr(request, "shown", None) or _hide
         allow_private = bool(getattr(request, "allow_private", False))
         allow_http = bool(getattr(request, "allow_http", False))
         origin = None
@@ -135,7 +139,7 @@ def urllib_transport(timeout: float = 60.0, max_bytes: int = MAX_RESPONSE_BYTES,
                     reply = safeurl.send(scheme, host, port, address, method, url, headers,
                                          body, timeout, max_bytes, None, connection_factory)
             except (OSError, http.client.HTTPException) as err:
-                raise FeedError("cannot fetch %s: %s" % (_hide(url), safeurl.why(err)))
+                raise FeedError("cannot fetch %s: %s" % (shown(url), safeurl.why(err)))
             location = reply.headers.get("location")
             if reply.status in (301, 302, 303, 307, 308) and location:
                 url = urljoin(url, location)
@@ -143,9 +147,9 @@ def urllib_transport(timeout: float = 60.0, max_bytes: int = MAX_RESPONSE_BYTES,
                     method, body = "GET", None
                 continue
             if len(reply.body) > max_bytes:
-                raise FeedError("%s sent more than %d bytes" % (_hide(url), max_bytes))
+                raise FeedError("%s sent more than %d bytes" % (shown(url), max_bytes))
             return Response(reply.status, reply.body, reply.headers)
-        raise FeedError("%s redirected more than %d times" % (_hide(request.url), MAX_REDIRECTS))
+        raise FeedError("%s redirected more than %d times" % (shown(request.url), MAX_REDIRECTS))
 
     return send
 
@@ -155,8 +159,10 @@ class Feed(object):
 
     name: identifies the feed; also the lookup table's name unless `table` is set.
     url: the file to fetch; for `taxii` the API root; for `misp` the feed's base URL.
-        `${NAME}` in the URL or in a header value is replaced by that environment
-        variable when the feed is fetched, so secrets stay out of the definition.
+        `${NAME}` in the URL, a header value, the user name, the password or the token
+        is replaced by that environment variable when the feed is fetched, so secrets
+        stay out of the definition. Only a variable that a secret reference `env:NAME`
+        may read is read (`trailgrep.store.secrets.SecretPolicy`).
     format: one of `FORMATS`.
     source: written to the `source` column of every indicator.
     licence, terms_url: the terms the data is published under and where they are
@@ -298,30 +304,85 @@ FEEDS: Dict[str, Feed] = {
 }
 
 
-def _expand(text: str, feed: Feed) -> str:
-    """Replace `${NAME}` by the environment variable NAME."""
-    def lookup(match: "re.Match[str]") -> str:
-        value = os.environ.get(match.group(1))
-        if not value:
-            raise FeedError("feed %s: the environment variable %s is not set"
-                            % (feed.name, match.group(1)))
-        return value
-    return _ENV.sub(lookup, text)
+Secrets = Callable[[str], str]
+
+
+def placeholders(feed: Feed) -> List[Tuple[str, str]]:
+    """Every `${NAME}` a feed asks to have filled in from the environment, as
+    `(where it is written, NAME)`, in the order a fetch reads them. These are the only
+    places a fetch fills in."""
+    places = [("URL", feed.url)]
+    places.extend(("header %s" % (key,), str(value)) for key, value in feed.headers.items())
+    places.extend([("token", feed.bearer_token), ("user name", feed.username),
+                   ("password", feed.password)])
+    return [(where, name) for where, text in places if isinstance(text, str)
+            for name in _ENV.findall(text)]
+
+
+def default_secrets() -> Secrets:
+    """How a `${NAME}` is read when the caller hands nothing in: the way a secret
+    reference `env:NAME` is, under the limits of this process's environment
+    (`TRAILGREP_SECRET_ENV_ALLOW`). The rule is the store's; there is no other one here."""
+    from trailgrep.store.secrets import ENV_PREFIX, SecretPolicy
+    policy = SecretPolicy.from_env()
+    return lambda name: policy.resolve(ENV_PREFIX + name)
+
+
+class _Filled(object):
+    """What the `${NAME}`s of one feed stand for, read before anything is sent.
+
+    A name that may not be read, or that is not set, stops the fetch here: no request
+    goes out. The values are kept so that no error text carries one (`scrub`)."""
+
+    def __init__(self, feed: Feed, secrets: Optional[Secrets]) -> None:
+        self.values: Dict[str, str] = {}
+        read = secrets or default_secrets()
+        for where, name in placeholders(feed):
+            if name in self.values:
+                continue
+            try:
+                value = read(name)
+            except Exception as err:  # noqa: BLE001 - the policy's refusal, in its words
+                raise FeedError(
+                    "feed %s: nothing was fetched, because its %s names ${%s}: %s. Allow "
+                    "the name, or change the feed" % (feed.name, where, name,
+                                                      str(err).rstrip(".")))
+            if not isinstance(value, str) or not value:
+                raise FeedError("feed %s: nothing was fetched, because its %s names ${%s}: "
+                                "the environment variable %s is not set"
+                                % (feed.name, where, name, name))
+            self.values[name] = value
+
+    def expand(self, text: str) -> str:
+        """`text` with each `${NAME}` replaced by what it stands for."""
+        return _ENV.sub(lambda match: self.values[match.group(1)], text)
+
+    def scrub(self, text: str) -> str:
+        """`text` with every value put back as its placeholder, the longest first."""
+        for name, value in sorted(self.values.items(), key=lambda pair: -len(pair[1])):
+            for spelled in (value, repr(value)[1:-1]):
+                text = text.replace(spelled, "${%s}" % (name,))
+        return text
+
+    def shown(self, url: str) -> str:
+        """A URL for an error text: placeholders as written, the rest hidden."""
+        return _hide(self.scrub(url))
 
 
 class _Session(object):
     """Sends a feed's requests: adds its headers and authentication, checks the status."""
 
-    def __init__(self, feed: Feed, transport: Transport) -> None:
+    def __init__(self, feed: Feed, transport: Transport, filled: _Filled) -> None:
         self.feed = feed
         self.transport = transport
+        self.shown = filled.shown
         headers = {"User-Agent": USER_AGENT}
         for key, value in feed.headers.items():
-            headers[str(key)] = _expand(str(value), feed)
+            headers[str(key)] = filled.expand(str(value))
         if feed.bearer_token:
-            headers["Authorization"] = "Bearer " + _expand(feed.bearer_token, feed)
+            headers["Authorization"] = "Bearer " + filled.expand(feed.bearer_token)
         elif feed.username is not None:
-            pair = "%s:%s" % (_expand(feed.username, feed), _expand(feed.password or "", feed))
+            pair = "%s:%s" % (filled.expand(feed.username), filled.expand(feed.password or ""))
             headers["Authorization"] = "Basic " + base64.b64encode(pair.encode("utf-8")).decode()
         self.headers = headers
 
@@ -334,17 +395,17 @@ class _Session(object):
             # after it has resolved the name.
             safeurl.check(url, feed.allow_private, feed.allow_http, "feed")
         except safeurl.Refused as err:
-            raise FeedError("feed %s: %s is not fetched. %s" % (feed.name, _hide(url), err))
+            raise FeedError("feed %s: %s is not fetched. %s" % (feed.name, self.shown(url), err))
         try:
             response = self.transport(Request(url, headers, allow_private=feed.allow_private,
-                                              allow_http=feed.allow_http))
+                                              allow_http=feed.allow_http, shown=self.shown))
         except FeedError as err:
             text = str(err)
             raise FeedError(text if text.startswith("feed ") else
                             "feed %s: %s" % (feed.name, text))
         except Exception as err:  # noqa: BLE001 - whatever a transport raises is a failed fetch
             raise FeedError("feed %s: cannot fetch %s: %s: %s"
-                            % (self.feed.name, _hide(url), type(err).__name__, err))
+                            % (self.feed.name, self.shown(url), type(err).__name__, err))
         if not isinstance(response, Response):
             raise FeedError("feed %s: the transport returned %r, not a Response"
                             % (self.feed.name, type(response).__name__))
@@ -354,7 +415,7 @@ class _Session(object):
         response = self.send(url, extra)
         if response.status != 200 and not (response.status == 304 and extra):
             raise FeedError("feed %s: %s answered HTTP %s"
-                            % (self.feed.name, _hide(url), response.status))
+                            % (self.feed.name, self.shown(url), response.status))
         return response
 
     def taxii(self, url: str, headers: Dict[str, str]) -> Tuple[int, Any, bytes]:
@@ -363,8 +424,11 @@ class _Session(object):
 
 
 def _hide(url: str) -> str:
-    """A URL fit for an error message: without its query string or any long key in it."""
-    return re.sub(r"[A-Za-z0-9_-]{24,}", "***", url.split("?", 1)[0])
+    """A URL fit for an error message: without its query string or any long key in it.
+    A `${NAME}` stays as it is written: a name is not a secret."""
+    return re.sub(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z0-9_-]{24,}",
+                  lambda match: match.group(0) if match.group(0)[0] == "$" else "***",
+                  url.split("?", 1)[0])
 
 
 # -- fetching ------------------------------------------------------------------------
@@ -372,11 +436,28 @@ def _hide(url: str) -> str:
 _NOT_MODIFIED = object()
 
 
-def _fetch(feed: Feed, transport: Transport, now: str,
-           previous: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
-    """Fetch and parse a feed. Returns `(indicators or _NOT_MODIFIED, facts to record)`."""
-    session = _Session(feed, transport)
-    url = _expand(feed.url, feed)
+def _fetch(feed: Feed, transport: Transport, now: str, previous: Dict[str, Any],
+           secrets: Optional[Secrets] = None) -> Tuple[Any, Dict[str, Any]]:
+    """Fetch and parse a feed. Returns `(indicators or _NOT_MODIFIED, facts to record)`.
+
+    What a `${NAME}` stood for goes out in the request it was written for and nowhere
+    else: every error that leaves here names the placeholder in its place."""
+    filled = _Filled(feed, secrets)
+    try:
+        return _fetch_filled(feed, transport, now, previous, filled)
+    except FeedError as err:
+        raise FeedError(filled.scrub(str(err))) from None
+    except Exception as err:  # noqa: BLE001 - only one that would spell a value out
+        text = "%s: %s" % (type(err).__name__, err)
+        if filled.scrub(text) == text:
+            raise
+        raise FeedError("feed %s: %s" % (feed.name, filled.scrub(text))) from None
+
+
+def _fetch_filled(feed: Feed, transport: Transport, now: str, previous: Dict[str, Any],
+                  filled: _Filled) -> Tuple[Any, Dict[str, Any]]:
+    session = _Session(feed, transport, filled)
+    url = filled.expand(feed.url)
     options = feed.options
     facts: Dict[str, Any] = {}
     if feed.format == "taxii":
@@ -408,7 +489,8 @@ def _fetch(feed: Feed, transport: Transport, now: str,
         listing = session.get(url).body.decode("utf-8", "replace")
         names = _LISTED.findall(listing)
         if not names:
-            raise FeedError("feed %s: no dated file is listed at %s" % (feed.name, _hide(url)))
+            raise FeedError("feed %s: no dated file is listed at %s"
+                            % (feed.name, session.shown(url)))
         url = urljoin(url if url.endswith("/") else url + "/", max(names))
         facts["file"] = max(names)
         if previous.get("file") == facts["file"]:
@@ -521,15 +603,16 @@ def count_types(rows: Iterable[Dict[str, Any]]) -> Dict[str, int]:
     return dict(sorted(found.items()))
 
 
-def fetch(feed: Feed, transport: Optional[Transport] = None,
-          now: Any = None) -> List[ind.Indicator]:
+def fetch(feed: Feed, transport: Optional[Transport] = None, now: Any = None,
+          secrets: Optional[Secrets] = None) -> List[ind.Indicator]:
     """Fetch and parse a feed without writing anything: what a refresh would read.
-    Raises FeedError."""
+    `secrets` as for `refresh`. Raises FeedError."""
     try:
         when = datetime.now(UTC) if now is None else parse_time(now)
     except TimeError as err:
         raise FeedError("'now' is not a time: %s" % (err,))
-    found, _facts = _fetch(feed, transport or urllib_transport(), to_rfc3339(when), {})
+    found, _facts = _fetch(feed, transport or urllib_transport(), to_rfc3339(when), {},
+                           secrets)
     return list(found)
 
 
@@ -573,13 +656,17 @@ class RefreshResult(object):
 
 
 def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
-            store: Optional[LookupTableStore] = None) -> RefreshResult:
+            store: Optional[LookupTableStore] = None,
+            secrets: Optional[Secrets] = None) -> RefreshResult:
     """Fetch a feed and write its lookup table.
 
     feed: a `Feed` or the name of a built-in one.
     transport: `Request -> Response`; the real network when omitted.
     now: the refresh time (anything `parse_time` reads); the current time when omitted.
     store: where the table goes; the default store when omitted.
+    secrets: reads the variable a `${NAME}` names (`name -> value`) and raises when it
+        may not be read; `default_secrets()` when omitted. A server hands in the
+        policy of its store, so that one rule decides for references and placeholders.
 
     Raises FeedError when the feed cannot be fetched. The table is replaced atomically
     and only after the whole feed was read, so a failed refresh changes nothing.
@@ -600,7 +687,7 @@ def refresh(feed: Any, transport: Optional[Transport] = None, now: Any = None,
     now_text = to_rfc3339(when)
     table = _own_table(feed, store)
     fetched, facts = _fetch(feed, transport, now_text,
-                            table.info.extra if table is not None else {})
+                            table.info.extra if table is not None else {}, secrets)
     if fetched is _NOT_MODIFIED:
         return RefreshResult(feed.table, False, True, total=len(_by_indicator(table)))
     if len(fetched) > MAX_INDICATORS:
@@ -678,7 +765,8 @@ def is_due(feed: Feed, store: LookupTableStore, now: Any = None) -> bool:
 
 
 def refresh_due(feeds: Iterable[Feed], transport: Optional[Transport] = None, now: Any = None,
-                store: Optional[LookupTableStore] = None) -> Dict[str, Any]:
+                store: Optional[LookupTableStore] = None,
+                secrets: Optional[Secrets] = None) -> Dict[str, Any]:
     """Refresh every feed whose interval has passed. One failing feed does not stop the
     others. Returns `{feed name: RefreshResult or FeedError}` for the feeds it tried."""
     store = store or default_store()
@@ -687,7 +775,7 @@ def refresh_due(feeds: Iterable[Feed], transport: Optional[Transport] = None, no
         if not is_due(feed, store, now):
             continue
         try:
-            out[feed.name] = refresh(feed, transport, now, store)
+            out[feed.name] = refresh(feed, transport, now, store, secrets)
         except FeedError as err:
             out[feed.name] = err
     return out
