@@ -194,6 +194,15 @@ time.
   that a table already has keeps it too.
 - A `delete` leaves an upload to the same table that is still under way alone. When
   that upload finishes, the table exists again with the new content.
+- The copy of an upload that a writer left behind when it died is removed by the next
+  writer of that table. A writer that is alive holds a lock on its copy, so it is
+  never taken for dead, however slow it is. A copy that nobody holds a lock on is
+  removed when it was last written more than `TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS`
+  ago. The default is 3600 seconds. You can set it from 60 to 2592000, which is 30
+  days. A program reads the setting once, when it starts. The time decides only for a
+  writer that holds no lock on its copy, which is a server of an earlier release
+  during an upgrade. While such a server writes to the directory, do not set the time
+  below what it needs to check its largest table.
 - A writer that makes its new content from the table it read (rows added to it, a feed
   merged into it) passes `replaces`, the `version` of the table it read, or `None` when
   there was none: `store.put(name, file, replaces=version)`. If another writer has

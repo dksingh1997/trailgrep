@@ -93,6 +93,16 @@ DEFAULT_LOCK_WAIT_SECONDS = 30.0
 LOCK_WAIT_MOST = 3600.0
 #: How often a waiting writer asks for the lock again.
 LOCK_POLL_SECONDS = 0.02
+#: How long after the last write to it a temporary file that no writer holds a lock on
+#: is taken for what a writer that died left behind, and is removed by the next writer
+#: of the table. A writer of this code holds a lock on the copy of its upload for as
+#: long as it lives, however slow it is, so the time decides only where no lock is
+#: held: for the upload of a server of an earlier release, during an upgrade, and for
+#: the metadata file that a writer was writing when it died.
+WRITER_SILENT_VARIABLE = "TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS"
+DEFAULT_WRITER_SILENT_SECONDS = 3600.0
+WRITER_SILENT_LEAST = 60.0
+WRITER_SILENT_MOST = 30 * 86400.0
 #: One lock per store directory for the writers of this process: all there is where
 #: files cannot be locked, and what keeps threads apart where a file lock keeps out
 #: other processes only.
@@ -117,6 +127,8 @@ def _seconds(variable: str, default: float, least: float, most: float) -> float:
 
 LOCK_WAIT_SECONDS = _seconds(LOCK_WAIT_VARIABLE, DEFAULT_LOCK_WAIT_SECONDS, 0.0,
                              LOCK_WAIT_MOST)
+WRITER_SILENT_SECONDS = _seconds(WRITER_SILENT_VARIABLE, DEFAULT_WRITER_SILENT_SECONDS,
+                                 WRITER_SILENT_LEAST, WRITER_SILENT_MOST)
 
 
 def _clock() -> float:
@@ -573,7 +585,8 @@ class LookupTableStore(object):
         A writer keeps its temporary file open and locked until its `put` ends, so a
         file that can be locked has no writer. With `cutoff`, only a file last written
         before that time is tried at all (a writer of the code before this lock existed
-        holds none). Where files cannot be locked, the time is all there is."""
+        holds none): `WRITER_SILENT_SECONDS` ago, for a writer that cleans up. Where
+        files cannot be locked, the time is all there is."""
         if cutoff is not None and os.path.getmtime(path) >= cutoff:
             return False
         if fcntl is None:  # pragma: no cover
@@ -816,7 +829,7 @@ class LookupTableStore(object):
         if meta.get("previous_version"):
             keep.add(self._data_name({"version": meta["previous_version"],
                                       "kind": meta.get("previous_kind")}))
-        cutoff = time.time() - 3600
+        cutoff = time.time() - WRITER_SILENT_SECONDS
         for entry in os.listdir(folder):
             path = os.path.join(folder, entry)
             try:

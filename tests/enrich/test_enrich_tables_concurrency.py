@@ -633,6 +633,72 @@ def test_what_a_dead_writer_left_is_cleaned_away_after_an_hour(store):
     assert not os.path.exists(folder)
 
 
+def left_behind(store, ages):
+    """Files as writers that died left them in the table's folder: `{name: seconds
+    since the file was last written}`."""
+    for name, age in ages.items():
+        path = os.path.join(folder_of(store), name)
+        with open(path, "wb") as out:
+            out.write(b"left behind")
+        then = os.stat(path).st_mtime - age
+        os.utime(path, (then, then))
+
+
+def test_the_time_after_which_a_writer_is_taken_for_dead_is_a_setting(store, other,
+                                                                     monkeypatch):
+    """With the setting at two minutes, what nobody holds and was last written three
+    minutes ago is cleaned away, and what was written one minute ago stays. A writer
+    that is alive is not judged by the time at all."""
+    monkeypatch.setattr(tables, "WRITER_SILENT_SECONDS", 120.0, raising=False)
+    store.put("t", content(1))
+    left_behind(store, {"tmp-1-dead": 180, "tmp-1-young": 60, "meta-1-dead.tmp": 180,
+                        "meta-1-young.tmp": 60})
+
+    def another_put_cleans_up():
+        (mine,) = [entry for entry in uploads(store) if not entry.startswith("tmp-1-")]
+        path = os.path.join(folder_of(store), mine)
+        old = os.stat(path).st_mtime - 180
+        os.utime(path, (old, old))
+        other.put("t", content(2))
+        assert sorted(uploads(store)) == sorted([mine, "tmp-1-young"])
+
+    store.put("t", Upload(content(3), another_put_cleans_up))
+    assert files_of(store) == sorted([
+        "meta.json", "data-%s.csv" % version(content(2)), "data-%s.csv" % version(content(3)),
+        "tmp-1-young", "meta-1-young.tmp"])
+    # With the setting as it comes, an hour: three minutes are nothing.
+    monkeypatch.setattr(tables, "WRITER_SILENT_SECONDS", 3600.0)
+    left_behind(store, {"tmp-1-dead": 180, "meta-1-dead.tmp": 180})
+    store.put("t", content(4))
+    assert {"tmp-1-dead", "meta-1-dead.tmp"} <= set(files_of(store))
+
+
+def test_the_silence_of_a_writer_is_a_setting_with_a_range(monkeypatch):
+    variable = "TRAILGREP_LOOKUP_WRITER_SILENT_SECONDS"
+    assert tables.WRITER_SILENT_VARIABLE == variable
+
+    def read(text):
+        if text is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, text)
+        return tables._seconds(variable, tables.DEFAULT_WRITER_SILENT_SECONDS,
+                               tables.WRITER_SILENT_LEAST, tables.WRITER_SILENT_MOST)
+
+    assert [read(text) for text in (None, "", "900", "5", "0", "-1", "1e9", "later", "nan")] \
+        == [3600.0, 3600.0, 900.0, 60.0, 60.0, 60.0, 2592000.0, 3600.0, 3600.0]
+    # The program reads it when it starts, and keeps it within its range.
+    for text, kept in (("900", "900.0"), ("5", "60.0")):
+        child = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from trailgrep.enrich import tables; print(tables.WRITER_SILENT_SECONDS)"],
+            env=dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1",
+                     **{variable: text}),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+            timeout=120)
+        assert child.stdout.strip() == kept, child.stderr
+
+
 def test_a_write_that_fails_in_the_middle_leaves_the_table_and_the_lock_as_they_were(
         store, other, monkeypatch):
     """The disk is full when the metadata is to be switched: the data file is in place
