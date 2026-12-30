@@ -222,8 +222,8 @@ def install(app: Any) -> bool:
         after = change.get("after")
         try:
             for event, entry in messages.events_of(change.get("before"), after):
-                box.add(messages.TOPIC,
-                        messages.outbox_body(event, change["id"], after, entry))
+                box.add(messages.TOPIC, messages.outbox_body(
+                    event, change["id"], after, entry, boxes.MAX_BODY_BYTES))
         except Exception as err:
             # The store counts this and lets the change through. Say that the change
             # will not be told, or nothing would.

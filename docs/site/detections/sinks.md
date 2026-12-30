@@ -315,6 +315,18 @@ Trailgrep also tells the sinks when a case is opened, when its status changes an
 gets an owner. A case message is routed, retried, held for a digest and recorded like an
 alert. Its delivery records have the rule id `trailgrep.case`.
 
+A merge of two cases sends one message. It is about the case that was merged in:
+"Case resolved", with the resolution "Merged into" and the title and id of the case that
+was kept. If the merged case was resolved before, the message says "Case merged", so its
+closing is told once. The case that was kept takes over the history of the other case,
+and nothing of that history is told again.
+
+A text in a case message (title, description, resolution, owner, tags) is at most 4,000
+characters. A longer text is cut and ends with "…". The case keeps the whole text. If
+the whole message would still be larger than the store takes for one message (256 KiB),
+every text is cut to half as many characters until it fits. A long text in any script
+never keeps a case message from being written.
+
 A case message does not go through the queue of alerts. It is written to the metadata
 store in the same transaction as the change of the case, and it stays there until a
 delivery record is written for every sink. The process that does the background work
