@@ -58,6 +58,7 @@ def state(root):
 FIRST = [event(number) for number in range(3)]
 BATCH = [event(3 + number) for number in range(3)]
 OTHER = [event(100 + number) for number in range(3)]
+MORE = [event(200 + number) for number in range(3)]
 
 
 class Settings(object):
@@ -68,14 +69,14 @@ class Settings(object):
     index."""
 
     def __init__(self, patch, root, at, wrong=1, meanwhile=None):
-        self.reads, self.answered = 0, 0
+        self.reads, self.answered, self.off = 0, 0, False
         folder = os.path.join(str(root), "trailgrep-t")
         wanted = os.path.join(folder, "index.json")
         real, listdir = builtins.open, os.listdir
 
         def opening(path, mode="r", *args, **kwargs):
             if mode in ("r", "rb") and isinstance(path, (str, os.PathLike)) \
-                    and os.fspath(path) == wanted:
+                    and os.fspath(path) == wanted and not self.off:
                 self.reads += 1
                 if self.reads >= at and (wrong is None or self.reads < at + wrong):
                     if not self.answered and meanwhile is not None:
@@ -88,12 +89,21 @@ class Settings(object):
 
         def listing(path="."):
             names = listdir(path)
-            if wrong is None and self.answered and os.fspath(path) == folder:
+            if wrong is None and self.answered and os.fspath(path) == folder \
+                    and not self.off:
                 names = [name for name in names if name != "index.json"]
             return names
 
         patch.setattr(builtins, "open", opening)
         patch.setattr(os, "listdir", listing)
+
+    def without(self, action):
+        """Run what another writer does, which is answered rightly."""
+        self.off = True
+        try:
+            return action()
+        finally:
+            self.off = False
 
 
 @pytest.fixture
@@ -183,6 +193,60 @@ def test_settings_that_stay_away_with_nobody_else_writing_take_the_events_back(
     assert state(tmp_path) == [0, 1, 2]
     assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
     assert state(tmp_path) == [0, 1, 2, 3, 4, 5]
+
+
+def test_settings_that_stay_away_do_not_send_again_what_two_merges_took_in(
+        tmp_path, monkeypatch, first):
+    """The other writer has merged the segment away, and merged again: the newest
+    commit record no longer speaks of it and its file is gone. The writer cannot
+    take back what is not there, and somebody took it: that is no "send them
+    again", which would store the events a second time."""
+    second = opened(tmp_path)
+
+    def merged_twice():
+        second.ingest("t", OTHER)
+        assert second.compact("t") == 1
+        second.ingest("t", MORE)
+        assert second.compact("t") == 1
+
+    with monkeypatch.context() as patch:
+        Settings(patch, tmp_path, at=2, wrong=None, meanwhile=merged_twice)
+        with pytest.raises(EngineError) as unknown:
+            first.ingest("t", BATCH)
+    said = unknown.value
+    assert said.unknown is True and said.status == 503, "not: send them again"
+    assert opened(tmp_path).resolve("t", said.pending) is True
+    assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102, 200, 201, 202]
+
+
+def test_a_record_that_lands_while_the_events_are_taken_back_names_nothing_removed(
+        tmp_path, monkeypatch, first):
+    """The writer has read the commit records and found its segment in none of them.
+    Before it removes the segment, the other writer stores a batch, and with it names
+    every segment of new events in a commit record when it finds the lock free. The
+    writer holds the lock from its look at the records to the removal, so the other
+    one finds it taken and names nothing."""
+    second = opened(tmp_path)
+    folder = first._folder("t")
+    looked, landed = folder._spoken_for, []
+
+    with monkeypatch.context() as patch:
+        fault = Settings(patch, tmp_path, at=2, wrong=None)
+
+        def then_the_other_writes(wanted):
+            found = looked(wanted)
+            if not landed:
+                landed.append(fault.without(lambda: second.ingest("t", OTHER)))
+            return found
+
+        patch.setattr(folder, "_spoken_for", then_the_other_writes)
+        with pytest.raises(EngineError) as refused:
+            first.ingest("t", BATCH)
+    assert landed == [{"ingested": 3, "rejected": 0}]
+    assert refused.value.status == 409 and refused.value.unknown is False
+    assert state(tmp_path) == [0, 1, 2, 100, 101, 102], "whole, without the batch taken back"
+    assert first.ingest("t", BATCH) == {"ingested": 3, "rejected": 0}
+    assert state(tmp_path) == [0, 1, 2, 3, 4, 5, 100, 101, 102]
 
 
 def test_an_index_that_was_deleted_is_still_a_deleted_index(tmp_path, first):

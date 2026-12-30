@@ -3043,9 +3043,17 @@ class IndexBucket(IndexFolder):
         finally:
             self._forget()
 
+    def take_back(self, segment_ids: Sequence[str]) -> List[str]:
+        """`discard`, without the lease of the index: a writer of new events takes
+        none, and taking one here would write a lease for an index that may be gone.
+        So a commit record can still come to name a segment between the look at the
+        records and the deletion, which a folder keeps out with its lock."""
+        return self.discard(segment_ids)
+
     def discard(self, segment_ids: Sequence[str]) -> List[str]:
         """`IndexFolder.discard`: nothing a stored commit record speaks for is
-        deleted, and the ids that are left stored are returned."""
+        deleted, and the ids that are left stored are returned. An object that was
+        not there is not told from one that was deleted."""
         wanted = set(segment_ids)
         self._forget()
         try:

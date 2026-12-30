@@ -211,9 +211,14 @@ What the engine does about it:
   took its events back.** After its events are stored, an ingest call looks whether
   the index is still the one they were written for; the settings are asked for as
   the entry below says. When they are not there and the call cannot take back what
-  it wrote, because a commit record names it or the folder does not answer, it does
-  not say "send them again". It says that it does not know, with status 503, and the
-  engine is asked again before anything is sent a second time.
+  it wrote, because a commit record names it, because its segment is no longer where
+  it was written (a merge takes segments in), or because the folder does not answer,
+  it does not say "send them again". It says that it does not know, with status 503,
+  and the engine is asked again before anything is sent a second time. In a folder
+  the call reads the commit records and removes its segment with the lock of the
+  index held, so that no record can come to name the segment between the two; it
+  does not wait for the lock, and removes nothing when another writer has it. In a
+  bucket a writer of new events takes no lease, and this last step is not closed.
 - **A segment whose rename answers with an error is looked for.** A segment is
   written under a temporary name and renamed. When the rename answers with an error,
   the files say what happened. The segment is stored when the file that was written

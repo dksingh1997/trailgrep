@@ -1670,8 +1670,10 @@ class IndexFolder(object):
         So the commit records that are stored are read first. A segment one of them
         speaks for is or was part of an index (`_spoken_for`): then the caller was
         wrong, and nothing is removed. Nothing is removed either when what is stored
-        cannot be looked at. Returns the ids that are left stored, none when all of
-        them are gone: a caller that tells someone to send events again asks."""
+        cannot be looked at. Returns the ids this call did not remove, none when it
+        removed every one: those that are left stored, and those that were not there,
+        which somebody else took away (a merge that took them in, or whoever deleted
+        the index). A caller that tells someone to send events again asks."""
         wanted = set(segment_ids)
         try:
             receipts = self._entries()[2]
@@ -1694,11 +1696,26 @@ class IndexFolder(object):
                 continue
             try:
                 os.unlink(os.path.join(self.path, segment_id + SUFFIX))
-            except FileNotFoundError:
-                pass
             except OSError:
-                kept.add(segment_id)
+                kept.add(segment_id)        # not there counts: this did not remove it
         return sorted(kept)
+
+    def take_back(self, segment_ids: Sequence[str]) -> List[str]:
+        """`discard` for a writer that holds no lock: one of new events, which found
+        its index gone after it had written. The commit records are read and the
+        segments removed with the lock of the index held. Without it another writer
+        named a segment in a commit record between the two, and the record then
+        named a segment that was gone. The lock is not waited for: when somebody has
+        it, nothing is removed. Returns what `discard` returns; every id when the
+        lock was not had, and none when there is no folder to lock."""
+        try:
+            with self.locked(wait=False) as held:
+                if held:
+                    return self.discard(segment_ids)
+        except EngineError as err:
+            if err.status == 404:
+                return []
+        return sorted(set(segment_ids))
 
     def _spoken_for(self, wanted: Any) -> set:
         """Of some segment ids, those a commit record that is stored names, as part of
