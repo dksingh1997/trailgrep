@@ -2401,7 +2401,10 @@ class IndexBucket(IndexFolder):
         are left out unless they are open already: they hold nothing a search
         reads."""
         suspect: Any = None
-        for look in range(LOOKS):
+        patience: Optional[Iterator[bool]] = None
+        left = LOOKS
+        while left:
+            left -= 1
             seen = self._listing(reuse=True)
             sizes = self._with_written_sizes(seen[1])
             if seen[2] is None:
@@ -2449,6 +2452,8 @@ class IndexBucket(IndexFolder):
                                              for name, size in sizes.items()),
                                  record, unread, [(entry[0], entry[1]) for entry in seen[4]],
                                  uid, strict, receipts, gated)
+            if found.record is not None:
+                self._record_read = (found.record.number, found.record.index)
             if found.lost or found.resized or found.unread:
                 # Once more before the index is called damaged, and before `repair`
                 # goes on without a segment (`IndexFolder.survey`).
@@ -2457,17 +2462,32 @@ class IndexBucket(IndexFolder):
                     suspect = mark
                     self._forget()
                     continue
-                if not go_on:
+                # Twice the same. As in a folder, what the listing lacks is asked for
+                # by its key before the listing is believed: a segment the record or
+                # a receipt names, the commit record after the one the look went by,
+                # the one this object read last when none is listed, and for `repair`
+                # the receipt that says a segment is no part of the index. What is
+                # there is listed late. The index was called damaged for it, and
+                # `repair` was the way out it was told.
+                unlisted = self._unlisted(found)
+                if go_on:
+                    # A record that is listed and cannot be read was not left out.
+                    listed = set(name for _, name in found.records)
+                    unlisted = [name for name in unlisted if name not in listed] \
+                        + self._unlisted_proofs(found)
+                elif not unlisted:
                     raise self._damaged(found)
-                # What `repair` is about to go on without is asked for by its name.
-                there = [key + SUFFIX for key in found.lost
-                         if self.bucket.exists(self.prefix + key + SUFFIX)]
-                if there:
-                    raise EngineError(
-                        "chunk engine: the listing of the index %s does not name %d of the "
-                        "segments that are stored in it (%s). Nothing was changed. Run "
-                        "the command again when the store lists what it holds"
-                        % (self.name, len(there), ", ".join(there[:3])))
+                if unlisted or self._record_unknown(found):
+                    # Listed again for as long as a writer looks for its reservation,
+                    # and that is not one of the LOOKS.
+                    if patience is None:
+                        patience = self._receipt_looks()
+                    if next(patience, False):
+                        left += 1
+                        self._forget()
+                        continue
+                    if unlisted:
+                        raise self._listed_late(unlisted)
             if found.unacked:
                 # What a folder does with such a look (`IndexFolder.survey`), with the
                 # objects asked for by their keys. Without it, a look that a commit
@@ -2478,7 +2498,7 @@ class IndexBucket(IndexFolder):
                 gaps = self._gaps(found)
                 if gaps is not None:
                     found.unacked = gaps
-                elif look + 1 < LOOKS:
+                elif left:
                     self._forget()
                     continue
                 else:
@@ -2517,6 +2537,20 @@ class IndexBucket(IndexFolder):
     def _there(self, segment: Segment) -> bool:
         """`IndexFolder._there`: the object is asked for by its key."""
         return self.bucket.exists(segment.remote.key)
+
+    def _listed_late(self, unlisted: Sequence[str]) -> EngineError:
+        """`IndexFolder._listed_late`, in the words of a store."""
+        from . import store as folders        # the time as it is set now
+        return EngineError(
+            "chunk engine: the listing of the index %s does not name %d of the objects "
+            "that are stored in it (%s), %s seconds after they were first looked for. A "
+            "search would answer without events, so it is not run, and nothing was "
+            "changed. Run the call again when the store lists what it holds, or allow "
+            "more time with %s"
+            % (self.name, len(unlisted), ", ".join(unlisted[:folders.UNLISTED_NAMED])
+               + (" and %d more" % (len(unlisted) - folders.UNLISTED_NAMED)
+                  if len(unlisted) > folders.UNLISTED_NAMED else ""),
+               folders.RECEIPT_WAIT_SECONDS, folders.RECEIPT_WAIT_VARIABLE))
 
     def read_view(self) -> Survey:
         # Reopening just the listed commit is not enough: it can be retired

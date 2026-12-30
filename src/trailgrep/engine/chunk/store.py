@@ -1522,15 +1522,14 @@ class IndexFolder(object):
             number, index = self._record_read
             for ahead in range(RECORDS_AHEAD + 1):
                 name = name_of(number + ahead, index)
-                if os.path.exists(os.path.join(self.path, name)):
+                if self._has(name):
                     return [name]
         if not found.lost:
             return []
-        names = [key + SUFFIX for key in found.lost
-                 if os.path.exists(os.path.join(self.path, key + SUFFIX))]
+        names = [key + SUFFIX for key in found.lost if self._has(key + SUFFIX)]
         if found.record is not None:
             after = name_of(found.record.number + 1, found.record.index)
-            if os.path.exists(os.path.join(self.path, after)):
+            if self._has(after):
                 names.append(after)
         return names
 
@@ -1546,7 +1545,7 @@ class IndexFolder(object):
         for segment in found.assumed:
             try:
                 name = receipt_name(segment.id, segment.size, segment.index_uid)
-                if name not in listed and os.path.getsize(os.path.join(self.path, name)):
+                if name not in listed and self._receipt_at(name):
                     names.append(name)
             except (OSError, ValueError):
                 pass              # no such receipt, or an id none can be named for
