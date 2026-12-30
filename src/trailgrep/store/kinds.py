@@ -134,7 +134,9 @@ register(KindSpec("connections", "con", "connection", unique="name",
 # --- Detections ----------------------------------------------------------------------
 register(KindSpec("rules", "rule", "rule", id_from="id", label="name",
                   indexed=("status",)))
-register(KindSpec("alerts", "alr", "alert", indexed=("status", "rule_id", "severity"),
+# `time` is indexed: lists and counts by time, the per-rule counts of the last days and
+# the suggestions of a case ask for a range of it.
+register(KindSpec("alerts", "alr", "alert", indexed=("status", "rule_id", "severity", "time"),
                   label="title"))
 register(KindSpec(
     "sinks", "snk", "sink", unique="name",

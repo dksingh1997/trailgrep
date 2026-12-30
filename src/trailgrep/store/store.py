@@ -277,11 +277,20 @@ class Store(AuditMixin, UsageMixin):
             yield self._conn()
 
     def _ensure_tables(self, conn: sqlite3.Connection) -> None:
-        """Give kinds registered by other packages their table."""
+        """Give kinds registered by other packages their table, and a table that is older
+        than an index its kind declares that index. Both are made under the write lock
+        and only if they are not there, so two processes that start together do it once;
+        a database written before the index was declared gets it at its next start."""
         have = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
+        indexed = {}  # type: Dict[str, str]
+        for table, sql in conn.execute(
+                "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
+            indexed[table] = indexed.get(table, "") + sql + "\n"
         for spec in list(KINDS.values()):
-            if spec.table not in have:
+            if spec.table not in have or any(
+                    "(%s)" % body_expr(field) not in indexed.get(spec.table, "")
+                    for field in spec.indexed):
                 with self.transaction() as tx:
                     create_kind_table(tx, spec.table, spec.indexed)
                 have.add(spec.table)
