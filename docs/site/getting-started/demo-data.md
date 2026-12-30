@@ -341,6 +341,42 @@ The demo's own four indexes are deleted as whole indexes, which removes their ev
 once. Deleting selected events would not: the engine hides them at once and removes
 them only when their splits are mature. See [Data lifecycle](../admin/data-lifecycle.md).
 
+### When a demo index is under legal hold
+
+An index under legal hold is never deleted, and the demo's own indexes are no
+exception. While one of them is held, removing the demo is refused with 409
+`legal_hold`, and nothing of the demo is removed: not the other indexes, not a rule, not
+a file.
+
+```json
+{
+  "error": {
+    "code": "legal_hold",
+    "message": "The index demo-identity is under legal hold since 2026-12-24T12:00:00Z, so the demo data cannot be removed. Release the hold first (DELETE /v1/indexes/demo-identity/legal-hold) if it no longer applies.",
+    "index": "demo-identity",
+    "legal_hold": {
+      "on": true,
+      "reason": "Litigation notice received 24 December",
+      "reference": "MATTER-2026-17",
+      "by": "morgan",
+      "at": "2026-12-24T12:00:00Z",
+      "until": null
+    }
+  }
+}
+```
+
+`trailgrep demo --remove` says the same and removes nothing. Release the hold, then
+remove the demo again. Loading the demo again after a load that was cut short is
+refused in the same way, because it removes what that load left first. A hold on an
+index that existed before the demo does not stand in the way: the removal leaves that
+index alone.
+
+A hold that is asked for while the removal runs waits for it and answers 404, because
+the index is gone by then. If one of the demo's indexes is busy for longer than 30
+seconds, for example while a change of its retention is applied, the removal answers
+503 `index_busy` and has removed nothing. Run it again.
+
 ## Check the state
 
 `GET /v1/demo` needs only `health:read`, which every role has.

@@ -146,12 +146,12 @@ def test_every_file_that_is_no_database_is_named_at_once(data, tmp_path):
     assert sorted(os.listdir(str(tmp_path))) == ["data"]
 
 
-def test_a_name_says_nothing_about_files_trailgrep_did_not_name(data, tmp_path):
-    """Deeper down are collected objects and lookup tables, named by whoever made them."""
-    (data / "lookups" / "assets.db").write_text("host,owner\n")
+def test_files_without_the_name_or_the_start_of_a_database_are_other_files(data, tmp_path):
+    """Lookup tables, collected objects and notes, wherever they are."""
+    (data / "lookups" / "assets.tsv").write_text("host\towner\n")
     (data / "objects" / "bucket").mkdir(parents=True)
-    (data / "objects" / "bucket" / "export.sqlite").write_text("a log file")
-    (data / "objects" / "bucket" / "export.sqlite-journal").write_text("another log file")
+    (data / "objects" / "bucket" / "export.log").write_text("a log file")
+    (data / "objects" / "bucket" / "export.log-journal").write_text("another log file")
     (data / "notes-wal").write_text("somebody's notes")
     target = tmp_path / "fine.tar.gz"
     manifest = engine.backup(str(data), str(target))
@@ -667,24 +667,18 @@ def test_the_recovery_copy_stays_until_the_database_is_whole_again(data, tmp_pat
 # -- a link that has the name of a database ------------------------------------------------
 
 def test_a_link_with_the_name_of_a_database_is_not_passed_over(data, tmp_path):
-    """The server reads its database through the link; the backup does not follow
-    links, and used to write a backup without that database and say nothing."""
+    """The server reads its database through the link, so the backup does too. More
+    about links is in `test_server_backup_links.py`."""
     target, before = earlier(data, tmp_path)
     elsewhere = tmp_path / "other-disk"
     elsewhere.mkdir()
     os.replace(str(data / "detect.db"), str(elsewhere / "detect.db"))
     os.symlink(str(elsewhere / "detect.db"), str(data / "detect.db"))
-    with pytest.raises(BackupError) as caught:
-        engine.backup(str(data), str(target), force=True)
-    said = str(caught.value)
-    assert "detect.db (it is a link" in said and "Nothing was written" in said
-    still_good(target, before, tmp_path)
-    # A link of another name, deeper down, is still passed over.
-    os.unlink(str(data / "detect.db"))
-    os.replace(str(elsewhere / "detect.db"), str(data / "detect.db"))
-    os.symlink(str(data / "notes.txt"), str(data / "lookups" / "latest.db"))
-    engine.backup(str(data), str(target), force=True)
-    assert engine.verify(str(target)) == []
+    manifest = engine.backup(str(data), str(target), force=True)
+    assert "detect.db" in [entry["path"] for entry in manifest["databases"]]
+    still_good_now = tmp_path / "restored-through-the-link"
+    engine.restore(str(target), str(still_good_now))
+    assert names_of(still_good_now / "detect.db") == FIVE
 
 
 def test_a_work_folder_that_is_in_use_is_not_taken_for_a_leftover(data, tmp_path):

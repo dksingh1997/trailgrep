@@ -88,12 +88,14 @@ does not answer.
 | Variable | Default | Range | What it limits |
 |---|---|---|---|
 | `TRAILGREP_SYSINDEX_REQUEST_SECONDS` | 30 | 1 to 3600 | How long a pass waits for one write request, or for the creation of an index. A request that is not answered by then goes on by itself: its events are kept and not sent a second time, and nothing else is sent to that index until it ends |
+| `TRAILGREP_SYSINDEX_FLUSH_SECONDS` | 60 | 1 to 86400 | How long one pass waits in all for the buffers of all three indexes, and how long for the audit events from the metadata store, however many write requests that takes. What is not written by then goes on being written behind the pass, once, and the next pass picks up from there |
 | `TRAILGREP_SYSINDEX_INLINE_SECONDS` | 2 | 0 to 3600 | How long an API request waits when its event made the buffer large enough to send. `0`: it never waits |
 | `TRAILGREP_SYSINDEX_UNSURE_SECONDS` | 60 | 0 to 2592000 | How long nothing else is written to an index while the engine cannot say whether one batch was stored. After that the batch stays held, is asked about on every pass and is never sent again on a guess, and newer events are written again. At most 8 such batches are held for one index |
 | `TRAILGREP_SYSINDEX_STOP_SECONDS` | 10 | 0 to 600 | How long the server waits for its last pass when it stops |
 
 The variables are read once, when the server starts. The server log says when a request
-is not answered, when a batch is held, and when writes work again. The
+is not answered, when a pass ran out of time, when a batch is held, and when writes work
+again. The
 [metrics page](../operations/metrics.md) shows it as `trailgrep_sysindex_request_seconds`,
 `trailgrep_sysindex_stalls_total` and `trailgrep_sysindex_held_events`.
 
@@ -107,15 +109,31 @@ is not answered, when a batch is held, and when writes work again. The
   refuses them, Trailgrep writes an `_audit` event with the action `sysindex.drop` once the
   engine accepts writes again. It names the index and the number of events. See
   [`_audit`](audit.md).
-- **Buffered events do not survive a restart.** Usage and detection events that are still
-  in memory when the server stops are sent on shutdown. If the engine is unreachable at
-  that moment, they are lost. The usage counters behind `GET /v1/usage/summary` are kept
-  in the metadata store and are not affected.
-- **Delivery is at least once.** If the search engine stores a batch but its answer is
-  lost, the batch is sent again. Trailgrep remembers the last 20,000 event IDs per index and
-  skips those, but a restart in between can leave two copies with the same `_id`. A batch
-  that is held because the engine cannot say whether it is stored is held in memory: after
-  a restart its audit events are sent again from the metadata store.
+- **Buffered events survive a stop, not a kill.** Usage and detection events that are
+  still in memory when the server stops are sent on shutdown. If the engine is
+  unreachable at that moment, they are written to the metadata store, and the server
+  that runs next takes them into its buffer and writes them. A batch the engine could
+  not confirm is kept with what the engine needs to say later whether it stored it, so
+  it is not sent again on a guess. The count of events that were dropped and not
+  reported yet is kept too, and reaches `_audit` after the restart. A batch that is
+  with the engine at that very moment and gets no answer is not kept, and the server
+  log says how many events that is. A server that is killed loses what it had in
+  memory. The usage counters behind `GET /v1/usage/summary` are kept in the metadata
+  store and are not affected.
+- **Audit events from the metadata store are stored once, also across a restart.**
+  Before the built-in search engine makes a batch of them part of `_audit`, Trailgrep
+  writes the request down in the metadata store. A server that starts after a stop or
+  a kill, or a second server that takes the work over, asks the engine about every
+  request that is written down before it sends anything, so a batch that is already
+  stored is not stored again, and a batch two servers hold is published by one of
+  them. The record is removed in the same transaction as the events. With an engine
+  that cannot name a request before it stores it (Quickwit, or the built-in engine
+  with `TRAILGREP_CHUNK_RECEIPTS` turned off) this covers a batch the engine could not
+  tell of, but a kill between the engine's answer and the removal from the store can
+  still leave two copies with the same `_id`.
+- **Buffered events are sent at least once.** If the search engine stores a batch of
+  usage or detection events but its answer is lost, the batch is sent again. Trailgrep
+  remembers the last 20,000 event IDs per index and skips those.
 - **An event is at most 256 KB.** A larger event is shortened and marked with
   `truncated: true`. Samples of a detection and the `before` and `after` bodies of an
   audit event are cut first.

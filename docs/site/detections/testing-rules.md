@@ -74,6 +74,12 @@ How a test runs:
   search engine that holds the test's events. An event can say which index it is in with
   `_index`.
 - Dedup does not apply inside one test: there is one evaluation.
+- A correlation rule's test that gives raw `events` runs the member rules at each of
+  their evaluation times from the oldest event to `now`. One test runs at most 5,000 of
+  them (`TRAILGREP_DETECT_TEST_TICKS`, from 1 to 1,000,000): 83 hours and 20 minutes
+  for members that run every minute. A test that needs more is not run in part. It
+  fails, and the message says how many evaluation times it needs. Move the oldest
+  event closer to `now`, or give what the members raise as `detections`.
 - No server, no search engine and no network are needed.
 
 Write at least two tests for each rule: one that expects an alert and one that expects

@@ -849,30 +849,6 @@ def _alert_page_of(service: Any, alert: Dict[str, Any], view: Any) -> Dict[str, 
                    earlier), alert)
 
 
-def _page_of_visible(alerts: List[Dict[str, Any]], limit: int,
-                     cursor: Optional[str]) -> Any:
-    """One page of an already filtered list, newest first. The cursor is the id of the
-    last alert shown, so alerts that arrive between two pages do not shift the next one."""
-    start = 0
-    if cursor:
-        try:
-            last = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
-        except (ValueError, UnicodeError):
-            raise ApiError.bad_request("`cursor` is not a cursor this list gave out.",
-                                       field="cursor")
-        if not last.startswith("after:"):
-            raise ApiError.bad_request("`cursor` is not a cursor this list gave out.",
-                                       field="cursor")
-        ids = [alert.get("id") for alert in alerts]
-        start = ids.index(last[6:]) + 1 if last[6:] in ids else 0
-    page = alerts[start:start + limit]
-    more = start + limit < len(alerts)
-    following = base64.urlsafe_b64encode(
-        ("after:%s" % page[-1].get("id")).encode("utf-8")).decode("ascii") \
-        if more and page else None
-    return page, following
-
-
 def list_alerts(app: Any, request: Any) -> Any:
     from trailgrep.detect.store import AlertError
     service = _detect(app)
@@ -895,12 +871,17 @@ def list_alerts(app: Any, request: Any) -> Any:
             total = service.detections.count_alerts(**filters)
         else:
             # The caller's data scope decides alert by alert, and so does a response
-            # target (it depends on the time now), so the list is filtered here and
-            # paged over what is left; `total` counts only what they may see.
-            visible = [alert for alert in view.alerts(service.detections.all_alerts(**filters))
-                       if sla.passes(alert, wanted)]
-            items, cursor = _page_of_visible(visible, limit, request.str_query("cursor"))
-            total = len(visible)
+            # target (it depends on the time now). The store reads on from the cursor
+            # until the page is full of alerts that pass, so the cursor is the same
+            # position in the order as for anyone else: an alert that leaves the list
+            # between two pages moves nothing. `total` counts only what they may see.
+            def shown(alert: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                alert = view.alert(alert)
+                return alert if alert is not None and sla.passes(alert, wanted) else None
+
+            items, cursor = service.detections.list_alerts(
+                limit=limit, cursor=request.str_query("cursor"), keep=shown, **filters)
+            total = service.detections.count_alerts(keep=shown, **filters)
     except AlertError as err:
         raise _alert_error(err)
     return {"items": [_summary(alert, sla) for alert in items], "next": cursor, "total": total}

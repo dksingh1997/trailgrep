@@ -19,9 +19,16 @@ counted (`Scheduler.loop_errors`) and the loop makes its next pass; one job the 
 cannot look at does not keep the jobs after it from starting. Should the loop itself
 ever end without `stop`, its thread starts it again.
 
+The loop's own thread can be refused as well ("can't start new thread"). `start` then
+raises and the scheduler is `expected` and not `running`: no job runs. `retry` asks
+for the thread again, no sooner than `START_RETRY_SECONDS` after the refused start;
+the app calls it at every renewal of the worker lease, so the scheduler runs as soon
+as the system gives a thread, without a restart. Each refused start is counted
+(`start_failures`) and logged.
+
 Housekeeping jobs: ended sessions are purged, the store's audit outbox and the app's
 usage events are handed to the `sysindex` service when it is running, and case events
-are handed to the delivery queue.
+are sent to the destinations.
 
 Each run of a job has its own request scope (`trailgrep.server.context`) with the source
 `system`, so the audit events of one run share an id. `lag(now)` says how far behind the
@@ -48,7 +55,8 @@ DRAIN_ROUNDS = 20
 POLL_SECONDS = 0.5
 #: How long a job waits to be tried again when the thread of its run could not be
 #: started, or its own interval when that is shorter. Long enough that a system out of
-#: threads is not asked for one by every job twice a second.
+#: threads is not asked for one by every job twice a second. The loop's own thread is
+#: asked for again no sooner than this after a refused start.
 #: `TRAILGREP_SCHEDULER_START_RETRY_SECONDS`, from a tenth of a second to an hour.
 START_RETRY_VARIABLE = "TRAILGREP_SCHEDULER_START_RETRY_SECONDS"
 DEFAULT_START_RETRY_SECONDS = 5.0
@@ -141,6 +149,15 @@ class Scheduler(object):
         #: Passes of the loop that raised, jobs a pass could not look at, and times the
         #: loop ended without `stop` and was started again.
         self.loop_errors = 0
+        #: Starts of the loop's thread that the system refused, since the process began.
+        self.start_failures = 0
+        #: The same, in a row: 0 once the loop runs, and after `stop`.
+        self.start_refused = 0
+        #: Held while the loop is started or told to stop, so that a `retry` on one
+        #: thread and a `stop` on another never leave a loop running after the stop.
+        self._starting = threading.Lock()
+        #: `monotonic()` before which `retry` does not ask for the thread again.
+        self._retry_at = None  # type: Optional[float]
         #: `allowed()` False means this process may not run jobs now (another process
         #: holds the worker lease). None: no such rule.
         self.allowed = None  # type: Optional[Callable[[], bool]]
@@ -366,26 +383,78 @@ class Scheduler(object):
         return self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
-        self.expected = True
-        if self.running:
-            return
+        """Run the loop on a thread of its own, from now until `stop`. Asking again
+        while it runs changes nothing. When the system gives no thread, what it raised
+        is raised here; the scheduler is then `expected` and not `running`, and `retry`
+        asks again."""
+        with self._starting:
+            self.expected = True
+            if not self.running:
+                self._begin()
+
+    def retry(self) -> bool:
+        """Start the loop when it is meant to run and does not: after a start the
+        system refused, once `START_RETRY_SECONDS` have passed since, and at once for
+        a thread that ended. True when the loop runs. Never raises, and never starts
+        anything before `start` or after `stop`."""
+        with self._starting:
+            if not self.expected:
+                return False
+            if self.running:
+                return True
+            if self._retry_at is not None and monotonic() < self._retry_at:
+                return False
+            try:
+                self._begin()
+            except Exception:  # noqa: BLE001 - counted and logged where it was raised
+                return False
+            return True
+
+    def _begin(self) -> None:
+        """Start the loop's thread; the caller holds `_starting`. A refused start is
+        counted, logged and raised."""
+        ended, self._thread = self._thread is not None, None
         self._stop.clear()
         thread = threading.Thread(target=self._main, name="trailgrep-scheduler", daemon=True)
-        # Kept once it runs. A thread the system would not start ("can't start new
-        # thread") is not one to wait for in `stop`, and the next `start` makes another.
-        thread.start()
+        try:
+            thread.start()
+        except Exception as err:  # noqa: BLE001 - "can't start new thread"
+            self.start_failures += 1
+            self.start_refused += 1
+            self._retry_at = monotonic() + START_RETRY_SECONDS
+            self._say("scheduler: its thread could not be started (%d in a row); no "
+                      "scheduled job runs until it is; asked for again in %g seconds: %s"
+                      % (self.start_refused, START_RETRY_SECONDS, failure_trace(err)))
+            raise
+        # Kept once it runs. A thread the system would not start is not one to wait
+        # for in `stop`.
         self._thread = thread
+        self._retry_at = None
+        if self.start_refused:
+            self._say("scheduler: running, after %d refused starts" % self.start_refused)
+            self.start_refused = 0
+        elif ended:
+            self.loop_errors += 1
+            self._say("scheduler: its thread had ended and was started again")
+
+    def _say(self, line: str) -> None:
+        try:
+            self.app.log(line)
+        except Exception:  # noqa: BLE001 - a log that fails changes nothing here
+            pass
 
     def stop(self, timeout: Optional[float] = None) -> None:
         """Stop starting jobs and wait briefly for the ones that are running:
         `timeout` seconds for the loop and all the jobs together (`STOP_SECONDS` when
         none is given), not that long for each of them. A job that is still running
         then is left to end by itself; its thread ends with the process."""
-        self.expected = False
-        self._stop.set()
         seconds = STOP_SECONDS if timeout is None else max(0.0, float(timeout))
         until = monotonic() + seconds
-        thread, self._thread = self._thread, None
+        with self._starting:
+            self.expected = False
+            self._stop.set()
+            thread, self._thread = self._thread, None
+            self._retry_at, self.start_refused = None, 0
         if thread is not None:
             thread.join(max(0.0, until - monotonic()))
         # Read after the loop was waited for: a pass it was in may have started one more.
@@ -439,8 +508,8 @@ def drain_audit(app: Any, batch: int = DRAIN_BATCH, rounds: int = DRAIN_ROUNDS) 
 
 
 def drain_cases(app: Any) -> int:
-    """Hand the case events that wait in the store's outbox to the delivery queue
-    (`trailgrep.server.casenotify`). Returns how many were handed over."""
+    """Send the case events that wait in the store's outbox to the destinations
+    (`trailgrep.server.casenotify`). Returns how many were sent."""
     from .casenotify import drain
     return drain(app)
 
