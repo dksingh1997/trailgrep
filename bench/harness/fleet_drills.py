@@ -105,11 +105,11 @@ and empty disk. A writer stops taking work while its temporary files have less t
 128 MiB and a batch for each worker free (192 MiB, 256 MiB for the writer with two),
 so a disk for them is of use from about 512 MiB. A writer keeps parts of the segments
 it wrote in a cache under its temporary files, up to `TRAILGREP_CHUNK_CACHE_BYTES`
-(8 GiB when nothing says less), and what is free on the disk does not make that
-cache smaller: on a disk with a size, `--set` it to what fits, or the writer comes to
-a stop that is its own doing. The cache of a reader may hold 2 GiB whatever its
-disk: on a smaller one it is full once it is warm, and a part that finds no room is
-fetched from the store each time. The links between the nodes and the clients are
+(8 GiB when nothing says less). The cache leaves 256 MiB of its disk free
+(`TRAILGREP_CHUNK_CACHE_MIN_FREE_BYTES`) and gives room back to a writer that lacks
+it for a batch, so nothing has to be set for a disk with a size. The cache of a
+reader may hold 2 GiB whatever its disk: on a smaller one the parts used longest ago
+make room for new ones. The links between the nodes and the clients are
 not made slow, only those to the store; the image has no `tc`.
 
 The nodes run the code of this checkout (mounted read-only) in the image
