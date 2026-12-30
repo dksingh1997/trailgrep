@@ -202,9 +202,10 @@ For one index, these take turns: placing and releasing a hold, deleting the inde
 creating it, deleting matching events, the removal of old events, and every change of
 its description or retention. Removing the demo data takes the turn of each of the
 demo's own indexes before it removes anything. One of them decides at a time, and it
-reads the index's record again when its turn comes. This holds between the threads of one server process
-and between the server processes that share a data directory. So a hold that answered
-200 is in force from that moment, whatever was sent together with it:
+reads the index's record again when its turn comes. This holds between the threads of
+one server process and between the server processes that share a data directory. So a
+hold that answered 200 is in force from that moment, whatever was sent together with
+it:
 
 | Sent at the same moment | The hold | The other request |
 |---|---|---|
@@ -213,12 +214,16 @@ and between the server processes that share a data directory. So a hold that ans
 | `DELETE /v1/demo` for a demo index, and the removal is first | 404 `not_found`. The index is gone with the demo | 200 |
 | `DELETE /v1/demo` for a demo index, and the hold is first | 200 | 409 `legal_hold`. The whole demo is kept |
 | `PATCH /v1/indexes/{name}` with a description or `retention_days` | 200 | 200. The hold stays. A new period is saved and reaches the engine when the hold is released |
-| `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200 |
+| `DELETE /v1/indexes/{name}/legal-hold` and a `PATCH` | 200. The hold stays released | 200. A new period is in the record and in the search engine afterwards, whichever of the two was first |
+| `DELETE /v1/indexes/{name}/legal-hold` twice | 200 for one of them, with one `index.hold_release` in the audit log | 409 `no_legal_hold` |
 
 A hold never answers 200 for an index whose deletion also answered 200, and a change of
-another setting never removes a hold or puts a released one back. An index that is
-created under a name whose record is still held, because the index was removed in the
-search engine itself, is held from its first event.
+another setting never removes a hold or puts a released one back. A retention period
+that was saved while the hold was on, or at the moment it is released, is in the record
+and in the search engine once both requests have answered: the release never writes
+back an older copy of the record. An index that is created under a name whose record
+is still held, because the index was removed in the search engine itself, is held from
+its first event.
 
 A request waits for its turn for up to 30 seconds. Then it answers 503 `index_busy`:
 nothing was changed and nothing was sent to the engine, so send it again. A deletion of

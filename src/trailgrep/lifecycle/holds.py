@@ -323,6 +323,7 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
                               "be reviewed.", "until")
         until = rfc3339(moment)
     store = app.store
+    who = _who(request)
     # With the gate: a request that removes events and is on its way has come back by
     # the time the hold is written, and the next one finds the hold. So has the
     # deletion of the index, and then there is nothing left to hold.
@@ -338,7 +339,7 @@ def place(app: Any, request: Any, engine_name: str, public: str, body: Any) -> D
             if known and days is not None:
                 stored["retention_days"] = days
             stored["retention_managed"] = True
-        hold = {"reason": reason, "reference": reference, "by": _who(request),
+        hold = {"reason": reason, "reference": reference, "by": who,
                 "at": rfc3339(now), "until": until}
         stored["legal_hold"] = True
         stored["hold"] = hold
@@ -406,19 +407,22 @@ def release(app: Any, request: Any, engine_name: str, public: str, body: Any) ->
     body = _fields(body if body is not None else {}, _RELEASE)
     reason = _text(body, "reason", MAX_REASON, True)
     store = app.store
+    # Who releases and when are found before the record is read: between the read and
+    # the write there is nothing but the engine and the store.
+    who, now = _who(request), app.now()
     # With the gate, and the record read with it held: a change of the record that is
     # being written is waited for, so the release does not write over it and it does
-    # not put the hold back.
+    # not put the hold back. A retention period saved while the hold was on is in the
+    # record that is read here, and is the one the engine gets.
     with gate(app, engine_name):
         record = store.find(KIND, engine_name)
         stored = dict(record.body) if record is not None else {}
         if not stored.get("legal_hold"):
             raise conflict("The index %s is not under legal hold." % public, "no_legal_hold",
                            index=public)
-        now = app.now()
         held = stored.pop("hold", None) or {}
         stored["legal_hold"] = False
-        stored["last_hold"] = dict(held, released_by=_who(request),
+        stored["last_hold"] = dict(held, released_by=who,
                                    released_at=rfc3339(now), release_reason=reason)
         applied = retention.apply(app, engine_name, actor=request.principal, now=now,
                                   body=stored,
