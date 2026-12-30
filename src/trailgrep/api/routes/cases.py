@@ -355,13 +355,13 @@ def suggest_alerts(app: Any, request: Any) -> Any:
         raise ApiError.forbidden("Suggestions list alerts. Your role needs the permission "
                                  "alerts:read to see them.", needs=["alerts:read"])
     view = _guard(app, request)
-    found = app.service("cases").suggest_alerts(
+    # Suggest only alerts the caller may see in full. The test is made before `limit`
+    # is applied: an alert they may not see takes no place of one they may.
+    return app.service("cases").suggest_alerts(
         request.params["id"], window_seconds=window,
-        limit=request.int_query("limit", 20, minimum=1, maximum=100))
-    if not view.unrestricted:       # suggest only alerts the caller may see in full
-        found["items"] = [item for item in found.get("items") or []
-                          if _alert_in_full(app, view, (item.get("alert") or {}).get("id"))]
-    return found
+        limit=request.int_query("limit", 20, minimum=1, maximum=100),
+        only=None if view.unrestricted
+        else lambda alert: _alert_in_full(app, view, alert.id))
 
 
 def _deleted(ident: str) -> Any:
