@@ -367,6 +367,10 @@ _FAILED = {DIGEST: (DIGEST_FAILED, "The digest with this alert was not delivered
            SUMMARY: (SUMMARY_FAILED,
                      "The rate-limit summary that names this alert was not delivered: %s")}
 _STOPPED = {DIGEST: DIGEST_STOPPED, SUMMARY: SUMMARY_STOPPED}
+#: What the record of an alert says that was held for a sink that is no longer there.
+_REMOVED = {DIGEST: "The sink was removed before the digest with this alert was sent.",
+            SUMMARY: "The sink was removed before the summary that names this alert was "
+                     "sent."}
 
 
 def _stood_for(alerts: Sequence[Dict[str, Any]], kind: str, journal: Any,
@@ -1213,8 +1217,9 @@ class Deliverer(object):
     def _orphans(self, sinks: Sequence[Dict[str, Any]]) -> int:
         """Alerts that are held for a sink that is no longer there (it was removed while
         they waited, by this process, by another one or while none ran) can never be
-        sent. Each is recorded as a failed delivery and is no longer held. Returns how
-        many."""
+        sent: the ones in its digest, and the ones its rate limit held back for a
+        summary. Each is recorded as a failed delivery and is no longer held. Returns
+        how many."""
         state = self.state
         if state is None:
             return 0
@@ -1222,30 +1227,62 @@ class Deliverer(object):
             held_for = set(state.digests) | set(state.interrupted) | {
                 sink_id for sink_id, rate in state.rates.items() if rate.get("held_count")}
             gone = held_for - {_sink_id(sink) for sink in sinks}
-            lost: List[Tuple[str, Dict[str, Any]]] = []
-            for sink_id in gone:
-                digest = state.digests.pop(sink_id, None) or {}
-                lost.extend((sink_id, item) for item in digest.get("items") or [])
-                for kind, _batch, items, _total in state.interrupted.pop(sink_id, None) or []:
-                    if kind == DIGEST:
-                        lost.extend((sink_id, item) for item in items)
-                state.rates.pop(sink_id, None)
-        for sink_id in gone:
+        return sum(self._orphaned(sink_id) for sink_id in sorted(gone))
+
+    def _orphaned(self, sink_id: str) -> int:
+        """Record what is held for one sink that is gone, and hold it no longer.
+
+        With a journal the alerts are its rows, the ones this deliverer holds: what
+        another one holds is that one's to record, and a row nobody holds is taken up
+        at the next look. The records and the end of the rows are one transaction, so
+        a kill leaves the alerts held or recorded, and when the records cannot be
+        written the alerts stay held and are recorded at the next look. An alert the
+        journal could not write when a rate limit held it back is in memory only, and
+        is recorded with them. Without a journal the alerts are the ones in memory."""
+        state = self.state
+        with state.lock:
+            rate = state.rates.get(sink_id) or {}
             if self.journal is not None:
-                try:
-                    self.journal.forget(sink_id)
-                except Exception:  # noqa: BLE001 - seen again at the next look
-                    pass
-        for sink_id, detection in lost:
+                lost = [(SUMMARY, item) for item in rate.get("loose") or []]
+                unnamed = int(rate.get("loose_count") or 0) - len(lost)
+            else:
+                lost = [(DIGEST, item)
+                        for item in (state.digests.get(sink_id) or {}).get("items") or []]
+                lost += [(SUMMARY, item) for item in rate.get("held") or []]
+                unnamed = int(rate.get("held_count") or 0) - len(rate.get("held") or [])
+                lost += [(kind, item) for kind, _batch, items, _total
+                         in state.interrupted.get(sink_id) or [] for item in items]
+
+        def records(alerts: Sequence[Tuple[str, Dict[str, Any]]]) -> List[Dict[str, Any]]:
+            return [record for kind, detection in alerts for record in _alert_records(
+                [detection], {"sink_id": sink_id}, "unknown_sink", _REMOVED[kind])]
+
+        if self.journal is not None:
             try:
-                self.store.record_delivery(delivery_record(
-                    {"status": "failed", "reason": "unknown_sink", "action": "trigger",
-                     "sink_id": sink_id, "attempts": [],
-                     "error": "The sink was removed before the digest with this alert "
-                              "was sent."},
-                    detection, detection.get("alert_id"), None))
-            except Exception:  # noqa: BLE001
-                pass
+                with self.journal.transaction():
+                    rows = self.journal.end(sink_id, self.claimant)
+                    lost = [(row["kind"], row["body"]) for row in rows if row["body"]] + lost
+                    for record in records(lost):
+                        self.store.record_delivery(record)
+            except Exception as err:  # noqa: BLE001 - held as before; the next look
+                self._say("the alerts that were held for a sink that was removed could "
+                          "not be recorded, and stay held: %s: %s"
+                          % (type(err).__name__, err), once="orphans")
+                return 0
+        else:
+            for record in records(lost):
+                try:
+                    self.store.record_delivery(record)
+                except Exception:  # noqa: BLE001 - the others are still recorded
+                    pass
+        with state.lock:
+            state.digests.pop(sink_id, None)
+            state.interrupted.pop(sink_id, None)
+            state.rates.pop(sink_id, None)
+        if unnamed > 0:
+            self._say("delivery: %d alert(s) that the rate limit of the removed sink %s "
+                      "held back have no delivery record that says so"
+                      % (unnamed, sink_id))
         return len(lost)
 
     # -- worker thread -----------------------------------------------------------

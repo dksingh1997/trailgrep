@@ -506,6 +506,23 @@ class Journal(object):
                     (QUEUED, str(sink_id)))
             return int(found.rowcount)
 
+    def end(self, sink_id: str, owner: Optional[Claimant] = None) -> List[Dict[str, Any]]:
+        """A sink is gone: remove what is held for its digest and its summary, and
+        return the rows that were removed, oldest first, as `rows` gives them. With
+        `owner` only that claimant's rows: what another one holds is that one's to
+        account for. Called inside a transaction of the caller, the removal is kept or
+        undone together with what the caller writes there, which is a record for every
+        alert that will now not be sent."""
+        who, names = (" AND owner = ?", [owner.name]) if owner is not None else ("", [])
+        with self._changing() as conn:
+            found = conn.execute(
+                "SELECT %s FROM detect_held WHERE kind != ? AND sink_id = ?%s ORDER BY seq"
+                % (_COLUMNS, who), [QUEUED, str(sink_id)] + names).fetchall()
+            for part in _parts([int(row[0]) for row in found]):
+                conn.execute("DELETE FROM detect_held WHERE seq IN (%s)"
+                             % ",".join("?" * len(part)), part)
+        return [self._row(row) for row in found]
+
     # -- looking -------------------------------------------------------------------
 
     def rows(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:

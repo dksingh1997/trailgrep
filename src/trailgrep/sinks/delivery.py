@@ -225,9 +225,9 @@ class DeliveryState(object):
         What one sink holds, alerts for its digest or its summary, is not forgotten
         here: nothing would say what became of them, and they would be "queued" for
         ever. Whoever sends from this state settles them. `Deliverer._orphans` records
-        every alert that waited in a digest of a sink that is gone as a failed delivery
-        (`unknown_sink`) and takes it out of the journal, in this process or in the one
-        that holds it."""
+        every alert that waited for the digest or for the summary of a sink that is
+        gone as a failed delivery (`unknown_sink`) and takes it out of the journal, in
+        this process or in the one that holds it."""
         with self.lock:
             if sink_id is not None:
                 self.breakers.pop(sink_id, None)
