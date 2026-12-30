@@ -154,3 +154,30 @@ def test_two_clients_and_a_failure_window_are_mandatory(case, tmp_path):
     case["failures"] = []
     result = cloud_check.check(**case)
     assert not result["passed"] and "failure interval" in str(result["hard_failures"])
+
+
+@pytest.mark.parametrize("client", [0, 1])
+@pytest.mark.parametrize("change,verdict", [
+    ({"error": "sensitive error text"}, "error"),
+    ({"partial": True}, "partial"),
+    ({"exact": False}, "inexact"),
+    ({"exact": None}, "unverified"),
+    ({"n": 1, "matched": 1}, "wrong"),
+])
+def test_one_answer_that_was_not_verified_fails_a_run_that_lacks_nothing_else(
+        case, tmp_path, change, verdict, client):
+    """Two clients answer before, during and after each fault and the audit is clean. One answer of
+    one of them, given between the faults, is all that is wrong, and that alone fails the run."""
+    answers = [_rows(), [dict(row, client="second") for row in _rows()]]
+    paths = [case["logs"][0], tmp_path / "two"]
+    case["logs"] = [_log(path, rows) for path, rows in zip(paths, answers)]
+    whole = cloud_check.check(**case)
+    assert whole["passed"] and whole["hard_failures"] == [] and whole["counts"]["ok"] == 38
+
+    next(row for row in answers[client] if row["at"] == 90).update(change)
+    _log(paths[client], answers[client])
+    result = cloud_check.check(**case)
+    assert result["hard_failures"] == ["one or more searches failed verification"]
+    assert not result["passed"]
+    assert result["counts"][verdict] == 1 and result["counts"]["ok"] == 37
+    assert "sensitive" not in json.dumps(result)
