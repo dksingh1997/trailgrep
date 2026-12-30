@@ -1,4 +1,10 @@
-"""Verify cloud drill client logs and a final fleet_drills audit without printing log data."""
+"""Verify cloud drill client logs and a final fleet_drills audit without printing log data.
+
+A run is checked against the intervals in which its faults were observed (`--failure`,
+once for each), or it is said to be a control run, one with no fault (`--control`). A run
+that says neither fails: the windows of a fault round may have been lost, and it must not
+pass as a clean one. See three-vm-validation.md.
+"""
 
 from __future__ import annotations
 
@@ -176,12 +182,20 @@ _INVALID = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError
             OverflowError, RecursionError)
 
 
-def check(oracle, logs, complete, audit, failures=()):
-    """Only fixed reason strings, positional labels and aggregate numbers leave this function."""
-    report = {"passed": False, "hard_failures": [], "clients": [], "failures": []}
+def check(oracle, logs, complete, audit, failures=(), control=False):
+    """Only fixed reason strings, positional labels and aggregate numbers leave this function.
+
+    `failures`: the intervals in which a fault was observed. `control`: the run had no
+    fault, so it has none; everything else is asked of it as of any run."""
+    failures, control = list(failures), bool(control)
+    report = {"passed": False, "control": control, "hard_failures": [], "clients": [],
+              "failures": []}
     hard = report["hard_failures"]
     if not (_number(complete) and all(_number(a) and _number(b) and a < b for a, b in failures)):
         hard.append("invalid completion time or failure interval")
+        return report
+    if control and failures:
+        hard.append("a control run was given a failure interval")
         return report
     try:
         facts = _facts(oracle)
@@ -198,7 +212,7 @@ def check(oracle, logs, complete, audit, failures=()):
     clients, samples = set(), []
     if len(logs) < 2:
         hard.append("need at least two independent client logs")
-    if not failures:
+    if not failures and not control:
         hard.append("need at least one observed failure interval")
     for i, path in enumerate(logs, 1):
         try:
@@ -236,10 +250,18 @@ def main(argv=None):
     parser.add_argument("--logs", required=True, nargs="+", type=Path)
     parser.add_argument("--complete", required=True, type=float)
     parser.add_argument("--audit", required=True, type=Path)
-    parser.add_argument("--failure", action="append", nargs=2, type=float, default=[])
+    parser.add_argument("--failure", action="append", nargs=2, type=float, default=[],
+                        metavar=("START", "END"),
+                        help="the interval in which a fault was observed, as two times in "
+                             "seconds; once for each fault of the run")
+    parser.add_argument("--control", action="store_true",
+                        help="a control run: no fault was injected, so the run has no "
+                             "--failure. A run with neither fails")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    report = check(args.oracle, args.logs, args.complete, args.audit, args.failure)
+    if args.control and args.failure:
+        parser.error("--control says the run had no fault: give it no --failure")
+    report = check(args.oracle, args.logs, args.complete, args.audit, args.failure, args.control)
     output = json.dumps(report, indent=2, allow_nan=False)
     if args.out:
         inputs = [args.audit, args.oracle / "manifest.json", *args.logs]
