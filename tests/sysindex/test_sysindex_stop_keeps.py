@@ -6,10 +6,13 @@ and `_detections` went with the process, and so did the count of what had been
 dropped before. The only line in the log said that the writes "will be retried".
 
 Now the service hands what is not written to the store when it stops, and the tick of
-the server that runs next takes it back: a request the engine could not tell of with
-what `resolve` takes, so it is asked about and not sent again on a guess. What cannot
-be kept is said in the log, and a loss that is counted reaches `_audit` after the
-restart through the audit outbox of the store.
+the server that runs next writes it to its index from there: a request the engine
+could not tell of with what `resolve` takes, so it is asked about and not sent again
+on a guess. What cannot be kept is said in the log, and a loss that is counted reaches
+`_audit` after the restart through the audit outbox of the store.
+
+What a kill does to a message on its way from the store to the index is in
+`test_sysindex_kept_restart.py`.
 """
 
 import json
@@ -213,10 +216,10 @@ def test_an_event_too_large_to_keep_is_counted_and_reported_after_the_restart(
     second.stop()
 
 
-def test_a_large_buffer_is_kept_in_several_messages_and_comes_back_in_order(
+def test_a_large_buffer_is_kept_in_several_messages_and_is_written_in_order(
         path, clock, monkeypatch):
-    monkeypatch.setattr(service_module, "KEPT_BYTES", 700)      # two events a message
-    monkeypatch.setattr(service_module, "KEPT_MESSAGES", 2)     # and several rounds
+    monkeypatch.setattr(service_module, "KEPT_EVENTS", 2)       # two events a message
+    monkeypatch.setattr(service_module, "KEPT_MESSAGES", 2)     # two messages a tick
     engine, logs = FlakyEngine(), []
     first = Server(path, engine, clock, logs)
     engine.down = True
@@ -226,8 +229,9 @@ def test_a_large_buffer_is_kept_in_several_messages_and_comes_back_in_order(
 
     engine.down = False
     second = Server(path, engine, clock, logs)
-    assert second.service.kept.backlog() >= 5
-    assert second.service.tick(clock.advance(5))["restored"] == 11
+    assert second.service.kept.backlog() == 6
+    written = [second.service.tick(clock.advance(5))["restored"] for _ in range(4)]
+    assert written == [4, 4, 3, 0]
     assert _amounts(engine) == [1000 + n for n in range(11)]
     assert second.service.kept.backlog() == 0
     second.stop()
@@ -256,8 +260,8 @@ def test_a_message_the_store_finds_too_large_is_split_and_nothing_is_lost(
     second.stop()
 
 
-def test_two_servers_take_what_a_stopped_one_left_once(path, clock, monkeypatch):
-    monkeypatch.setattr(service_module, "KEPT_BYTES", 700)
+def test_a_second_server_finds_nothing_left_of_what_the_first_wrote(path, clock, monkeypatch):
+    monkeypatch.setattr(service_module, "KEPT_EVENTS", 2)
     engine, logs = FlakyEngine(), []
     first = Server(path, engine, clock, logs)
     engine.down = True
@@ -267,27 +271,28 @@ def test_two_servers_take_what_a_stopped_one_left_once(path, clock, monkeypatch)
 
     engine.down = False
     servers = [Server(path, engine, clock, logs) for _ in range(2)]
-    barrier, taken, failed = threading.Barrier(2), [], []
-
-    def take(server):
-        try:
-            barrier.wait(10)
-            taken.append(server.service.take_back())
-        except BaseException as err:  # noqa: BLE001 - handed to the test
-            failed.append(err)
-
-    threads = [threading.Thread(target=take, args=(server,), daemon=True)
-               for server in servers]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    assert not failed and sum(taken) == 8, (taken, failed)
-    for server in servers:
-        server.service.tick(clock.advance(5))
-    assert sorted(_amounts(engine)) == [1000 + n for n in range(8)], "stored twice, or lost"
+    assert [server.service.tick(clock.advance(5))["restored"] for server in servers] == [8, 0]
+    assert _amounts(engine) == [1000 + n for n in range(8)], "stored twice, or lost"
     for server in servers:
         server.stop()
+
+
+def test_an_event_that_is_written_from_the_store_is_not_written_again_from_the_buffer(
+        path, clock):
+    detection = {"detection_id": "det-1", "rule_id": "rule-1", "title": "test detection"}
+    engine, logs = FlakyEngine(), []
+    first = Server(path, engine, clock, logs)
+    engine.down = True
+    first.service.write_detection(detection)
+    first.stop()
+
+    engine.down = False
+    second = Server(path, engine, clock, logs)
+    second.service.write_detection(detection)       # the rule fires again after the restart
+    assert second.service.tick(clock.advance(5))["restored"] == 1
+    assert len(engine.events("detections")) == 1, "the detection is in the index twice"
+    assert second.service.writer.buffered() == 0
+    second.stop()
 
 
 def test_a_stop_with_nothing_buffered_keeps_nothing_and_says_nothing(path, clock):

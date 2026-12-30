@@ -11,6 +11,8 @@ import json
 import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+from trailgrep.core import jsondepth
+
 __all__ = ["ApiError", "Request", "Response", "MAX_BODY_BYTES", "human_size"]
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -198,12 +200,15 @@ class Request(object):
                 raise ApiError.bad_request(_TOO_DEEP % "YAML")
             return self._json
         try:
-            self._json = json.loads(self.text())
+            self._json = jsondepth.loads(self.text())
         except ValueError as err:
             raise ApiError.bad_request("The JSON body does not parse: %s" % (err,))
         except RecursionError:
             # Not a ValueError: without this a few hundred kilobytes of "[" is a 500
             # and a trace in the log on every route that reads a body, sign-in included.
+            # Raised by the decoder for a body deeper than it goes, and as
+            # `jsondepth.TooDeep` for one deeper than `TRAILGREP_JSON_MAX_DEPTH`, so
+            # that the same body is refused on every Python.
             raise ApiError.bad_request(_TOO_DEEP % "JSON")
         return self._json
 

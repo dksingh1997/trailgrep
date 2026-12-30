@@ -223,17 +223,22 @@ answers 503 `lookup_table_busy`: nothing was changed, so send it again. Set
 very large table takes longer than that. 409 `lookup_table_changed` means that the
 table's record was changed by something that does not take turns, for example a server
 of an older version during an upgrade, while the request was being carried out: read
-the table again and repeat the request if it is still wanted. The turns are kept with
+the table again and repeat the request if it is still wanted. Adding rows answers the
+same when a threat feed replaced the table's file while the rows were being added: the
+rows are not written over what the feed put. The turns are kept with
 a lock file for each table in `lookups/.gates/` of the data directory; the files are
-empty and stay there.
+empty and stay there. Whatever writes a table's files, a threat feed too, also holds
+`lookups/.lock` for the moment it switches the table
+(see "Replacing a table" in [Lookup tables](../transform/lookup-tables.md)).
 
-One kind of work is not taken up by the holder at once: alert deliveries that a request
-asks for, which today means the alerts opened from a backtest with `notify`. They are
-written to the store and wait in the process that answered. They are sent once that
-process holds the lease. If it stops or is killed first they are not lost: the process
-that next takes the lease, or the holder the next time it starts, sends them. To have
-them sent without that wait, send such a request to the process that holds the lease;
-`process.lease.holder` in the status names it.
+Alert deliveries that a request asks for are sent by the holder as well. Today that
+means the alerts opened from a backtest with `notify`. The process that answered writes
+them to the store, and the holder looks there for alerts that no process is sending,
+every 2 seconds (`TRAILGREP_DETECT_DELIVERY_LOOK_SECONDS`). No process has to be
+restarted, and it does not matter whether the process that answered still runs. At a
+hand-over of the lease two processes can send for a short time; each alert is held by
+one of them, so none is sent by both. The section "With more than one process" of
+[Sinks](../detections/sinks.md) has the details and the settings.
 
 ## A job runs once for each interval
 
@@ -276,6 +281,12 @@ the refusals, `GET /v1/status` answers `degraded` and gives the reason under
 `reasons.scheduler`, and the alert `system.platform.scheduler-stalled` says that the
 thread could not be started. Giving up the lease, stopping the server and a scheduler
 that is turned off end the asking.
+
+The platform watchdog of the health service has a thread of its own, started at the
+same moment, and it is asked for again in the same way when the system refused it.
+While it does not run, `GET /v1/status` answers `degraded` and gives the reason under
+`reasons.watchdog`. [Health](health.md) says what the watchdog does and names its
+retry setting.
 
 ## Connections with more than one process
 

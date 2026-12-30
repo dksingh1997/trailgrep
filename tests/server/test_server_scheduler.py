@@ -135,29 +135,45 @@ def test_without_the_sysindex_service_events_wait(app, admin):
     assert app.store.audit_backlog() == waiting
 
 
-def test_the_audit_outbox_is_drained_to_the_sysindex_service(app, admin):
+def test_a_service_that_takes_one_event_per_call_gets_no_audit_event(app, admin, clock):
+    """One `write_audit` per event and an acknowledgement after it is no record of
+    what was sent: a process that ends between the two stores the batch again. The
+    outbox is drained through `drain_outbox` only."""
     waiting = app.store.audit_backlog()
     writer = Writer()
     app.services["sysindex"] = writer
     assert "housekeeping.audit" in app.scheduler.run_due()
-    assert len(writer.audit) == waiting and app.store.audit_backlog() == 0
-    assert [event["action"] for event in writer.audit][:2] == ["user.create", "session.create"]
-    assert all("id" not in event and event["event_id"] for event in writer.audit)
+    assert writer.audit == [] and app.store.audit_backlog() == waiting
+    assert app.scheduler.job("housekeeping.audit").failures == 0
+    clock.advance(5)
+    app.scheduler.run_due()
+    assert writer.audit == [] and app.store.audit_backlog() == waiting
     assert drain_audit(app) == 0
 
 
-def test_events_stay_in_the_outbox_when_the_index_fails(app, admin, logs, clock):
+def test_a_failing_drain_of_the_service_leaves_the_events_and_is_tried_again(
+        app, admin, logs, clock):
+    class Own(object):
+        def __init__(self):
+            self.fail, self.calls = True, []
+
+        def drain_outbox(self, now=None):
+            self.calls.append(now)
+            if self.fail:
+                raise RuntimeError("index is down")
+            return 2
+
     waiting = app.store.audit_backlog()
-    app.services["sysindex"] = Writer(fail_at=1)
+    own = Own()
+    app.services["sysindex"] = own
     assert "housekeeping.audit" in app.scheduler.run_due()
     assert app.store.audit_backlog() == waiting           # nothing was acknowledged
     assert app.scheduler.job("housekeeping.audit").failures == 1
     assert any("housekeeping.audit failed" in line for line in logs)
-
-    app.services["sysindex"] = Writer()
+    own.fail = False
     clock.advance(5)
     app.scheduler.run_due()
-    assert app.store.audit_backlog() == 0 and len(app.services["sysindex"].audit) == waiting
+    assert len(own.calls) == 2, "the next pass asks the service again"
 
 
 def test_a_sysindex_service_that_drains_in_its_own_tick_is_left_alone(app, admin):

@@ -141,7 +141,10 @@ def parse_s3_notification(body: Any, _depth: int = 0) -> List[S3Object]:
     if isinstance(data, str):
         try:
             data = json.loads(data)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # RecursionError: a body nested deeper than the decoder goes. Only the
+            # members named below are read, so a deep body that does decode is
+            # never walked.
             raise NotificationError("message body is not JSON")
     if not isinstance(data, dict):
         raise NotificationError("message body is not a JSON object")

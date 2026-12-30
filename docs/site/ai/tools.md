@@ -91,19 +91,22 @@ you trust a number or an empty list:
 | `partial`: `true`, or a sentence | A number or a list was made from part of the events or the records: the scan limit stopped a search, a list tool stopped at its bound, or `surrounding_events` could not read one side up to the anchor. The sentence names what is affected. Counts beside it are lower bounds. |
 | `complete: false`, `note`, `rows_left_out` | A kept result holds fewer rows than its query produced. `rows_left_out` is there when the server counted them. It is left out when nobody did: the filter is checked event by event, the scan limit stopped the read, or the query has stages. Every page of `fetch_results` repeats it, the last one included. |
 | `matched_exact: false`, `events_exact: false`, `events_total_exact: false`, `matching_exact: false` | The number named is a lower bound. `count_by` lists such numbers in `lower_bounds`. |
-| `source_types_not_listed`, `not_all_shown` | A list is the head of a longer one: so many source types more, or `notes: the newest 10 of 15`. The counts beside it are of the whole list. |
+| `source_types_not_listed`, `days_not_listed`, `notes_not_shown`, `not_all_shown` | A list is the head of a longer one: so many source types, days of a backtest or notes more, or, for the lists of an alert or a case (notes, tasks, linked alerts, pinned queries, the origins of pinned events), `notes: the newest 10 of 15`. The counts beside it are of the whole list. |
 | `filter_partial`, `rows_searched_in_part` | `filter_regex` searched some rows only as far as it searches one row. A match further in is not found. |
 | `first_event_unknown` in place of `first_event` | `first_last_seen` could not read the earliest event, and shows none under that name. |
 
-An empty list with `partial` does not mean that nothing matches. `list_alerts` then
-returns `next`: call it again with `cursor` set to that value and the same status and
-severity, and it looks through the alerts after the ones it read.
+An empty list with `partial` does not mean that nothing matches. `list_alerts` returns
+`next` whenever more alerts match than it returned, also when `limit` cut the list:
+call it again with `cursor` set to that value and the same status and severity, and it
+reads the alerts after those. The cursor carries the time range of its call, so `start`
+and `end` are not needed again, and a relative time that has moved on changes nothing.
+The store reads only the alerts of the range, so a narrower range is a shorter read.
 
 The bounds are settings of the server process, read from the environment when it starts:
 
 | Variable | Default | Range | What it bounds |
 |---|---|---|---|
-| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The newest alerts one call of `list_alerts` looks through. |
+| `TRAILGREP_MCP_ALERT_SCAN` | 5,000 | 200 to 1,000,000 | The alerts of its filters one call of `list_alerts` looks through. Only what a key's data scope hides is read without being listed. |
 | `TRAILGREP_MCP_CASE_SCAN` | 1,000 | 200 to 1,000,000 | The newest cases one call of `list_cases` looks through for a key whose data scope is limited. |
 | `TRAILGREP_MCP_RULE_SCAN` | 20,000 | 200 to 1,000,000 | The matching rules one call of `list_rules` counts. |
 | `TRAILGREP_MCP_FILTER_ROW_CHARS` | 1,000,000 | 1,000 to 100,000,000 | The characters of one row that `filter_regex` searches. |
@@ -297,9 +300,13 @@ the live evaluator. It applies every stored exception of the rule, however many 
 are, and it fails when it cannot read them: it does not run without them. It reads
 events with the key's data scope, so a role that hides an index backtests against less
 data than the live rule sees. It reads at most 20,000 events; past that the result is
-marked `approximate`. A result made from part of the events of the range also says
+marked `approximate`. So is every other result that is a lower bound, and `warnings`
+says why: a window that holds more events than a rule reads of one window, or an
+evaluation that failed. A result made from part of the events of the range also says
 `partial: true` and `lower_bound: true`, because its counts are lower bounds, and
-`complete_from` when the report knows from which time on it is whole. Correlation rules
+`complete_from` when the report knows from which time on it is whole. A window that
+holds more events than the server returns for one query is read on to its end and is
+whole. Correlation rules
 are not supported and answer `unsupported`; `backtest_rules` handles them.
 
 ### What backtest_rules will and will not do

@@ -21,9 +21,13 @@ Where each part comes from:
 - `profile`: `engine.index_caps(name)`. The engine is the only record of it (event-model.md
   section 7); an engine without profiles has `full`.
 - `events`, `size_bytes` and the time span (`earliest_at`, `latest_at`):
-  `engine.describe(name)` when the engine has it (Quickwit). Otherwise they are counted
+  `engine.describe(name)` when the engine has it (Quickwit, the built-in engine).
+  Otherwise they are counted
   with two queries as the caller, `size_bytes` is null, and `earliest_at` is null when
   the index is too large to read to its start. All four are null when they cannot be read.
+  The engine's figures are for the whole index, so a caller whose roles put a
+  restriction filter on the index is never given them: such a caller gets the counted
+  ones, whatever the engine.
 - `sources`: the source types (`_type`) of its events, most frequent first, from one
   `top` query as the caller, kept for five minutes for each data scope. Empty when it
   cannot be read.
@@ -230,7 +234,8 @@ class IndexManager(object):
         # a query made (an engine that does not describe its indexes) has left them out
         # already, so none of that count is being removed.
         removing = 0
-        if callable(getattr(engine, "describe", None)) and view["events"]:
+        if callable(getattr(engine, "describe", None)) and view["events"] \
+                and self._sees_every_event(request, public):
             removing = min(lifecycle.pending_deletion_events(self.app).get(public, 0),
                            view["events"])
         view["pending_deletion_events"] = removing
@@ -274,9 +279,17 @@ class IndexManager(object):
                          % (public, type(err).__name__, err))
             return dict(_NO_STATS)
 
+    @staticmethod
+    def _sees_every_event(request: Any, public: str) -> bool:
+        """False for a caller whose roles put a restriction filter on the index: the
+        engine's own figures count the events that filter hides, so such a caller gets
+        figures counted by queries run as themselves."""
+        from ..server.visibility import Visibility
+        return Visibility.of(request).every_event(public)
+
     def _read_stats(self, request: Any, engine_name: str, public: str) -> Dict[str, Any]:
         describe = getattr(self.app.engine, "describe", None)
-        if callable(describe):
+        if callable(describe) and self._sees_every_event(request, public):
             found = describe(engine_name) or {}
             return {"events": found.get("num_published_docs"),
                     "size_bytes": found.get("size_published_splits"),
@@ -363,6 +376,11 @@ class IndexManager(object):
         with holds.gate(self.app, name):
             if engine.index_exists(name):       # made while this request waited
                 raise conflict("An index named %s already exists." % name, "index_exists")
+            left = self.app.store.find(KIND, name)
+            if left is not None and left.body.get("legal_hold"):
+                # The engine never holds the period of an index that is under hold,
+                # not even for the moment until its record is written.
+                options["retention_days"] = None
             engine.create_index(name, **options)
             # The period was chosen here, so from now on the record says what the engine
             # holds.
@@ -374,7 +392,6 @@ class IndexManager(object):
             # A record left behind by an index that was removed elsewhere, in the engine
             # itself. Its legal hold stands: only a release ends a hold, so the index
             # made now is held as well and its period waits for the release.
-            left = self.app.store.find(KIND, name)
             if left is not None:
                 for kept in _HOLD_FIELDS:
                     if kept in left.body:
@@ -399,7 +416,10 @@ class IndexManager(object):
         The new period is saved and pushed to the engine; the answer carries `applied`
         (the engine was read back and agrees) and `notes` when it is not. A shorter
         period removes events, so it needs `confirm` with the name of the index. Under a
-        legal hold the period is saved and not applied."""
+        legal hold the period is saved and not applied.
+
+        The retention of a built-in index cannot be changed here (409 `builtin_index`),
+        as the index cannot be deleted: a period removes its events too."""
         from ..lifecycle import retention
         unknown = sorted(set(body) - set(_PATCHABLE))
         if unknown:
@@ -410,6 +430,15 @@ class IndexManager(object):
             raise bad_request("Send `retention_days` or `description`.")
         engine_name = self._require(request, name, write=True)
         public = public_name(engine_name)
+        if "retention_days" in body and public in BUILTIN:
+            # The built-in indexes are the record of what happened here. A period for
+            # one of them removes that record as surely as a deletion, a little later,
+            # and this request needs no more than the right to change settings.
+            raise conflict(
+                "%s is a built-in index, and its retention cannot be changed through the "
+                "API: a shorter period would remove the record it keeps. How long the "
+                "built-in indexes keep events is the `sysindex` setting, which applies "
+                "when an index is created." % public, "builtin_index")
         if "description" in body and body["description"] is not None \
                 and not isinstance(body["description"], str):
             raise bad_request("`description` must be text.", "description")

@@ -203,7 +203,7 @@ class Clients(object):
                                name=str(config.get("name") or "trailgrep"),
                                start=stream_start(config, "kafka"),
                                security=self._kafka_security(config),
-                               socket_factory=self.socket_factory)
+                               socket_factory=self.socket_factory, clock=self.clock)
         raise bad("A stream connection's `kind` must be kinesis or kafka.", field="kind")
 
     def list_stream(self, config: Dict[str, Any]) -> List[Dict[str, Any]]:

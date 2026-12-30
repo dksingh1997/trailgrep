@@ -93,7 +93,7 @@ def test_a_setting_deleted_meanwhile_is_not_made_again_from_an_old_copy(admin):
     assert admin.put("/v1/settings/never", {"value": 1}).json_body()["version"] == 1
 
 
-@pytest.mark.parametrize("version", ["2", 1.0, True, [1], {"n": 1}, 0, -1])
+@pytest.mark.parametrize("version", ["2", 1.0, True, [1], {"n": 1}, 7, -1])
 def test_a_version_that_is_no_version_is_refused_and_nothing_is_stored(admin, version):
     for name in ("pricing", "never"):
         if name == "pricing":
@@ -107,6 +107,23 @@ def test_a_version_that_is_no_version_is_refused_and_nothing_is_stored(admin, ve
                 error_message(refused), refused.data()
     assert admin.get("/v1/settings/pricing").json_body()["value"] == {"per_gb": 1}
     assert admin.get("/v1/settings/never").status == 404
+
+
+def test_version_0_says_that_nothing_was_stored_and_holds_only_while_that_is_so(
+        admin, bea):
+    assert admin.get("/v1/settings/pricing").status == 404
+    assert bea.get("/v1/settings/pricing").status == 404
+    # Both saw that nothing is stored, and both save their own first value.
+    first = admin.put("/v1/settings/pricing", {"value": {"per_gb": 1}, "version": 0})
+    assert first.status == 200 and first.json_body()["version"] == 1, first.data()
+    refused = conflict(bea.put("/v1/settings/pricing", {"value": {"per_gb": 9},
+                                                        "version": 0}))
+    assert (refused["expected"], refused["actual"]) == (0, 1)
+    assert admin.get("/v1/settings/pricing").json_body()["value"] == {"per_gb": 1}
+    # Deleted, nothing is stored again: version 0 is true once more.
+    assert admin.delete("/v1/settings/pricing").status == 200
+    again = bea.put("/v1/settings/pricing", {"value": {"per_gb": 9}, "version": 0})
+    assert again.status == 200 and again.json_body()["value"] == {"per_gb": 9}
 
 
 def test_a_value_that_fails_its_check_is_refused_before_the_version_is_looked_at(admin):

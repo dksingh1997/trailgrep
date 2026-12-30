@@ -341,11 +341,20 @@ def ensure_index(svc: Any, index: str, retention_days: Optional[int],
     profile: the index profile for an index that does not exist yet (`full`, `lean`,
         `compact` or `slim`); without one a new index is `lean`. An index keeps the
         profile it was made with.
+
+    The period an index is made with is decided by `lifecycle.retention.create_index`,
+    with the gate of the index held: a record of that name which is under legal hold
+    gets an index without a period, and one whose period was set through the API gets
+    that period, whatever `retention_days` says here.
     """
+    from trailgrep.lifecycle import retention
+    from trailgrep.queryapi.errors import QueryApiError
     from trailgrep.queryapi.indexes import NEW_INDEX_PROFILE
     try:
-        svc.app.engine.create_index(index, retention_days=retention_days, exist_ok=True,
-                                    profile=profile or NEW_INDEX_PROFILE)
+        retention.create_index(svc.app, index, retention_days, exist_ok=True,
+                               profile=profile or NEW_INDEX_PROFILE)
+    except QueryApiError as err:    # 503 `index_busy`: nothing was made
+        raise ConnectionsError(err.message, err.code, err.status, index=index)
     except Exception as err:  # noqa: BLE001 - said in words; nothing was saved yet
         raise ConnectionsError(
             "The search engine could not create the index %s: %s. Check that the engine "
