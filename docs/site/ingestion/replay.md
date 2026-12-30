@@ -123,6 +123,11 @@ modification time, so writing the same bytes again counts as a change. Deliver f
 that are complete and are not changed afterwards: a new key for every delivery, which
 is what cloud services do when they write logs to a bucket.
 
+The files Trailgrep itself writes for pushed, pulled and streamed events are the
+exception. Each has a key of its own and is written once, so one that was put back
+with a copy of the data directory is read on from where it stopped; see
+[Landed objects](landed-objects.md).
+
 An object is read only as the one the listing described: an object in a bucket by its
 ETag, a file in a local folder by its size and modification time. One that was
 replaced or written to between the listing and the read is left out, and nothing is

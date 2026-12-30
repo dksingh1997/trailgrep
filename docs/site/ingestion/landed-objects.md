@@ -297,8 +297,10 @@ An object that was indexed to its end and is lost after that is not missed, also
 it was still on the list of what waits: a run that stopped between indexing an object
 and taking it off the list leaves it there. Trailgrep writes down what the store called
 each object when it first looks at it, and its record of what was read says by that
-name that the object is done. Such an object is taken off the list, and no run fails
-because of it.
+name that the object is done. Where that name was not written down, the record is
+found by the key of the object: a list that an earlier version saved, and an object
+that a [backfill](backfill.md) indexed before the connection had looked at it. Such an
+object is taken off the list, and no run fails because of it.
 
 The buffer objects of one pushed request are put on the list together or not at all.
 A request that is answered 503 because the list could not be written to leaves none of
@@ -306,6 +308,34 @@ its objects on the list: nothing of it is indexed, and the events are stored onc
 the sender sends the request again. The objects that were already written for the
 refused request are taken out of the store again. One that cannot be removed just then
 stays there, is named in the log, and is not read by the connection.
+
+## A buffer file that was put back
+
+A data directory that was copied to another disk, or put back from a copy, holds the
+same buffer files under the same keys. A folder store tells files apart by their size
+and the time they were written, so every file of such a copy counts as written again.
+A file of your own in a bucket connection is then read from its first event; see
+[Replay and exactly-once behavior](replay.md). A buffer file is not.
+
+Trailgrep writes a buffer file once, under a key no other file gets. What its record
+says was read of that key therefore holds for the file as it is now:
+
+| The file, before it was put back | What Trailgrep does with the file that is there now |
+|---|---|
+| Was indexed to its end | Nothing. It is not read again |
+| Was indexed in part | Reads on after the events the engine already has |
+| Was not read yet | Reads it from its first event |
+
+This holds for the buffer files of a pull, a push and a stream connection, for a file
+that was put back more than once, and for a poll or a list that an earlier version of
+Trailgrep saved. Such a version did not write down what the store called each file, so
+the record is found by the key alone. In a test, a poll of three files of which one
+was indexed was saved the way the earlier version saved it, every file was written
+again with the same content, and the server was started: the index held three events
+afterwards, each once, and the vendor was not asked for the poll again.
+
+A file of a poll that was put back with other content, or cut short, is treated as
+lost, as the section before describes.
 
 ## A file that is there and cannot be read for a while
 
@@ -334,12 +364,6 @@ one of the 3 attempts, also one the store failed.
 
 ## Limits
 
-- An object of a push or a stream connection that was indexed by a
-  [backfill](backfill.md) before the connection itself had looked at it, and is lost
-  before the connection takes it off its list, is counted as a failed file although
-  its events are indexed. Trailgrep writes down what the store called an object when
-  the connection first looks at it, and only that tells of an object that is gone
-  whether it was indexed.
 - Reading a lost file again is built for Kafka. A Kinesis stream could be read again
   from a sequence number; that is not built.
 - A file that a Kafka stream connection wrote with an earlier version has no record of
@@ -352,8 +376,14 @@ one of the 3 attempts, also one the store failed.
   connection's position until the poll is indexed.
 - A poll that was saved by an earlier version has no record of which event went into
   which file. What a file of it holds is then read from the file itself. A file of such
-  a poll that is not in the store any more is taken for not indexed, so events of it
-  that were indexed are stored a second time.
+  a poll that was indexed to its end and is lost is not missed. One that was indexed in
+  part and is lost cannot be told apart in the vendor's answer: its events are asked
+  for again, those that were indexed are stored a second time, and the run says how
+  many.
+- A buffer file that was put back is told by its key. A file that somebody writes
+  under the key of a buffer file with other events is taken for that buffer file: of a
+  push or a stream connection it is read on after as many events as were indexed of
+  the first one. Do not write files of your own under `collect/`.
 - Retention is one number for the whole server. There is no setting for one connection
   or one source type.
 - Age is counted in whole hours of arrival, not from the time inside the events. A
