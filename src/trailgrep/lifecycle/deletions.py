@@ -76,13 +76,24 @@ process added a moment ago is in the list that is written, and a deletion anothe
 process ended stays ended. What is decided on an older copy (`tick` reads the list
 once and then asks the engine about each deletion) is written to a deletion, and sent
 to the engine for it, only while the stored list still has it as pending.
+
+The audit event `events.delete` says who asked for a deletion, what it covers and why.
+The request writes it when the engine has the delete request. A deletion owes that
+event from the moment it is stored (`audit_owed`), because from then on it goes on
+without its request: a request that is cut short after that, or that cannot write the
+audit log at that moment, still leaves a deletion that hides and removes events. `tick`
+writes the event such a deletion owes, from what the deletion keeps about who asked
+(`asked_by`), with `recovered` in its detail. The event and the note that it is written
+are one transaction of the store, so it is written once, whoever writes it. A deletion
+that failed before anything was hidden or sent owes nothing: its request is answered
+with the error.
 """
 
 import contextlib
 import dataclasses
 import threading
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from ..engine import EngineError
 from ..engine.contract import exact_total
@@ -122,6 +133,12 @@ _SHAPE = ("Write a filter of field=value terms, words or quoted phrases, joined 
           "or and not, for example user.email=\"alice@example.com\".")
 
 
+#: What a deletion keeps of the actor who asked for it, for an audit event that is
+#: written late. The address and the session of the request are left out: the late event
+#: is not written from there.
+ASKER_KEYS = ("id", "type", "name", "user_id", "key_id", "via", "key_created_by")
+
+
 class _Held(Exception):
     """A delete request was not sent: the index is under legal hold. `body` is the
     record of the index."""
@@ -129,6 +146,50 @@ class _Held(Exception):
     def __init__(self, body: Dict[str, Any]):
         Exception.__init__(self, "the index is under legal hold")
         self.body = body
+
+
+class _NotWritten(Exception):
+    """The audit log did not take an event."""
+
+
+class _Asker(object):
+    """Who asked for a deletion, as the deletion keeps it: the actor of an audit event
+    that is written after the request is gone."""
+
+    def __init__(self, actor: Dict[str, Any]):
+        self.actor = dict(actor)
+
+    def audit_actor(self) -> Dict[str, Any]:
+        return dict(self.actor)
+
+
+def _lost(app: Any) -> Optional[int]:
+    """How many audit events the server could not write so far, where it counts them.
+    The server's `audit` does not raise for an event it lost: it logs it and counts
+    it."""
+    state = getattr(app, "audit_state", None)
+    failed = state.get("failed") if isinstance(state, dict) else None
+    return failed if isinstance(failed, int) and not isinstance(failed, bool) else None
+
+
+def _mark_audited(request: Any) -> None:
+    """Tell whoever serves `request` that its audit event is taken care of: it is
+    written, or it is owed and `tick` writes it. Otherwise the route's own event would
+    be written as a second one."""
+    try:
+        if hasattr(request, "principal"):
+            request.audited = True
+    except Exception:  # noqa: BLE001 - at worst the request leaves a second event
+        pass
+
+
+def _detail(item: Dict[str, Any]) -> Dict[str, Any]:
+    """What the audit event `events.delete` says about a deletion."""
+    copies = item.get("copies") if isinstance(item.get("copies"), dict) else {}
+    return {"deletion_id": item.get("id"), "query": item.get("query"),
+            "start": item.get("start"), "end": item.get("end"), "count": item.get("count"),
+            "reason": item.get("reason"), "opstamp": item.get("opstamp"),
+            "copies": {kind: copies.get(kind) for kind in COPY_KINDS}}
 
 
 def _system() -> Any:
@@ -230,7 +291,7 @@ def waiting(app: Any, engine_name: str, public: str) -> Tuple[int, int]:
 def _view(item: Dict[str, Any]) -> Dict[str, Any]:
     shown = dict(item)
     for private in ("exclusion", "start_epoch", "end_epoch", "engine_index", "index_uid",
-                    "attempt_epoch"):
+                    "attempt_epoch", "audit_owed", "asked_by"):
         shown.pop(private, None)
     return shown
 
@@ -242,6 +303,8 @@ class Deletions(object):
         self._held = None  # type: Optional[Tuple[float, List[Dict[str, Any]]]]
         self._harmless = {}  # type: Dict[Tuple[str, Tuple[str, ...]], Tuple[float, bool]]
         self._nodes = {}  # type: Dict[str, Any]
+        #: Ids of the deletions whose request is at work in this process.
+        self._making = set()  # type: Set[str]
 
     # -- the stored list ---------------------------------------------------------
 
@@ -269,6 +332,20 @@ class Deletions(object):
         begin = getattr(self.app.store, "transaction", None)
         return begin() if callable(begin) else contextlib.nullcontext()
 
+    @contextlib.contextmanager
+    def _changing(self) -> Iterator[None]:
+        """One change of the stored list, and of what belongs to it (an audit event):
+        the lock of this service, then the transaction of the store. Whatever leaves
+        it with an error has changed nothing in the store, so the copy this process
+        keeps is dropped as well: it may hold what was not stored."""
+        with self._lock:
+            try:
+                with self._writing():
+                    yield
+            except BaseException:
+                self._held = None
+                raise
+
     def _edit(self, edit: Callable[[List[Dict[str, Any]]], Any], actor: Any = None) -> Any:
         """Change the stored list, and return what `edit` returns. `edit` gets the list
         as the store holds it now and changes it in place; what it raises leaves the
@@ -278,17 +355,16 @@ class Deletions(object):
         from a copy this process read earlier: a copy lacks what another process on
         the same data directory wrote since, and writing it back would drop a deletion
         that process had just taken, with its events shown again."""
-        with self._lock:
-            with self._writing():
-                items = self._read()
-                before = [dict(item) for item in items]
-                out = edit(items)
-                pending = [item for item in items if item.get("state") == "pending"]
-                done = [item for item in items if item.get("state") != "pending"][:MAX_KEPT]
-                kept = sorted(pending + done, key=lambda item: str(item.get("created_at")),
-                              reverse=True)
-                if kept != before:
-                    self.app.store.set_setting(SETTING, {"items": kept}, actor=actor)
+        with self._changing():
+            items = self._read()
+            before = [dict(item) for item in items]
+            out = edit(items)
+            pending = [item for item in items if item.get("state") == "pending"]
+            done = [item for item in items if item.get("state") != "pending"][:MAX_KEPT]
+            kept = sorted(pending + done, key=lambda item: str(item.get("created_at")),
+                          reverse=True)
+            if kept != before:
+                self.app.store.set_setting(SETTING, {"items": kept}, actor=actor)
             self._held = (time.monotonic() + CACHE_SECONDS, kept)
             self._harmless.clear()
             return out
@@ -655,7 +731,26 @@ class Deletions(object):
                 "copies": preview["copies"], "created_at": rfc3339(now),
                 "created_by": str(actor.get("name") or actor.get("id")),
                 "applied_at": None, "note": None, "attempts": 0, "stuck": False,
-                "index_uid": _uid_of(app.engine, engine_name)}
+                "index_uid": _uid_of(app.engine, engine_name),
+                # Stored with the deletion: from here on it goes on without this
+                # request, and `tick` writes the audit event if the request does not.
+                "audit_owed": True,
+                "asked_by": {key: actor[key] for key in ASKER_KEYS
+                             if actor.get(key) is not None}}
+        self._making.add(item["id"])
+        try:
+            return self._make(request, engine_name, item, start, end, preview)
+        finally:
+            self._making.discard(item["id"])
+
+    def _make(self, request: Any, engine_name: str, item: Dict[str, Any],
+              start: Optional[int], end: int, preview: Dict[str, Any]) -> Dict[str, Any]:
+        """Store the deletion `item`, send its delete request and write its audit
+        event."""
+        app = self.app
+        public = item["index"]
+        now = app.now()
+
         def add(items: List[Dict[str, Any]]) -> None:
             # Counted in the list as it is stored now, with what other processes added.
             waiting = [found for found in items
@@ -667,10 +762,7 @@ class Deletions(object):
             items.insert(0, dict(item))
 
         self._edit(add, actor=request.principal)   # hidden from here on
-        detail = {"deletion_id": item["id"], "query": item["query"], "start": item["start"],
-                  "end": item["end"], "count": item["count"], "reason": reason,
-                  "opstamp": None,
-                  "copies": {kind: item["copies"].get(kind) for kind in COPY_KINDS}}
+        detail = _detail(item)
         try:
             task = self._send(engine_name, item, start, end)
             opstamp = task["opstamp"]
@@ -678,6 +770,7 @@ class Deletions(object):
             # The hold was written after this request came in and before its delete
             # request left. Nothing was sent, so nothing is hidden either.
             self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "audit_owed": False,
                                       "note": "The index was put under legal hold while "
                                               "this deletion was being made. No delete "
                                               "request was sent, and no event was hidden "
@@ -689,6 +782,7 @@ class Deletions(object):
             # The gate of the index was not free in time (`holds.busy`): the index is
             # being deleted, held or changed. Nothing was sent, so nothing is hidden.
             self._change(item["id"], {"state": "failed", "exclusion": None,
+                                      "audit_owed": False,
                                       "note": "Another request was deciding about the "
                                               "index while this deletion was being made, "
                                               "and it did not finish in time. No delete "
@@ -700,6 +794,7 @@ class Deletions(object):
             if _refused(err):
                 # The engine turned the request down before it did anything.
                 self._change(item["id"], {"state": "failed", "exclusion": None,
+                                          "audit_owed": False,
                                           "note": "The search engine did not take the delete "
                                                   "task: %s" % (err,)},
                              actor=request.principal)
@@ -707,12 +802,8 @@ class Deletions(object):
             # Anything else may have come after some of the events went. They stay
             # hidden, and `tick` finds out what the engine holds.
             self._attempted(item, now, 1, err, actor=request.principal)
-            try:
-                app.audit(request, "events.delete", target=public,
-                          detail=dict(detail, unconfirmed="%s: %s" % (type(err).__name__, err)))
-            except Exception as failed:  # noqa: BLE001 - the answer below matters more
-                app.log("lifecycle: the unconfirmed deletion %s could not be audited: %s: %s"
-                        % (item["id"], type(failed).__name__, failed))
+            self._audited(request, item,
+                          dict(detail, unconfirmed="%s: %s" % (type(err).__name__, err)))
             raise QueryApiError(
                 502, "deletion_unconfirmed",
                 "The search engine did not confirm the deletion (%s), so it is not known "
@@ -721,10 +812,67 @@ class Deletions(object):
                 "not make the deletion again: follow this one with GET "
                 "/v1/indexes/%s/deletions." % (err, public),
                 deletion_id=item["id"], index=public) from err
-        self._change(item["id"], {"opstamp": opstamp, "rounds": 1}, actor=request.principal)
+        # The engine has the delete request and the deletion is stored: from here on
+        # this is a deletion that was made, whatever else fails, and it is answered so.
+        try:
+            self._change(item["id"], {"opstamp": opstamp, "rounds": 1},
+                         actor=request.principal)
+        except Exception as err:  # noqa: BLE001 - `tick` counts what is left
+            app.log("lifecycle: the opstamp of the deletion %s could not be saved (%s: %s). "
+                    "The deletion goes on: the next check counts what is left."
+                    % (item["id"], type(err).__name__, err))
         item.update(opstamp=opstamp, rounds=1)
-        app.audit(request, "events.delete", target=public, detail=dict(detail, opstamp=opstamp))
+        self._audited(request, item, dict(detail, opstamp=opstamp))
         return dict(_view(item), samples=preview["samples"], dry_run=False)
+
+    # -- the audit event of a deletion -------------------------------------------------
+
+    def _audited(self, who: Any, item: Dict[str, Any], detail: Dict[str, Any]) -> bool:
+        """Write the audit event `events.delete` of a deletion, unless it is written.
+        `who` is the request, or for `tick` the one who asked.
+
+        The event and the note that the deletion no longer owes it are one transaction
+        of the store: both are there or neither is, and whoever comes second finds the
+        note. So the event is written once, by the request or by `tick`, in whichever
+        process. False when it was not written here: it is there already, or the audit
+        log did not take it. That never raises: the deletion is made either way, and
+        the event stays owed until `tick` can write it."""
+        app = self.app
+        try:
+            with self._changing():
+                if not any(found.get("id") == item["id"] and found.get("audit_owed") is True
+                           for found in self._read()):
+                    _mark_audited(who)      # `tick` wrote it, in another process
+                    return False
+                lost = _lost(app)
+                app.audit(who, "events.delete", target=item["index"], detail=detail)
+                if _lost(app) != lost:
+                    raise _NotWritten("the audit log did not take the event")
+                # Written as the one who asked when the request writes it, so that
+                # everything the request left in the audit log has its actor.
+                self._change(item["id"], {"audit_owed": False},
+                             actor=getattr(who, "principal", None))
+            return True
+        except Exception as err:  # noqa: BLE001 - the deletion is made; the event is owed
+            _mark_audited(who)
+            app.log("lifecycle: the audit event of the deletion %s could not be written "
+                    "(%s: %s). It is written when the deletions are next checked."
+                    % (item.get("id"), type(err).__name__, err))
+            return False
+
+    def _late(self, items: List[Dict[str, Any]]) -> None:
+        """Write the audit event of every deletion that still owes it: its request was
+        cut short after the deletion was stored, or could not write the audit log. The
+        request that is at work on a deletion in this process writes its own."""
+        for item in items:
+            if item.get("audit_owed") is not True or item.get("id") in self._making:
+                continue
+            asked = item.get("asked_by")
+            who = _Asker(asked) if isinstance(asked, dict) and asked.get("id") else _system()
+            detail = dict(_detail(item), recovered=True, asked_at=item.get("created_at"))
+            if self._audited(who, item, detail):
+                self.app.log("lifecycle: the audit event of the deletion %s was written "
+                             "late: its request did not write it" % item.get("id"))
 
     # -- catching up with the engine ---------------------------------------------------
 
@@ -735,7 +883,9 @@ class Deletions(object):
         says why."""
         out = {"applied": 0, "requeued": 0, "pending": 0}
         moment = self.app.now() if now is None else now
-        for item in self.items(fresh=True):
+        items = self.items(fresh=True)
+        self._late(items)
+        for item in items:
             if item.get("state") != "pending":
                 continue
             try:
@@ -896,14 +1046,17 @@ class Deletions(object):
                    "note": note, "stuck": False}  # type: Dict[str, Any]
         if progress is not None:
             changes["progress"] = progress
-        if not self._change(item["id"], changes, pending=True):
-            return False
-        try:
-            self.app.audit(_system(), "events.delete_applied", target=item["index"],
-                           detail={"deletion_id": item["id"], "query": item.get("query"),
-                                   "count": item.get("count"), "rounds": item.get("rounds")})
-        except Exception:  # noqa: BLE001 - the deletion is done either way
-            pass
+        # One transaction of the store for the change and its audit event: a process
+        # that dies in between has done neither, and the next check does both.
+        with self._changing():
+            if not self._change(item["id"], changes, pending=True):
+                return False
+            try:
+                self.app.audit(_system(), "events.delete_applied", target=item["index"],
+                               detail={"deletion_id": item["id"], "query": item.get("query"),
+                                       "count": item.get("count"), "rounds": item.get("rounds")})
+            except Exception:  # noqa: BLE001 - the deletion is done either way
+                pass
         return True
 
 

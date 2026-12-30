@@ -583,7 +583,7 @@ see.
 | `index.hold` | Hold placed | `reason`, `reference`, `until`, `retention_days` |
 | `index.hold_release` | Hold released | `reason`, `held_since`, `held_by`, `hold_reason`, `reference` |
 | `events.delete_preview` | Preview | `query`, `start`, `end`, `count` |
-| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies` |
+| `events.delete` | Deletion created | `deletion_id`, `query`, `start`, `end`, `count`, `reason`, `copies`; `recovered` and `asked_at` when it was written late |
 | `events.delete_applied` | The engine has removed the events | `deletion_id`, `query`, `count`, `rounds` |
 | `budget.update` | Budget changed | `from`, `to` |
 | `budget.threshold` | A threshold was crossed | `threshold`, `month`, `month_to_date_gb`, `monthly_gb`, `projected_gb` |
@@ -593,6 +593,22 @@ One request leaves one `index.update`. A hold and its release leave their own ev
 and, beside it, one `index.update` for the change of the stored index record, whose
 `detail` says `legal_hold: placed` or `released`. The first change of an index that
 the server has stored nothing about also leaves one `index.create`.
+
+Every deletion that hides or removes events has its `events.delete`, with the person
+who asked and the reason. The request writes it once the search engine has the delete
+request. If the server stops before that, or the audit log cannot be written at that
+moment, the deletion still goes on, because it is stored. The check that runs once a
+minute then writes the event:
+
+- its detail has `recovered: true` and `asked_at`, the time the deletion was asked for;
+- its actor is the one who asked, without the address and the session of the request;
+- it is written once, whichever server process writes it.
+
+A request that made the deletion and could not write its audit event is answered 201,
+not 500: the events are hidden and the engine has the request. `events.delete_applied`
+is written together with the end of the deletion, in one change of the store. A
+deletion that failed before a delete request was sent hides nothing and has no
+`events.delete`: its request was answered with the error.
 
 The query text of a deletion is in the audit log. When the filter itself is the
 sensitive value, for example a leaked key, restrict who holds `audit:read`.
