@@ -6,6 +6,10 @@
 // control is met: the statement stays on the page in every state, and the pack and the
 // built evidence show the server's own statement as it came.
 //
+// An item whose table lacks rows, or whose search stopped early, says so beside its
+// status (`truncated`, `meta.partial`, `meta.approximate`), and the evidence and each
+// control say how many such items they hold: "Collected" alone means the whole answer.
+//
 // A pack whose file is wrong comes back with `status: "invalid"` and the reason: the
 // page prints the reason and offers nothing to build or schedule (the server refuses
 // both with 409). Built evidence says for how many controls something was collected and,
@@ -17,7 +21,7 @@ import { printable } from "../../lib/safe.js";
 import { badge, button, codeBlock, confirmDialog, kvList, notice, select, toast } from "../../components/index.js";
 import { act, exactTime, loadFailure, noAccess, pageHead, saveFile, section, stateSlot } from "../alerts/kit.js";
 import { dashboardsNav } from "../dashboards/nav.js";
-import { PERIODS, coverageText, evidenceBody, fileName, isInvalid, itemStatus, sourceCoverage, sourceText, statement, summaryText } from "./model.js";
+import { PERIODS, coverageText, evidenceBody, fileName, isInvalid, itemMarks, itemStatus, shortCount, shortText, sourceCoverage, sourceText, statement, summaryText, unseenNote } from "./model.js";
 
 const SHOWN_ROWS = 20;
 
@@ -44,6 +48,7 @@ function evidenceItem(item) {
   const rows = item.rows || [];
   const reads = sourceCoverage(item.coverage);
   const sources = Array.isArray(item.sources) ? item.sources : [];
+  const unseen = unseenNote(item);
   return h(
     "li",
     { class: "compliance-item" },
@@ -53,10 +58,12 @@ function evidenceItem(item) {
       h("h4", { class: "compliance-item-title" }, item.title),
       badge(status.label, { tone: status.tone }),
       item.status === "collected" ? h("span", { class: "muted" }, plural(rows.length, "row", "rows")) : null,
+      itemMarks(item).map((mark) => badge(mark.label, { tone: mark.tone })),
       reads ? badge(reads.label, { tone: reads.tone }) : null,
     ),
     item.why ? h("p", { class: "compliance-item-why" }, item.why) : null,
     item.note ? h("p", { class: "compliance-item-note" }, item.note) : null,
+    unseen ? h("p", { class: "compliance-item-note compliance-item-unseen" }, unseen) : null,
     sources.length ? h("p", { class: "compliance-item-sources" }, "Reads: " + sources.map(sourceText).join("; ") + ".") : null,
     rows.length ? rowsTable(item) : null,
     item.query ? h("details", { class: "compliance-item-query" }, h("summary", null, "The query"), codeBlock(item.query, { label: "Query", wrap: true })) : null,
@@ -69,7 +76,7 @@ function evidenceControl(control) {
     { class: "compliance-control" },
     h("h3", { class: "compliance-control-title" }, h("span", { class: "mono" }, control.id), " ", control.title),
     control.description ? h("p", { class: "muted" }, control.description) : null,
-    h("p", { class: "compliance-control-summary" }, summaryText(control.summary)),
+    h("p", { class: "compliance-control-summary" }, [summaryText(control.summary), shortText(shortCount([control]))].filter(Boolean).join(". ")),
     h("ul", { class: "compliance-items" }, (control.items || []).map(evidenceItem)),
   );
 }
@@ -142,6 +149,7 @@ export function render(ctx) {
 
   function drawEvidence() {
     const s = evidence.summary || {};
+    const short = shortCount(evidence.controls);
     evidenceSlot.show(
       notice(evidence.statement || statement(pack.framework), { tone: "info" }),
       kvList(
@@ -161,6 +169,7 @@ export function render(ctx) {
           })
         : null,
       s.not_collected ? notice(plural(s.not_collected, "item was", "items were") + " not collected because your role may not read what it needs. Each one says which permission that is.", { tone: "warn" }) : null,
+      short ? notice(shortText(short) + " Rows were left out of a table, or a search stopped before it had read every event. " + (short === 1 ? "The item is marked and says which." : "Each one is marked and says which."), { tone: "warn" }) : null,
       h(
         "div",
         { class: "compliance-downloads" },

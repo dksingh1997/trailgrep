@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from trailgrep.sqlitefile import wal_mode
+
 try:  # typing.Protocol exists from Python 3.8
     from typing import Protocol
 except ImportError:  # pragma: no cover
@@ -105,7 +107,7 @@ class SqliteFileState(object):
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, timeout=30.0, isolation_level=None,
                                    check_same_thread=False)
-        self._db.execute("PRAGMA journal_mode=WAL")
+        wal_mode(self._db)
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS %s ("

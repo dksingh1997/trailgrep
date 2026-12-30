@@ -219,7 +219,9 @@ On a successful sign-in Trailgrep looks for the user in this order:
 Roles from the connection are recalculated at every sign-in from `default_roles`,
 `group_role_map` and `role_mappings`. Remove someone from a provider group and they lose
 the mapped role the next time they sign in. Roles an administrator assigned in Trailgrep are
-kept separately and are not touched. A role name in a map that does not exist is ignored.
+kept separately and are not touched. A role name in a map that does not exist is ignored
+until a role with that name is created. A role that a map names cannot be deleted: take
+it out of the map first. See [Deleting a role](roles-and-permissions.md#deleting-a-role).
 
 `group_role_map` reads one claim, the one named by `groups_claim`. `role_mappings` reads
 any claim of the ID token:
