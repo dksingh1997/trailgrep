@@ -11,6 +11,7 @@ The engine asks `ChunkEngine.leaving` before each merge nobody asked for.
 """
 
 import os
+import pickle
 import sys
 import time
 
@@ -106,3 +107,19 @@ def test_an_engine_whose_node_is_leaving_stores_events_and_merges_nothing(
     _small_batches(engine, "t", 1, first=72)
     assert len(engine._folder("t").live()) < 24
     assert len(ids_of(engine._folder("t"))) == 75
+
+
+def test_a_copy_of_the_engine_in_another_process_is_asked_and_is_not_leaving(
+        tmp_path, roomy):
+    # An ingest with worker processes sends each of them a copy of the engine. The
+    # copy is made without `__init__`, and the stop signal of a node is not something
+    # that can be sent: the copy answers for itself, and it merges as before.
+    engine = ChunkEngine(str(tmp_path), scan_workers=0, background_maintenance=False)
+    engine.create_index("t")
+    engine.leaving = lambda: True       # what a node sets, and what cannot be pickled
+    copy = pickle.loads(pickle.dumps(engine))
+    assert copy.leaving() is False
+    _small_batches(copy, "t", 25)
+    assert len(copy._folder("t").live()) < 25, "the copy merged what gathered"
+    assert len(ids_of(copy._folder("t"))) == 75
+    assert engine.leaving() is True, "the engine the copy was made of is as it was"

@@ -318,6 +318,9 @@ class ChunkEngine(object):
         # Nor does it ask the search nodes: it writes.
         self.search_nodes = []
         self.cluster_key = None
+        # The stop signal of a node is not copied with its engine: the copy is asked
+        # for itself, and nothing has told it to stop.
+        self.leaving = _staying
         self._fan_lock = threading.Lock()
         self._fan = None
         self._folders = {}
