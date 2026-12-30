@@ -20,10 +20,12 @@ import os
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from enrich_mmdb_writer import build
+from trailgrep.connections import feeds as feed_views
 from trailgrep.enrich import tables
 from trailgrep.enrich.tables import LookupTableError, LookupTableStore, TableHandle
 from trailgrep.enrich.threatintel import Feed, Response, is_due, refresh
@@ -923,3 +925,37 @@ def test_a_feed_refresh_starts_from_nothing_when_its_table_is_deleted_while_it_i
         "198.51.100.1", "198.51.100.2"]
     assert (again.added, again.kept, again.total, len(asked)) == (2, 0, 2, 2)
     assert "previous_version" not in check_whole(store, "blocklist")
+
+
+# -- the API's view of a feed, whose table is deleted while it is shown ------------------
+
+
+@pytest.mark.parametrize("counted, look", [(True, 1), (False, 1), (False, 2)])
+def test_the_view_of_a_feed_survives_the_delete_of_its_table(store, other, monkeypatch,
+                                                            counted, look):
+    """The list of feeds looks at each feed's table. The table is deleted right after
+    that look, or, for a table written before the types were counted, which is read as
+    well, right after the look of that read. Nothing fails: the feed is shown with what
+    the look found, or as a feed that has no table."""
+    feed = Feed("blocklist", "https://feeds.example.com/list.txt", "plain")
+    refresh(feed, lambda request: Response(200, b"198.51.100.1\n"), "2026-12-10T00:00:00Z",
+            store)
+    if not counted:
+        extra = {key: value for key, value in store.info("blocklist").extra.items()
+                 if key != "by_type"}
+        with open(store.path("blocklist"), "rb") as handle:
+            store.put("blocklist", handle.read(), extra=extra)
+
+    def facts_by(files):
+        return feed_views._table_facts(SimpleNamespace(configured=SimpleNamespace(
+            lookup_store=lambda: files, table_written_at=lambda table, written: written)),
+            feed)
+
+    assert facts_by(store)["total"] == 1
+    reader = LookupTableStore(store.root)
+    waiting, _ = after_each_look(
+        monkeypatch, reader, [lambda: None] * (look - 1) + [lambda: other.delete("blocklist")])
+    facts = facts_by(reader)
+    assert waiting == [] and not other.exists("blocklist")
+    assert (facts["total"] == 1) if counted else (facts == {})
+    assert facts_by(reader) == {} and facts_by(store) == {}
