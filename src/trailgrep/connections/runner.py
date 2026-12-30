@@ -289,10 +289,16 @@ class Worker(object):
                 live.collector = svc.clients.collector(source_type, dict(live.settings))
             elif method == "stream":
                 from trailgrep.streams.runner import StreamRunner
+                with self._guard:
+                    # The reader before this one may have left events in its buffer
+                    # that it could not write. It did not commit them, so this reader
+                    # reads them again, and must not find them in the buffer as well.
+                    self._buffers.pop(record.id, None)
                 live.buffer = self.buffer(record.id, collect.id, source_type)
                 source = svc.clients.stream_source(
                     dict(live.settings), PrefixedStreamState(svc.stream_state, record.id + "/"))
-                live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None)
+                live.stream = StreamRunner(source, live.buffer, sleep=lambda seconds: None,
+                                           store=live.store)
         live.runner = IngestRunner(live.store, engine, [live.plan], live.files,
                                    on_event=event_hook(detect, live.plan),
                                    max_rejects=rejected.PER_OBJECT)
@@ -477,8 +483,11 @@ class Worker(object):
                 state["consecutive_errors"] = streak
                 if why["kind"] == "auth":
                     state["auth_failures"] = int(state.get("auth_failures") or 0) + 1
+                # A stream of which one partition or shard failed while the others
+                # were read (`partial`) is not made to wait longer and longer for it.
                 state["next_run_at"] = now + min(
-                    MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** min(streak - 1, 10))
+                    MAX_BACKOFF_SECONDS, FIRST_BACKOFF_SECONDS * 2 ** (
+                        0 if getattr(err, "partial", False) else min(streak - 1, 10)))
             state["last_error"] = {"at": rfc3339(now), "kind": why["kind"],
                                    "message": why["message"], "fix": why["fix"]}
         self.svc.state.mutate(record.id, change)
@@ -1037,17 +1046,9 @@ class Worker(object):
 
     def _run_stream(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                     stage: List[str]) -> None:
-        for _ in range(STREAM_STEPS):
-            with live.buffer.lock:
-                added = live.stream.step()
-            if live.stream.blocked:
-                raise IOError("the object store refused a write: %s"
-                              % (live.stream.stats.last_error,))
-            if not added:
-                break
-        keys = self.svc.state.pending(record.id, PENDING_PER_RUN)
-        if keys:
-            self._ingest(record.id, live, keys, now)
+        # Up to `STREAM_STEPS` reads, then the buffer files that wait are indexed.
+        from trailgrep.streams.connection import run_stream
+        run_stream(self, record, live, now)
 
     def _run_pull(self, record: Any, live: Live, state: Dict[str, Any], now: float,
                   stage: List[str]) -> None:
